@@ -31,7 +31,7 @@ import { GetGeneratorString } from '../../../../unotools/source/config/docinfohe
 import { NormalizeGrfAttr, type SwGrfAttr, type SwMathObj } from '../../../inc/hintids.ts';
 import { ImportMathMLString } from '../../../../starmath/source/mathml/mathmlimport.ts';
 import { ExportMathML } from '../../../../starmath/source/mathml/mathmlexport.ts';
-import { CH_TXTATR_BREAKWORD, ODF_FORMCHECKBOX_RESULT, ODF_FORMDROPDOWN_LISTENTRY, ODF_FORMDROPDOWN_RESULT, ODF_FORMTEXT, POOL_DEFAULTS, type FontLineStyle, type SvxAdjust, type SvxBorderLine, type SvxParaBox, type SwAttrSet, type SwCharAttrSet, type SwAttrs, type SwCropGrf, type SwField, type SwFlyCnt, type SwPostItField, type SwRedlineData } from '../../../inc/hintids.ts';
+import { CH_TXTATR_BREAKWORD, ODF_FORMCHECKBOX_RESULT, ODF_FORMDROPDOWN_LISTENTRY, ODF_FORMDROPDOWN_RESULT, ODF_FORMTEXT, POOL_DEFAULTS, type FontLineStyle, type SvxAdjust, type SvxBorderLine, type SvxParaBox, type SwAttrSet, type SwCharAttrSet, type SwAttrs, type SwCropGrf, type SwField, type SwFlyCnt, type SwFormatFootnote, type SwPostItField, type SwRedlineData } from '../../../inc/hintids.ts';
 import { GraphicDrawMode } from '../../../../drawinglayer/source/primitive2d/graphicprimitivehelper2d.ts';
 import { ExportNumberStyle, ImportNumberStyles, ValueTypeOf } from '../../../../xmloff/source/style/xmlnumfe.ts';
 import { BoxLanguage } from '../../core/fields/cellfml.ts';
@@ -835,7 +835,11 @@ export async function ImportODT(bytes: Uint8Array, bRepairPackage = false): Prom
           if (noteBody) readBlocks(noteBody);
           sectionEnd = saved;
           if (sec.EndOfSectionNode().GetIndex() > placeholder.GetIndex() + 1) nodes.Remove(placeholder.GetIndex());
-          append(node, CH_TXTATR_BREAKWORD, { ...inherited, RES_TXTATR_FTN: endnote ? { id, endnote } : { id } });
+          // XMLFootnoteImportContext: text:label of the citation is the footnote's own mark.
+          const aFootnote: SwFormatFootnote = endnote ? { id, endnote } : { id };
+          const sLabel = child(c, 'text:note-citation')?.attrs.get('text:label');
+          if (sLabel) aFootnote.numStr = sLabel;
+          append(node, CH_TXTATR_BREAKWORD, { ...inherited, RES_TXTATR_FTN: aFootnote });
           break;
         }
         // XMLTextMarkImportContext: bookmarks; a range from its start to the end of that name.
@@ -1947,7 +1951,7 @@ export async function ExportODT(doc: SwDoc, extra: readonly ZipEntry[] = [], bTe
       const ftn = h?.aAttrs.RES_TXTATR_FTN;
       const ann = h?.aAttrs.RES_TXTATR_ANNOTATION;
       const run = ann ? text.slice(a, b).split('').map(() => annotationXml(ann, n)).join('')
-        : ftn ? text.slice(a, b).split('').map(() => noteXml(ftn.id, !!ftn.endnote)).join('')
+        : ftn ? text.slice(a, b).split('').map(() => noteXml(ftn.id, !!ftn.endnote, ftn.numStr ?? '')).join('')
         : fly ? text.slice(a, b).split('').map(() => frameXml(fly)).join('')
         : fld ? text.slice(a, b).split('').map(() => fieldXml(fld)).join('') : serialiseRun(text.slice(a, b), a === 0);
       const own = h ? (Object.fromEntries(Object.entries(h.aAttrs).filter(([k]) => !k.startsWith('RES_TXTATR_'))) as SwCharAttrSet) : {};
@@ -1988,17 +1992,20 @@ export async function ExportODT(doc: SwDoc, extra: readonly ZipEntry[] = [], bTe
   // XMLTextParagraphExport::exportTextFootnote: the note body is exported in place, with the list
   // state of the paragraph around it kept aside.
   let noteCount = 0, endnoteCount = 0;
-  const noteXml = (id: string, endnote: boolean): string => {
+  // exportTextFootnoteHelper: a mark of its own is the citation's text:label (the automatic numbers skip it).
+  const noteXml = (id: string, endnote: boolean, sLabel: string): string => {
     const sec = nodes.FindFootnoteSection(id);
     if (!sec) return '';
-    const nr = endnote ? ++endnoteCount : ++noteCount;
+    const nr = sLabel ? 0 : endnote ? ++endnoteCount : ++noteCount;
+    const citation = sLabel ? `<text:note-citation text:label="${escapeXml(sLabel)}">${escapeXml(sLabel)}</text:note-citation>`
+      : `<text:note-citation>${endnote ? makeNumberingString(NumberingType.ROMAN_LOWER, nr) : nr}</text:note-citation>`;
     const saved = open;
     open = null;
     const inner = exportSection(sec.GetIndex() + 1, sec.EndOfSectionNode().GetIndex());
     open = saved;
     return endnote
-      ? `<text:note text:id="${id}" text:note-class="endnote"><text:note-citation>${makeNumberingString(NumberingType.ROMAN_LOWER, nr)}</text:note-citation><text:note-body>${inner}</text:note-body></text:note>`
-      : `<text:note text:id="${id}" text:note-class="footnote"><text:note-citation>${nr}</text:note-citation><text:note-body>${inner}</text:note-body></text:note>`;
+      ? `<text:note text:id="${id}" text:note-class="endnote">${citation}<text:note-body>${inner}</text:note-body></text:note>`
+      : `<text:note text:id="${id}" text:note-class="footnote">${citation}<text:note-body>${inner}</text:note-body></text:note>`;
   };
 
   // Pictures/ entries of the package, by graphic key.

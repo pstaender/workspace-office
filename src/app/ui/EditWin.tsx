@@ -698,6 +698,8 @@ export function EditWin({ c, version }: { c: Controller; version: number }) {
       }
     }
     c.sh.SetCursor(toDoc(e), e.shiftKey);
+    // SwEditWin::MouseButtonDown: a double click on a footnote anchor edits the footnote (FN_EDIT_FOOTNOTE).
+    if (k.n === 2 && !e.shiftKey && c.sh.GetCurFootnote()) { moved(); c.setDialog('editfootnote'); return; }
     if (k.n === 2) c.sh.SelWrd();
     else if (k.n >= 3) c.sh.SelPara();
     else dragging.current = true;

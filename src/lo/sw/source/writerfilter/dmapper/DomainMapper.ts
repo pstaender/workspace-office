@@ -675,6 +675,42 @@ export async function ImportDOCX(bytes: Uint8Array, bRepairPackage = false): Pro
   };
   /** The index whose result paragraphs are being read (DomainMapper_Impl::IsInTOC). */
   let tocId: string | null = null;
+  // DomainMapper_Impl::StartCustomFootnote: the mark of a footnote reference with customMarkFollows
+  // is the text after it in its run; Word repeats it at the start of the note, where it is skipped.
+  let sSkipNoteLabel = '';
+  const symText = (c: XmlElement): string => {
+    const code = W(c, 'char');
+    if (!code) return '';
+    const pua = String.fromCharCode(parseInt(code, 16) | 0xf000), r = RecodeBullet(pua);
+    return r !== pua ? r : String.fromCharCode(parseInt(code, 16));
+  };
+  // The runs around the run being read, and the runs taken into a mark (bCheckFootnoteStyle: the
+  // mark goes on in the following runs of the reference's character style).
+  let aRunSiblings: XmlElement[] = [];
+  const consumedRuns = new Set<XmlElement>();
+  const customMark = (r: XmlElement, c: XmlElement, consumed: Set<XmlElement>): string => {
+    if (!['1', 'true', 'on'].includes(W(c, 'customMarkFollows') ?? '')) return '';
+    const siblings = childElements(r);
+    let sLabel = '';
+    for (const x of siblings.slice(siblings.indexOf(c) + 1)) {
+      if (x.name === 'w:t') sLabel += textOf(x);
+      else if (x.name === 'w:sym') sLabel += symText(x);
+      else continue;
+      consumed.add(x);
+    }
+    const sStyle = val(child(child(r, 'w:rPr'), 'w:rStyle'));
+    const k = aRunSiblings.indexOf(r);
+    if (sStyle && k >= 0) {
+      for (const next of aRunSiblings.slice(k + 1)) {
+        if (next.name !== 'w:r' || val(child(child(next, 'w:rPr'), 'w:rStyle')) !== sStyle) break;
+        const content = childElements(next).filter((x) => x.name !== 'w:rPr');
+        if (!content.length || !content.every((x) => x.name === 'w:t' || x.name === 'w:sym')) break;
+        for (const x of content) sLabel += x.name === 'w:t' ? textOf(x) : symText(x);
+        consumedRuns.add(next);
+      }
+    }
+    return sLabel;
+  };
   interface RunContext { link: string | null; partRels: Map<string, Rel>; fields: FieldState[]; openComments: Map<string, { node: SwTextNode; start: number; id: string }>; redline?: SwRedlineData | null }
   /** w:ins and w:del (CT_TrackChange): author and date. */
   const redlineOf = (e: XmlElement, type: SwRedlineData['type']): SwRedlineData => ({ type, author: W(e, 'author') || 'Unknown Author', date: W(e, 'date') ?? '' });
@@ -684,7 +720,9 @@ export async function ImportDOCX(bytes: Uint8Array, bRepairPackage = false): Pro
     // DomainMapper::sprmWithProps (LN_EG_RPrBase_rStyle): no character style in an index, whose
     // links take "Index Link" (DomainMapper_Impl::PopFieldContext).
     const attrs: SwCharAttrSet = { ...base, ...(tocId ? {} : charStyle(val(child(rPr, 'w:rStyle')))), ...runProps(rPr), ...(ctx.redline ? { RES_TXTATR_REDLINE: ctx.redline } : {}) };
+    const consumed = new Set<XmlElement>();
     for (const c of childElements(r)) {
+      if (consumed.has(c)) continue;
       if (ctx.link) attrs.RES_TXTATR_INETFMT = ctx.link; else delete attrs.RES_TXTATR_INETFMT;
       if (ctx.link && tocId) attrs.RES_TXTATR_INETFMT_CHARFMT = doc.GetIndexLinkFormat(); else delete attrs.RES_TXTATR_INETFMT_CHARFMT;
       // Complex fields: begin, instruction, separate, result, end. PAGE and NUMPAGES become fields,
@@ -741,7 +779,16 @@ export async function ImportDOCX(bytes: Uint8Array, bRepairPackage = false): Pro
         continue;
       }
       switch (c.name) {
-        case 'w:t': case 'w:delText': if (textOf(c)) takeDeferredBreak(node); append(node, textOf(c), attrs); break;
+        case 'w:t': case 'w:delText': {
+          let sText = textOf(c);
+          if (sSkipNoteLabel && sText.trim()) {
+            if (sSkipNoteLabel.startsWith(sText)) { sSkipNoteLabel = sSkipNoteLabel.slice(sText.length); sText = ''; }
+            else { if (sText.startsWith(sSkipNoteLabel)) sText = sText.slice(sSkipNoteLabel.length); sSkipNoteLabel = ''; }
+          }
+          if (sText) takeDeferredBreak(node);
+          append(node, sText, attrs);
+          break;
+        }
         case 'w:delInstrText': break;
         case 'w:tab': takeDeferredBreak(node); append(node, '\t', attrs); break;
         case 'w:br':
@@ -758,11 +805,13 @@ export async function ImportDOCX(bytes: Uint8Array, bRepairPackage = false): Pro
         case 'w:noBreakHyphen': append(node, '‑', attrs); break;
         case 'w:softHyphen': append(node, '­', attrs); break;
         case 'w:sym': {
-          const code = W(c, 'char');
-          if (code) {
-            const pua = String.fromCharCode(parseInt(code, 16) | 0xf000), r = RecodeBullet(pua);
-            append(node, r !== pua ? r : String.fromCharCode(parseInt(code, 16)), attrs);
+          const sSym = symText(c);
+          if (sSkipNoteLabel && sSym) {
+            const bSkip = sSkipNoteLabel.startsWith(sSym);
+            sSkipNoteLabel = bSkip ? sSkipNoteLabel.slice(sSym.length) : '';
+            if (bSkip) break;
           }
+          if (sSym) append(node, sSym, attrs);
           break;
         }
         case 'w:drawing': readDrawing(c, node, attrs, ctx.partRels); break;
@@ -788,10 +837,13 @@ export async function ImportDOCX(bytes: Uint8Array, bRepairPackage = false): Pro
           const placeholder = nodes.GoNext(sec.GetIndex())!;
           const saved = sectionEnd;
           sectionEnd = sec.EndOfSectionNode();
+          const sLabel = customMark(r, c, consumed);
+          sSkipNoteLabel = sLabel;
           readBlocks(fn, rels('word/footnotes.xml'));
+          sSkipNoteLabel = '';
           sectionEnd = saved;
           if (sec.EndOfSectionNode().GetIndex() > placeholder.GetIndex() + 1) nodes.Remove(placeholder.GetIndex());
-          append(node, CH_TXTATR_BREAKWORD, { ...attrs, RES_TXTATR_FTN: { id } });
+          append(node, CH_TXTATR_BREAKWORD, { ...attrs, RES_TXTATR_FTN: sLabel ? { ...{ id }, numStr: sLabel } : { id } });
           break;
         }
         case 'w:endnoteReference': {
@@ -802,10 +854,13 @@ export async function ImportDOCX(bytes: Uint8Array, bRepairPackage = false): Pro
           const placeholder = nodes.GoNext(sec.GetIndex())!;
           const saved = sectionEnd;
           sectionEnd = sec.EndOfSectionNode();
+          const sLabel = customMark(r, c, consumed);
+          sSkipNoteLabel = sLabel;
           readBlocks(en, rels('word/endnotes.xml'));
+          sSkipNoteLabel = '';
           sectionEnd = saved;
           if (sec.EndOfSectionNode().GetIndex() > placeholder.GetIndex() + 1) nodes.Remove(placeholder.GetIndex());
-          append(node, CH_TXTATR_BREAKWORD, { ...attrs, RES_TXTATR_FTN: { id, endnote: true } });
+          append(node, CH_TXTATR_BREAKWORD, { ...attrs, RES_TXTATR_FTN: sLabel ? { ...{ id, endnote: true }, numStr: sLabel } : { id, endnote: true } });
           break;
         }
         case 'w:endnoteRef': break;
@@ -1276,7 +1331,7 @@ export async function ImportDOCX(bytes: Uint8Array, bRepairPackage = false): Pro
     const walk = (parent: XmlElement) => {
       for (const c of childElements(parent)) {
         switch (c.name) {
-          case 'w:r': readRun(c, node, {}, ctx); break;
+          case 'w:r': if (!consumedRuns.has(c)) { aRunSiblings = childElements(parent); readRun(c, node, {}, ctx); } break;
           case 'w:hyperlink': {
             const rel = partRels.get(c.attrs.get('r:id') ?? '');
             const anchor = W(c, 'anchor');

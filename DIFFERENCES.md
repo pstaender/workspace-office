@@ -101,6 +101,13 @@ both read each other's.
 | Inserting a user field whose name is new (without clicking the green check mark first) makes a text user field, whatever format is selected. | The new user field is an expression when a number format is selected, and text when Text or Formula is selected. | A value such as `net*1.19` should calculate when it is inserted straight away, as the format chosen asks for. |
 | Changing a value in the Input Field dialog cannot be undone. | It can be undone, except for the content of a user field. | The field is replaced like any other change to the text. |
 
+## Footnotes and endnotes (Insert > Footnote or Endnote)
+
+| LibreOffice | Here | Why |
+| --- | --- | --- |
+| **Choose…** in the Insert (Edit) Footnote/Endnote dialog opens the Special Characters dialog, and the chosen character's font becomes the anchor's font. | Choose… shows the special characters inside the footnote dialog; the anchor keeps its font. | The application shows one dialog at a time; the characters are offered in the fonts the page already has. |
+| A Word footnote mark of its own (`w:customMarkFollows`) spread over several runs is read partly: sw/qa's tdf129912.docx gets the mark "Ñ12b", without "PR". | The mark is the text after the reference in its run and in the following runs of the reference's character style, as Word shows it ("Ñ12PRb"); the copy Word puts at the start of the note is dropped. | Upstream's own test notes its result as wrong. |
+
 ## Printing and PDF
 
 | LibreOffice | Here | Why |

@@ -247,6 +247,7 @@
       "sw/inc/doc.hxx": "2e04b72ecb2eb19cfa21ff9a71e6d91c340bf5c0",
       "sw/inc/undobj.hxx": "93de6b198a8786c20d99b42895f7b983759815f3",
       "sw/source/core/doc/doc.cxx": "af082369e4023e101d02e3d1b6dc99e31f9e2265",
+      "sw/source/core/doc/docftn.cxx": "5d64d6c5ac7b1c34f25db688d5971da175fd1435",
       "sw/source/core/doc/docnum.cxx": "6a53f90c5cc5427478131460bf354d2061aa451d",
       "sw/source/core/doc/DocumentContentOperationsManager.cxx": "0472afa6e1eb664ffd7b668835eccbc9e2d63b89",
       "sw/source/core/doc/DocumentLayoutManager.cxx": "e15df6de772b62b06ad11ce7e0bdf95635d33c67",
@@ -554,6 +555,7 @@
     "src/lo/sw/source/uibase/wrtsh/wrtsh.ts": {
       "sw/source/core/crsr/crsrsh.cxx": "e4ec668f68bc2d2278a1a71f25b7ebc427d11638",
       "sw/source/core/crsr/swcrsr.cxx": "37236d04c30967aa39f47dfba52c26e668b36693",
+      "sw/source/core/crsr/trvlfnfl.cxx": "890a708e988c6e41af6b862983e17c101815c031",
       "sw/source/core/edit/edattr.cxx": "8b6188d917ef23c32ea923c443a54b67bf0e8e60",
       "sw/source/core/edit/edtab.cxx": "486b7efb66539c1c85b7d02a853bdedbbbb906c2",
       "sw/source/core/frmedt/fecopy.cxx": "9f725eb5537f404b13d21befdac4acf3b5f216cd",

@@ -266,7 +266,7 @@ export async function ExportDOCX(doc: SwDoc): Promise<Uint8Array> {
   const redlineAttrs = (r: SwRedlineData) => `${attr('id', ++redlineId)}${attr('author', r.author)}${r.date ? attr('date', r.date) : ''}`;
 
   /** DocxAttributeOutput::StartParagraph ... EndParagraph */
-  const paraXml = (n: SwTextNode, extraPPr = '', noteRef?: 'footnote' | 'endnote'): string => {
+  const paraXml = (n: SwTextNode, extraPPr = '', noteRef?: 'footnote' | 'endnote', noteLabel = ''): string => {
     const coll = n.GetTextColl();
     let pPr = coll.GetName() !== 'Standard' ? `<w:pStyle${attr('val', sid(coll.GetName()))}/>` : '';
     const rule = doc.FindNumRulePtr(n.GetAttr('RES_PARATR_NUMRULE'));
@@ -277,7 +277,8 @@ export async function ExportDOCX(doc: SwDoc): Promise<Uint8Array> {
     const mark = n.m_aSet.RES_PARATR_REDLINE;
     const markRPr = mark ? `<w:rPr><w:${mark.type === 'Insert' ? 'ins' : 'del'}${redlineAttrs(mark)}/></w:rPr>` : '';
     let body = '';
-    if (noteRef) body += `<w:r><w:rPr><w:rStyle${attr('val', noteRef === 'footnote' ? 'FootnoteReference' : 'EndnoteReference')}/></w:rPr><w:${noteRef}Ref/></w:r><w:r><w:t xml:space="preserve"> </w:t></w:r>`;
+    // DocxAttributeOutput::FootnoteEndnoteRefTag: the note's number, or its own mark (m_footnoteCustomLabel).
+    if (noteRef) body += `<w:r><w:rPr><w:rStyle${attr('val', noteRef === 'footnote' ? 'FootnoteReference' : 'EndnoteReference')}/></w:rPr>${noteLabel ? `<w:t xml:space="preserve">${escapeXml(noteLabel)}</w:t>` : `<w:${noteRef}Ref/>`}</w:r><w:r><w:t xml:space="preserve"> </w:t></w:r>`;
     // Anchored objects go at their anchor position, at the start of the run there.
     // DocxAttributeOutput::DoWriteBookmarkTagStart/End: the bookmarks at a position, ends first.
     const marks = (marksByNode ??= doc.getIDocumentMarkAccess().getMarksByNode()).get(n) ?? [];
@@ -345,11 +346,13 @@ export async function ExportDOCX(doc: SwDoc): Promise<Uint8Array> {
             let first = true;
             for (let j = sec.GetIndex() + 1; j < sec.EndOfSectionNode().GetIndex(); j++) {
               const m = nodes.node(j);
-              if (m.IsTextNode()) { content += paraXml(m, '', first ? tag : undefined); first = false; }
+              if (m.IsTextNode()) { content += paraXml(m, '', first ? tag : undefined, ftn.numStr ?? ''); first = false; }
             }
           }
           list.push(`<w:${tag}${attr('id', id)}>${content || '<w:p/>'}</w:${tag}>`);
-          out += `<w:r><w:rPr><w:rStyle${attr('val', ftn.endnote ? 'EndnoteReference' : 'FootnoteReference')}/></w:rPr><w:${tag}Reference${attr('id', id)}/></w:r>`;
+          // DocxAttributeOutput::FootnoteEndnoteReference: a mark of its own follows the reference (customMarkFollows).
+          const ref = ftn.numStr ? `<w:${tag}Reference${attr('customMarkFollows', 1)}${attr('id', id)}/><w:t xml:space="preserve">${escapeXml(ftn.numStr)}</w:t>` : `<w:${tag}Reference${attr('id', id)}/>`;
+          out += `<w:r><w:rPr><w:rStyle${attr('val', ftn.endnote ? 'EndnoteReference' : 'FootnoteReference')}/></w:rPr>${ref}</w:r>`;
         }
       } else if (fly?.math) {
         // DocxAttributeOutput::WritePostponedFormula: the formula as m:oMath in the paragraph (SmOoxmlExport).

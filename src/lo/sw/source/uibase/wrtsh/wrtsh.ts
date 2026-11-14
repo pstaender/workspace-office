@@ -5,6 +5,7 @@
 // @upstream sw/source/core/crsr/crsrsh.cxx reduced
 // @upstream sw/source/core/crsr/swcrsr.cxx reduced
 // @upstream sw/source/core/edit/edattr.cxx reduced
+// @upstream sw/source/core/crsr/trvlfnfl.cxx reduced
 // @upstream sw/source/core/frmedt/fetab.cxx reduced
 // @upstream sw/source/core/edit/edtab.cxx reduced
 // @upstream sw/source/core/frmedt/fefly1.cxx reduced
@@ -27,7 +28,7 @@ import { FormatParagraph, LineRangeX, LineXAt } from '../../core/text/itrform2.t
 import { NumberingType } from '../../../../i18npool/source/defaultnumberingprovider/defaultnumberingprovider.ts';
 import { MAXLEVEL, SwNumRule, numfunc } from '../../../inc/numrule.ts';
 import { GetActualListLevel } from '../../core/doc/list.ts';
-import { CH_TXTATR_BREAKWORD, ODF_FORMCHECKBOX, ODF_FORMCHECKBOX_RESULT, type SwAttrs, type SwAttrSet, type SwCharAttrSet, type SwField, type SwFlyCnt, type SwPostItField } from '../../../inc/hintids.ts';
+import { CH_TXTATR_BREAKWORD, ODF_FORMCHECKBOX, ODF_FORMCHECKBOX_RESULT, type SwAttrs, type SwAttrSet, type SwCharAttrSet, type SwField, type SwFlyCnt, type SwFormatFootnote, type SwPostItField } from '../../../inc/hintids.ts';
 import { SwStartNodeType } from '../../../inc/ndtyp.ts';
 import { AsCharFormat, GraphicFlyFormat, ShapeFlyFormat, TextFlyFormat, TextObjFlyFormat, HoriOrientation, RelOrientation, RndStdIds, RotatedBoundSize, SwChainRet, VertOrientation, type SwFlyFrameFormat, type SwSignatureLine } from '../../../inc/frmfmt.ts';
 import { SwRect } from '../../../inc/swrect.ts';
@@ -1104,12 +1105,71 @@ export class SwWrtShell {
 
   // --- footnotes (wrtsh1.cxx InsertFootnote, crstrvl.cxx GotoFootnoteText/GotoFootnoteAnchor) ---
 
-  /** SwWrtShell::InsertFootnote: inserts an anchor and moves into the new footnote's text. */
-  InsertFootnote(bEndNote = false): void {
+  /**
+   * SwWrtShell::InsertFootnote: inserts an anchor behind a selection, with rStr as its own mark
+   * (empty: numbered automatically); bEdit moves into the new footnote's text, else the cursor
+   * stays behind the anchor.
+   */
+  InsertFootnote(rStr = '', bEndNote = false, bEdit = true): void {
     this.m_nUpDownX = null;
     this.m_aPending = {};
-    const id = this.m_pDoc.InsertFootnote(this.m_pCursor, bEndNote);
-    this.GotoFootnoteText(id);
+    if (this.HasSelection()) {
+      //collapse cursor to the end
+      const e = this.m_pCursor.End();
+      this.place(e.GetNode(), e.GetContentIndex(), false);
+    }
+    const id = this.m_pDoc.InsertFootnote(this.m_pCursor, bEndNote, rStr);
+    if (bEdit) {
+      // For editing the footnote text.
+      this.GotoFootnoteText(id);
+    }
+  }
+
+  /** SwEditShell::GetCurFootnote: the footnote whose anchor is at the cursor, if any. */
+  GetCurFootnote(): SwFormatFootnote | null {
+    // The cursor must be positioned on the current footnotes anchor:
+    return this.pt.GetNode().GetCharAttrAt('RES_TXTATR_FTN', this.pt.GetContentIndex());
+  }
+
+  /** SwEditShell::SetCurFootnote: the mark and the kind of the footnotes in the selection. */
+  SetCurFootnote(rNumStr: string, bEndNote: boolean): boolean {
+    return this.m_pDoc.SetCurFootnote(this.m_pCursor, rNumStr, bEndNote);
+  }
+
+  /** The footnote anchors in node order (SwFootnoteIdxs). */
+  private GetFootnoteIdxs(): { pNode: SwTextNode; nStart: number }[] {
+    const out: { pNode: SwTextNode; nStart: number }[] = [];
+    const nodes = this.m_pDoc.GetNodes();
+    for (let n = nodes.GoNext(-1); n; n = nodes.GoNext(n.GetIndex())) {
+      for (const h of n.m_aHints) if (h.aAttrs.RES_TXTATR_FTN) out.push({ pNode: n, nStart: h.nStart });
+    }
+    return out.sort((a, b) => a.pNode.GetIndex() - b.pNode.GetIndex() || a.nStart - b.nStart);
+  }
+
+  /**
+   * SwCursor::GotoNextFootnoteAnchor and GotoPrevFootnoteAnchor: to the next (previous) footnote
+   * anchor after (before) the cursor, wrapping around at the end (start). bTest only answers
+   * whether that is another anchor than the one at the cursor (SwInsFootNoteDlg::Init).
+   */
+  GotoNextFootnoteAnchor(bTest = false): boolean { return this.GotoNextPrevFootnoteAnchor(true, bTest); }
+  GotoPrevFootnoteAnchor(bTest = false): boolean { return this.GotoNextPrevFootnoteAnchor(false, bTest); }
+
+  private GotoNextPrevFootnoteAnchor(bNext: boolean, bTest: boolean): boolean {
+    const rFootnoteArr = this.GetFootnoteIdxs();
+    if (!rFootnoteArr.length) return false;
+    const nNdPos = this.pt.GetNodeIndex(), nCntPos = this.pt.GetContentIndex();
+    // CmpLE: the anchor is at or before the position.
+    const CmpLE = (f: { pNode: SwTextNode; nStart: number }) => f.pNode.GetIndex() < nNdPos || (f.pNode.GetIndex() === nNdPos && f.nStart <= nCntPos);
+    const CmpL = (f: { pNode: SwTextNode; nStart: number }) => f.pNode.GetIndex() < nNdPos || (f.pNode.GetIndex() === nNdPos && f.nStart < nCntPos);
+    const pTextFootnote = bNext
+      ? rFootnoteArr.find((f) => !CmpLE(f)) ?? rFootnoteArr[0]!
+      : rFootnoteArr.findLast((f) => CmpL(f)) ?? rFootnoteArr[rFootnoteArr.length - 1]!;
+    const bOther = pTextFootnote.pNode.GetIndex() !== nNdPos || pTextFootnote.nStart !== nCntPos;
+    if (!bTest) {
+      this.m_pCursor.DeleteMark();
+      this.place(pTextFootnote.pNode, pTextFootnote.nStart, false);
+    }
+    return bTest ? bOther : true;
   }
 
   GotoFootnoteText(id: string): boolean {
