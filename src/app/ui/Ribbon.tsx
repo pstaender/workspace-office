@@ -247,7 +247,12 @@ export function Ribbon({ c }: { c: Controller }) {
       <div className={`ribbon-bar${labeled ? ' labeled' : ''}`} role="toolbar" aria-label={tab.label}>
         {/* A new tab starts scrolled to its beginning. */}
         <div key={tab.id} ref={bar} className="ribbon-scroll" onScroll={updateFade}
-          onWheel={(e) => { if (!e.deltaX && e.deltaY) e.currentTarget.scrollLeft += e.deltaY; }}>
+          onWheel={(e) => {
+            // Only over the commands: a list opened from them (the style or font list) is portalled
+            // elsewhere in the DOM, but its wheel events still bubble here through React's tree.
+            if (!e.currentTarget.contains(e.target as Node)) return;
+            if (!e.deltaX && e.deltaY) e.currentTarget.scrollLeft += e.deltaY;
+          }}>
           {groups.map((g, i) => (
             <div key={i} className="ribbon-group" role="group">
               {g.map((cmd) => <Control key={cmd} c={c} cmd={cmd} labeled={labeled} />)}

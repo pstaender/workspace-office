@@ -125,12 +125,12 @@
       & input.font-size { position: absolute; inset: 1px auto 1px 1px; width: 44px; height: auto; border: 0; border-radius: 4px 0 0 4px; background: var(--bg); padding-inline: 3px; }
     }
   }
-  /* FontNameBox's list with previews: each name in its own font, a little larger than the UI. */
+  /* FontNameBox's list with previews: each name in its own font. */
   .font-list {
     position: fixed; z-index: 60; width: max-content; max-width: 360px; overflow-y: auto; margin: 0; padding: 4px; list-style: none;
     color: var(--fg); background: var(--bg-raised); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 28px oklch(0% 0 0 / 0.22);
     &:focus { outline: none; }
-    & li { padding: 3px 10px; border-radius: 5px; font-size: 16px; line-height: 1.5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: default; }
+    & li { padding: 3px 10px; border-radius: 5px; line-height: 1.5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: default; }
     & li[aria-selected='true'] { background: var(--accent-soft); }
     & li.mru-last { margin-block-end: 9px; position: relative; }
     & li.mru-last::after { content: ''; position: absolute; inset: auto 6px -5px; height: 1px; background: var(--line); }
@@ -180,7 +180,7 @@
     & .ribbon-menu > .menu-popup { top: calc(100% + 2px); }
     & .ribbon-new { position: relative; display: flex; & > .menu-popup { top: calc(100% + 2px); min-width: 180px; } }
     & .ribbon-tab {
-      position: relative; flex: none; padding: 6px 10px 8px; border: 0; border-radius: 6px; background: none; font-size: 14px; white-space: nowrap;
+      position: relative; flex: none; padding: 6px 10px 8px; border: 0; border-radius: 6px; background: none; white-space: nowrap;
       &:hover { background: var(--hover); }
       &.on { font-weight: 600; }
       &.on::after { content: ''; position: absolute; inset: auto 10px 2px; height: 3px; border-radius: 2px; background: var(--accent); }
