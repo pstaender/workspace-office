@@ -82,6 +82,14 @@ repeated rows and columns, manual page breaks and View > Page Break.
 document opens as a copy, so saving can never overwrite your original file. Word documents always
 open as a copy; Download As writes them as Word or OpenDocument.
 
+**Shared editing:** File > Share puts a document on a collaboration server
+([workspace-collab-server](workspace-collab-server/README.md), Node or Bun, no dependencies) and
+gives an invitation link. Everyone who opens it edits the same document in real time, with the
+others' cursors and comment threads; File > Download gives the current state. Not yet: accounts,
+passwords and permissions (anyone with the link can edit), Calc, comment threads in DOCX (replies
+are written as comments of their own), and offline editing of a shared document beyond a dropped
+connection.
+
 **Differences from desktop Writer** that come from running in a browser (storage and autosave,
 Download instead of Save a Copy, the ribbon by default, printing, fonts) are listed in
 [DIFFERENCES.md](DIFFERENCES.md).
@@ -102,6 +110,7 @@ npm run build        # type-checks, then writes dist/ (every app)
 npm test             # unit tests
 npx playwright install chromium && npm run test:e2e   # browser tests (needs a build)
 npm run test:e2e:writer                                # only Writer's browser tests
+npm run collab:server                                  # the collaboration server on :8787 (File > Share)
 ```
 
 ### Repository layout
@@ -119,6 +128,7 @@ and each app is a page of its own in one multi-page build:
 | `src/calc/generated/` | Calc's UI data from upstream (its app is to follow) | |
 | `public/` | Fonts, LanguageTool's data, icons; `public/<app>/` an app's web manifest | `dist/` |
 | `tests/unit/`, `tests/e2e/<app>/`, `specs/<app>/` | Unit tests, browser tests per app, reference documents per app | |
+| `workspace-collab-server/` | The collaboration server for shared editing (deployed on its own) | |
 
 How to add an app is described in [CLAUDE.md](CLAUDE.md) ("Adding an app").
 

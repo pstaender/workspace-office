@@ -9,6 +9,7 @@ import { iconClass, iconUrl } from '../icons.ts';
 import { DocTitle, MenuItems, ToolButton, isImplemented } from './Bars.tsx';
 import type { RibbonTab } from './labels.ts';
 import { appRegistry, dispatch, menuLabel, menubar, notebookbar, shortcutText, toolbars, type RibbonConfig } from './registry.ts';
+import { CollabBadge } from './Collab.tsx';
 
 const hasContext = (tab: RibbonTab, ctx: string) => tab.contexts.includes(ctx);
 
@@ -192,7 +193,7 @@ export function Ribbon({ c }: { c: Controller }) {
               onMouseDown={(e) => e.preventDefault()} onClick={() => { st.current.cur = p.id; rerender((n) => n + 1); }}>{p.label}</button>
           ))}
         </div>
-        <div className="ribbon-title"><DocTitle c={c} /></div>
+        <div className="ribbon-title"><DocTitle c={c} /><CollabBadge c={c} /></div>
         {/* The web shell's search button: Help > Search Commands, the quickest way to a command in the ribbon. */}
         <button className="ribbon-menu-button ribbon-search" aria-label={menuLabel('.uno:CommandPopup')} title={`${menuLabel('.uno:CommandPopup')} (${shortcutText('.uno:CommandPopup')})`}
           onMouseDown={(e) => e.preventDefault()} onClick={() => dispatch(c, '.uno:CommandPopup')}>{SEARCH_ICON}</button>

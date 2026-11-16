@@ -3038,7 +3038,11 @@ export class SwWrtShell {
       for (const page of this.m_pRoot.pages) walk(page.tabs);
       return out;
     }
-    const s = this.m_pCursor.Start(), e = this.m_pCursor.End();
+    return this.GetRangeRects(this.m_pCursor.Start(), this.m_pCursor.End());
+  }
+
+  /** The rectangles of the text from `s` to `e` (another user's selection, in shared editing). */
+  GetRangeRects(s: { GetNodeIndex(): number; GetContentIndex(): number }, e: { GetNodeIndex(): number; GetContentIndex(): number }): { x: number; y: number; w: number; h: number }[] {
     const first = s.GetNodeIndex(), last = e.GetNodeIndex();
     const out: { x: number; y: number; w: number; h: number }[] = [];
     for (const page of this.m_pRoot.pages) {

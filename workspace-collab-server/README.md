@@ -1,0 +1,83 @@
+# Workspace Office collaboration server
+
+Lets several people edit one document of Workspace Office at the same time: each sees the
+others' changes as they type, their cursors and selections, and their comments and replies.
+Writer for now; the server knows nothing of Writer, so Calc and Impress can use it as they are.
+
+A single file of TypeScript (`server.ts`) without dependencies: `node:http` and `node:fs`. It runs
+on Node 24 (which runs TypeScript as it is) and on Bun.
+
+```sh
+cd workspace-collab-server
+npm start            # node main.ts
+npm run start:bun    # bun main.ts
+```
+
+| Variable | Default | |
+| --- | --- | --- |
+| `PORT` | `8787` | |
+| `HOST` | all interfaces | |
+| `DATA_DIR` | `./data` | where documents are stored, a directory per document |
+| `CORS_ORIGIN` | `*` | the origin the suite is served from |
+| `APP_URL` | — | where the suite is served (`https://office.example/`): a document URL opened in a browser then redirects to the document's app |
+
+In the suite, **File > Share…** uploads the open document to a server (the dialog remembers the
+last one; `collabServer` in `defaultSettings.json` sets the default for everyone) and shows the
+invitation link: the app's page with `?url=<the document's URL>`. Whoever opens the link edits the
+same document. File > Download gives the document as it is at that moment.
+
+Behind a reverse proxy, pass `X-Forwarded-Proto`, `X-Forwarded-Host` (and `X-Forwarded-Prefix` for
+a sub-path) so that the server gives out its public URLs, and do not buffer the event streams
+(the server sends `X-Accel-Buffering: no` for nginx).
+
+There is no authentication yet: anyone who knows a document's URL (its id is 12 random characters)
+can read and change it.
+
+## How it works
+
+The server orders changes; the clients do everything else. This is the central authority of
+ProseMirror's collaboration model:
+
+1. A shared document is a **snapshot** (the document's own file, ODT for Writer) taken at some
+   **version**, and the **log** of the changes made after it. The version counts the changes since
+   the document was shared.
+2. A client loads the snapshot, then opens the **event stream**, which sends every change after
+   the snapshot's version and then every new one as it is accepted.
+3. A client sends its changes together with the version it made them on. The server accepts them
+   only when that is its latest version, and streams them to everyone, the sender included (which is
+   how the sender learns they were accepted). Otherwise it answers 409: the changes the client
+   missed are on their way in the stream; the client rebases its own on them and sends them again.
+4. Every so often, the client whose change was accepted last uploads the document as a new
+   snapshot (after five seconds without changes), so that joining takes fewer changes and the
+   server's download is current.
+
+What a change is, and how two changes made at the same time are put one after the other, is the
+app's business (`src/writer/collabsteps.ts` for Writer: replacements of node ranges, merged
+character by character when two people type in the same paragraphs).
+
+Transport is plain HTTP: requests go up, one Server-Sent Events stream per client comes down.
+Browsers reconnect such a stream by themselves and resume after the last event they saw (each
+change's event id is its version), so a dropped connection loses nothing.
+
+## API
+
+| Request | |
+| --- | --- |
+| `POST /doc?app=writer&name=Report` (body: the document's file) | shares a document: `201 {id, url, version: 0}` |
+| `GET /doc/:id` | `{id, app, name, mime, version, snapshotVersion, clients}`; a browser asking for HTML is redirected to the app when `APP_URL` is set |
+| `PATCH /doc/:id` `{name}` | renames the document |
+| `GET /doc/:id/snapshot` | the snapshot; `X-Collab-Version` is its version |
+| `GET /doc/:id/download` | the same, as a download named after the document |
+| `PUT /doc/:id/snapshot?version=N` (body: the document's file) | a newer snapshot |
+| `POST /doc/:id/changes` `{client, base, changes: [...]}` | `200 {version}`, or `409 {version}` when `base` is not the latest version |
+| `POST /doc/:id/presence` `{client, name, color, data}` | where a user is (their cursor, the app's `data`), passed on to the others |
+| `GET /doc/:id/events?client=…&since=N` | the event stream (`Last-Event-ID` overrides `since`) |
+
+Events of the stream: `change` (`{v, client, time, change}`, id `v`), `presence`
+(`{client, name, color, data}`), `leave` (`{client}`), `meta` (`{name}`), `ready` (the changes since
+`since` have been sent), `reset` (the changes since `since` are no longer kept: load the snapshot
+again).
+
+Storage, per document: `meta.json`, `snapshot.bin` and `log.jsonl` (one change per line). A new
+snapshot drops the changes before it from the log, keeping the last 200 for clients that are a
+little behind.

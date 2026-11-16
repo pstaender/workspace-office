@@ -46,7 +46,8 @@ export const APP_ENTRIES: Record<string, AppEntry[]> = {
   '.uno:PickList': [
     { after: '.uno:Save', cmd: 'app:SaveVersion' }, { after: 'app:SaveVersion', cmd: '.uno:SaveACopy' },
     { after: '.uno:SaveACopy', cmd: '.uno:ExportTo' }, { after: '.uno:ExportTo', cmd: 'app:CreateCopy' },
-    ...(canSaveToComputer ? [{ after: 'app:CreateCopy', cmd: '.uno:SaveAs' }] : []),
+    { after: 'app:CreateCopy', cmd: 'app:Share' },
+    ...(canSaveToComputer ? [{ after: 'app:Share', cmd: '.uno:SaveAs' }] : []),
     { after: '.uno:SaveAll', cmd: 'app:AutoSave' },
   ],
 };

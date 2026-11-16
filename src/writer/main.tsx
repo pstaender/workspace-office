@@ -7,6 +7,7 @@ import { APPS } from '@shell/apps.ts';
 import { loadDefaultSettings } from '@shell/settings.ts';
 import { setAppRegistry } from '@shell/ui/registry.ts';
 import { WRITER_REGISTRY } from './ui/registry.tsx';
+import { sharedUrlOf } from '@shell/collab.ts';
 import '@shell/ui/shell.css';
 import './ui/app.css';
 
@@ -37,7 +38,10 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
 createRoot(document.getElementById('root')!).render(<App c={controller} />);
 
 // The splash stays until the last document is restored and laid out with its real fonts.
-void Promise.allSettled([controller.restore(), fontsReady]).then(() => {
+// An invitation link (?url=<shared document>) opens the shared document instead of the last one.
+const shared = sharedUrlOf(location.search);
+const opened = shared ? controller.openShared(shared) : controller.restore();
+void Promise.allSettled([opened, fontsReady]).then(() => {
   requestAnimationFrame(() => {
     splash?.classList.add('done');
     splash?.addEventListener('transitionend', () => splash.remove(), { once: true });

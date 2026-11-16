@@ -75,6 +75,13 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
   user-defined indexes, keys, levels, main entries, all occurrences) and Insert and Edit Citation
   with Define Bibliography Entry; shaded with field shadings; in ODT, in DOCX (XE, TC, CITATION)
   and plain text
+- Shared editing in Writer: File > Share uploads the document to a collaboration server
+  (`workspace-collab-server/`, Node or Bun, no dependencies) and gives an invitation link
+  (`?url=`); everyone with the link edits the same document and sees the others' changes, cursors
+  and selections as they are made. Changes made at the same time are rebased, typing in the same
+  paragraph is merged. File > Download gives the current state; Stop Sharing keeps a copy
+- Comment replies (Reply Comment, and Resolve and Delete Comment Thread): a comment card shows the
+  thread with a reply field; `loext:parent-name` in ODT
 
 ### Fixed
 

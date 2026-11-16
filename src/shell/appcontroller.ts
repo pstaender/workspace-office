@@ -19,6 +19,7 @@ import type { RevisionTag } from '@lo/xmloff/source/meta/xmlversion.ts';
 import type { ZipEntry } from '@lo/package/source/zipapi/zip.ts';
 import { BrokenPackageError } from '@lo/package/source/zipapi/zip.ts';
 import type { LanguageToolCfg } from '@lo/lingucomponent/source/spellcheck/languagetool/languagetoolimp.ts';
+import { inviteLink, shareDocument, type CollabSession } from './collab.ts';
 
 /**
  * The base URL that stands for LanguageTool running in this browser (src/languagetool, in a Web
@@ -30,7 +31,7 @@ export const LOCAL_LANGUAGETOOL_URL = 'languagetool:browser/v2';
 export type LanguageToolSettings = LanguageToolCfg & { ServerURL: string };
 
 /** The dialogs every app has; an app's own dialog ids are added to them (AppController's `D`). */
-export type ShellDialogId = 'documents' | 'about' | 'options' | 'query' | 'querysave' | 'repairpackage' | 'cleardata' | 'workspaceexport' | 'workspaceimport' | 'createcopy' | 'saveversion' | 'versions' | 'download' | 'commandpopup';
+export type ShellDialogId = 'share' | 'documents' | 'about' | 'options' | 'query' | 'querysave' | 'repairpackage' | 'cleardata' | 'workspaceexport' | 'workspaceimport' | 'createcopy' | 'saveversion' | 'versions' | 'download' | 'commandpopup';
 
 /** What the base controller needs of a document model: sfx2's SfxObjectShell, and SetUnmodified. */
 export type ShellDocument = SfxObjectShell & { SetUnmodified(): void };
@@ -132,7 +133,7 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
   version = 0;
   private listeners = new Set<() => void>();
   protected saveTimer: ReturnType<typeof setTimeout> | undefined;
-  private canPersist = false;
+  protected canPersist = false;
   /** File > Autosave: every change is stored in the browser at once; off, only File > Save stores it. */
   autoSave = readSetting(suiteKey(LS_AUTOSAVE)) !== 'false';
   /** Menu > Classic or Ribbon (the default), kept for later sessions (per app). */
@@ -967,8 +968,64 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
   }
 
-  rename(name: string): void { this.name = name || 'Untitled'; this.edits++; this.scheduleSave(); this.notify(); }
+  rename(name: string): void {
+    this.name = name || 'Untitled';
+    this.edits++;
+    this.scheduleSave();
+    // A shared document is renamed for everyone.
+    const url = this.collabSession?.url;
+    if (url) void fetch(url, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: this.name }) }).catch(() => {});
+    this.notify();
+  }
+
+  // --- shared editing (src/shell/collab.ts, the collaboration server) ---
+
+  /** The session of the open document while it is shared; null for a document of this browser only. */
+  get collabSession(): CollabSession<unknown> | null { return null; }
+
+  /** The collaboration server the Share dialog offers (its last one, or defaultSettings.json's). */
+  get collabServer(): string { return readSetting(suiteKey('collabserver')) ?? DEFAULT_COLLAB_SERVER; }
+  set collabServer(url: string) {
+    try { localStorage.setItem(suiteKey('collabserver'), url); } catch { /* storage may be unavailable */ }
+  }
+
+  /** The app shares the open document, uploaded as `url`'s first version; joining is the app's own. */
+  protected startSharing(_url: string): void { throw new Error(t('share.unsupported')); }
+  /** The app ends the session of the open document. */
+  protected stopSharing(): void {}
+
+  /**
+   * File > Share: uploads the document to a collaboration server and edits it there from now on.
+   * The address bar gets the invitation link (the app's page with `?url=`).
+   */
+  async share(server: string): Promise<void> {
+    this.beforeSerialise();
+    const bytes = await this.exportPackage(this.document, [], false);
+    const url = await shareDocument(server, this.app.id, this.name, bytes, this.app.docType.mime);
+    this.collabServer = server;
+    this.startSharing(url);
+    try { history.replaceState(null, '', inviteLink(url)); } catch { /* not in a browser */ }
+    this.notify();
+  }
+
+  /**
+   * Stop Sharing: the session ends and the document stays open as a document of this browser,
+   * stored as a new one (the shared one goes on without this user).
+   */
+  leaveShared(): void {
+    if (!this.collabSession) return;
+    this.stopSharing();
+    this.docId = newId();
+    this.storage.setLastDocId(this.docId);
+    try { const u = new URL(location.href); u.searchParams.delete('url'); history.replaceState(null, '', u.href); } catch { /* not in a browser */ }
+    this.edits++;
+    this.scheduleSave();
+    this.notify();
+  }
 }
+
+/** The collaboration server offered when neither the user nor defaultSettings.json named one. */
+export const DEFAULT_COLLAB_SERVER = 'http://localhost:8787';
 
 /** Any app's controller, as the shared UI takes it. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

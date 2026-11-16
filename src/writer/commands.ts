@@ -548,6 +548,29 @@ export const COMMANDS: Record<string, Command> = {
     exec: (c) => { const f = c.sh.GetCurrentPostIt()!; c.sh.m_pDoc.SetAnnotation(f.id, { resolved: !f.resolved }); },
     enabled: (c) => !!c.sh.GetCurrentPostIt(), checked: (c) => !!c.sh.GetCurrentPostIt()?.resolved,
   },
+  // FN_REPLY: the reply field of the comment's thread (the reply answers the thread's last comment).
+  '.uno:ReplyComment': {
+    exec: (c) => {
+      const f = c.sh.GetCurrentPostIt()!;
+      const top = c.sh.m_pDoc.GetTopReplyNote(f.id)!;
+      if (!c.sh.m_pRoot.m_bShowComments) { c.sh.m_pRoot.m_bShowComments = true; c.sh.m_pRoot.Layout(); }
+      c.showResolvedComments ||= top.resolved;
+      c.notify();
+      setTimeout(() => document.querySelector<HTMLTextAreaElement>(`[data-reply="${top.id}"]`)?.focus(), 0);
+    },
+    enabled: (c) => !!c.sh.GetCurrentPostIt(),
+  },
+  // FN_DELETE_COMMENT_THREAD (SwAnnotationWin::DeleteThread): the comment's thread, top to last reply.
+  '.uno:DeleteCommentThread': {
+    exec: (c) => c.sh.m_pDoc.DeleteAnnotations(c.sh.m_pCursor, c.sh.m_pDoc.GetCommentThread(c.sh.GetCurrentPostIt()!.id).map((f) => f.id)),
+    enabled: (c) => !!c.sh.GetCurrentPostIt(),
+  },
+  // FN_RESOLVE_NOTE_THREAD
+  '.uno:ResolveCommentThread': {
+    exec: (c) => c.sh.m_pDoc.ToggleResolvedForThread(c.sh.m_pCursor, c.sh.GetCurrentPostIt()!.id),
+    enabled: (c) => !!c.sh.GetCurrentPostIt(),
+    checked: (c) => { const f = c.sh.GetCurrentPostIt(); return !!f && !!c.sh.m_pDoc.GetTopReplyNote(f.id)?.resolved; },
+  },
   '.uno:ShowAnnotations': {
     exec: (c) => { const r = c.sh.m_pRoot; r.m_bShowComments = !r.m_bShowComments; c.notify(); },
     checked: (c) => c.sh.m_pRoot.m_bShowComments,

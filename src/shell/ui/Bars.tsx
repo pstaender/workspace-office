@@ -9,6 +9,7 @@ import { iconClass, iconUrl } from '../icons.ts';
 import { t } from '../i18n.ts';
 import type { MenuEntry } from './labels.ts';
 import { appRegistry, buttonLabel, commandOf, dispatch, menuLabel, menubar, popupmenus, shortcutText, tooltip } from './registry.ts';
+import { CollabBadge } from './Collab.tsx';
 
 export { iconUrl };
 
@@ -177,6 +178,7 @@ export function MenuBar({ c }: { c: Controller }) {
         </div>
       ))}
       <DocTitle c={c} />
+      <CollabBadge c={c} />
     </div>
   );
 }

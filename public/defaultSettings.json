@@ -5,6 +5,7 @@
   "autoSave": true,
   "autoSpellcheck": true,
   "ctrlClickHyperlink": true,
+  "collabServer": "http://localhost:8787",
   "writer": {
     "// menuBarStyle": "classic"
   },

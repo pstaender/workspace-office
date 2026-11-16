@@ -58,6 +58,7 @@ export const SETTING_ALIASES: Readonly<Record<string, string>> = {
   viewOptions: 'viewoptions',
   fontProfiles: 'fontprofiles',
   fontProfile: 'fontprofile',
+  collabServer: 'collabserver',
 };
 const STORAGE_TO_ALIAS = new Map(Object.entries(SETTING_ALIASES).map(([a, s]) => [s, a]));
 /** Settings that belong to documents rather than to the user: not in the exported settings JSON. */

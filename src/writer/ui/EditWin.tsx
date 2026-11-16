@@ -14,6 +14,7 @@ import { DRAW_TEXT, DRAW_TEXT_VERTICAL, type Controller } from '../controller.ts
 import { dispatch } from '../commands.ts';
 import { t } from '@shell/i18n.ts';
 import { PSCSDFPropsQuickHelp } from '../../lo/sw/source/uibase/docvw/edtwin2.ts';
+import { RemoteCursors } from './RemoteCursors.tsx';
 import { Comments } from './Comments.tsx';
 import { HeaderFooterControls } from './HeaderFooterControls.tsx';
 import { useRulers } from './Rulers.tsx';
@@ -977,7 +978,7 @@ export function EditWin({ c, version }: { c: Controller; version: number }) {
         setSpellMenu(null);
         setCtxMenu({ name: popupName(), x: e.clientX, y: e.clientY });
       }}>
-        <div ref={spacerRef} className="editwin-spacer"><div ref={hoverRef} className="editwin-hover" hidden /><Comments c={c} /><HeaderFooterControls c={c} /></div>
+        <div ref={spacerRef} className="editwin-spacer"><div ref={hoverRef} className="editwin-hover" hidden /><RemoteCursors c={c} /><Comments c={c} /><HeaderFooterControls c={c} /></div>
       </div>
       {ctxMenu && <ContextMenu key={`${ctxMenu.x},${ctxMenu.y},${ctxMenu.name}`} c={c} name={ctxMenu.name} x={ctxMenu.x} y={ctxMenu.y} close={() => setCtxMenu(null)} />}
       {quickTip && (quickTip.tip

@@ -49,6 +49,9 @@ export const SHELL_COMMANDS: CommandTable = {
   'app:SaveVersion': { exec: (c) => c.setDialog('saveversion') },
   // The web shell's File > Create Copy: store a copy of the document in the browser under a new name.
   'app:CreateCopy': { exec: (c) => c.setDialog('createcopy') },
+  // The web shell's File > Share: edit the document with others on a collaboration server (or,
+  // when it is shared, its invitation link and who has it open).
+  'app:Share': { exec: (c) => c.setDialog('share'), checked: (c) => !!c.collabSession },
   // The web shell's Workspace menu (workspace.ts): the settings and stored documents of the suite's
   // apps as one .workspacez file (Export and Import, each with a dialog choosing what), the settings
   // as JSON, and Clear Data: delete everything stored in this browser, after a warning.

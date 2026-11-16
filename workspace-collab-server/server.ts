@@ -225,11 +225,12 @@ export function createCollabServer(o: CollabServerOptions): Server {
     d.logStart += drop;
     const entries = d.entries, meta = d.meta;
     await write(d, async () => {
-      await writeFile(join(dir, 'snapshot.tmp'), body);
-      await rename(join(dir, 'snapshot.tmp'), join(dir, 'snapshot.bin'));
+      // Written aside and renamed: a crash leaves the old file or the new one, never half of one.
+      await writeFile(join(dir, `snapshot.${version}.tmp`), body);
+      await rename(join(dir, `snapshot.${version}.tmp`), join(dir, 'snapshot.bin'));
       await writeFile(join(dir, 'meta.json'), JSON.stringify(meta));
-      await writeFile(join(dir, 'log.tmp'), entries.map((e) => JSON.stringify(e) + '\n').join(''));
-      await rename(join(dir, 'log.tmp'), join(dir, 'log.jsonl'));
+      await writeFile(join(dir, `log.${version}.tmp`), entries.map((e) => JSON.stringify(e) + '\n').join(''));
+      await rename(join(dir, `log.${version}.tmp`), join(dir, 'log.jsonl'));
     });
     json(res, 200, { snapshotVersion: version });
   }

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { ShareDialog } from '@shell/ui/Collab.tsx';
 import { ImportBitmap } from '@lo/vcl/source/graphic/Manager.ts';
 import { SmDocShell } from '@lo/starmath/source/document.ts';
 import { CreateAutoContour } from '@lo/svx/source/dialog/_contdlg.ts';
@@ -3024,6 +3025,7 @@ export function Dialogs({ c }: { c: Controller }) {
     case 'workspaceexport': return <WorkspaceExport c={c} />;
     case 'workspaceimport': return <WorkspaceImport c={c} />;
     case 'createcopy': return <CreateCopy c={c} />;
+    case 'share': return <ShareDialog c={c} />;
     case 'saveversion': return <SaveVersion c={c} />;
     case 'templates': return <TemplateManager c={c} />;
     case 'saveastemplate': return <SaveAsTemplate c={c} />;

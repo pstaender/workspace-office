@@ -24,7 +24,8 @@
     "upstream:report": "node tools/upstream/coverage.ts",
     "upstream:migrate": "node tools/upstream/migrate.ts",
     "languagetool:data": "node tools/languagetool/data.ts",
-    "version:bump": "node tools/build/bump-version.ts"
+    "version:bump": "node tools/build/bump-version.ts",
+    "collab:server": "node workspace-collab-server/main.ts"
   },
   "dependencies": {
     "hunspell-asm": "^4.0.2",

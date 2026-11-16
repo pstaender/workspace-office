@@ -100,6 +100,26 @@
       &.on { color: #1a7f37; }
     }
     & textarea { width: 100%; border: 0; resize: none; background: transparent; font: inherit; color: inherit; outline: none; field-sizing: content; min-height: 1.4em; }
+    /* A thread: the replies under the comment, the reply field at the end. */
+    & .note.reply { margin-top: 6px; padding-top: 6px; border-top: 1px solid color-mix(in oklch, #e6c84a 45%, transparent); }
+    & .note.reply header { margin-bottom: 2px; }
+    & .reply-field {
+      margin-top: 6px; padding: 3px 6px; border: 1px solid color-mix(in oklch, #e6c84a 60%, transparent); border-radius: 5px;
+      background: light-dark(#fff, oklch(28% 0.02 90));
+      &:focus { border-color: #c69200; }
+      &::placeholder { color: var(--muted); }
+    }
+  }
+  /* Shared editing: the other users' cursors and selections (RemoteCursors). */
+  .remote-cursors { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+  .remote-selection { position: absolute; background: color-mix(in oklch, var(--peer) 22%, transparent); }
+  .remote-caret {
+    position: absolute; width: 2px; margin-left: -1px; background: var(--peer);
+    & .remote-name {
+      position: absolute; bottom: 100%; left: -1px; padding: 1px 5px; border-radius: 4px 4px 4px 0;
+      background: var(--peer); color: #fff; font: 600 10px/1.4 system-ui, sans-serif; white-space: nowrap;
+      opacity: 0.9; transition: opacity 0.3s;
+    }
   }
   .editwin-input {
     position: absolute; width: 2px; padding: 0; border: 0; outline: 0; resize: none; overflow: hidden;

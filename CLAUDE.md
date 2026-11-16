@@ -14,6 +14,8 @@ in the same repository. See README.md for status and limitations.
   `package.json`, `package-lock.json` and `changelog.md` (`--dry-run` to preview). The app reads it
   from `package.json` through `src/lo/unotools/source/config/configmgr.ts`. The major version follows
   the LibreOffice release the port is based on (26 for 26.2).
+- `npm run collab:server`: the collaboration server (`workspace-collab-server/`, port 8787) for
+  File > Share; see its README for the protocol
 - `npm run upstream:fetch`: materialise the pinned source in `upstream/core` (git-ignored)
 - `npm run upstream:gen`: regenerate each app's `src/<app>/generated/upstream-ui.json` (Writer's, Calc's;
   the modules are described in `tools/upstream/gen-ui.ts`) and `src/shell/generated/` from upstream UI
@@ -53,6 +55,9 @@ page of a multi-page build, `src/<app>/index.html` becoming `dist/<app>/index.ht
 - `public/`: served from the suite's root (fonts, LanguageTool data, icons); `public/<app>/` holds an
   app's web manifest. From an app's page, reach these with `suiteUrl()`, not a page-relative URL.
 - `tests/unit/`: Vitest; `tests/e2e/<app>/`: Playwright per app; `specs/<app>/`: reference documents.
+- `workspace-collab-server/`: the collaboration server (Node/Bun, no dependencies). It only orders
+  opaque changes; the app-independent client is `src/shell/collab.ts`, Writer's changes and their
+  rebasing are `src/writer/collab.ts` and `collabsteps.ts`.
 - `tools/upstream/`: upstream tracking. `tools/build/`: build helpers.
 
 ## Working on this repository
@@ -154,6 +159,10 @@ Not-yet-ported features belong in the README instead.
   style name to `FindAreaSection` and `SetHeaderFooter`.
 - Undo restore rebuilds nodes when the node count changed: hold on to indices or look nodes up
   again after `Undo()`, not to `SwTextNode` objects.
+- Shared editing records edits through `SwDoc.m_fnNodesReplaced` (every node range an operation, undo
+  or redo replaces). A model change outside `recordedRanges` that is not document-wide state in
+  `STATE` (`src/writer/collab.ts`) is not shared: add it there. New model classes need an entry in
+  `collabsteps.ts`'s `CLASSES` (the codec refuses unknown classes and sends the whole document).
 - The Hunspell emscripten module is a thenable: never resolve a promise with it directly.
 - React: never set state from an effect that runs after every edit (it once made a held-down key
   end in "Maximum update depth exceeded"); write to the DOM through a ref instead.

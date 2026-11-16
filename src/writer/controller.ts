@@ -41,6 +41,8 @@ import { SvxAutoCorrCfg } from '@lo/editeng/source/misc/acorrcfg.ts';
 import type { SvxAutoCorrect } from '@lo/editeng/source/misc/svxacorr.ts';
 import { CollectAutoCmplWrds } from '@lo/sw/source/core/txtnode/txtedt.ts';
 import { SwViewOption } from '@lo/sw/inc/viewopt.ts';
+import { fetchShared, type CollabSession } from '@shell/collab.ts';
+import { WriterCollab, type CollabHost, type WriterPresence } from './collab.ts';
 
 /** The view options kept in the user profile (SwMasterUsrPref): rulers and grid. */
 const LS_VIEW_OPTIONS = 'writer:viewoptions';
@@ -53,7 +55,7 @@ export { LOCAL_LANGUAGETOOL_URL, type LanguageToolSettings };
 export { dateOf } from '@shell/appcontroller.ts';
 export type { UiMode } from '@shell/appcontroller.ts';
 
-export type DialogId = 'documents' | 'character' | 'paragraph' | 'page' | 'find' | 'wordcount' | 'about' | 'table' | 'hyperlink' | 'specialchar' | 'options' | 'style' | 'newstyle' | 'toc' | 'fly' | 'redlines' | 'section' | 'sections' | 'columns' | 'break' | 'download' | 'spelling' | 'compress' | 'imagefilter' | 'objname' | 'alttext' | 'numbullet' | 'titlepage' | 'watermark' | 'docinfo' | 'sizecheck' | 'insrows' | 'inscols' | 'splitcells' | 'mergetable' | 'splittable' | 'rowheight' | 'colwidth' | 'tableprops' | 'autoformat' | 'texttotable' | 'tabletotext' | 'tablesort' | 'numformat' | 'caption' | 'formula' | 'contour' | 'querysave' | 'versions' | 'cleardata' | 'autocorrect' | 'createcopy' | 'saveversion' | 'templates' | 'saveastemplate' | 'loadstyles' | 'commandpopup' | 'repairpackage' | 'gotopage' | 'pagenumber' | 'signatureline' | 'signatureline-edit' | 'crossref' | 'fields' | 'bookmark' | 'pageheader' | 'pagefooter' | 'hfborder-header' | 'hfborder-footer' | 'query' | 'fieldinput' | 'idxentry-insert' | 'idxentry-edit' | 'authentry-insert' | 'authentry-edit' | null;
+export type DialogId = 'share' | 'documents' | 'character' | 'paragraph' | 'page' | 'find' | 'wordcount' | 'about' | 'table' | 'hyperlink' | 'specialchar' | 'options' | 'style' | 'newstyle' | 'toc' | 'fly' | 'redlines' | 'section' | 'sections' | 'columns' | 'break' | 'download' | 'spelling' | 'compress' | 'imagefilter' | 'objname' | 'alttext' | 'numbullet' | 'titlepage' | 'watermark' | 'docinfo' | 'sizecheck' | 'insrows' | 'inscols' | 'splitcells' | 'mergetable' | 'splittable' | 'rowheight' | 'colwidth' | 'tableprops' | 'autoformat' | 'texttotable' | 'tabletotext' | 'tablesort' | 'numformat' | 'caption' | 'formula' | 'contour' | 'querysave' | 'versions' | 'cleardata' | 'autocorrect' | 'createcopy' | 'saveversion' | 'templates' | 'saveastemplate' | 'loadstyles' | 'commandpopup' | 'repairpackage' | 'gotopage' | 'pagenumber' | 'signatureline' | 'signatureline-edit' | 'crossref' | 'fields' | 'bookmark' | 'pageheader' | 'pagefooter' | 'hfborder-header' | 'hfborder-footer' | 'query' | 'fieldinput' | 'idxentry-insert' | 'idxentry-edit' | 'authentry-insert' | 'authentry-edit' | null;
 
 /**
  * Where a document was left: its view settings and, when the browser kept them, the cursor's node
@@ -462,10 +464,13 @@ export class Controller extends AppController<SwDoc, Exclude<DialogId, null>, Vi
     this.unsubscribeDoc = this.sh.m_pDoc.Subscribe(() => {
       // A style preview is no edit: the view follows it, but nothing is stored or counted.
       if (this.previewing) { this.notify(); return; }
+      // Others' changes to a shared document: shown where they are, without moving to the caret.
+      if (this.applyingRemote) { this.collectWords(); this.onRepaint(); this.notify(); return; }
       this.edits++;
       if (this.sessionBase) { this.pendingAutoVersion = this.sessionBase; this.sessionBase = null; }
       this.onEdit();
-      this.scheduleSave();
+      // A shared document lives on the collaboration server, not in this browser.
+      if (!this.collab) this.scheduleSave();
       this.collectWords();
       this.notify();
     });
@@ -475,7 +480,101 @@ export class Controller extends AppController<SwDoc, Exclude<DialogId, null>, Vi
     // SwCursorShell::CheckTableBoxContent: a box the cursor has left is checked for a number.
     this.sh.CheckTableBoxContent();
     super.notify();
+    this.sendPresence();
   }
+
+  // --- shared editing (src/writer/collab.ts) ---
+
+  /** The open document's session while it is shared. */
+  collab: WriterCollab | null = null;
+  override get collabSession(): CollabSession<unknown> | null { return (this.collab?.session as CollabSession<unknown> | undefined) ?? null; }
+  /** Others' changes are being shown: they are not edits of this user. */
+  private applyingRemote = false;
+  /** A document replacing the shared one keeps its session (another client sent it whole). */
+  private keepCollab = false;
+  private lastPresence = '';
+
+  /** Where the cursor is, to the others (when it moved). */
+  private sendPresence(): void {
+    if (!this.collab) return;
+    const p = this.sh.m_pCursor.GetPoint(), m = this.sh.m_pCursor.GetMark();
+    const data: WriterPresence = { node: p.GetNodeIndex(), content: p.GetContentIndex(), markNode: m.GetNodeIndex(), markContent: m.GetContentIndex() };
+    const key = JSON.stringify(data);
+    if (key === this.lastPresence) return;
+    this.lastPresence = key;
+    this.collab.setPresence(data);
+  }
+
+  private collabHost(): CollabHost {
+    const c = this;
+    return {
+      get document() { return c.sh.m_pDoc; },
+      remoteChanged: (ranges) => {
+        this.applyingRemote = true;
+        try { this.sh.m_pDoc.Changed(ranges); } finally { this.applyingRemote = false; }
+      },
+      collabNotice: (kind) => this.setMessage(t(`share.${kind}`), [], kind === 'conflict' ? NOTICE_TIMEOUT * 2 : 0),
+      exportOdt: (doc) => ExportODT(doc, []),
+      replaceDocument: async (bytes) => {
+        const { doc } = await ImportODT(bytes);
+        await this.preloadFonts(doc);
+        this.keepCollab = true;
+        try { this.install(doc, this.name, this.docId, null); } finally { this.keepCollab = false; }
+        this.collab?.attach(doc);
+      },
+      rejoin: () => { const url = this.collab?.session.url; if (url) void this.openShared(url); },
+      peersChanged: () => this.notify(),
+    };
+  }
+
+  protected override startSharing(url: string, version = 0): void {
+    this.collab?.close();
+    this.collab = new WriterCollab(this.collabHost(), url, version, this.author);
+    this.collab.connect();
+    this.lastPresence = '';
+    this.notify();
+  }
+
+  protected override stopSharing(): void {
+    this.collab?.close();
+    this.collab = null;
+  }
+
+  /**
+   * Opens a shared document (an invitation link's `?url=`): its snapshot, then the changes since,
+   * then everyone's changes as they are made.
+   */
+  async openShared(url: string): Promise<void> {
+    this.canPersist = true;
+    if (!(await this.confirmClose())) return;
+    this.flush();
+    try {
+      await this.showOpening(url, 0);
+      const { info, bytes, version } = await fetchShared(url);
+      if (info.app !== this.app.id) throw new Error(t('share.otherApp', { app: info.app }));
+      const { doc } = await ImportODT(bytes);
+      await this.preloadFonts(doc);
+      this.install(doc, info.name, `shared-${info.id}`, null);
+      this.startSharing(url, version);
+      if (!this.userFullName) this.setDialog('share');
+    } catch (e) {
+      if (this.opening) { this.opening = null; this.notify(); }
+      this.setMessage(t('share.joinFailed', { error: (e as Error).message }));
+    }
+  }
+
+  /** A shared document is modified while changes of this user have not reached the server. */
+  override isModified(): boolean { return this.collab ? this.collab.session.pending.length > 0 : super.isModified(); }
+
+  /** Save: a shared document is saved on the server as it changes. */
+  override async saveCommand(): Promise<void> {
+    if (this.collab) { this.setMessage(t('share.saved'), [], NOTICE_TIMEOUT); return; }
+    await super.saveCommand();
+  }
+
+  /** The user's name goes to the others too. */
+  override set author(name: string) { super.author = name; this.collab?.session.rename(this.author); }
+  override get author(): string { return super.author; }
 
   /**
    * The style preview of the paragraph style list (the web shell's, not LibreOffice's): the
@@ -549,6 +648,12 @@ export class Controller extends AppController<SwDoc, Exclude<DialogId, null>, Vi
     this.notify();
   }
   protected installDocument(doc: SwDoc): void {
+    // Another document ends the shared one's session (unless it is the shared one, sent whole).
+    if (!this.keepCollab && this.collab) {
+      this.collab.close();
+      this.collab = null;
+      try { const u = new URL(location.href); if (u.searchParams.has('url')) { u.searchParams.delete('url'); history.replaceState(null, '', u.href); } } catch { /* not in a browser */ }
+    }
     const onLoaded = this.graphics.onLoaded;
     this.graphics = new GraphicManager();
     this.graphics.onLoaded = onLoaded;

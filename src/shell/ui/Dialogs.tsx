@@ -17,6 +17,7 @@ import upstream from '../../../upstream.json';
 import { getDisplayVersion, getProductName } from '@lo/unotools/source/config/configmgr.ts';
 import { FontNameField } from './FontBoxes.tsx';
 import { appRegistry } from './registry.ts';
+import { ShareDialog } from './Collab.tsx';
 
 type FileFormat = string;
 
@@ -640,6 +641,7 @@ export function ShellDialogs({ c }: { c: Controller }) {
     case 'workspaceexport': return <WorkspaceExport c={c} />;
     case 'workspaceimport': return <WorkspaceImport c={c} />;
     case 'createcopy': return <CreateCopy c={c} />;
+    case 'share': return <ShareDialog c={c} />;
     case 'saveversion': return <SaveVersion c={c} />;
     case 'commandpopup': return <CommandPopup c={c} />;
     case 'options': return <Options c={c} />;
