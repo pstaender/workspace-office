@@ -182,7 +182,11 @@ export interface SwFormatFootnote { id: string; endnote?: boolean }
  * SwPostItField, reduced: the comment's text is plain paragraphs separated by newlines instead of
  * an OutlinerParaObject. A comment on a range also marks that text with RES_TXTATR_ANNOTMARK.
  */
-export interface SwPostItField { id: string; author: string; date: string; text: string; resolved: boolean }
+export interface SwPostItField {
+  id: string; author: string; date: string; text: string; resolved: boolean;
+  /** SwPostItField::m_sParentName: the comment this one answers (Reply), by id. */
+  parent?: string;
+}
 
 /**
  * SwRedlineData, reduced: the type, author and time of a tracked change (no stacked changes, no

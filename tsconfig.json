@@ -19,6 +19,6 @@
     "types": ["node", "vite/client"],
     "paths": { "@lo/*": ["./src/lo/*"], "@shell/*": ["./src/shell/*"] }
   },
-  "include": ["src", "tests", "tools", "vite.config.ts", "playwright.config.ts"],
+  "include": ["src", "tests", "tools", "workspace-collab-server", "vite.config.ts", "playwright.config.ts"],
   "exclude": ["upstream", "dist", "node_modules"]
 }

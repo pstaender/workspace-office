@@ -399,6 +399,101 @@ export class SwDoc {
   /** SetModified for changes outside undo, such as the document properties: modified until saved. */
   SetModified(): void { this.m_nSavedDepth = -1; this.Changed(); }
 
+  // --- shared editing (not upstream: the web shell's collaboration, src/writer/collab.ts) ---
+
+  /**
+   * Told of every node range an edit, undo or redo replaces: where it starts, its nodes before and
+   * after. Several ranges of one operation come from the last to the first, so that each is where
+   * it was before the operation.
+   */
+  m_fnNodesReplaced: ((at: number, before: NodeSnap[], after: NodeSnap[]) => void) | null = null;
+  /** Starts the ids of new comments and footnotes, so that those made elsewhere at the same time differ. */
+  m_sIdPrefix = '';
+
+  /**
+   * Replaces `count` nodes at `first` with `target` for a change made elsewhere: no undo step and
+   * no notification (the caller maps the undo history with MapUndo and calls Changed). Positions in
+   * the text keep their place in it: text inserted or deleted before them moves them, and a
+   * paragraph split or joined before them takes them along.
+   */
+  ReplaceNodes(first: number, count: number, target: NodeSnap[]): void {
+    const nodes = this.m_aNodes;
+    const SEP = 1; // a paragraph end counts as one character
+    let oldFlat = '';
+    const moved: { pos: SwPosition; at: number }[] = [];
+    for (let i = first; i < first + count; i++) {
+      const n = nodes.node(i);
+      if (!n.IsTextNode()) continue;
+      if (oldFlat) oldFlat += ' ';
+      for (const p of n.m_aIndices) moved.push({ pos: p, at: oldFlat.length + Math.min(p.m_nContent, n.Len()) });
+      oldFlat += n.m_Text;
+    }
+    let newFlat = '';
+    for (const t of target) if (t.t === 'text') newFlat = newFlat ? `${newFlat} ${t.text}` : t.text;
+    // The common start and end of the old and new text: positions in the start stay, those in the end move.
+    let pre = 0;
+    const max = Math.min(oldFlat.length, newFlat.length);
+    while (pre < max && oldFlat[pre] === newFlat[pre]) pre++;
+    let suf = 0;
+    while (suf < max - pre && oldFlat[oldFlat.length - 1 - suf] === newFlat[newFlat.length - 1 - suf]) suf++;
+    this.restore(first, count, target, false);
+    const texts: SwTextNode[] = [];
+    for (let i = first; i < first + target.length; i++) { const n = nodes.node(i); if (n.IsTextNode()) texts.push(n); }
+    if (!texts.length) {
+      // The paragraphs went: positions in them go to the nearest paragraph after them, else before.
+      let n: SwNode | null = null;
+      for (let i = first; i < nodes.Count() && !n; i++) if (nodes.node(i).IsTextNode()) n = nodes.node(i);
+      for (let i = first - 1; i >= 0 && !n; i--) if (nodes.node(i).IsTextNode()) n = nodes.node(i);
+      if (n) for (const { pos } of moved) pos.Assign(n as SwTextNode, 0);
+      return;
+    }
+    for (const { pos, at } of moved) {
+      let flat = at <= pre ? at : at >= oldFlat.length - suf ? at + newFlat.length - oldFlat.length : pre;
+      let k = 0;
+      while (k < texts.length - 1 && flat > texts[k]!.Len()) { flat -= texts[k]!.Len() + SEP; k++; }
+      pos.Assign(texts[k]!, Math.max(0, Math.min(flat, texts[k]!.Len())));
+    }
+  }
+
+  /**
+   * Follows the undo history over `del` nodes at `at` replaced by `ins` nodes elsewhere (in the
+   * document as it is now). Steps that touched those nodes, and all before them, cannot be undone
+   * any more and are dropped; the redo history is dropped.
+   */
+  MapUndo(at: number, del: number, ins: number): void {
+    this.m_aRedo.length = 0;
+    const delta = ins - del;
+    const shift = (c: CursorSnap, a: number) => {
+      if (c.node >= a + del) c.node += delta; else if (c.node >= a) c.node = a;
+      if (c.markNode >= a + del) c.markNode += delta; else if (c.markNode >= a) c.markNode = a;
+    };
+    const shiftMarks = (m: MarkSnap[] | undefined, a: number) => {
+      for (const s of m ?? []) for (const p of [s.p1, s.p2]) if (p && p[0] >= a + del) p[0] += delta;
+    };
+    let a = at;
+    for (let k = this.m_aUndo.length - 1; k >= 0; k--) {
+      const u = this.m_aUndo[k]!;
+      const overlaps = !!u.steps || u.parts.some((p) => {
+        const s = p.firstAfter, e = p.firstAfter + p.after.length;
+        return del > 0 ? a < e && a + del > s : a > s && a < e;
+      });
+      if (overlaps) {
+        this.m_aUndo.splice(0, k + 1);
+        this.m_nSavedDepth = -1;
+        return;
+      }
+      shift(u.cursorAfter, a);
+      shiftMarks(u.marksAfter, a);
+      let back = 0;
+      for (const p of u.parts) {
+        if (p.firstAfter >= a + del) { p.firstAfter += delta; p.firstBefore += delta; } else back += p.after.length - p.before.length;
+      }
+      a -= back;
+      shift(u.cursorBefore, a);
+      shiftMarks(u.marksBefore, a);
+    }
+  }
+
   // --- undo ---
   private cursorSnap(p: SwPaM): CursorSnap {
     return { node: p.GetPoint().GetNodeIndex(), content: p.GetPoint().GetContentIndex(), markNode: p.GetMark().GetNodeIndex(), markContent: p.GetMark().GetContentIndex() };
@@ -471,14 +566,21 @@ export class SwDoc {
       this.m_aUndo.push({ kind, parts, cursorBefore, cursorAfter, numRulesBefore, numRulesAfter, pageFlysBefore, pageFlysAfter, ...(marksAfter ? { marksBefore: marksBefore ?? [], marksAfter } : {}) });
     }
     this.m_aRedo.length = 0;
+    // Applied from the last range to the first, each range is where it was before the operation.
+    if (this.m_fnNodesReplaced) for (const p of [...parts].reverse()) this.m_fnNodesReplaced(p.firstBefore, p.before, p.after);
     // The layout follows the ranges changed; a page anchored object added or removed changes pages anywhere.
     const pageFlysSame = pageFlysBefore.length === pageFlysAfter.length && pageFlysBefore.every((f, i) => f === pageFlysAfter[i]);
     this.Changed(pageFlysSame ? pending.map((p) => ({ prev: p.prev, next: p.next })) : null);
   }
 
   /** Replaces the `currentCount` nodes at `first` with nodes rebuilt from `target`. */
-  private restore(first: number, currentCount: number, target: NodeSnap[]): void {
+  private restore(first: number, currentCount: number, target: NodeSnap[], bNotify = true): void {
     const nodes = this.m_aNodes;
+    if (bNotify && this.m_fnNodesReplaced) {
+      const before: NodeSnap[] = [];
+      for (let i = first; i < first + currentCount; i++) before.push(snap(nodes.node(i)));
+      this.m_fnNodesReplaced(first, before, target);
+    }
     // In place when only text changes, so that positions and cached layouts survive.
     if (currentCount === target.length && target.every((t, i) => t.t === 'text' && nodes.node(first + i).IsTextNode())) {
       target.forEach((t, i) => this.fill(nodes.node(first + i) as SwTextNode, t as Extract<NodeSnap, { t: 'text' }>));
@@ -1385,11 +1487,41 @@ export class SwDoc {
     return out;
   }
 
+  /** SwAnnotationWin::GetTopReplyNote: the comment a thread of replies starts with. */
+  GetTopReplyNote(id: string): SwPostItField | null {
+    const all = new Map(this.GetAnnotations().map((a) => [a.field.id, a.field]));
+    let f = all.get(id) ?? null;
+    for (const seen = new Set<string>(); f?.parent && all.has(f.parent) && !seen.has(f.id);) { seen.add(f.id); f = all.get(f.parent)!; }
+    return f;
+  }
+
+  /** The comments of the thread `id` is in, its top comment first, in the order of the document. */
+  GetCommentThread(id: string): SwPostItField[] {
+    const top = this.GetTopReplyNote(id);
+    return top ? this.GetAnnotations().map((a) => a.field).filter((f) => this.GetTopReplyNote(f.id) === top) : [];
+  }
+
+  /**
+   * SwAnnotationWin::ToggleResolvedForThread: the top comment's resolved state toggles, and
+   * SwPostItMgr::UpdateResolvedStatus gives it to the whole thread. One undo step.
+   */
+  ToggleResolvedForThread(pam: SwPaM, id: string): void {
+    const thread = this.GetCommentThread(id);
+    if (!thread.length) return;
+    const resolved = !thread[0]!.resolved;
+    const ids = new Set(thread.map((f) => f.id));
+    const hits = this.GetAnnotations().filter((a) => ids.has(a.field.id));
+    const indices = [...new Set(hits.map((a) => a.node.GetIndex()))].sort((a, b) => a - b);
+    this.recordedRanges('annotation-edit', pam, indices.map((i) => [i, i] as [number, number]), () => {
+      for (const a of hits) a.node.SetAttr(a.pos, a.pos + 1, { RES_TXTATR_ANNOTATION: { ...a.field, resolved } });
+    });
+  }
+
   NewAnnotationId(): string {
     const used = new Set(this.GetAnnotations().map((a) => a.field.id));
     let k = 1;
-    while (used.has(`c${k}`)) k++;
-    return `c${k}`;
+    while (used.has(`${this.m_sIdPrefix}c${k}`)) k++;
+    return `${this.m_sIdPrefix}c${k}`;
   }
 
   /**
@@ -1443,8 +1575,8 @@ export class SwDoc {
   /** A footnote id not used by any footnote section. */
   NewFootnoteId(): string {
     let k = 1;
-    while (this.m_aNodes.FindFootnoteSection(`ftn${k}`)) k++;
-    return `ftn${k}`;
+    while (this.m_aNodes.FindFootnoteSection(`${this.m_sIdPrefix}ftn${k}`)) k++;
+    return `${this.m_sIdPrefix}ftn${k}`;
   }
 
   /**

@@ -938,9 +938,12 @@ export async function ImportODT(bytes: Uint8Array, bRepairPackage = false): Prom
           const paras = childElements(c).filter((x) => x.name === 'text:p' || x.name === 'text:h' || x.name === 'text:list');
           const text = paras.map((p) => textOf(p)).join('\n');
           const field: SwPostItField = { id, author: textOf(child(c, 'dc:creator') ?? EMPTY) || 'Unknown Author', date: textOf(child(c, 'dc:date') ?? EMPTY), text, resolved: c.attrs.get('loext:resolved') === 'true' };
+          // XMLAnnotationImportContext: loext:parent-name, the comment this one answers (by its office:name).
+          const parent = annotationIds.get(c.attrs.get('loext:parent-name') ?? '');
+          if (parent) field.parent = parent;
           append(node, CH_TXTATR_BREAKWORD, { ...inherited, RES_TXTATR_ANNOTATION: field });
           const name = c.attrs.get('office:name');
-          if (name) pendingMarks.set(name, { node, start: node.Len(), id });
+          if (name) { pendingMarks.set(name, { node, start: node.Len(), id }); annotationIds.set(name, id); }
           break;
         }
         case 'office:annotation-end': {
@@ -1274,6 +1277,8 @@ export async function ImportODT(bytes: Uint8Array, bRepairPackage = false): Prom
   const PARA_MARK = '\u2029';
   // Commented ranges still open, by annotation name.
   const pendingMarks = new Map<string, { node: SwTextNode; start: number; id: string }>();
+  /** The comments read so far by office:name, for their replies' loext:parent-name. */
+  const annotationIds = new Map<string, string>();
   const textOf = (el: XmlElement): string => el.children.map((c) => (typeof c === 'string' ? c : textOf(c))).join('');
   const charChain = (s: OdfStyle): SwCharAttrSet => {
     const parent = s.parent ? styles.get(`${s.family}/${s.parent}`) : undefined;
@@ -1836,6 +1841,8 @@ const styleId = (name: string) => name.replace(/ /g, '_20_').replace(/[^\w.-]/g,
 export async function ExportODT(doc: SwDoc, extra: readonly ZipEntry[] = [], bTemplate = false): Promise<Uint8Array> {
   const mime = bTemplate ? MIME_TEMPLATE : MIME;
   const nodes = doc.GetNodes();
+  /** The comments that have replies. */
+  const repliedTo = new Set(doc.GetAnnotations().flatMap((a) => (a.field.parent ? [a.field.parent] : [])));
   /** The marks of each paragraph, gathered once (the document does not change while it is written). */
   let marksByNode: Map<SwTextNode, MarkBase[]> | undefined;
   // Automatic styles of content.xml; master page content (headers, footers) uses styles.xml's own.
@@ -2102,9 +2109,11 @@ export async function ExportODT(doc: SwDoc, extra: readonly ZipEntry[] = [], bTe
   /** XMLTextParagraphExport::exportAnnotation: the comment, then annotation-end after its range. */
   const annotationXml = (f: SwPostItField, n: SwTextNode): string => {
     const hasRange = n.m_aHints.some((h) => h.aAttrs.RES_TXTATR_ANNOTMARK === f.id);
-    const name = hasRange ? ` office:name="__Annotation__${escapeXml(f.id)}"` : '';
+    // A comment with replies is named too (SwAnnotationWin::GeneratePostItName), for their loext:parent-name.
+    const name = hasRange || repliedTo.has(f.id) ? ` office:name="__Annotation__${escapeXml(f.id)}"` : '';
+    const parent = f.parent ? ` loext:parent-name="__Annotation__${escapeXml(f.parent)}"` : '';
     const paras = f.text.split('\n').map((t) => `<text:p>${serialiseRun(t, true)}</text:p>`).join('');
-    return `<office:annotation${name}${f.resolved ? ' loext:resolved="true"' : ''}><dc:creator>${escapeXml(f.author)}</dc:creator><dc:date>${escapeXml(f.date)}</dc:date>${paras}</office:annotation>`;
+    return `<office:annotation${name}${parent}${f.resolved ? ' loext:resolved="true"' : ''}><dc:creator>${escapeXml(f.author)}</dc:creator><dc:date>${escapeXml(f.date)}</dc:date>${paras}</office:annotation>`;
   };
 
   // XMLTextParagraphExport::exportTextFootnote: the note body is exported in place, with the list

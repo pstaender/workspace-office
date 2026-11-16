@@ -8,3 +8,4 @@ playwright-report/
 ~$*
 .claude/
 /public/languagetool/
+/workspace-collab-server/data/

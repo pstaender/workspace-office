@@ -1122,13 +1122,28 @@ export class SwWrtShell {
 
   // --- comments (wrtsh1.cxx InsertPostIt) ---
 
-  /** Inserts an empty comment on the selection or at the cursor; returns its id. */
-  InsertPostIt(author: string): string {
+  /**
+   * Inserts an empty comment on the selection or at the cursor; returns its id. With `parent`
+   * (SID_ATTR_POSTIT_PARENTNAME), the comment is a reply to that one.
+   */
+  InsertPostIt(author: string, parent?: string): string {
     this.m_nUpDownX = null;
     this.m_aPending = {};
     const id = this.m_pDoc.NewAnnotationId();
-    this.m_pDoc.InsertAnnotation(this.m_pCursor, { id, author, date: new Date().toISOString(), text: '', resolved: false });
+    this.m_pDoc.InsertAnnotation(this.m_pCursor, { id, author, date: new Date().toISOString(), text: '', resolved: false, ...(parent ? { parent } : {}) });
     return id;
+  }
+
+  /**
+   * SwAnnotationWin::ExecuteCommand's FN_REPLY: SwitchToFieldPos puts the cursor right behind the
+   * comment answered (MoveCaret skips only it when answering), where FN_POSTIT inserts the reply
+   * with the comment as its parent. Returns the reply's id, or null without that comment.
+   */
+  ReplyPostIt(id: string, author: string): string | null {
+    const a = this.m_pDoc.GetAnnotations().find((x) => x.field.id === id);
+    if (!a) return null;
+    this.SelectRange(a.node, a.pos + 1, a.pos + 1);
+    return this.InsertPostIt(author, id);
   }
 
   /** The comment at the cursor: its anchor just before the cursor, or a commented range around it. */
