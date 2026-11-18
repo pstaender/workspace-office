@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { createServer, type Server } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -812,6 +813,26 @@ test('File > Compare Document shows the differences from a file as tracked chang
   await page.getByRole('menuitem', { name: /^Compare Document/ }).click();
   await (await chooser2).setFiles({ name: 'older.txt', mimeType: 'text/plain', buffer: Buffer.from('The quick rod fox') });
   await expect.poll(() => texts(page)).toEqual(['The quick reod fox']);
+  expect(errors).toEqual([]);
+});
+
+test('File > Merge Document carries over the tracked changes of a copy', async ({ page }) => {
+  const errors = await fresh(page);
+  await page.keyboard.type('The quick fox jumps over the dog.');
+  const pick = async (name: string, buffer: Buffer) => {
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('menuitem', { name: 'File', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^Merge Document/ }).click();
+    await (await chooser).setFiles({ name, mimeType: 'application/vnd.oasis.opendocument.text', buffer });
+  };
+  // A copy without tracked changes: nothing to merge.
+  await pick('copy.txt', Buffer.from('The quick fox jumps over the dog.'));
+  await expect(page.getByText('Could not merge documents.')).toBeVisible();
+  // The same text reviewed in LibreOffice with changes recorded: "brown " inserted, " dog" deleted.
+  await pick('merge-reviewed.odt', readFileSync(new URL('data/merge-reviewed.odt', import.meta.url)));
+  await expect.poll(() => texts(page)).toEqual(['The quick brown fox jumps over the dog.']);
+  expect(await model<string[]>(page, 'sh.m_pDoc.m_pDocumentRedlineManager.GetRedlineTable().map((r) => r.data.type + ":" + r.pieces.map((p) => p.node.GetText().slice(p.start, p.end)).join(""))')).toEqual(['Insert:brown ', 'Delete: dog']);
+  await expect(page.getByRole('dialog', { name: 'Manage Changes' })).toBeVisible();
   expect(errors).toEqual([]);
 });
 

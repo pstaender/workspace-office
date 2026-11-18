@@ -77,6 +77,13 @@ HTML is read and written by the port of LibreOffice's "HTML Document (Writer)" f
 | Where an inserted paragraph's end is also part of a deletion (deleted text placed after an inserted paragraph), the deletion is stacked on the insertion: accepting or rejecting all removes that paragraph end. | The paragraph end is only deleted: accepting all gives the newer document, but rejecting all keeps an empty paragraph there. | A tracked change cannot be stacked on another one here. |
 | An inserted or deleted table is tracked as a table. | The text in its cells is tracked; accepting or rejecting the change leaves the table, empty. | Tables cannot be tracked changes here. |
 
+## Merge Document (File > Merge Document)
+
+| LibreOffice | Here | Why |
+| --- | --- | --- |
+| LibreOffice 26.2 copies the other document's insertions within a paragraph as plain text, not as tracked insertions (the redline SaveMergeRedline::InsertRedline appends over the copy is empty). | They are tracked insertions with their author and time, as the code intends and as paragraphs split in the other document are. | Untracked, the merged text could not be told apart or rejected. |
+| "Could not merge documents." is a message box. | It is shown in the message bar. | As the other notices of opening and inserting files are. |
+
 ## Versions (File > Versions)
 
 Versions are stored in the ODT as LibreOffice stores them (`VersionList.xml` and `Versions/`), so

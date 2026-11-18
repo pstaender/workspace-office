@@ -376,6 +376,8 @@ export const COMMANDS: Record<string, Command> = {
   '.uno:AcceptTrackedChanges': { exec: (c) => c.setDialog('redlines') },
   // File > Compare Document (SID_DOCUMENT_COMPARE, SwView::InsertDoc).
   '.uno:CompareDocuments': { exec: (c) => c.compareDocFromDisk() },
+  // File > Merge Document (SID_DOCUMENT_MERGE, SwView::InsertDoc).
+  '.uno:MergeDocuments': { exec: (c) => c.compareDocFromDisk(true) },
   '.uno:InsertFrame': { exec: (c) => { c.sh.InsertTextFrame(); } },
   // Format > Frame and Object > Link Frames / Unlink Frames (SwFrameShell FN_FRAME_CHAIN, FN_FRAME_UNCHAIN).
   '.uno:ChainFrames': { exec: (c) => c.setChainMode(!c.chainMode), checked: (c) => c.chainMode, enabled: (c) => { const f = c.sh.GetFlyFrameFormat(); return !!f && f.m_sContentId !== undefined && !f.m_pShape && !f.m_aChain?.m_sNext; } },

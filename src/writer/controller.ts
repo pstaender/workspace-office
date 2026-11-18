@@ -1077,27 +1077,32 @@ export class Controller extends AppController<SwDoc, Exclude<DialogId, null>, Vi
    * file (its older version, usually) as tracked changes, and Manage Changes opens when there are
    * any (FN_REDLINE_ACCEPT). What the file's filter does not support yet is not compared.
    */
-  async compareDocFile(file: File): Promise<void> {
+  async compareDocFile(file: File, bMerge = false): Promise<void> {
     try {
-      const r = await this.readDocument(file, 'comparedoc.unsupported');
+      const r = await this.readDocument(file, bMerge ? 'mergedoc.unsupported' : 'comparedoc.unsupported');
       if (!r) return;
-      // The fonts its deleted text brings, before the layout uses them.
+      // The fonts the text it brings uses, before the layout uses them.
       await this.preloadFonts(r.doc, false);
-      const nFound = this.sh.CompareDoc(r.doc, this.compareOptions);
-      if (r.lost.length) this.setMessage(t('comparedoc.lost', { name: file.name, what: r.lost.join('; ') }));
+      const nFound = bMerge ? this.sh.MergeDoc(r.doc) : this.sh.CompareDoc(r.doc, this.compareOptions);
+      if (bMerge && !nFound) this.setMessage(t('mergedoc.none')); // STR_NO_MERGE_ENTRY
+      else if (r.lost.length) this.setMessage(t(bMerge ? 'mergedoc.lost' : 'comparedoc.lost', { name: file.name, what: r.lost.join('; ') }));
       this.notify();
       if (nFound > 0) this.setDialog('redlines'); // show Redline browser
     } catch (e) {
-      this.setMessage(t('comparedoc.failed', { name: file.name, error: (e as Error).message }));
+      this.setMessage(t(bMerge ? 'mergedoc.failed' : 'comparedoc.failed', { name: file.name, error: (e as Error).message }));
     }
   }
 
-  /** SID_DOCUMENT_COMPARE without a file name: SwView::InsertDoc's file dialog. */
-  compareDocFromDisk(): void {
+  /**
+   * SID_DOCUMENT_COMPARE and SID_DOCUMENT_MERGE without a file name: SwView::InsertDoc's file
+   * dialog. Merging carries over the tracked changes of the file, a copy of this document's
+   * original edited elsewhere.
+   */
+  compareDocFromDisk(bMerge = false): void {
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = '.odt,.ott,.docx,.dotx,.doc,.dot,.txt,.md,.markdown,.html,.htm,.xhtml';
-    input.onchange = () => { if (input.files?.[0]) void this.compareDocFile(input.files[0]); };
+    input.onchange = () => { if (input.files?.[0]) void this.compareDocFile(input.files[0], bMerge); };
     input.click();
   }
 

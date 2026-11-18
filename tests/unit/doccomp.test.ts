@@ -195,3 +195,78 @@ describe('Compare Document', () => {
     expect(table[0]!.data.date).toBe('2026-02-12T13:52:55');
   });
 });
+
+describe('Merge Documents', () => {
+  /** Edits made with changes recorded: [paragraph, offset, text to insert | characters to delete | 'split']. */
+  type Edit = [number, number, string | number];
+  const edited = (paras: string[], edits: Edit[], author = 'Reviewer') => {
+    const sh = shell(...paras);
+    sh.m_pDoc.m_pDocumentRedlineManager.m_sAuthor = author;
+    sh.SetRedlineOn(true);
+    for (const [p, at, what] of edits) {
+      const n = [...sh.m_pDoc.allText()][p]!;
+      sh.SelectRange(n, at, typeof what === 'number' ? at + what : at);
+      if (what === 'split') sh.SplitNode();
+      else if (typeof what === 'number') sh.DelRight();
+      else sh.Insert(what);
+    }
+    sh.SetRedlineOn(false);
+    return sh;
+  };
+  const merge = (sh: SwWrtShell, other: SwWrtShell) => sh.MergeDoc(other.m_pDoc);
+
+  it('carries over the insertions and deletions of a copy of the same original', () => {
+    const base = ['The quick brown fox', 'jumps over the dog'];
+    const other = edited(base, [[0, 4, 'very '], [1, 10, 4]]);
+    const sh = shell(...base);
+    expect(merge(sh, other)).toBe(2);
+    expect(marked(sh)).toEqual(['The [+very +]quick brown fox', 'jumps over[- the-] dog']);
+    expect(sh.m_pDoc.m_pDocumentRedlineManager.GetRedlineTable().map((r) => r.data.author)).toEqual(['Reviewer', 'Reviewer']);
+    // One undo step.
+    sh.Undo();
+    expect(marked(sh)).toEqual(base);
+  });
+
+  it('carries over paragraphs split and inserted', () => {
+    const base = ['First second', 'Last'];
+    const other = edited(base, [[0, 5, 'split'], [2, 4, ' line']]);
+    expect(marked(other)).toEqual(['First[+', '+] second', 'Last[+ line+]']);
+    const sh = shell(...base);
+    expect(merge(sh, other)).toBe(2);
+    expect(marked(sh)).toEqual(marked(other));
+    sh.AcceptRejectAll(false);
+    expect(body(sh)).toEqual(base);
+  });
+
+  it('keeps the changes of this document and adds the other one\'s', () => {
+    const base = ['One two three four'];
+    const other = edited(base, [[0, 3, ' and']], 'Bob');
+    const sh = edited(base, [[0, 8, 6]], 'Alice');
+    expect(merge(sh, other)).toBe(1);
+    expect(marked(sh)).toEqual(['One[+ and+] two [-three -]four']);
+  });
+
+  it('gives the results of LibreOffice for random edits, but tracks the insertions within paragraphs', () => {
+    // LibreOffice 26.2 copies an insertion within a paragraph as plain text: the redline
+    // SaveMergeRedline::InsertRedline appends over the copy comes out empty. Its insertion marks
+    // are left out of the comparison.
+    const strip = (a: string[]) => a.map((x) => x.replace(/\[\+|\+\]/g, ''));
+    const cases = JSON.parse(readFileSync(new URL('data/mergedoc-lo.json', import.meta.url), 'utf8')) as { base: string[]; other: Edit[]; this: Edit[]; result: string[] }[];
+    for (const c of cases) {
+      const other = edited(c.base, c.other);
+      const sh = edited(c.base, c.this, 'Me');
+      expect(merge(sh, other), JSON.stringify(c)).toBeGreaterThan(0);
+      const result = marked(sh);
+      expect(strip(result), JSON.stringify(c)).toEqual(strip(c.result));
+      // The deletions are LibreOffice's (above); its insertions are tracked here too.
+      expect(result.join('¶').match(/\[\+/g)?.length ?? 0).toBeGreaterThanOrEqual(c.result.join('¶').match(/\[\+/g)?.length ?? 0);
+    }
+  });
+
+  it('does not merge documents of different originals', () => {
+    const sh = shell('One');
+    expect(merge(sh, edited(['Two'], [[0, 0, 'x']]))).toBe(0);
+    expect(marked(sh)).toEqual(['One']);
+    expect(merge(sh, shell('One'))).toBe(0);
+  });
+});

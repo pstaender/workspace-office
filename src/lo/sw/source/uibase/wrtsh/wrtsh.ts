@@ -25,7 +25,7 @@ import { FindAnchor } from '../../core/fields/reffld.ts';
 import { SwDoc, SwPosition, type SwFlyClip, type SwViewData, type SplitTable_HeadlineOption, type TableMergeErr } from '../../../inc/doc.ts';
 import { SwPaM } from '../../../inc/pam.ts';
 import { SwReader_Read } from '../../filter/basflt/shellio.ts';
-import { SwDoc_CompareDoc, type SwCompareOptions } from '../../core/doc/doccomp.ts';
+import { SwDoc_CompareDoc, SwDoc_MergeDoc, type SwCompareOptions } from '../../core/doc/doccomp.ts';
 import { SwRootFrame, type SwCellFrame, type SwTabFrame } from '../../core/layout/pagechg.ts';
 import { FormatParagraph, LineRangeX, LineXAt } from '../../core/text/itrform2.ts';
 import { NumberingType } from '../../../../i18npool/source/defaultnumberingprovider/defaultnumberingprovider.ts';
@@ -1132,6 +1132,18 @@ export class SwWrtShell {
     this.m_aPending = {};
     this.m_pCursor.DeleteMark(); // delete selections
     return SwDoc_CompareDoc(this.m_pDoc, rSrc, this.m_pCursor, opts);
+  }
+
+  /**
+   * SwView::InsertMedium for SID_DOCUMENT_MERGE (SwEditShell::MergeDoc): the tracked changes of
+   * `rSrc`, a copy of the same original, are carried over. Returns their count (0: not merged).
+   */
+  MergeDoc(rSrc: SwDoc): number {
+    if (this.readonlyRefused()) return 0;
+    this.m_nUpDownX = null;
+    this.m_aPending = {};
+    this.m_pCursor.DeleteMark(); // delete selections
+    return SwDoc_MergeDoc(this.m_pDoc, rSrc, this.m_pCursor);
   }
 
   // --- comments (wrtsh1.cxx InsertPostIt) ---

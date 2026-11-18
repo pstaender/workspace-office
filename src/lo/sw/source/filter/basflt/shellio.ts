@@ -20,6 +20,7 @@ import { SwPosition } from '../../../inc/pam.ts';
 import type { SwTextNode, SwTextAttr } from '../../../inc/ndtxt.ts';
 import type { SwNode, SwStartNode } from '../../../inc/node.ts';
 import type { SwFlyFrameFormat, SwAnchoredFly } from '../../../inc/frmfmt.ts';
+import type { SwTextFormatColl } from '../../../inc/format.ts';
 import type { SwAttrSet, SwCharAttrSet, SwField } from '../../../inc/hintids.ts';
 import { ReferencesSubtype } from '../../core/fields/reffld.ts';
 import { SwUserFieldType } from '../../core/fields/usrfld.ts';
@@ -324,6 +325,12 @@ export class CopyContext {
   }
   private nFootnote = 0;
   private nFly = 0;
+
+  /** The paragraph style and attributes of a source paragraph, as this document is to hold them. */
+  ParaAttrs(n: SwTextNode): { coll: SwTextFormatColl; set: SwAttrSet } {
+    const d = this.rDoc;
+    return { coll: d.FindTextFormatCollByName(n.GetTextColl().GetName()) ?? d.FindTextFormatCollByName('Standard')!, set: this.paraSet(structuredClone(n.m_aSet)) };
+  }
 
   /** Snapshots of the source nodes [first, last], as this document is to hold them. */
   Snap(first: number, last: number, startId?: { footnote?: string; fly?: string }): NodeSnap[] {

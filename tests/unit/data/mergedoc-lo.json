@@ -1,0 +1,1014 @@
+[
+{
+"base": [
+"quick into cat.",
+"far forest away deep cat green sing fox."
+],
+"other": [
+[
+0,
+8,
+"X"
+],
+[
+0,
+1,
+"X"
+],
+[
+1,
+32,
+" inserted words"
+]
+],
+"this": [],
+"result": [
+"qXuick inXto cat.",
+"far forest away deep cat green s inserted wordsing fox."
+]
+},
+{
+"base": [
+"deep dog fox a away quick.",
+"deep quick runs fox cat fox cat far deep.",
+"into and over lazy fox dog lazy."
+],
+"other": [
+[
+0,
+15,
+5
+]
+],
+"this": [],
+"result": [
+"deep dog fox a [-away -]quick.",
+"deep quick runs fox cat fox cat far deep.",
+"into and over lazy fox dog lazy."
+]
+},
+{
+"base": [
+"runs jumps cat sing dog runs the birds.",
+"and a into and forest fox brown cat.",
+"lazy into birds a far."
+],
+"other": [
+[
+1,
+24,
+"X"
+],
+[
+2,
+2,
+5
+]
+],
+"this": [],
+"result": [
+"runs jumps cat sing dog runs the birds.",
+"and a into and forest foXx brown cat.",
+"la[-zy in-]to birds a far."
+]
+},
+{
+"base": [
+"quick cat fox over a.",
+"a into lazy into away and.",
+"and and and while lazy.",
+"while while dog cat quick into a dog."
+],
+"other": [
+[
+3,
+14,
+"ab"
+],
+[
+0,
+20,
+1
+]
+],
+"this": [
+[
+1,
+23,
+3
+]
+],
+"result": [
+"quick cat fox over a[-.-]",
+"a into lazy into away a[-nd.-]",
+"and and and while lazy.",
+"while while doabg cat quick into a dog."
+]
+},
+{
+"base": [
+"deep brown quick brown green and runs green into."
+],
+"other": [
+[
+0,
+20,
+"split"
+]
+],
+"this": [],
+"result": [
+"deep brown quick bro[+",
+"+]wn green and runs green into."
+]
+},
+{
+"base": [
+"while green forest cat green cat while the deep.",
+"jumps runs green forest brown.",
+"while runs runs into into.",
+"and brown fox the runs deep."
+],
+"other": [
+[
+2,
+9,
+"ab"
+]
+],
+"this": [],
+"result": [
+"while green forest cat green cat while the deep.",
+"jumps runs green forest brown.",
+"while runabs runs into into.",
+"and brown fox the runs deep."
+]
+},
+{
+"base": [
+"lazy fox.",
+"birds a sing while while forest quick quick forest.",
+"lazy fox jumps over quick away and a."
+],
+"other": [
+[
+0,
+9,
+" inserted words"
+],
+[
+0,
+22,
+1
+]
+],
+"this": [],
+"result": [
+"lazy fox. inserted wors",
+"birds a sing while while forest quick quick forest.",
+"lazy fox jumps over quick away and a."
+]
+},
+{
+"base": [
+"a quick birds birds cat sing dog brown."
+],
+"other": [
+[
+0,
+38,
+" new"
+]
+],
+"this": [
+[
+0,
+8,
+1
+]
+],
+"result": [
+"a quick [-b-]irds birds cat sing dog brown new."
+]
+},
+{
+"base": [
+"into forest birds.",
+"deep over dog away while dog fox.",
+"green while runs and over over.",
+"quick birds lazy while."
+],
+"other": [
+[
+1,
+33,
+" new"
+],
+[
+3,
+21,
+" new"
+]
+],
+"this": [],
+"result": [
+"into forest birds.",
+"deep over dog away while dog fox. new",
+"green while runs and over over.",
+"quick birds lazy whil newe."
+]
+},
+{
+"base": [
+"dog forest sing cat far into fox quick dog.",
+"deep over green jumps the dog brown dog dog.",
+"away sing deep."
+],
+"other": [
+[
+2,
+7,
+5
+],
+[
+1,
+0,
+"split"
+],
+[
+0,
+15,
+" new"
+]
+],
+"this": [],
+"result": [
+"dog forest sing new cat far into fox quick dog.",
+"[+",
+"+]deep over green jumps the dog brown dog dog.",
+"away si[-ng de-]ep."
+]
+},
+{
+"base": [
+"green deep over birds fox.",
+"the a a over and jumps.",
+"away far lazy brown deep runs the a into."
+],
+"other": [
+[
+2,
+0,
+"split"
+],
+[
+0,
+9,
+" new"
+],
+[
+0,
+6,
+2
+]
+],
+"this": [],
+"result": [
+"green [-de-]e newp over birds fox.",
+"the a a over and jumps.",
+"[+",
+"+]away far lazy brown deep runs the a into."
+]
+},
+{
+"base": [
+"jumps forest birds a.",
+"cat jumps the sing into far runs."
+],
+"other": [
+[
+1,
+33,
+" inserted words"
+],
+[
+0,
+5,
+"ab"
+]
+],
+"this": [
+[
+0,
+19,
+" new"
+]
+],
+"result": [
+"jumpsab forest birds [+ new+]a.",
+"cat jumps the sing into far runs. inserted words"
+]
+},
+{
+"base": [
+"brown brown a."
+],
+"other": [
+[
+0,
+6,
+" inserted words"
+]
+],
+"this": [],
+"result": [
+"brown  inserted wordsbrown a."
+]
+},
+{
+"base": [
+"fox the runs away cat away sing a and."
+],
+"other": [
+[
+0,
+22,
+" inserted words"
+],
+[
+0,
+21,
+"ab"
+]
+],
+"this": [],
+"result": [
+"fox the runs away catab  inserted wordsaway sing a and."
+]
+},
+{
+"base": [
+"sing runs jumps.",
+"dog and lazy quick far."
+],
+"other": [
+[
+0,
+3,
+" new"
+]
+],
+"this": [],
+"result": [
+"sin newg runs jumps.",
+"dog and lazy quick far."
+]
+},
+{
+"base": [
+"jumps while sing deep lazy while deep away lazy."
+],
+"other": [
+[
+0,
+28,
+" new"
+],
+[
+0,
+8,
+3
+],
+[
+0,
+49,
+"ab"
+]
+],
+"this": [
+[
+0,
+23,
+"ab"
+]
+],
+"result": [
+"jumps wh[-ile-] sing deep l[+ab+]azy w newhile deep away laabzy."
+]
+},
+{
+"base": [
+"and lazy runs.",
+"brown runs far brown jumps runs brown cat.",
+"a far jumps dog sing quick quick."
+],
+"other": [
+[
+1,
+39,
+"ab"
+],
+[
+0,
+12,
+"ab"
+],
+[
+2,
+19,
+"X"
+]
+],
+"this": [],
+"result": [
+"and lazy runabs.",
+"brown runs far brown jumps runs brown cabat.",
+"a far jumps dog sinXg quick quick."
+]
+},
+{
+"base": [
+"dog brown brown and sing runs lazy.",
+"a the.",
+"a runs birds green.",
+"runs jumps lazy."
+],
+"other": [
+[
+2,
+15,
+"ab"
+],
+[
+2,
+5,
+" new"
+]
+],
+"this": [],
+"result": [
+"dog brown brown and sing runs lazy.",
+"a the.",
+"a run news birds grabeen.",
+"runs jumps lazy."
+]
+},
+{
+"base": [
+"quick birds into lazy birds cat birds jumps.",
+"while and brown and away deep cat jumps.",
+"dog deep runs jumps.",
+"while jumps."
+],
+"other": [
+[
+1,
+30,
+5
+]
+],
+"this": [],
+"result": [
+"quick birds into lazy birds cat birds jumps.",
+"while and brown and away deep [-cat j-]umps.",
+"dog deep runs jumps.",
+"while jumps."
+]
+},
+{
+"base": [
+"deep and the cat and quick."
+],
+"other": [
+[
+0,
+19,
+"split"
+],
+[
+0,
+15,
+1
+]
+],
+"this": [
+[
+0,
+1,
+" inserted words"
+]
+],
+"result": [
+"d[+ inserted words+]eep and the ca[-t-] an[+",
+"+]d quick."
+]
+},
+{
+"base": [
+"lazy quick birds into fox into."
+],
+"other": [
+[
+0,
+22,
+"split"
+],
+[
+0,
+10,
+1
+],
+[
+1,
+1,
+" inserted words"
+]
+],
+"this": [],
+"result": [
+"lazy quick[- -]birds into [+",
+"+]f inserted wordsox into."
+]
+},
+{
+"base": [
+"quick runs away and brown.",
+"jumps while the."
+],
+"other": [
+[
+0,
+22,
+" inserted words"
+],
+[
+0,
+37,
+4
+],
+[
+1,
+5,
+2
+]
+],
+"this": [],
+"result": [
+"quick runs away and br inserted words[-own.-]",
+"jumps[- w-]hile the."
+]
+},
+{
+"base": [
+"jumps sing and the green the.",
+"over green forest a forest over dog birds.",
+"runs quick dog and cat."
+],
+"other": [
+[
+1,
+38,
+" inserted words"
+],
+[
+2,
+20,
+"split"
+]
+],
+"this": [],
+"result": [
+"jumps sing and the green the.",
+"over green forest a forest over dog bi inserted wordsrds.",
+"runs quick dog and c[+",
+"+]at."
+]
+},
+{
+"base": [
+"jumps brown a over runs deep."
+],
+"other": [
+[
+0,
+29,
+" new"
+]
+],
+"this": [
+[
+0,
+4,
+2
+]
+],
+"result": [
+"jump[-s -]brown a over runs deep. new"
+]
+},
+{
+"base": [
+"cat a birds far cat over.",
+"a while away lazy."
+],
+"other": [
+[
+0,
+9,
+5
+],
+[
+1,
+7,
+1
+],
+[
+0,
+24,
+1
+]
+],
+"this": [],
+"result": [
+"cat a bir[-ds fa-]r cat over[-.-]",
+"a while[- -]away lazy."
+]
+},
+{
+"base": [
+"far into.",
+"sing deep deep fox quick fox birds fox sing.",
+"over brown birds deep sing birds birds birds."
+],
+"other": [
+[
+2,
+36,
+"X"
+]
+],
+"this": [],
+"result": [
+"far into.",
+"sing deep deep fox quick fox birds fox sing.",
+"over brown birds deep sing birds birXds birds."
+]
+},
+{
+"base": [
+"away deep and cat while."
+],
+"other": [
+[
+0,
+19,
+" new"
+],
+[
+0,
+28,
+"split"
+],
+[
+1,
+0,
+" inserted words"
+]
+],
+"this": [],
+"result": [
+"away deep and cat w newhile.[+",
+"+] inserted words"
+]
+},
+{
+"base": [
+"birds far the forest sing while green forest runs.",
+"fox jumps deep over.",
+"birds over forest.",
+"a far away the while the over."
+],
+"other": [
+[
+3,
+30,
+"split"
+]
+],
+"this": [
+[
+0,
+5,
+"ab"
+]
+],
+"result": [
+"birds[+ab+] far the forest sing while green forest runs.",
+"fox jumps deep over.",
+"birds over forest.",
+"a far away the while the over.[+",
+"+]"
+]
+},
+{
+"base": [
+"dog away."
+],
+"other": [
+[
+0,
+1,
+4
+]
+],
+"this": [],
+"result": [
+"d[-og a-]way."
+]
+},
+{
+"base": [
+"while dog fox cat runs.",
+"quick runs brown fox over and fox.",
+"quick into."
+],
+"other": [
+[
+2,
+6,
+" inserted words"
+],
+[
+0,
+6,
+"ab"
+],
+[
+0,
+3,
+"split"
+]
+],
+"this": [],
+"result": [
+"whi[+",
+"+]le abdog fox cat runs.",
+"quick runs brown fox over and fox.",
+"quick  inserted wordsinto."
+]
+},
+{
+"base": [
+"sing quick cat quick while."
+],
+"other": [
+[
+0,
+26,
+" new"
+],
+[
+0,
+2,
+2
+]
+],
+"this": [],
+"result": [
+"si[-ng-] quick cat quick while new."
+]
+},
+{
+"base": [
+"deep green while cat far fox forest.",
+"forest into deep a the quick dog brown dog."
+],
+"other": [
+[
+0,
+31,
+"split"
+],
+[
+2,
+32,
+5
+]
+],
+"this": [
+[
+0,
+27,
+3
+]
+],
+"result": [
+"deep green while cat far fo[-x f-]o[+",
+"+]rest.",
+"forest into deep a the quick dog[- brow-]n dog."
+]
+},
+{
+"base": [
+"green away over jumps a jumps deep a jumps.",
+"forest birds away jumps.",
+"and brown jumps jumps while.",
+"fox away away sing jumps green birds jumps."
+],
+"other": [
+[
+0,
+27,
+4
+],
+[
+1,
+11,
+2
+]
+],
+"this": [],
+"result": [
+"green away over jumps a jum[-ps d-]eep a jumps.",
+"forest bird[-s -]away jumps.",
+"and brown jumps jumps while.",
+"fox away away sing jumps green birds jumps."
+]
+},
+{
+"base": [
+"jumps and.",
+"the brown lazy lazy."
+],
+"other": [
+[
+1,
+4,
+"ab"
+],
+[
+1,
+4,
+"split"
+]
+],
+"this": [],
+"result": [
+"jumps and.",
+"the [+",
+"+]abbrown lazy lazy."
+]
+},
+{
+"base": [
+"deep brown cat away while while birds.",
+"sing quick green brown sing sing."
+],
+"other": [
+[
+1,
+14,
+"X"
+],
+[
+1,
+15,
+" new"
+],
+[
+1,
+32,
+5
+]
+],
+"this": [],
+"result": [
+"deep brown cat away while while birds.",
+"sing quick greX newen brown sing[- sing-]."
+]
+},
+{
+"base": [
+"birds a fox forest deep dog forest brown.",
+"sing deep dog the.",
+"birds while while a lazy."
+],
+"other": [
+[
+1,
+12,
+6
+]
+],
+"this": [
+[
+1,
+9,
+" new"
+]
+],
+"result": [
+"birds a fox forest deep dog forest brown.",
+"sing deep[+ new+] do[-g the.-]",
+"birds while while a lazy."
+]
+},
+{
+"base": [
+"over jumps fox cat green far."
+],
+"other": [
+[
+0,
+2,
+6
+]
+],
+"this": [],
+"result": [
+"ov[-er jum-]ps fox cat green far."
+]
+},
+{
+"base": [
+"and over the fox away cat runs quick fox.",
+"birds fox.",
+"away the forest dog away dog dog."
+],
+"other": [
+[
+0,
+16,
+1
+],
+[
+2,
+22,
+4
+]
+],
+"this": [],
+"result": [
+"and over the fox[- -]away cat runs quick fox.",
+"birds fox.",
+"away the forest dog aw[-ay d-]og dog."
+]
+},
+{
+"base": [
+"forest sing the runs.",
+"lazy dog.",
+"away lazy jumps into deep far fox green birds.",
+"far cat runs far."
+],
+"other": [
+[
+0,
+10,
+"split"
+],
+[
+1,
+1,
+"X"
+]
+],
+"this": [],
+"result": [
+"forest sin[+",
+"+]gX the runs.",
+"lazy dog.",
+"away lazy jumps into deep far fox green birds.",
+"far cat runs far."
+]
+},
+{
+"base": [
+"brown over.",
+"into the birds quick."
+],
+"other": [
+[
+0,
+6,
+1
+],
+[
+0,
+9,
+1
+]
+],
+"this": [
+[
+1,
+9,
+2
+]
+],
+"result": [
+"brown [-o-]ve[-r-].",
+"into the [-bi-]rds quick."
+]
+}
+]

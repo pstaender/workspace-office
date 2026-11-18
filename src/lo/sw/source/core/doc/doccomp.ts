@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 // @upstream sw/source/core/doc/doccomp.cxx reduced
-// SwDoc::CompareDoc (File > Compare Document). The line comparison (Hash, Compare,
+// SwDoc::CompareDoc (File > Compare Document) and SwDoc::MergeDoc (File > Merge Document). The line comparison (Hash, Compare,
 // the shift of boundaries), the comparison of changed lines (LineArrayComparator, FastCommonSubseq)
 // and of the text in them (WordArrayComparator, CharArrayComparator, LgstCommonSubseq) are
 // statement by statement. Reduced:
@@ -20,13 +20,19 @@
 // - Tracked changes are text attributes, so a change cannot stack on deleted text (it is left as it
 //   is), and the text of an inserted or deleted table is marked, not the table itself.
 // - The comparison is one undo step of its own (the whole document's nodes), not SwUndoCompDoc
-//   steps. MergeDoc (Merge Documents) is not ported.
+//   steps.
+// - MergeDoc compares the two original texts (insertions hidden) whole rather than by lines, since
+//   a hidden paragraph end joins paragraphs that are lines of their own here; positions are mapped
+//   through the flattened texts instead of by node index. A deletion leaves out what a change of
+//   this document already covers instead of splitting around it.
 import type { SwDoc } from '../../../inc/doc.ts';
 import type { SwPaM } from '../../../inc/pam.ts';
 import type { SwRedlineData } from '../../../inc/hintids.ts';
 import type { SwNode, SwSectionNode, SwStartNode, SwTableNode } from '../../../inc/node.ts';
 import type { SwTextAttr, SwTextNode } from '../../../inc/ndtxt.ts';
 import { SwNodeType } from '../../../inc/ndtyp.ts';
+import { SwPosition } from '../../../inc/pam.ts';
+import { RedlineEnd, RedlineStart, type RedlineType, type SwRangeRedline } from './DocumentRedlineManager.ts';
 import { RndStdIds } from '../../../inc/frmfmt.ts';
 import { dateTimeToText } from '../../../../sfx2/source/doc/SfxDocumentMetaData.ts';
 import { CopyContext, InsertStylesAndFieldTypes } from '../../filter/basflt/shellio.ts';
@@ -39,17 +45,25 @@ export type SwCompareMode = (typeof SwCompareMode)[keyof typeof SwCompareMode];
 export interface SwCompareOptions { eCmpMode: SwCompareMode; bUseRsid: boolean; bIgnorePieces: boolean; nPieceLen: number }
 export const DEFAULT_COMPARE_OPTIONS: SwCompareOptions = { eCmpMode: SwCompareMode.Auto, bUseRsid: false, bIgnorePieces: false, nPieceLen: 1 };
 
-/** A paragraph's text as the comparison sees it, without its deleted text; pos[i] is where character i is. */
+/** A paragraph's text as the comparison sees it, without its hidden text; pos[i] is where character i is. */
 interface VisibleText { text: string; pos: number[] }
 
 const isDeleted = (d: SwRedlineData | null | undefined): boolean => d?.type === 'Delete';
 
-/** The paragraph's text with its tracked deletions hidden (RedlineFlags::ShowInsert alone). */
+/**
+ * The tracked changes hidden while comparing: CompareDoc shows insertions alone
+ * (RedlineFlags::ShowInsert), so deletions are hidden; MergeDoc shows the original
+ * (RedlineFlags::ShowDelete), so insertions are hidden.
+ */
+let s_eHidden: RedlineType = 'Delete';
+const isHidden = (d: SwRedlineData | null | undefined): boolean => d?.type === s_eHidden;
+
+/** The paragraph's text with its hidden changes left out. */
 function lcl_GetVisible(rNd: SwTextNode): VisibleText {
   const sText = rNd.GetText();
   const pos: number[] = [];
   let text = '';
-  const hints = rNd.m_aHints.filter((h) => isDeleted(h.aAttrs.RES_TXTATR_REDLINE));
+  const hints = rNd.m_aHints.filter((h) => isHidden(h.aAttrs.RES_TXTATR_REDLINE));
   let k = 0;
   for (let i = 0; i < sText.length; i++) {
     while (k < hints.length && hints[k]!.nEnd <= i) k++;
@@ -61,10 +75,10 @@ function lcl_GetVisible(rNd: SwTextNode): VisibleText {
   return { text, pos };
 }
 
-/** A paragraph deleted entirely, its end too: hidden, it is no line of the comparison. */
+/** A paragraph hidden entirely, its end too (deleted, or for MergeDoc inserted): it is no line of the comparison. */
 function lcl_IsHidden(pNd: SwNode): boolean {
   const n = pNd.GetTextNode();
-  return !!n && isDeleted(n.m_aSet.RES_PARATR_REDLINE) && !lcl_GetVisible(n).text;
+  return !!n && isHidden(n.m_aSet.RES_PARATR_REDLINE) && !lcl_GetVisible(n).text;
 }
 
 /** The documents compared, for the indexes' settings (CompareNode has nodes only). */
@@ -850,7 +864,10 @@ function lcl_DeleteRedline(rDoc: SwDoc, pPaM: CmpPaM): void {
  * DocumentRedlineManager::AppendRedline( new SwRangeRedline( rData, rPam ), true ): the text and
  * paragraph ends in the range are marked; what is already marked deleted stays deleted.
  */
-function lcl_AppendRedline(rDoc: SwDoc, pPaM: CmpPaM, rData: SwRedlineData): void {
+function lcl_AppendRedline(rDoc: SwDoc, pPaM: CmpPaM, rData: SwRedlineData, bKeepAll = false): boolean {
+  // bKeepAll: SaveMergeRedline::InsertRedline's splitting, which leaves out what any change covers.
+  const keep = (d: SwRedlineData | null | undefined) => (bKeepAll ? !!d : isDeleted(d));
+  let bRet = false;
   lcl_ForEachInRange(rDoc, pPaM, (n, nStart, nEnd, bMark) => {
     const cuts = new Set([nStart, nEnd]);
     for (const h of n.m_aHints) {
@@ -860,11 +877,12 @@ function lcl_AppendRedline(rDoc: SwDoc, pPaM: CmpPaM, rData: SwRedlineData): voi
     const sorted = [...cuts].sort((a, b) => a - b);
     for (let k = 0; k + 1 < sorted.length; k++) {
       const from = sorted[k]!, to = sorted[k + 1]!;
-      if (from < to && !isDeleted(n.GetCharAttrAt('RES_TXTATR_REDLINE', from))) n.SetAttr(from, to, { RES_TXTATR_REDLINE: rData });
+      if (from < to && !keep(n.GetCharAttrAt('RES_TXTATR_REDLINE', from))) { n.SetAttr(from, to, { RES_TXTATR_REDLINE: rData }); bRet = true; }
     }
-    if (bMark && !isDeleted(n.m_aSet.RES_PARATR_REDLINE)) n.m_aSet.RES_PARATR_REDLINE = rData;
+    if (bMark && !keep(n.m_aSet.RES_PARATR_REDLINE)) { n.m_aSet.RES_PARATR_REDLINE = rData; bRet = true; }
     n.m_nVersion++;
   });
+  return bRet;
 }
 
 class Hash {
@@ -1891,6 +1909,7 @@ export function SwDoc_CompareDoc(pThis: SwDoc, rDoc: SwDoc, rPam: SwPaM, opts: S
   }
 
   s_aDocs = [pThis, rDoc];
+  s_eHidden = 'Delete';
   const bDocWasModified = pThis.IsModified();
   const rSrcDoc = rDoc;
 
@@ -1929,6 +1948,216 @@ export function SwDoc_CompareDoc(pThis: SwDoc, rDoc: SwDoc, rPam: SwPaM, opts: S
   s_aDocs = [];
 
   // Nothing different: no undo step (and the redo steps stay).
+  if (!nRet) {
+    while (pThis.m_aUndo.length > nUndo) pThis.Undo(rPam);
+    pThis.m_aRedo = aRedo;
+  } else while (pThis.m_aUndo.length > nUndo + 1) pThis.MergeLastUndo();
+
+  return nRet;
+}
+
+/**
+ * The body as it is with the hidden changes hidden, flattened: each character shown, each paragraph
+ * end shown (a hidden one joins two paragraphs into one, as upstream's hidden redlines do), and a
+ * token for each structure node; with the node and offset each comes from, in document order.
+ */
+interface HiddenText { text: string; at: { node: SwNode; content: number }[] }
+function lcl_GetHiddenText(rDoc: SwDoc): HiddenText {
+  const nodes = rDoc.GetNodes();
+  let text = '';
+  const at: { node: SwNode; content: number }[] = [];
+  for (let i = nodes.BodyStart(); i < nodes.GetEndOfContent().GetIndex(); i++) {
+    const n = nodes.node(i);
+    const pTextNd = n.GetTextNode();
+    if (!pTextNd) {
+      text += String.fromCharCode(0xe000 + n.GetNodeType());
+      at.push({ node: n, content: 0 });
+      continue;
+    }
+    const aVis = lcl_GetVisible(pTextNd);
+    for (let k = 0; k < aVis.text.length; k++) {
+      text += aVis.text[k];
+      at.push({ node: pTextNd, content: aVis.pos[k]! });
+    }
+    if (!isHidden(pTextNd.m_aSet.RES_PARATR_REDLINE)) {
+      text += '\u2029';
+      at.push({ node: pTextNd, content: pTextNd.Len() });
+    }
+  }
+  return { text, at };
+}
+
+/** Where a position is in the flattened text: the first character, paragraph end or node at or after it. */
+function lcl_GetHiddenIndex(rText: HiddenText, rNd: SwNode, nContent: number): number {
+  const nIdx = rNd.GetIndex();
+  let lo = 0, hi = rText.at.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1, x = rText.at[mid]!;
+    if (x.node.GetIndex() < nIdx || (x.node.GetIndex() === nIdx && x.content < nContent)) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/** A position of this document: registered in its paragraph, so it moves with what is copied before it; else a structure node. */
+type MergePos = SwPosition | SwNode;
+const lcl_ToCmp = (p: MergePos): CmpPosition => (p instanceof SwPosition ? new CmpPosition(p.GetNode(), p.GetContentIndex()) : new CmpPosition(p, 0));
+
+/**
+ * CopyRange of the other document's text [rStt, rEnd) to rPos (the insert redline's text, with
+ * the redline flags ignored): within a paragraph, or splitting it, the paragraphs between copied
+ * whole. Returns the range the copy takes.
+ */
+function lcl_CopyRange(rCopy: CopyContext, rStt: { node: SwTextNode; content: number }, rEnd: { node: SwTextNode; content: number }, rPos: MergePos): CmpPaM {
+  const nSttIdx = rStt.node.GetIndex(), nEndIdx = rEnd.node.GetIndex();
+  if (!(rPos instanceof SwPosition)) {
+    // Before a table or the end of the text: whole paragraphs only.
+    const rDoc = s_aDocs[0]!, nodes = rDoc.GetNodes();
+    const nBefore = rPos.GetIndex();
+    rCopy.Build(nSttIdx, nEndIdx - 1, () => rPos.GetIndex());
+    return new CmpPaM(new CmpPosition(rPos, 0), new CmpPosition(nodes.node(nBefore), 0));
+  }
+  const rDstNd = rPos.GetNode(), nPos = rPos.GetContentIndex();
+  if (rStt.node === rEnd.node) {
+    const nLen = lcl_CopyText(rCopy, rStt.node, rStt.content, rEnd.content, rDstNd, nPos);
+    return new CmpPaM(new CmpPosition(rDstNd, nPos + nLen), new CmpPosition(rDstNd, nPos));
+  }
+  const nodes = rDstNd.GetNodes();
+  if (!rStt.content && !nPos) {
+    // Whole paragraphs before this one, then the start of the last one.
+    const nBefore = rDstNd.GetIndex();
+    rCopy.Build(nSttIdx, nEndIdx - 1, () => rDstNd.GetIndex());
+    const nLen = lcl_CopyText(rCopy, rEnd.node, 0, rEnd.content, rDstNd, 0);
+    return new CmpPaM(new CmpPosition(rDstNd, nLen), new CmpPosition(nodes.node(nBefore), 0));
+  }
+  // Split the paragraph: the copy's first paragraph ends this one, its last one starts the rest,
+  // which keeps this paragraph's end.
+  const aAtPos = [...rDstNd.m_aIndices].filter((x) => x !== rPos && x.m_nContent === nPos);
+  const mark = rDstNd.m_aSet.RES_PARATR_REDLINE;
+  const pNext = rDstNd.SplitContentNode(nPos);
+  for (const x of aAtPos) x.Assign(pNext, 0);
+  delete rDstNd.m_aSet.RES_PARATR_REDLINE;
+  lcl_CopyText(rCopy, rStt.node, rStt.content, rStt.node.Len(), rDstNd, rDstNd.Len());
+  if (nEndIdx - nSttIdx > 1) rCopy.Build(nSttIdx + 1, nEndIdx - 1, () => pNext.GetIndex());
+  const { coll, set } = rCopy.ParaAttrs(rEnd.node);
+  pNext.m_pColl = coll;
+  pNext.m_aSet = set;
+  if (mark) pNext.m_aSet.RES_PARATR_REDLINE = mark; else delete pNext.m_aSet.RES_PARATR_REDLINE;
+  const nLen = lcl_CopyText(rCopy, rEnd.node, 0, rEnd.content, pNext, 0);
+  return new CmpPaM(new CmpPosition(pNext, nLen), new CmpPosition(rDstNd, nPos));
+}
+
+class SaveMergeRedline {
+  pSrcRedl: SwRangeRedline;
+  /** pDestRedl's start and (for a deletion) end, in this document. */
+  m_pStart: MergePos;
+  m_pEnd: MergePos | null = null;
+  private m_rSrcDoc: SwDoc;
+
+  /** The redline's positions in the other document, mapped through the flattened texts with the insertions hidden. */
+  constructor(rSrcDoc: SwDoc, rSrcText: HiddenText, rDstDoc: SwDoc, rDstText: HiddenText, rSrcRedl: SwRangeRedline) {
+    this.m_rSrcDoc = rSrcDoc;
+    this.pSrcRedl = rSrcRedl;
+    const rRedl = rSrcDoc.m_pDocumentRedlineManager;
+    const map = (rPos: { node: SwTextNode; content: number }): MergePos => {
+      const k = lcl_GetHiddenIndex(rSrcText, rPos.node, rPos.content);
+      const x = rDstText.at[k];
+      if (!x) return rDstDoc.GetNodes().GetEndOfContent();
+      const pTextNd = x.node.GetTextNode();
+      return pTextNd ? new SwPosition(pTextNd, x.content) : x.node;
+    };
+    this.m_pStart = map(RedlineStart(rSrcRedl));
+
+    if ('Delete' !== rSrcRedl.data.type) return;
+
+    // mark the area as deleted
+    this.m_pEnd = map(RedlineEnd(rSrcRedl, (n) => rRedl.NextInSection(n)));
+  }
+
+  InsertRedline(rDoc: SwDoc, rCopy: CopyContext): number {
+    let nIns = 0;
+    const rData = this.pSrcRedl.data;
+
+    if ('Insert' === rData.type) {
+      // the part was inserted so copy it from the SourceDoc
+      const rSrcRedl = this.m_rSrcDoc.m_pDocumentRedlineManager;
+      const pDestRedl = lcl_CopyRange(rCopy, RedlineStart(this.pSrcRedl), RedlineEnd(this.pSrcRedl, (n) => rSrcRedl.NextInSection(n)), this.m_pStart);
+      if (lcl_AppendRedline(rDoc, pDestRedl, rData)) ++nIns;
+    } else {
+      //JP 21.09.98: Bug 55909
+      // If there already is a deleted or inserted one at the same position, we have to split it!
+      // Here the deletion leaves out what a change already covers.
+      const pDestRedl = new CmpPaM(lcl_ToCmp(this.m_pEnd!), lcl_ToCmp(this.m_pStart));
+      if (lcl_AppendRedline(rDoc, pDestRedl, rData, true)) ++nIns;
+    }
+    return nIns;
+  }
+
+  Release(): void {
+    for (const p of [this.m_pStart, this.m_pEnd]) if (p instanceof SwPosition) p.Release();
+  }
+}
+
+/**
+ * SwDoc::MergeDoc: when this document and the other one have the same original text (both with
+ * their insertions hidden), the other one's tracked changes are carried over. Returns their count,
+ * 0 when the documents cannot be merged. One undo step; `rPam` is the cursor it records.
+ */
+export function SwDoc_MergeDoc(pThis: SwDoc, rDoc: SwDoc, rPam: SwPaM): number {
+  if (rDoc === pThis) return 0;
+
+  let nRet = 0;
+
+  const nUndo = pThis.m_aUndo.length, aRedo = [...pThis.m_aRedo];
+
+  // RedlineFlags::ShowDelete on both documents: their insertions are hidden.
+  s_aDocs = [pThis, rDoc];
+  s_eHidden = 'Insert';
+
+  const rSrcDoc = rDoc;
+  // CompareMainText's CompareLines and HasDiffs, reduced: the texts are compared whole, since a
+  // hidden paragraph end joins paragraphs that are lines of their own here.
+  const aSrcText = lcl_GetHiddenText(rSrcDoc), aDstText = lcl_GetHiddenText(pThis);
+  if (aSrcText.text === aDstText.text) {
+    // we want to get all redlines from the SourceDoc
+
+    // look for all insert redlines from the SourceDoc and determine their position in the DestDoc
+    const vRedlines: SaveMergeRedline[] = [];
+    const nEndOfExtra = rSrcDoc.GetNodes().GetEndOfAutotext().GetIndex();
+    for (const pRedl of rSrcDoc.m_pDocumentRedlineManager.GetRedlineTable()) {
+      const nNd = RedlineStart(pRedl).node.GetIndex();
+      const eType = pRedl.data.type;
+      if (nEndOfExtra < nNd && ('Insert' === eType || 'Delete' === eType)) {
+        // Found the position.
+        // Then we also have to insert the redline to the line in the DestDoc.
+        vRedlines.push(new SaveMergeRedline(rSrcDoc, aSrcText, pThis, aDstText, pRedl));
+      }
+    }
+
+    if (vRedlines.length) {
+      // Carry over all into DestDoc
+      s_eHidden = 'Delete';
+      // The styles the copies need, as a step of their own.
+      InsertStylesAndFieldTypes(pThis, rPam, rSrcDoc);
+      const nodes = pThis.GetNodes();
+      const nInserts = nodes.GetEndOfInserts().GetIndex(), nAutotext = nodes.GetEndOfAutotext().GetIndex();
+      const ranges: [number, number][] = [
+        [1, nInserts - 1],
+        [nInserts + 2, nAutotext - 1],
+        [nodes.BodyStart(), nodes.GetEndOfContent().GetIndex() - 1],
+      ];
+      pThis.recordedRanges('merge-doc', rPam, ranges, () => {
+        const aCopy = new CopyContext(pThis, rSrcDoc);
+        for (const rRedline of vRedlines) nRet += rRedline.InsertRedline(pThis, aCopy);
+      });
+    }
+    for (const rRedline of vRedlines) rRedline.Release();
+  }
+
+  s_eHidden = 'Delete';
+  s_aDocs = [];
+
+  // Nothing merged: no undo step (and the redo steps stay).
   if (!nRet) {
     while (pThis.m_aUndo.length > nUndo) pThis.Undo(rPam);
     pThis.m_aRedo = aRedo;
