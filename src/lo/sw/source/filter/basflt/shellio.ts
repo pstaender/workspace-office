@@ -68,8 +68,12 @@ export function FormatToTextAttr(pThis: SwTextNode, pNd: SwTextNode): void {
   underlay(pNd, aNd);
 }
 
-/** Copies the content of another document into this one, renaming what would clash. */
-class CopyContext {
+/**
+ * Copies the content of another document into this one, renaming what would clash (also
+ * DocumentContentOperationsManager's CopyRange and CopyWithFlyInFly between documents for
+ * SwDoc::CompareDoc).
+ */
+export class CopyContext {
   // Queued sections of the inserts area (footnotes) and the autotext area (text frames).
   readonly footnotes: { src: SwStartNode; id: string }[] = [];
   readonly flys: { src: SwStartNode; id: string }[] = [];
@@ -267,6 +271,60 @@ class CopyContext {
     return a;
   }
 
+  /**
+   * The source text [from, to) of a paragraph, as this document is to hold it: its text and
+   * hints, from 0 (CopyRange within a paragraph). Footnotes in it are queued like Snap's.
+   */
+  SnapText(n: SwTextNode, from: number, to: number): { text: string; hints: SwTextAttr[] } {
+    const hints: SwTextAttr[] = [];
+    for (const h of n.m_aHints) {
+      const s = Math.max(h.nStart, from), e = Math.min(h.nEnd, to);
+      if (e <= s) continue;
+      hints.push({ nStart: s - from, nEnd: e - from, aAttrs: this.hint({ ...h.aAttrs }) });
+    }
+    return { text: n.GetText().slice(from, to), hints };
+  }
+
+  /**
+   * Builds the source nodes [first, last] before the node `at()` gives, then the footnote and
+   * text frame sections queued so far (which may queue more). Returns, per range built, the
+   * source text nodes and the text nodes made from them.
+   */
+  Build(first: number, last: number, at: () => number): { srcs: SwTextNode[]; texts: SwTextNode[] }[] {
+    const built: { srcs: SwTextNode[]; texts: SwTextNode[] }[] = [];
+    const build = (where: () => number, make: () => NodeSnap[]) => {
+      const from = this.copied.length;
+      const snaps = make();
+      built.push({ srcs: this.copied.slice(from), texts: this.rDoc.BuildNodes(where(), snaps) });
+    };
+    if (last >= first) build(at, () => this.Snap(first, last));
+    built.push(...this.BuildQueued());
+    return built;
+  }
+
+  /** Builds the footnote and text frame sections queued and not built yet. */
+  BuildQueued(): { srcs: SwTextNode[]; texts: SwTextNode[] }[] {
+    const built: { srcs: SwTextNode[]; texts: SwTextNode[] }[] = [];
+    const nodes = this.rDoc.GetNodes();
+    const build = (where: () => number, make: () => NodeSnap[]) => {
+      const from = this.copied.length;
+      const snaps = make();
+      built.push({ srcs: this.copied.slice(from), texts: this.rDoc.BuildNodes(where(), snaps) });
+    };
+    while (this.nFootnote < this.footnotes.length || this.nFly < this.flys.length) {
+      if (this.nFootnote < this.footnotes.length) {
+        const q = this.footnotes[this.nFootnote++]!;
+        build(() => nodes.GetEndOfInserts().GetIndex(), () => this.Snap(q.src.GetIndex(), q.src.EndOfSectionNode().GetIndex(), { footnote: q.id }));
+      } else {
+        const q = this.flys[this.nFly++]!;
+        build(() => nodes.GetEndOfAutotext().GetIndex(), () => this.Snap(q.src.GetIndex(), q.src.EndOfSectionNode().GetIndex(), { fly: q.id }));
+      }
+    }
+    return built;
+  }
+  private nFootnote = 0;
+  private nFly = 0;
+
   /** Snapshots of the source nodes [first, last], as this document is to hold them. */
   Snap(first: number, last: number, startId?: { footnote?: string; fly?: string }): NodeSnap[] {
     const nodes = this.rSrc.GetNodes(), d = this.rDoc;
@@ -330,13 +388,10 @@ function MergeListsAtDocumentInsertPosition(pDoc: SwDoc, node1: SwTextNode): voi
 }
 
 /**
- * SwReader::Read with a cursor: inserts the content of `rSrc`, a document an importer has read,
- * at the point of `rPam` (which has no selection), as one undo step with the styles it brings.
- * Afterwards the point is at the end of the inserted content.
+ * The paragraph, character and list styles and the field types of `rSrc` that `rDoc` lacks (the
+ * styles of an import in insert mode never overwrite), as an undo step of their own.
  */
-export function SwReader_Read(rDoc: SwDoc, rPam: SwPaM, rSrc: SwDoc): void {
-  const nUndo = rDoc.m_aUndo.length;
-  // The styles the document lacks (the styles of an import in insert mode never overwrite).
+export function InsertStylesAndFieldTypes(rDoc: SwDoc, rPam: SwPaM, rSrc: SwDoc): void {
   rDoc.LoadStyles(rPam, rSrc, { bText: true, bPage: false, bNum: true, bOverwrite: false });
   for (const t of rSrc.m_aUserFieldTypes.values()) {
     if (rDoc.m_aUserFieldTypes.has(t.GetName())) continue;
@@ -345,6 +400,16 @@ export function SwReader_Read(rDoc: SwDoc, rPam: SwPaM, rSrc: SwDoc): void {
   for (const t of rSrc.m_aSetExpFieldTypes.values()) {
     if (!rDoc.m_aSetExpFieldTypes.has(t.GetName())) rDoc.InsertFieldType(new SwSetExpFieldType(t.GetName(), t.GetType()));
   }
+}
+
+/**
+ * SwReader::Read with a cursor: inserts the content of `rSrc`, a document an importer has read,
+ * at the point of `rPam` (which has no selection), as one undo step with the styles it brings.
+ * Afterwards the point is at the end of the inserted content.
+ */
+export function SwReader_Read(rDoc: SwDoc, rPam: SwPaM, rSrc: SwDoc): void {
+  const nUndo = rDoc.m_aUndo.length;
+  InsertStylesAndFieldTypes(rDoc, rPam, rSrc);
   const nodes = rDoc.GetNodes(), srcNodes = rSrc.GetNodes();
   const pt = rPam.GetPoint();
   const ranges: [number, number][] = [
@@ -362,23 +427,9 @@ export function SwReader_Read(rDoc: SwDoc, rPam: SwPaM, rSrc: SwDoc): void {
     const aEnd = new SwPosition(pNext, 0);
 
     // The content, then the footnote and text frame sections it refers to (which may refer to more).
-    const built: { srcs: SwTextNode[]; texts: SwTextNode[] }[] = [];
-    const build = (at: () => number, make: () => NodeSnap[]) => {
-      const from = cx.copied.length;
-      const snaps = make();
-      built.push({ srcs: cx.copied.slice(from), texts: rDoc.BuildNodes(at(), snaps) });
-    };
-    build(() => pNext.GetIndex(), () => cx.Snap(srcNodes.BodyStart(), srcNodes.GetEndOfContent().GetIndex() - 1));
+    const built = cx.Build(srcNodes.BodyStart(), srcNodes.GetEndOfContent().GetIndex() - 1, () => pNext.GetIndex());
     for (const f of rSrc.m_aPageFlys) rDoc.m_aPageFlys.push(cx.flyFormat(f));
-    for (let nFootnote = 0, nFly = 0; nFootnote < cx.footnotes.length || nFly < cx.flys.length;) {
-      if (nFootnote < cx.footnotes.length) {
-        const q = cx.footnotes[nFootnote++]!;
-        build(() => nodes.GetEndOfInserts().GetIndex(), () => cx.Snap(q.src.GetIndex(), q.src.EndOfSectionNode().GetIndex(), { footnote: q.id }));
-      } else {
-        const q = cx.flys[nFly++]!;
-        build(() => nodes.GetEndOfAutotext().GetIndex(), () => cx.Snap(q.src.GetIndex(), q.src.EndOfSectionNode().GetIndex(), { fly: q.id }));
-      }
-    }
+    built.push(...cx.BuildQueued());
 
     // The marks of the copied text, before the joins move them.
     const map = new Map<SwTextNode, SwTextNode>();

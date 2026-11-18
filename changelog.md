@@ -56,6 +56,8 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
   ODT and DOCX import of positions, wrap, text boxes and `w:framePr` frames
 - Track changes: record, show or hide, accept and reject (at the cursor, in the selection, all),
   next and previous change, Manage Changes; ODT import and export, DOCX import
+- File > Compare Document (SwDoc::CompareDoc): the differences from another file
+  become tracked changes and Manage Changes opens; Tools > Options > Writer > Comparison
 - Sections with columns, hide and protect flags (Insert Section, Edit Sections); page and section
   columns with separator lines (Format > Columns); column breaks; balanced section columns
 - Several page styles with follow styles, page number restarts and their own headers and footers;

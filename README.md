@@ -28,7 +28,7 @@ This is a working editor, but **not yet feature-equivalent to desktop Writer**. 
 | Headers and footers (on or off per page style or for all of them, the header/footer button on the page with its menu, borders and background), the page number wizard, footnotes, endnotes, comments, table of contents (its entries link to the headings), index entries (Insert and Edit Index Entry, for the table of contents, the alphabetical index and user-defined indexes; also in ODT, and in DOCX as XE and TC fields), citations (Insert and Edit Citation with the document's bibliography entries, numbered or by short name; also in ODT, and in DOCX as CITATION), bookmarks (the Bookmark dialog: insert, go to, delete, rename, edit their text) and links into the document, cross-references (to reference marks, headings, numbered paragraphs, bookmarks, notes and captions; a click on one goes to its target as on a hyperlink), protecting fields and bookmarks (Tools > Protect Document), document information fields (title, subject, keywords, comments, author, dates, custom properties; fixed or updated) and statistics fields (pages in a numbering range, words, characters, paragraphs, tables, images, objects), variables (set and show variables, formulas, input fields with their dialog, number ranges with formulas, page variables, user fields; also in headers and footers, and in ODT and DOCX), the Fields dialog | Hyphenation, thesaurus; hidden bookmarks and their conditions; of a header's or footer's format: left and right margins, a fixed height (AutoFit off), line styles other than solid, shadows and backgrounds other than a colour |
 | Images and text frames anchored to page, paragraph or character, with text wrap; image mode, transparency and colour adjustments; captions of images, frames, formulas and shapes; text boxes and vertical text; signature lines (not signing) | Tracked formatting changes |
 | Sections and columns (balanced), page styles with follow styles and renumbering, Insert > Content from Document (ODT, DOCX, Word 97-2003, HTML, Markdown and text files, with their footnotes, comments, bookmarks, objects and missing styles) | Hidden text, drop caps |
-| Track changes: record, show, accept, reject, manage | RTF export |
+| Track changes: record, show, accept, reject, manage; Compare Document | RTF export; Merge Documents |
 | Spell checking in 152 languages, dictionaries downloaded on demand; spelling and grammar checking with LanguageTool (Tools > Options > LanguageTool) in the browser for English and German, or on a LanguageTool server for its languages | Vertical text, Asian layout |
 | Right-to-left and mixed-direction text | Encrypted documents |
 | Line breaking, justification, line spacing, pagination with widows, orphans, keep-with-next | |
@@ -198,6 +198,12 @@ browsers download the file instead.
 - **Right-to-left text** follows a reduced Unicode Bidirectional Algorithm (no explicit embeddings
   or isolates); justification is not applied to lines with mixed directions.
 - **Track changes** records insertions, deletions and paragraph breaks, not formatting changes.
+- **Compare Document** (File > Compare Document, and the Track Changes toolbar) follows
+  LibreOffice's comparison (by word, or by character), with these limits: there are no RSIDs, so
+  they cannot make the comparison more accurate; an inserted or deleted table has its text marked,
+  not the table itself; text of the other document's paragraphs that are copied only in part leaves
+  out its bookmarks and objects anchored to a character. As in LibreOffice, paragraphs deleted where the
+  documents first differ are shown at the end of the document.
 - **AutoCorrect** (Tools > AutoCorrect: while typing, Apply, the options dialog and word completion)
   follows Writer, but the transliteration to Old Hungarian is not ported, Apply and Edit Changes
   records only text changes (not new styles and formatting), tables drawn with `+---+` get columns

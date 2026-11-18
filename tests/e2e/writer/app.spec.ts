@@ -782,6 +782,39 @@ test('Insert > Content from Document inserts a file at the cursor', async ({ pag
   expect(errors).toEqual([]);
 });
 
+test('File > Compare Document shows the differences from a file as tracked changes', async ({ page }) => {
+  const errors = await fresh(page);
+  await page.keyboard.type('The quick red fox');
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('menuitem', { name: 'File', exact: true }).click();
+  await page.getByRole('menuitem', { name: /^Compare Document/ }).click();
+  await (await chooser).setFiles({ name: 'older.txt', mimeType: 'text/plain', buffer: Buffer.from('The quick brown fox') });
+  // The new word is an insertion, the old one follows it as a deletion; Manage Changes lists them.
+  await expect.poll(() => texts(page)).toEqual(['The quick redbrown fox']);
+  expect(await model<string[]>(page, 'sh.m_pDoc.m_pDocumentRedlineManager.GetRedlineTable().map((r) => r.data.type)')).toEqual(['Insert', 'Delete']);
+  await expect(page.getByRole('dialog', { name: 'Manage Changes' })).toBeVisible();
+  await page.screenshot({ path: 'test-results/compare-document.png' });
+  await page.keyboard.press('Escape');
+  // One undo step.
+  await page.getByTestId('document-input').focus();
+  await page.keyboard.press(`${mod}+z`);
+  expect(await texts(page)).toEqual(['The quick red fox']);
+  // Tools > Options > Comparison: by character.
+  await page.getByRole('menuitem', { name: 'Tools', exact: true }).click();
+  await page.getByRole('menuitem', { name: /^Options/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'Options' });
+  await dialog.getByRole('tab', { name: 'Comparison' }).click();
+  await dialog.getByLabel('By character').check();
+  await dialog.getByRole('button', { name: 'OK' }).click();
+  expect(await model<number>(page, 'globalThis.__writer.compareOptions.eCmpMode')).toBe(2);
+  const chooser2 = page.waitForEvent('filechooser');
+  await page.getByRole('menuitem', { name: 'File', exact: true }).click();
+  await page.getByRole('menuitem', { name: /^Compare Document/ }).click();
+  await (await chooser2).setFiles({ name: 'older.txt', mimeType: 'text/plain', buffer: Buffer.from('The quick rod fox') });
+  await expect.poll(() => texts(page)).toEqual(['The quick reod fox']);
+  expect(errors).toEqual([]);
+});
+
 test('an image is inserted from a file and painted', async ({ page }) => {
   const errors = await fresh(page);
   await page.keyboard.type('Logo: ');

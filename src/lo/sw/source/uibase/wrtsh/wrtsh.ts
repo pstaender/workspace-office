@@ -25,6 +25,7 @@ import { FindAnchor } from '../../core/fields/reffld.ts';
 import { SwDoc, SwPosition, type SwFlyClip, type SwViewData, type SplitTable_HeadlineOption, type TableMergeErr } from '../../../inc/doc.ts';
 import { SwPaM } from '../../../inc/pam.ts';
 import { SwReader_Read } from '../../filter/basflt/shellio.ts';
+import { SwDoc_CompareDoc, type SwCompareOptions } from '../../core/doc/doccomp.ts';
 import { SwRootFrame, type SwCellFrame, type SwTabFrame } from '../../core/layout/pagechg.ts';
 import { FormatParagraph, LineRangeX, LineXAt } from '../../core/text/itrform2.ts';
 import { NumberingType } from '../../../../i18npool/source/defaultnumberingprovider/defaultnumberingprovider.ts';
@@ -1118,6 +1119,19 @@ export class SwWrtShell {
     if (this.HasSelection()) this.DelRight(); // delete selections
     SwReader_Read(this.m_pDoc, this.m_pCursor, rSrc); // and insert document
     this.EndUndo(nUndo);
+  }
+
+  /**
+   * SwView::InsertMedium for SID_DOCUMENT_COMPARE (SwEditShell::CompareDoc), once the other
+   * document is read into `rSrc`: the selection is cancelled (EnterStdMode), then this document gets
+   * the differences as tracked changes. Returns the count of differences found (0 for none).
+   */
+  CompareDoc(rSrc: SwDoc, opts?: SwCompareOptions): number {
+    if (this.readonlyRefused()) return 0;
+    this.m_nUpDownX = null;
+    this.m_aPending = {};
+    this.m_pCursor.DeleteMark(); // delete selections
+    return SwDoc_CompareDoc(this.m_pDoc, rSrc, this.m_pCursor, opts);
   }
 
   // --- comments (wrtsh1.cxx InsertPostIt) ---

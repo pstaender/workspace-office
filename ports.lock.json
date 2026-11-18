@@ -978,6 +978,9 @@
       "sw/source/core/crsr/crossrefbookmark.cxx": "b1e403c9178b698f4c5f76340aad5fa20b13c4f7",
       "sw/source/core/doc/docbm.cxx": "8b7cbddb82dd7c67e9cb761231b80b9c1a34005c"
     },
+    "src/lo/sw/source/core/doc/doccomp.ts": {
+      "sw/source/core/doc/doccomp.cxx": "e88d78b332d6de44d4898ba18cf0ee5d690ed058"
+    },
     "src/lo/sw/source/core/doc/docsort.ts": {
       "sw/inc/sortopt.hxx": "2fee87189d016e7705e67ab3febfdb8646959093",
       "sw/source/core/doc/docsort.cxx": "083df79ae5fc441a2f0841d4ac05210b03aa5919"

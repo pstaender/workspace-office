@@ -40,6 +40,7 @@ import { autoCompleteWords, ensureLists, initAutoCorrect } from './autocorrect.t
 import { SvxAutoCorrCfg } from '@lo/editeng/source/misc/acorrcfg.ts';
 import type { SvxAutoCorrect } from '@lo/editeng/source/misc/svxacorr.ts';
 import { CollectAutoCmplWrds } from '@lo/sw/source/core/txtnode/txtedt.ts';
+import { DEFAULT_COMPARE_OPTIONS, type SwCompareOptions } from '@lo/sw/source/core/doc/doccomp.ts';
 import { SwViewOption } from '@lo/sw/inc/viewopt.ts';
 import { CollabAuthError, fetchShared, SHARED_URL_PARAM, type CollabAccess, type CollabSession } from '@shell/collab.ts';
 import { WriterCollab, type CollabHost, type WriterPresence } from './collab.ts';
@@ -207,6 +208,13 @@ export class Controller extends AppController<SwDoc, Exclude<DialogId, null>, Vi
     try { localStorage.setItem('writer:numberRecognition', String(on)); } catch { /* storage may be unavailable */ }
     this.sh.m_bInsTableFormatNum = on;
     this.notify();
+  }
+  /** Tools > Options > Writer > Comparison (SwModuleOptions' Comparison settings). */
+  get compareOptions(): SwCompareOptions {
+    try { return { ...DEFAULT_COMPARE_OPTIONS, ...JSON.parse(readSetting('writer:comparison') ?? '{}') as Partial<SwCompareOptions>, bUseRsid: false }; } catch { return DEFAULT_COMPARE_OPTIONS; }
+  }
+  set compareOptions(o: SwCompareOptions) {
+    try { localStorage.setItem('writer:comparison', JSON.stringify({ eCmpMode: o.eCmpMode, bIgnorePieces: o.bIgnorePieces, nPieceLen: o.nPieceLen })); } catch { /* storage may be unavailable */ }
   }
   private unsubscribeDoc: () => void = () => {};
   /** The input field the Input Field dialog edits (SwWrtShell::StartInputFieldDlg), by node index and position. */
@@ -1022,7 +1030,7 @@ export class Controller extends AppController<SwDoc, Exclude<DialogId, null>, Vi
    * file read into a document of its own, or null for a type no filter reads (or a broken package
    * the user does not have repaired).
    */
-  private async readDocument(file: File): Promise<{ doc: SwDoc; lost: string[] } | null> {
+  private async readDocument(file: File, unsupported = 'insertdoc.unsupported'): Promise<{ doc: SwDoc; lost: string[] } | null> {
     if (/\.(md|markdown)$/i.test(file.name) || file.type === 'text/markdown') {
       const { mdParse } = await import('./markdown.ts');
       return ImportMarkdown(await file.text(), mdParse);
@@ -1033,7 +1041,7 @@ export class Controller extends AppController<SwDoc, Exclude<DialogId, null>, Vi
     if (/\.o[dt]t$/i.test(file.name)) return (await this.importPackage(file.name, (repair) => ImportODT(data, repair)))?.result ?? null;
     if (/\.do[ct]$/i.test(file.name) || file.type === 'application/msword') return ImportDOC(data);
     if (/\.do[ct]x$/i.test(file.name)) return (await this.importPackage(file.name, (repair) => ImportDOCX(data, repair)))?.result ?? null;
-    this.setMessage(t('insertdoc.unsupported', { name: file.name }));
+    this.setMessage(t(unsupported, { name: file.name }));
     return null;
   }
 
@@ -1061,6 +1069,35 @@ export class Controller extends AppController<SwDoc, Exclude<DialogId, null>, Vi
     input.type = 'file';
     input.accept = '.odt,.ott,.docx,.dotx,.doc,.dot,.txt,.md,.markdown,.html,.htm,.xhtml';
     input.onchange = () => { if (input.files?.[0]) void this.insertDocFile(input.files[0]); };
+    input.click();
+  }
+
+  /**
+   * SwView::InsertMedium for SID_DOCUMENT_COMPARE: the open document gets the differences from the
+   * file (its older version, usually) as tracked changes, and Manage Changes opens when there are
+   * any (FN_REDLINE_ACCEPT). What the file's filter does not support yet is not compared.
+   */
+  async compareDocFile(file: File): Promise<void> {
+    try {
+      const r = await this.readDocument(file, 'comparedoc.unsupported');
+      if (!r) return;
+      // The fonts its deleted text brings, before the layout uses them.
+      await this.preloadFonts(r.doc, false);
+      const nFound = this.sh.CompareDoc(r.doc, this.compareOptions);
+      if (r.lost.length) this.setMessage(t('comparedoc.lost', { name: file.name, what: r.lost.join('; ') }));
+      this.notify();
+      if (nFound > 0) this.setDialog('redlines'); // show Redline browser
+    } catch (e) {
+      this.setMessage(t('comparedoc.failed', { name: file.name, error: (e as Error).message }));
+    }
+  }
+
+  /** SID_DOCUMENT_COMPARE without a file name: SwView::InsertDoc's file dialog. */
+  compareDocFromDisk(): void {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.odt,.ott,.docx,.dotx,.doc,.dot,.txt,.md,.markdown,.html,.htm,.xhtml';
+    input.onchange = () => { if (input.files?.[0]) void this.compareDocFile(input.files[0]); };
     input.click();
   }
 

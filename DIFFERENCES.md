@@ -69,6 +69,14 @@ HTML is read and written by the port of LibreOffice's "HTML Document (Writer)" f
 | Tracked changes are written as plain text: deleted text appears as if it were not deleted. | Insertions are written as INS, deletions as DEL, with the author and date. | The page shows which text was changed, as the Markdown export does. |
 | The sectioning elements of HTML5 (SECTION, ARTICLE, ASIDE, NAV, MAIN, HEADER, FOOTER, FIGURE, FIGCAPTION, DETAILS, SUMMARY, HGROUP) are unknown tags: their text runs on into the paragraph around them. | They are read as DIV: their content starts a paragraph of its own. | Today's pages use these elements for most of their blocks. |
 
+## Compare Document (File > Compare Document)
+
+| LibreOffice | Here | Why |
+| --- | --- | --- |
+| Tools > Options > Writer > Comparison has a frame "Random number to improve accuracy of document comparison" (take RSIDs into account, store them). In Auto mode, documents with the same RSID root (versions of one document) are compared by character, using the RSIDs, others by word. | The frame is left out, and Auto always compares by word, ignoring matching pieces of up to 3 characters. | Documents here have no RSIDs. |
+| Where an inserted paragraph's end is also part of a deletion (deleted text placed after an inserted paragraph), the deletion is stacked on the insertion: accepting or rejecting all removes that paragraph end. | The paragraph end is only deleted: accepting all gives the newer document, but rejecting all keeps an empty paragraph there. | A tracked change cannot be stacked on another one here. |
+| An inserted or deleted table is tracked as a table. | The text in its cells is tracked; accepting or rejecting the change leaves the table, empty. | Tables cannot be tracked changes here. |
+
 ## Versions (File > Versions)
 
 Versions are stored in the ODT as LibreOffice stores them (`VersionList.xml` and `Versions/`), so

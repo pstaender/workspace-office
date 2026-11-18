@@ -1,0 +1,1248 @@
+[
+{
+"old": [
+"version morning morning over 2024 before grey sunrise runs!",
+"dog lazy color 2024 gray brown green sunrise",
+"draft 2024 into deep grey over.",
+"forest version green colour lazy deep!",
+"while gray before brown sing."
+],
+"new": [
+"version morning away over before grey sunrise runs!",
+"dog morning laxy color 2024 gray brown green sunrise",
+"draft 2024 into while grey over.",
+"forest version green final deep colour deep!",
+"gray before brown"
+],
+"mode": 0,
+"result": [
+"version morning [+away over+][-morning over 2024-] before grey sunrise runs!",
+"dog [+morning laxy+][-lazy-] color 2024 gray brown green sunrise",
+"draft 2024 into [+while+][-deep-] grey over.",
+"forest version green [+final deep colour+][-colour lazy-] deep!",
+"[-while -]gray before brown[- sing.-]"
+]
+},
+{
+"old": [
+"over birds morning 2024 sing before brown!",
+"",
+"grey cat 2024 dog grey into deep.",
+"grey color version sing 2024 cat the dog while every,",
+"every draft morning fox birds lazy morning",
+"far away dog runs fox birds final before while grey!"
+],
+"new": [
+"over birds morning 2024 sing before brown!",
+" xway far",
+"grey cat 2024 dog grey into deep.",
+"grey report color version lazy 2024 cat the dog while every,",
+"far away dog while fox birds final before while grey!"
+],
+"mode": 1,
+"result": [
+"over birds morning 2024 sing before brown!",
+"[+ xway far",
+"+][-",
+"-]grey cat 2024 dog grey into deep.",
+"grey [+report +]color version [+lazy+][-sing-] 2024 cat the dog while every,",
+"[+far+][-every-] [+away+][-draft-] [+dog+][-morning-] [+while +]fox birds [+final+][-lazy-] [+before while grey!+][-morning",
+"far away dog runs fox birds final before while grey!-]"
+]
+},
+{
+"old": [
+"a fox forest green far before loudly sing far deep deep,",
+"draft loudly into 2024 and a into away draft version a into away."
+],
+"new": [
+"color and runs 2024 color before before over gray grey colour lazy.",
+"a fox forest green far before loudly sing version deep deep,",
+"grey sunrise final while report.",
+"draft into 2024 color a into away version a into away."
+],
+"mode": 2,
+"result": [
+"[+color and runs 2024 color before before over gray grey colour lazy.",
+"+][-a fox forest green far before loudly sing far deep deep,",
+"-][+a fox forest green far before loudly sing version deep deep,",
+"+][-draft loudly into 2024 and a into away draft version a into away.",
+"-][+grey sunrise final while report.",
+"draft into 2024 color a into away version a into away.+]"
+]
+},
+{
+"old": [
+"green forest quick runs loudly report."
+],
+"new": [
+"green forest quick runs loudly report."
+],
+"mode": 0,
+"result": [
+"green forest quick runs loudly report."
+]
+},
+{
+"old": [
+"birds fox grey deep every loudly runs fox sing,",
+"a version color color dog over morning!",
+"final morning green before while forest before,",
+"a jumps gray forest runs.",
+"grey sing version color sunrise gray version every morning fox color far morning",
+"a morning fox jumps version into deep."
+],
+"new": [
+"birds fox grey deep every loudly runs away sing,",
+"a version color color dog over into morning!",
+"sing final morning green before while forest before,",
+"color the and cat",
+"a bxown jumps gray forest runs.",
+"grey sing version color sunrise gray version everymorning fox color far",
+"a before morning fox jumps version into deep."
+],
+"mode": 1,
+"result": [
+"birds fox grey deep every loudly runs [+away+][-fox-] sing,",
+"a version color color dog over [+into +]morning!",
+"[+sing +]final morning green before while forest before,",
+"[+color the and cat",
+"+]a [+bxown +]jumps gray forest runs.",
+"grey sing version color sunrise gray version [+everymorning+][-every-] [-morning -]fox color far[- morning-]",
+"a [+before +]morning fox jumps version into deep."
+]
+},
+{
+"old": [
+"a report.",
+"grey over quick lazy draft color far final cat brown far every forest",
+"while a birds 2024 colour 2024 far green jumps,"
+],
+"new": [
+"a report.",
+"grey over quick lazy draft final cat brown far every forest",
+"while a birds 2024 fox colour 2024 far fox"
+],
+"mode": 2,
+"result": [
+"a report.",
+"grey over quick lazy draft [-color far -]final cat brown far every forest",
+"while a birds 2024 [+fox +]colour 2024 far [+fox+][-green jumps,-]"
+]
+},
+{
+"old": [
+"jumps the colour cat report lazy final away lazy deep lazy"
+],
+"new": [
+"jumps the colour cat report lazy final before lazy runs lazy"
+],
+"mode": 0,
+"result": [
+"jumps the colour cat report lazy final [+before lazy runs+][-away lazy deep-] lazy"
+]
+},
+{
+"old": [
+"a final forest color grey deep sunrise,",
+"",
+"the away away.",
+"sing color while the gray the sing.",
+"quick fox runs version sing 2024"
+],
+"new": [
+"a final forest deep grey deep sunrise,",
+"",
+"the away away.",
+"sing color while the grey gray the sing.",
+"quick fox runs sing brown fox",
+"report morning gray sunrise the!"
+],
+"mode": 1,
+"result": [
+"a final forest [+deep+][-color-] grey deep sunrise,",
+"",
+"the away away.",
+"sing color while the [+grey +]gray the sing.",
+"quick fox runs [-version -]sing [+brown fox+][-2024-][+",
+"report morning gray sunrise the!+]"
+]
+},
+{
+"old": [
+"jumps jumps over far report",
+"and every sing into",
+"dog draft sunrise runs fox,",
+"sunrise the cat forest version report grey.",
+"green version final draft the final fox,",
+"every far cat final every before sunrise lazy far before final loudly",
+"report sunrise while jumps version every green forest fox morning report draft"
+],
+"new": [
+"jumps sing over deep far report",
+"and every sing into",
+"dog draft sunrise runs draft gray runs",
+"sunrise the cat forest version report grey.",
+"green version final draft the final fox,",
+"every far cat final every before sunrise final far before birds loudly dog",
+"report sunrise while jumps version every green forest fox morning report draft"
+],
+"mode": 2,
+"result": [
+"jumps [-jump-]s[+ing+] over[+ deep+] far report",
+"and every sing into",
+"dog draft sunrise runs [+dra+]f[+t gray runs+][-ox,-]",
+"sunrise the cat forest version report grey.",
+"green version final draft the final fox,",
+"every far cat final every before sunrise [+fin+][-l-]a[+l+][-zy-] far before [+b+][-f-]i[+rds+][-nal-] loudly[+ dog+]",
+"report sunrise while jumps version every green forest fox morning report draft"
+]
+},
+{
+"old": [
+""
+],
+"new": [
+"final sunrise!",
+"",
+"morning and sunrise sing final lazy,"
+],
+"mode": 0,
+"result": [
+"[+final sunrise!",
+"",
+"morning and sunrise sing final lazy,+]"
+]
+},
+{
+"old": [
+"2024 sunrise while report morning colour report the the green forest a,",
+"color and gray.",
+"jumps away before the lazy green"
+],
+"new": [
+"2024 sunrise report morning report the sing the green forest a,",
+"color and gray.",
+"jumps away before a the lazy green"
+],
+"mode": 1,
+"result": [
+"2024 sunrise [-while -]report morning [-colour -]report the[+ sing+] the green forest a,",
+"color and gray.",
+"jumps away before [+a +]the lazy green"
+]
+},
+{
+"old": [
+"",
+"runs morning."
+],
+"new": [
+" sing forest report"
+],
+"mode": 2,
+"result": [
+"[+ sing forest report",
+"+][-runs morning.",
+"-]"
+]
+},
+{
+"old": [
+"the brown green."
+],
+"new": [
+"quick the brown green."
+],
+"mode": 0,
+"result": [
+"[+quick +]the brown green."
+]
+},
+{
+"old": [
+"quick sunrise over cat.",
+"and quick the cat report green over into every gray into final",
+"jumps deep green a morning!",
+"version away cat colour lazy sing away every."
+],
+"new": [
+"a sunrise over draft",
+"version away cat colour dog the every."
+],
+"mode": 1,
+"result": [
+"[+a+][-quick-] sunrise over [+draft+][-cat.-]",
+"[+version away cat colour dog the every.",
+"+][-jumps deep green a morning!",
+"version away cat colour lazy sing away every.",
+"and quick the cat report green over into every gray into final-]"
+]
+},
+{
+"old": [
+"color fox!",
+"loudly away the fox over over fox while into runs colour and morning,",
+"and forest."
+],
+"new": [
+"a fox!",
+"loudly away the fox over over fox while into runs colour and morning, sing",
+"forest forest."
+],
+"mode": 2,
+"result": [
+"[+a+][-color-] fox!",
+"loudly away the fox over over fox while into runs colour and morning,[+ sing",
+"forest+][-and-] forest."
+]
+},
+{
+"old": [
+"draft report runs green away loudly sing final grey into.",
+"a colour lazy final final loudly quick grey draft.",
+"sing far green forest brown a lazy version over,",
+"loudly green sunrise morning quick every morning deep into report,"
+],
+"new": [
+"draft report far runs green the loudly sing final grey into.",
+"birds birds runs while grey loudly color deep sing color and",
+"a colour lazy final final loudly quick grey draft.",
+"sing far green forest dog lazy version morning over,",
+"green sunrise morning lazy every deep into report,"
+],
+"mode": 0,
+"result": [
+"draft report [+far +]runs green [+the+][-away-] loudly sing final grey into.",
+"[+birds birds runs while grey loudly color deep sing color and",
+"+]a colour lazy final final loudly quick grey draft.",
+"sing far green forest [+dog lazy version morning+][-brown a lazy version-] over,",
+"[-loudly -]green sunrise morning [+lazy every+][-quick every morning-] deep into report,"
+]
+},
+{
+"old": [
+"forest lazy the draft runs a gray every grey report deep fox,"
+],
+"new": [
+"forest lazy the draft runs every gray every grey report deep fox,"
+],
+"mode": 1,
+"result": [
+"forest lazy the draft runs [+every+][-a-] gray every grey report deep fox,"
+]
+},
+{
+"old": [
+""
+],
+"new": [
+"",
+"away quick fox,",
+"draft deep"
+],
+"mode": 2,
+"result": [
+"[+",
+"away quick fox,",
+"draft deep+]"
+]
+},
+{
+"old": [
+"morning quick birds gray and!",
+"green lazy.",
+"loudly draft cat final final report",
+"deep while 2024 forest color far over fox deep sunrise",
+"a loudly green grey 2024 birds quick into over deep every final,",
+"green away final color into",
+"jumps 2024 draft quick birds report draft"
+],
+"new": [
+"morning brown birds jumps gray and! dog",
+"a",
+"quick draft colour cat finax final report",
+"deep while 2024 forest final color far the fox cat sunrise",
+"a loudly green grey 2024 birds quick into over deep every final,",
+"green away final green color into over",
+"jumps 2024 draft quick birds report draft"
+],
+"mode": 0,
+"result": [
+"morning [+brown birds jumps +][-quick birds -]gray and![+ dog",
+"a",
+"+][-green lazy.",
+"-][+quick draft colour cat finax+][-loudly draft cat final-] final report",
+"deep while 2024 forest [+final +]color far [+the fox cat+][-over fox deep-] sunrise",
+"a loudly green grey 2024 birds quick into over deep every final,",
+"green away final [+green color into over+][-color into-]",
+"jumps 2024 draft quick birds report draft"
+]
+},
+{
+"old": [
+"quick report grey runs every the while dog 2024.",
+"and into loudly quick draft dog sunrise every grey final over into forest,",
+"loudly colour forest lazy deep a 2024 draft morning dog gray.",
+"report colour gray away color over a quick."
+],
+"new": [
+"qick grey runs every the while dog 2024.",
+"and into loudly quick draft dog sunrise every grey final a into forest,",
+"loudly colour forest lazy deep a 2024 draft morning dog gray.",
+"quick final a green over a!",
+"report colour gray away color over a quick."
+],
+"mode": 1,
+"result": [
+"[+qick+][-quick report-] grey runs every the while dog 2024.",
+"and into loudly quick draft dog sunrise every grey final [+a+][-over-] into forest,",
+"loudly colour forest lazy deep a 2024 draft morning dog gray.",
+"[+quick final a green over a!",
+"+]report colour gray away color over a quick."
+]
+},
+{
+"old": [
+"into deep deep birds the over green far.",
+"green over green every fox gray.",
+"dog grey cat color fox a colour draft birds report gray deep over.",
+"sunrise quick version away and version final sunrise version colour before runs",
+"birds jumps green",
+"brown before runs sing into brown every into sing away.",
+"loudly final over jumps morning"
+],
+"new": [
+"into deep deep birds the over green quick far. over",
+"green over green before fox quick grayx",
+"before grey cat color fox forest colour draft birds report dog gray deep over.",
+"birds jumps green",
+"brown before before runs sing into green morning into sing away.",
+"loudly over jumps grey",
+"sunrise the every grey far 2024 quick cat!"
+],
+"mode": 2,
+"result": [
+"into deep deep birds the over green [+quick +]far.[+ over+]",
+"green over green [+b+]e[+fo+][-ve-]r[+e+][-y-] fox [+quick +]gray[+x+][-.-]",
+"[+bef+][-d-]o[+re+][-g-] grey cat color fox [+forest+][-a-] colour draft birds report[+ dog+] gray deep over.",
+"[-sunrise quick version away and version final sunrise version colour before runs",
+"-]birds jumps green",
+"brown before [+befo+]r[+e r+]uns sing into [+g+][-b-]r[-own -]e[-v-]e[+n mo+]r[+ning+][-y-] into sing away.",
+"loudly [-final -]over jumps [-mornin-]g[+rey",
+"sunrise the every grey far 2024 quick cat!+]"
+]
+},
+{
+"old": [
+"the cat brown deep and",
+"grey color brown forest version runs green quick morning every loudly",
+"version grey before before while into birds deep loudly and birds morning,",
+"2024 away report color color,",
+"the over",
+"runs fox sunrise loudly green dog away draft and loudly,"
+],
+"new": [
+"draft cat!",
+"the cat brown deep and",
+"colour color brown forest version runs grouen morning every loudly",
+"lazy grey deep brown jumps fox away 2024 lazy deep!",
+"version grey before before while into birds deep loudly and birds morning,",
+"2024 away report color color,",
+"the over",
+"runs fox sunrise loudly green dog away draft and loudly,"
+],
+"mode": 0,
+"result": [
+"[+draft cat!",
+"+]the cat brown deep and",
+"[+colour+][-grey-] color brown forest version runs [+grouen+][-green quick-] morning every loudly",
+"[+lazy grey deep brown jumps fox away 2024 lazy deep!",
+"+]version grey before before while into birds deep loudly and birds morning,",
+"2024 away report color color,",
+"the over",
+"runs fox sunrise loudly green dog away draft and loudly,"
+]
+},
+{
+"old": [
+"jumps sunrise deep far runs colour fox brown dog quick fox!",
+"far fox report away fox morning brown!",
+"colour far a colour!",
+"",
+"birds away report green sing.",
+"final quick over jumps fox fox and final before a over before,",
+"the grey version into colour sunrise final morning fox cat cat!"
+],
+"new": [
+"report gray,",
+"jumps sunrise deep far runs colour fox green dog quick fox!",
+"grey far fox report away brown brown!",
+"a 2024 a forest away far.",
+"before colour fr colour!",
+"and  over",
+"birds away report green sing.",
+"final quick over jumps fox deep and final a before a fox before,",
+"the greyoubrown into colour sunrise final morning fox cat cat! runs"
+],
+"mode": 1,
+"result": [
+"[+report gray,",
+"+]jumps sunrise deep far runs colour fox [+green+][-brown-] dog quick fox!",
+"[+grey +]far fox report away [+brown+][-fox morning-] brown!",
+"[+a 2024 a forest away far.",
+"+][-colour far a colour!",
+"-][+before colour fr colour!",
+"and  over",
+"+][-",
+"-]birds away report green sing.",
+"final quick over jumps fox [+deep+][-fox-] and final [+a +]before a [+fox+][-over-] before,",
+"the [+greyoubrown+][-grey-] [-version -]into colour sunrise final morning fox cat cat![+ runs+]"
+]
+},
+{
+"old": [
+"every draft over morning sunrise birds draft while draft cat final!",
+"dog forest away",
+"and fox grey runs version loudly jumps sunrise before and!"
+],
+"new": [
+"deep dog forest away"
+],
+"mode": 2,
+"result": [
+"[+deep dog forest away",
+"+][-and fox grey runs version loudly jumps sunrise before and!",
+"every draft over morning sunrise birds draft while draft cat final!",
+"dog forest away-]"
+]
+},
+{
+"old": [
+"a final forest far brown dog,",
+"2024 2024 a version sunrise the far a",
+"jumps while far quick jumps forest report dog every",
+"green birds birds cat over quick forest lazy far quick forest the,"
+],
+"new": [
+"a final color green forest far brown dog,",
+"jumps while quick jumps forest report dog colour",
+"green birds birds cat over quick forest gray lazy far quick forest the,"
+],
+"mode": 0,
+"result": [
+"a final [+color green +]forest far brown dog,",
+"[-2024 2024 a version sunrise the far a",
+"-]jumps while [-far -]quick jumps forest report dog [+colour+][-every-]",
+"green birds birds cat over quick forest [+gray +]lazy far quick forest the,"
+]
+},
+{
+"old": [
+"grey lazy morning every gray and green while sing forest sunrise grey.",
+"grey while while birds over dog fox runs gray before every!",
+"deep sing dog green report color deep.",
+"report 2024 and 2024 draft grey."
+],
+"new": [
+"grey color morning every gray and green while sing forest sunrise grey.",
+"while while birds over dog fox runs gray grey cat every!",
+"gray sunrise quick every deep.",
+"deep sing dog green report color deep.",
+"sunrise report 2024 and draft grey."
+],
+"mode": 1,
+"result": [
+"grey [+color+][-lazy-] morning every gray and green while sing forest sunrise grey.",
+"[-grey -]while while birds over dog fox runs gray [+grey cat+][-before-] every!",
+"[+gray sunrise quick every deep.",
+"+]deep sing dog green report color deep.",
+"[+sunrise +]report 2024 and[- 2024-] draft grey."
+]
+},
+{
+"old": [
+"grey version and!"
+],
+"new": [
+"report every cat and lazy into sing draft the every report loudly a.",
+"grey version and!"
+],
+"mode": 2,
+"result": [
+"[+report every cat and lazy into sing draft the every report loudly a.",
+"+]grey version and!"
+]
+},
+{
+"old": [
+"before fox colour runs while lazy report quick gray version brown quick!"
+],
+"new": [
+"before fox colour runs while lazy report quick gray version brown quick!"
+],
+"mode": 0,
+"result": [
+"before fox colour runs while lazy report quick gray version brown quick!"
+]
+},
+{
+"old": [
+"deep runs loudly jumps green every away report before."
+],
+"new": [
+"fox runs loudly jumps green every away",
+"forest color far sunrise sing before lazy grey!"
+],
+"mode": 1,
+"result": [
+"[+fox+][-deep-] runs loudly jumps green every away[- report before.-][+",
+"forest color far sunrise sing before lazy grey!+]"
+]
+},
+{
+"old": [
+"every far loudly fox sing the loudly colour",
+"cat brown birds over while lazy"
+],
+"new": [
+"every far loudly fox sing the loudly colour",
+"dog cat brown birds over while lazy"
+],
+"mode": 2,
+"result": [
+"every far loudly fox sing the loudly colour",
+"[+dog +]cat brown birds over while lazy"
+]
+},
+{
+"old": [
+"brown fox dog dog 2024 brown color green,",
+"",
+"away green far colour version gray green far sunrise.",
+"deep grey brown gray far cat final quick 2024 sing color the!"
+],
+"new": [
+"brown sunrise dog dog 2024 before color birds",
+"morning ",
+"deep grey brown gray far cat final quick 2024 sing color the!"
+],
+"mode": 0,
+"result": [
+"brown [+sunrise+][-fox-] dog dog 2024 [+before color birds+][-brown color green,-]",
+"[+morning ",
+"+][-",
+"away green far colour version gray green far sunrise.",
+"-]deep grey brown gray far cat final quick 2024 sing color the!"
+]
+},
+{
+"old": [
+""
+],
+"new": [
+"away morning the green into every color draft sing loudly brown every away!",
+""
+],
+"mode": 1,
+"result": [
+"[+away morning the green into every color draft sing loudly brown every away!",
+"+]"
+]
+},
+{
+"old": [
+"version sunrise colour sunrise colour runs before quick while draft lazy",
+"final before colour version color quick the lazy while,"
+],
+"new": [
+"version colour cat sunrise colour runs before quick while draft lazy",
+"runs final before colour version color quick the lazy while,",
+"into grey over the quick sunrise version quick before birds lazy runs."
+],
+"mode": 2,
+"result": [
+"version [-sunrise -]colour[+ cat+] sunrise colour runs before quick while draft lazy",
+"[+runs +]final before colour version color quick the lazy while,[+",
+"into grey over the quick sunrise version quick before birds lazy runs.+]"
+]
+},
+{
+"old": [
+"report far fox dog brown loudly grey fox 2024 sunrise away morning!",
+"",
+"final report draft forest loudly cat loudly.",
+"grey birds runs brown 2024 every a colour far report jumps a sunrise!",
+"color colour,",
+"final runs lazy final fox every lazy,"
+],
+"new": [
+"report far fox dog brown loudly grey fox 2024 sunrise away morning!",
+"",
+"final dog loudly cat loudly.",
+"grey birds runs brown 2024 every a colour far report jumps a sunrise!",
+"color colour,",
+"final runs lazy final fox every lazy,"
+],
+"mode": 0,
+"result": [
+"report far fox dog brown loudly grey fox 2024 sunrise away morning!",
+"",
+"final [+dog+][-report draft forest-] loudly cat loudly.",
+"grey birds runs brown 2024 every a colour far report jumps a sunrise!",
+"color colour,",
+"final runs lazy final fox every lazy,"
+]
+},
+{
+"old": [
+"gray quick green morning away color colour!",
+"a version brown jumps color quick the before jumps lazy brown",
+"a sing jumps final green gray brown final final morning every",
+"far fox version.",
+"",
+"2024 grey colour fox into far report before morning loudly!",
+"final sunrise 2024 while forest dog"
+],
+"new": [
+"gray quick green morning birds color colour!",
+"a version brown jumps color quick the before jumps lazy brown",
+"a sing jumps brown green gray brown far final morning every",
+"2024 far fox versionx",
+"",
+"2024 grey colour fox into far report before mornig loudly! version",
+"final sunrise 2024 while forest dog"
+],
+"mode": 1,
+"result": [
+"gray quick green morning [+birds+][-away-] color colour!",
+"a version brown jumps color quick the before jumps lazy brown",
+"a sing jumps [+brown+][-final-] green gray brown [+far+][-final-] final morning every",
+"[+2024 +]far fox [+versionx+][-version.-]",
+"",
+"2024 grey colour fox into far report before [+mornig+][-morning-] loudly![+ version+]",
+"final sunrise 2024 while forest dog"
+]
+},
+{
+"old": [
+"before runs fox brown deep 2024 draft forest sunrise jumps 2024 version while!",
+"brown birds",
+"colour before color colour far birds report lazy before away final.",
+"cat jumps version forest away fox",
+"brown forest every before quick before birds 2024 grey deep forest dog and!",
+"while gray report"
+],
+"new": [
+"before runs fox brown deep 2024 draft forest sunrise jumps 2024 version while!",
+"grey sing birds",
+"before color colour far version report lazy before away final. dog",
+"cat jumps version forest away fox",
+"brown forest every before quick before birds 2024 grey deep forest dog and!"
+],
+"mode": 2,
+"result": [
+"before runs fox brown deep 2024 draft forest sunrise jumps 2024 version while!",
+"[+g+][-b-]r[+ey si+][-ow-]n[+g+] birds",
+"[-colour -]before color colour far [+ve+][-bi-]r[-d-]s[+ion+] report lazy before away final.[+ dog+]",
+"cat jumps version forest away fox",
+"brown forest every before quick before birds 2024 grey deep forest dog and![-",
+"while gray report-]"
+]
+},
+{
+"old": [
+"final gray sunrise before version forest color cat forest 2024 2024 runs,",
+"2024 2024",
+"draft and version away grey fox brown sunrise colour brown"
+],
+"new": [
+"final gray birds before version forest color cat forest 2024 2024 jumps runs,",
+"20x4 gray",
+"draft and version away grey fox brown sunrise colour brown"
+],
+"mode": 0,
+"result": [
+"final gray [+birds+][-sunrise-] before version forest color cat forest 2024 2024[+ jumps+] runs,",
+"[+20x4 gray",
+"+][-2024 2024",
+"-]draft and version away grey fox brown sunrise colour brown"
+]
+},
+{
+"old": [
+"lazy runs and brown morning draft.",
+"sunrise every 2024!",
+"grey report every deep birds birds deep jumps draft every a grey",
+"far gray deep morning brown grey gray every,",
+"report report quick away runs"
+],
+"new": [
+"lazy runs and brown morning draft.",
+"color 2024 draft gray,",
+"sunrise every 2024! every",
+"grey report every deep birds birds deep jumps draft every a grey",
+"far gray deep morning brown grey gray every,",
+"report quick color"
+],
+"mode": 1,
+"result": [
+"lazy runs and brown morning draft.",
+"[+color+][-sunrise-] [-every -]2024[+ draft gray,+][-!-]",
+"[+sunrise every 2024! every",
+"+]grey report every deep birds birds deep jumps draft every a grey",
+"far gray deep morning brown grey gray every,",
+"report [-report -]quick [+color+][-away runs-]"
+]
+},
+{
+"old": [
+"final 2024 fox sing brown forest runs sing report and sunrise final draft."
+],
+"new": [
+"green morning cat and 2024 final morning away",
+"final fox sing brown forest runs sing report an sunrise final draft."
+],
+"mode": 2,
+"result": [
+"[-final 2024 fox sin-]g[- b-]r[+ee+][-ow-]n [+m+][-f-]or[-est ru-]n[-s s-]ing [+ca+][-repor-]t and [+2024+][-sunrise-] final [+mo+][-d-]r[+ning +]a[+way+][-ft.-][+",
+"final fox sing brown forest runs sing report an sunrise final draft.+]"
+]
+},
+{
+"old": [
+"final report",
+"while into while dog 2024 lazy gray.",
+"every gray birds before deep color before the forest draft brown deep green!"
+],
+"new": [
+"final report",
+"into sing jumps colour runs far",
+"cat into draft dog 2024 lazy color gray.",
+"every gray far before deep color before the forest draft brown deep green!"
+],
+"mode": 0,
+"result": [
+"final report",
+"[+into sing jumps colour runs far",
+"+][-while into while dog 2024 lazy gray.",
+"-][+cat into draft dog 2024 lazy color gray.",
+"+][-every gray birds before deep color before the forest draft brown deep green!",
+"-][+every gray far before deep color before the forest draft brown deep green!+]"
+]
+},
+{
+"old": [
+"over sing the and and 2024 while.",
+"draft far a!",
+"fox draft gray and brown!",
+"version the dog morning sing 2024 the loudly final grey final 2024.",
+"fox morning fox into final color colour final!"
+],
+"new": [
+"deep over sing the and while 2024 while.",
+"draft far a!",
+"fox draft gray and brown!",
+"version birds dog morning sing 2024 the loudly final grey final jumps",
+"fox morning fox into final color colour final!"
+],
+"mode": 1,
+"result": [
+"[+deep +]over sing the and [+while+][-and-] 2024 while.",
+"draft far a!",
+"fox draft gray and brown!",
+"version [+birds+][-the-] dog morning sing 2024 the loudly final grey final [+jumps+][-2024.-]",
+"fox morning fox into final color colour final!"
+]
+},
+{
+"old": [
+"version gray colour every!",
+"while sing dog final sing final dog colour morning while quick deep while,",
+"version jumps 2024 grey runs away gray every grey forest every a!",
+"fox morning version birds every lazy every,"
+],
+"new": [
+"while sing dog final sing dog colour while quick deep while,",
+"version jumps 2024 grey runs away gray every grey forest every a!",
+"fox morning version birds every lazy"
+],
+"mode": 2,
+"result": [
+"[+whil+][-v-]e[+ +][-r-]si[-o-]n[+g+] [+do+]g[+ fin+][-r-]a[+l+][-y-] [+sing dog +]colour [+whil+]e[+ quick d+][-v-]e[+ep while,+][-ry!-]",
+"[-while sing dog final sing final dog colour morning while quick deep while,",
+"-]version jumps 2024 grey runs away gray every grey forest every a!",
+"fox morning version birds every lazy[- every,-]"
+]
+},
+{
+"old": [
+"every before"
+],
+"new": [
+"before"
+],
+"mode": 1,
+"result": [
+"[-every -]before"
+]
+},
+{
+"old": [
+"",
+"into sing the forest while",
+"while away.",
+"sing version jumps away brown",
+"brown sing grey 2024 every forest every version dog away draft,",
+"far away forest green cat gray away green over version while before,"
+],
+"new": [
+"every",
+"colour sing the grey brown and!",
+"sing color forest whle",
+"while away.",
+"sing version jumps away brown",
+"version sing jumps grey 2024 every forest every version dog away draft,",
+"far morning away forest green color cat gray away green over version while before,"
+],
+"mode": 2,
+"result": [
+"[+every",
+"colour sing the grey brown and!",
+"+][-",
+"into -]sing [+color+][-the-] forest wh[-i-]le",
+"while away.",
+"sing version jumps away brown",
+"[+ve+][-b-]r[+si+]o[-w-]n sing[+ jumps+] grey 2024 every forest every version dog away draft,",
+"far [+morning +]away forest green[+ color+] cat gray away green over version while before,"
+]
+},
+{
+"old": [
+"final birds the green into every far deep,",
+"sunrise into version far grey while deep sunrise runs colour final green color",
+"forest the deep runs cat lazy lazy over green and cat morning draft!",
+"green brown brown morning birds sunrise away morning,"
+],
+"new": [
+"final birds the green into every far deep,",
+"sunrise into version far grey while deep sunrise runs colour final green color",
+"forest the deep cat lazy lazy over green and cat every draft!",
+"green brown brown morning birds sunrise a away morning,"
+],
+"mode": 0,
+"result": [
+"final birds the green into every far deep,",
+"sunrise into version far grey while deep sunrise runs colour final green color",
+"forest the deep [-runs -]cat lazy lazy over green and cat [+every+][-morning-] draft!",
+"green brown brown morning birds sunrise [+a +]away morning,"
+]
+},
+{
+"old": [
+"",
+"draft the morning the gray a fox,",
+"green cat report a and over 2024 fox runs green every jumps.",
+"2024 runs.",
+"",
+"brown jumps 2024!",
+"sunrise and into lazy"
+],
+"new": [
+"draft the morning the report gray a color",
+"green cat report a and over 2024 fox runs green every jumps.",
+"2024 runs.",
+"",
+"brown jumps 2024!",
+"report sunrise dog sunrise before lazy gray report and!",
+"sunrise forest and into lazy"
+],
+"mode": 1,
+"result": [
+"draft the morning the [+report +]gray a [+color+][-fox,-]",
+"green cat report a and over 2024 fox runs green every jumps.",
+"2024 runs.",
+"",
+"brown jumps 2024!",
+"[+report +]sunrise [+dog+][-and-] [+sunrise+][-into-] [+before +]lazy[+ gray report and!",
+"sunrise forest and into lazy+][-",
+"-]"
+]
+},
+{
+"old": [
+"2024 final runs fox 2024 over forest report,",
+"jumps final away report runs jumps sunrise far quick loudly sing!"
+],
+"new": [
+"2024 final runs fox 2024 over forest report,",
+"jumps final away report runs jumps sunrise far quick loudly sing!"
+],
+"mode": 2,
+"result": [
+"2024 final runs fox 2024 over forest report,",
+"jumps final away report runs jumps sunrise far quick loudly sing!"
+]
+},
+{
+"old": [
+"dog color fox sing fox final",
+"jumps green grey over jumps final birds brown",
+"jumps away a draft loudly the.",
+"forest sing 2024 far forest",
+""
+],
+"new": [
+"far birds loudly,",
+"dog color fox sing fox final",
+"jumps green over joumps final final birds brown",
+"jumps away a draft every the.",
+"forest sing 2024 far morning"
+],
+"mode": 0,
+"result": [
+"[+far birds loudly,",
+"+]dog color fox sing fox final",
+"jumps green [+over joumps final+][-grey over jumps-] final birds brown",
+"jumps away a draft [+every+][-loudly-] the.",
+"forest sing 2024 far [+morning+][-forest",
+"-]"
+]
+},
+{
+"old": [
+"report before lazy quick report version over quick far loudly deep and forest",
+"report 2024 grey before.",
+"every draft.",
+"deep cat report fox final forest far runs gray over into",
+""
+],
+"new": [
+"runs 2024 cat morning before.",
+"draft",
+"deep cat report final forest far runs gray xver into",
+"",
+"loudly final cat draft 2024 and jumps colour dog over,"
+],
+"mode": 1,
+"result": [
+"[+runs 2024 cat morning before.",
+"+][-report before lazy quick report version over quick far loudly deep and forest",
+"report 2024 grey before.",
+"every -]draft[-.-]",
+"deep cat report [-fox -]final forest far runs gray [+xver+][-over-] into",
+"[+",
+"loudly final cat draft 2024 and jumps colour dog over,+]"
+]
+},
+{
+"old": [
+"far morning cat birds a color before and draft brown.",
+"",
+"final cat grey loudly sunrise brown deep fox fox green final deep,",
+"away and over!"
+],
+"new": [
+"far morning cat birds a color before and draft brown.",
+"final cat grey loudly sunrise brown deep fox fox green final deep,",
+"loxdly and grey",
+"deep lazy sunrise,"
+],
+"mode": 2,
+"result": [
+"far morning cat birds a color before and draft brown.",
+"final cat grey loudly sunrise brown deep fox fox green final deep,",
+"[+loxdl+][-awa-]y and [+g+][-ove-]r[+ey+][-!-]",
+"[+deep lazy sunrise,+][-",
+"-]"
+]
+},
+{
+"old": [
+"before sing brown before version brown version sing sing birds a jumps far!",
+"quick grey version forest birds",
+"brown fox sunrise the and fox dog.",
+"cat 2024,"
+],
+"new": [
+"before sing brown before version brown version sing sing birds a jumps far!",
+"quick grey version forest birds gray",
+"brown sunrisexthe fox jumps",
+"cat quick"
+],
+"mode": 0,
+"result": [
+"before sing brown before version brown version sing sing birds a jumps far!",
+"quick grey version forest birds[+ gray+]",
+"brown [+sunrisexthe fox jumps+][-fox sunrise the and fox dog.-]",
+"cat [+quick+][-2024,-]"
+]
+},
+{
+"old": [
+"2024 draft loudly over into lazy a sing dog draft lazy version report,",
+"quick over quick before fox a morning dog morning",
+"draft sing final every while!",
+"forest sunrise runs jumps fox draft",
+"brown into birds final jumps report fox",
+"deep before deep 2024 quick grey sunrise and runs morning a quick."
+],
+"new": [
+"quick over quick before fox a morning dog morning",
+"sing final morning grey",
+"forest sunrise runs jumps forest fox draft grey",
+"brown into birds final jumps report fox",
+"deep before deep 2024 quick grey sunrise and runs morning a quick."
+],
+"mode": 1,
+"result": [
+"quick over quick before fox a morning dog morning",
+"[-draft -]sing final [+morning+][-every-] [+grey+][-while!-]",
+"forest sunrise runs jumps [+forest +]fox draft[+ grey+]",
+"brown into birds final jumps report fox",
+"deep before deep 2024 quick grey sunrise and runs morning a quick.[-",
+"2024 draft loudly over into lazy a sing dog draft lazy version report,-]"
+]
+},
+{
+"old": [
+"version lazy dog while while a while green version while deep.",
+"birds a cat and version and morning away sing 2024 morning",
+"2024 sing forest sunrise before while sunrise loudly report every green,"
+],
+"new": [
+"version lazy dog while while a while green version while deep.",
+"into while deep lazy gray fox 2024 into every",
+"birds a cat and version and morning away sing 2024 morning",
+"2024 sing forest sunrise before while sunrise loudly report every green,"
+],
+"mode": 2,
+"result": [
+"version lazy dog while while a while green version while deep.",
+"[+into while deep lazy gray fox 2024 into every",
+"+]birds a cat and version and morning away sing 2024 morning",
+"2024 sing forest sunrise before while sunrise loudly report every green,"
+]
+},
+{
+"old": [
+"",
+"loudly forest dog while version gray final far fox report 2024 jumps sing.",
+"forest grey away birds runs sunrise final quick birds and,",
+"brown gray colour over final into jumps!",
+"",
+"",
+"the sing over quick into deep draft a while over far!"
+],
+"new": [
+"",
+"loudly forest grey dog while version gray final far fox report 2024 jumps sixg.",
+"forest grey away birds runs sunrise final quick birds and,",
+"into cat colour over final into jumps!",
+"a over",
+"",
+"the sing over quick into deep draft a dog over far!"
+],
+"mode": 0,
+"result": [
+"",
+"loudly forest [+grey +]dog while version gray final far fox report 2024 jumps [+sixg+][-sing-].",
+"forest grey away birds runs sunrise final quick birds and,",
+"[+into cat+][-brown gray-] colour over final into jumps!",
+"[+a over",
+"+]",
+"[-",
+"-]the sing over quick into deep draft a [+dog+][-while-] over far!"
+]
+},
+{
+"old": [
+"morning grey birds sing brown grey while brown forest away!",
+"away while dog into lazy into the far dog gray.",
+"morning before lazy sunrise lazy lazy final.",
+"dog fox over fox into quick",
+""
+],
+"new": [
+"morning grey birds over sing brown grey while brown forest",
+"away away dog into lazy brown into the far dog gray.",
+"morning lazy before lazy sunrise lazy lazy final.",
+"fox fox over every into quick",
+""
+],
+"mode": 2,
+"result": [
+"morning grey birds [+over +]sing brown grey while brown forest[- away!-]",
+"away [+a+]w[+ay+][-hile-] dog into lazy[+ brown+] into the far dog gray.",
+"morning [+lazy +]before lazy sunrise lazy lazy final.",
+"[+f+][-d-]o[+x+][-g-] fox over [+every+][-fox-] into quick",
+""
+]
+},
+{
+"old": [
+"over dog jumps green cat.",
+"brown the jumps far morning away the 2024 lazy grey deep before draft",
+"draft grey version over before lazy jumps cat loudly far version while sunrise!",
+"the a deep quick draft and gray the every final gray!",
+""
+],
+"new": [
+"jumps over lazy jumps green cat.",
+"jumps brown the jumps far fox away the 2024 lazy grey deep before gray",
+"draft grey version over before lazy jumps cat loudly far version while sunrise!",
+"the a deep quick draft and gray the every final gray!"
+],
+"mode": 0,
+"result": [
+"[+jumps over lazy+][-over dog-] jumps green cat.",
+"[+jumps +]brown the jumps far [+fox+][-morning-] away the 2024 lazy grey deep before [+gray+][-draft-]",
+"draft grey version over before lazy jumps cat loudly far version while sunrise!",
+"the a deep quick draft and gray the every final gray![-",
+"-]"
+]
+},
+{
+"old": [
+"the into before color loudly loudly sing quick morning birds sing,",
+"loudly every colour cat every lazy runs morning brown lazy forest,",
+"draft color draft quick the every and and cat,",
+"color final loudly draft final green gray into birds birds,",
+"while over,",
+"the every quick colour into into!",
+"before fox quick over!"
+],
+"new": [
+"draft color draft lazy green quick the every and and cat,",
+"color final loudly draft final green gray into birds birds,",
+"over gray",
+"the every quick colour birds into ito!",
+"before fox quick over!"
+],
+"mode": 1,
+"result": [
+"[+draft color draft lazy green quick the every and and cat,",
+"+][-the into before color loudly loudly sing quick morning birds sing,",
+"loudly every colour cat every lazy runs morning brown lazy forest,",
+"draft color draft quick the every and and cat,",
+"-]color final loudly draft final green gray into birds birds,",
+"[-while -]over[+ gray+][-,-]",
+"the every quick colour [+birds+][-into-] into[+ ito+]!",
+"before fox quick over!"
+]
+},
+{
+"old": [
+"gray dog green into color a cat cat.",
+"forest gray runs lazy a dog a report"
+],
+"new": [
+"runs dog green into color a cat cat."
+],
+"mode": 2,
+"result": [
+"[-g-]r[+uns+][-ay-] dog green into color a cat cat.[-",
+"forest gray runs lazy a dog a report-]"
+]
+}
+]
