@@ -12,11 +12,18 @@
 // Server-Sent Events stream per client (GET .../events), which browsers reconnect by themselves,
 // resuming after the last event they saw (Last-Event-ID is the version).
 //
-// No dependencies: node:http and node:fs. Runs on Node 24 (which runs TypeScript directly) and Bun.
+// Access: whoever shares a document gets an owner token, whoever joins it (with its password, when
+// it has one) an editor token; every request about the document carries it (Authorization: Bearer,
+// or ?token= where a browser cannot send headers: the event stream, the download link). With
+// `requireLogin`, only users with an account (users.json, added with `node main.ts add-user`) can
+// share documents; they log in with their email and password for a session token.
+//
+// No dependencies: node:http, node:fs and node:crypto. Runs on Node 24 (which runs TypeScript
+// directly) and Bun.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { appendFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { join } from 'node:path';
 
 export interface CollabServerOptions {
@@ -35,11 +42,24 @@ export interface CollabServerOptions {
   heartbeat?: number;
   /** Changes kept in the log before an uploaded snapshot (for clients resuming after it). */
   keepBehindSnapshot?: number;
+  /** Only users with an account (`users.json` in `dir`) can share documents. */
+  requireLogin?: boolean;
+  /** How long a login lasts, in days (30 by default). */
+  sessionDays?: number;
 }
 
 /** A change as the log keeps it; `change` is the app's own JSON. */
 interface Entry { v: number; client: string; time: number; change: unknown }
-interface Meta { id: string; app: string; name: string; mime: string; created: number; snapshotVersion: number }
+type Role = 'owner' | 'editor';
+interface Meta {
+  id: string; app: string; name: string; mime: string; created: number; snapshotVersion: number;
+  /** Who shared it, when the server has accounts. */
+  createdBy?: string;
+  /** The hash of the document's password (hashPassword), if it has one. */
+  password?: string;
+  /** The access tokens given out, by their SHA-256 (the tokens themselves are not kept). */
+  tokens?: Record<string, { role: Role; created: number }>;
+}
 interface Presence { client: string; name: string; color: string; data?: unknown; time: number }
 
 interface Doc {
@@ -60,6 +80,49 @@ interface Stream { res: ServerResponse; client: string }
 
 const ID = /^[a-z0-9]{8,64}$/;
 const newId = () => [...randomBytes(12)].map((b) => (b % 36).toString(36)).join('');
+const newToken = () => randomBytes(24).toString('base64url');
+const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
+const EMAIL = /^[^\s@]+@[^\s@]+$/;
+
+const scryptAsync = (password: string, salt: Buffer) => new Promise<Buffer>((resolve, reject) => {
+  scrypt(password.normalize('NFC'), salt, 32, (e, key) => (e ? reject(e) : resolve(key)));
+});
+/** A password as it is stored: `scrypt$<salt>$<key>`. */
+export async function hashPassword(password: string): Promise<string> {
+  const salt = randomBytes(16);
+  return `scrypt$${salt.toString('base64')}$${(await scryptAsync(password, salt)).toString('base64')}`;
+}
+export async function verifyPassword(password: string, stored: string): Promise<boolean> {
+  const [kind, salt, key] = stored.split('$');
+  if (kind !== 'scrypt' || !salt || !key) return false;
+  const want = Buffer.from(key, 'base64');
+  const got = await scryptAsync(password, Buffer.from(salt, 'base64'));
+  return got.length === want.length && timingSafeEqual(got, want);
+}
+
+type Users = Record<string, { password: string; created: number }>;
+const usersFile = (dir: string) => join(dir, 'users.json');
+async function readUsers(dir: string): Promise<Users> {
+  try { return JSON.parse(await readFile(usersFile(dir), 'utf8')) as Users; } catch { return {}; }
+}
+/** Adds an account (or sets its password): `node main.ts add-user <email>`. */
+export async function addUser(dir: string, email: string, password: string): Promise<void> {
+  email = email.trim().toLowerCase();
+  if (!EMAIL.test(email)) throw new Error('Invalid email address');
+  if (password.length < 8) throw new Error('The password must have at least 8 characters');
+  const users = await readUsers(dir);
+  users[email] = { password: await hashPassword(password), created: users[email]?.created ?? Date.now() };
+  await mkdir(dir, { recursive: true });
+  await writeFile(usersFile(dir), JSON.stringify(users, null, 1), { mode: 0o600 });
+}
+/** Removes an account: `node main.ts remove-user <email>`. Its sessions end on the server's next start. */
+export async function removeUser(dir: string, email: string): Promise<boolean> {
+  const users = await readUsers(dir);
+  if (!users[email.trim().toLowerCase()]) return false;
+  delete users[email.trim().toLowerCase()];
+  await writeFile(usersFile(dir), JSON.stringify(users, null, 1), { mode: 0o600 });
+  return true;
+}
 
 /** Fails a request with a status and message. */
 class HttpError extends Error {
@@ -72,8 +135,87 @@ export function createCollabServer(o: CollabServerOptions): Server {
   const maxBody = o.maxBody ?? 64 * 1024 * 1024;
   const keepBehind = o.keepBehindSnapshot ?? 200;
   const docs = new Map<string, Promise<Doc>>();
+  const sessionMs = (o.sessionDays ?? 30) * 86_400_000;
 
   const docDir = (id: string) => join(o.dir, id);
+
+  // --- accounts and access ---
+
+  /** Login sessions, by the SHA-256 of their token (kept in sessions.json across restarts). */
+  let sessions: Map<string, { email: string; expires: number }> | null = null;
+  const sessionsFile = join(o.dir, 'sessions.json');
+  async function loadSessions() {
+    if (sessions) return sessions;
+    let saved: Record<string, { email: string; expires: number }> = {};
+    try { saved = JSON.parse(await readFile(sessionsFile, 'utf8')) as typeof saved; } catch { /* none yet */ }
+    const users = await readUsers(o.dir);
+    // Sessions of removed accounts end here.
+    sessions = new Map(Object.entries(saved).filter(([, s]) => s.expires > Date.now() && users[s.email]));
+    return sessions;
+  }
+  let sessionWrites: Promise<unknown> = Promise.resolve();
+  function saveSessions(): Promise<unknown> {
+    const data = JSON.stringify(Object.fromEntries(sessions ?? []));
+    const f = async () => { await mkdir(o.dir, { recursive: true }); await writeFile(sessionsFile, data, { mode: 0o600 }); };
+    sessionWrites = sessionWrites.then(f, f);
+    return sessionWrites;
+  }
+
+  /** A hash to check the password of unknown accounts against. */
+  const nobody = hashPassword(newToken());
+
+  /** Failed password attempts, by client address and what was tried: guessing is slowed down. */
+  const failures = new Map<string, { n: number; since: number }>();
+  const FAILURE_WINDOW = 15 * 60_000, MAX_FAILURES = 10;
+  function addressOf(req: IncomingMessage): string {
+    return (req.headers['x-forwarded-for'] as string | undefined)?.split(',')[0]?.trim() || req.socket.remoteAddress || '';
+  }
+  function checkAttempts(key: string): void {
+    const f = failures.get(key);
+    if (f && Date.now() - f.since > FAILURE_WINDOW) failures.delete(key);
+    else if (f && f.n >= MAX_FAILURES) throw new HttpError(429, 'Too many wrong passwords: try again later');
+  }
+  function failed(key: string): void {
+    const f = failures.get(key);
+    if (f) f.n++; else failures.set(key, { n: 1, since: Date.now() });
+  }
+
+  function tokenOf(req: IncomingMessage, url: URL): string {
+    const h = req.headers.authorization;
+    if (h?.startsWith('Bearer ')) return h.slice(7).trim();
+    return url.searchParams.get('token') ?? '';
+  }
+
+  /** The account of a request's login token, or null. */
+  async function userOf(req: IncomingMessage, url: URL): Promise<{ email: string; hash: string } | null> {
+    const token = tokenOf(req, url);
+    if (!token) return null;
+    const hash = sha256(token);
+    const s = (await loadSessions()).get(hash);
+    if (!s || s.expires <= Date.now()) return null;
+    return { email: s.email, hash };
+  }
+
+  /** The role a request's token gives on a document, or null. */
+  function roleOf(req: IncomingMessage, url: URL, d: Doc): Role | null {
+    const token = tokenOf(req, url);
+    return token ? d.meta.tokens?.[sha256(token)]?.role ?? null : null;
+  }
+  /** The document still has its owner: only they can stop sharing it. */
+  const owned = (d: Doc) => Object.values(d.meta.tokens ?? {}).some((t) => t.role === 'owner');
+
+  function writeMeta(d: Doc): Promise<unknown> {
+    const meta = d.meta;
+    return write(d, () => writeFile(join(docDir(meta.id), 'meta.json'), JSON.stringify(meta)));
+  }
+
+  /** A new token for the document. */
+  async function grant(d: Doc, role: Role): Promise<string> {
+    const token = newToken();
+    d.meta = { ...d.meta, tokens: { ...d.meta.tokens, [sha256(token)]: { role, created: Date.now() } } };
+    await writeMeta(d);
+    return token;
+  }
 
   async function loadDoc(id: string): Promise<Doc> {
     if (!ID.test(id)) throw new HttpError(404, 'No such document');
@@ -147,27 +289,93 @@ export function createCollabServer(o: CollabServerOptions): Server {
   function info(d: Doc) {
     return {
       id: d.meta.id, app: d.meta.app, name: d.meta.name, mime: d.meta.mime, created: d.meta.created,
-      version: d.version, snapshotVersion: d.meta.snapshotVersion,
+      version: d.version, snapshotVersion: d.meta.snapshotVersion, protected: !!d.meta.password, owned: owned(d),
       clients: [...d.presence.values()].map(({ client, name, color }) => ({ client, name, color })),
     };
   }
 
   // POST /doc?app=writer&name=…: shares a document; the body is its file.
+  // X-Share-Password: the document's password (none: everyone with its URL can join). With
+  // requireLogin, the request carries a login token. The answer's token is the owner's.
   async function create(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+    const user = await userOf(req, url);
+    if (o.requireLogin && !user) { json(res, 401, { error: 'Log in to share documents', login: true }); return; }
     const app = url.searchParams.get('app') ?? '';
     if (!/^[a-z]{1,32}$/.test(app)) throw new HttpError(400, 'Missing or invalid app');
+    const password = decodeURIComponent(String(req.headers['x-share-password'] ?? ''));
+    if (password.length > 200) throw new HttpError(400, 'The password is too long');
     const body = await readBody(req);
     if (!body.length) throw new HttpError(400, 'Missing document');
     const id = newId();
+    const token = newToken();
     const meta: Meta = {
       id, app, name: (url.searchParams.get('name') ?? 'Untitled').slice(0, 200),
       mime: (req.headers['content-type'] ?? 'application/octet-stream').split(';')[0]!, created: Date.now(), snapshotVersion: 0,
+      ...(user ? { createdBy: user.email } : {}),
+      ...(password ? { password: await hashPassword(password) } : {}),
+      tokens: { [sha256(token)]: { role: 'owner', created: Date.now() } },
     };
     const dir = docDir(id);
     await mkdir(dir, { recursive: true });
     await writeFile(join(dir, 'snapshot.bin'), body);
     await writeFile(join(dir, 'meta.json'), JSON.stringify(meta));
-    json(res, 201, { id, url: docUrl(req, id), version: 0 });
+    json(res, 201, { id, url: docUrl(req, id), version: 0, token, role: 'owner', owned: true });
+  }
+
+  // POST /login {email, password}: a login token.
+  async function login(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const body = await readJson<{ email?: string; password?: string }>(req);
+    const email = String(body.email ?? '').trim().toLowerCase();
+    const key = `${addressOf(req)}|login`;
+    checkAttempts(key);
+    const user = (await readUsers(o.dir))[email];
+    // Unknown accounts take as long as wrong passwords.
+    const ok = await verifyPassword(String(body.password ?? ''), user?.password ?? await nobody);
+    if (!user || !ok) { failed(key); json(res, 401, { error: 'Wrong email or password', login: true }); return; }
+    const token = newToken(), expires = Date.now() + sessionMs;
+    (await loadSessions()).set(sha256(token), { email, expires });
+    await saveSessions();
+    json(res, 200, { token, email, expires });
+  }
+
+  // POST /doc/:id/join {password}: an editor token, given the document's password if it has one.
+  async function joinDoc(req: IncomingMessage, res: ServerResponse, d: Doc): Promise<void> {
+    const { password } = await readJson<{ password?: string }>(req);
+    if (d.meta.password) {
+      const key = `${addressOf(req)}|${d.meta.id}`;
+      checkAttempts(key);
+      if (!password || !(await verifyPassword(String(password), d.meta.password))) {
+        failed(key);
+        json(res, 401, { error: password ? 'Wrong password' : 'This document is protected with a password', password: true });
+        return;
+      }
+    }
+    json(res, 200, { token: await grant(d, 'editor'), role: 'editor', owned: owned(d) });
+  }
+
+  // POST /doc/:id/leave: the token is given back. When the owner leaves, the others can stop sharing.
+  async function leave(req: IncomingMessage, res: ServerResponse, d: Doc, url: URL): Promise<void> {
+    const hash = sha256(tokenOf(req, url));
+    const role = d.meta.tokens?.[hash]?.role;
+    const tokens = { ...d.meta.tokens };
+    delete tokens[hash];
+    d.meta = { ...d.meta, tokens };
+    await writeMeta(d);
+    if (role === 'owner' && !owned(d)) broadcast(d, 'meta', { name: d.meta.name, owned: false });
+    res.writeHead(204).end();
+  }
+
+  // DELETE /doc/:id: stops sharing (the owner, or anyone once the owner has left): the document is
+  // deleted, and everyone who has it open is told.
+  async function stop(res: ServerResponse, d: Doc, role: Role): Promise<void> {
+    if (role !== 'owner' && owned(d)) throw new HttpError(403, 'Only the one who shared the document can stop sharing it');
+    docs.delete(d.meta.id);
+    broadcast(d, 'closed', {});
+    for (const s of d.streams) s.res.end();
+    d.streams.clear();
+    await d.writes.catch(() => {});
+    await rm(docDir(d.meta.id), { recursive: true, force: true });
+    res.writeHead(204).end();
   }
 
   // GET /doc/:id/events?since=N&client=…: the event stream.
@@ -265,9 +473,8 @@ export function createCollabServer(o: CollabServerOptions): Server {
     const { name } = await readJson<{ name?: string }>(req);
     if (!name?.trim()) throw new HttpError(400, 'Missing name');
     d.meta = { ...d.meta, name: name.trim().slice(0, 200) };
-    const meta = d.meta;
-    await write(d, () => writeFile(join(docDir(d.meta.id), 'meta.json'), JSON.stringify(meta)));
-    broadcast(d, 'meta', { name: meta.name });
+    await writeMeta(d);
+    broadcast(d, 'meta', { name: d.meta.name, owned: owned(d) });
     json(res, 200, info(d));
   }
 
@@ -276,13 +483,29 @@ export function createCollabServer(o: CollabServerOptions): Server {
     res.setHeader('Access-Control-Expose-Headers', 'X-Collab-Version');
     if (cors !== '*') res.setHeader('Vary', 'Origin');
     if (req.method === 'OPTIONS') {
-      res.writeHead(204, { 'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, Last-Event-ID', 'Access-Control-Max-Age': '86400' });
+      res.writeHead(204, { 'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, Last-Event-ID, Authorization, X-Share-Password', 'Access-Control-Max-Age': '86400' });
       res.end();
       return;
     }
     const url = new URL(req.url ?? '/', 'http://localhost');
     const parts = url.pathname.split('/').filter(Boolean);
-    if (parts.length === 0 && req.method === 'GET') { json(res, 200, { server: 'workspace-collab-server', documents: docs.size }); return; }
+    const route0 = `${req.method} ${parts.join('/')}`;
+    switch (route0) {
+      case 'GET ': json(res, 200, { server: 'workspace-collab-server', loginRequired: !!o.requireLogin }); return;
+      case 'POST login': return login(req, res);
+      case 'POST logout': {
+        const user = await userOf(req, url);
+        if (user) { sessions!.delete(user.hash); await saveSessions(); }
+        res.writeHead(204).end();
+        return;
+      }
+      case 'GET me': {
+        const user = await userOf(req, url);
+        if (!user) { json(res, 401, { error: 'Not logged in', login: true }); return; }
+        json(res, 200, { email: user.email });
+        return;
+      }
+    }
     if (parts[0] !== 'doc') throw new HttpError(404, 'Not found');
     if (parts.length === 1) {
       if (req.method === 'POST') return create(req, res, url);
@@ -290,16 +513,23 @@ export function createCollabServer(o: CollabServerOptions): Server {
     }
     const d = await loadDoc(parts[1]!);
     const route = `${req.method} ${parts.slice(2).join('/')}`;
-    switch (route) {
-      case 'GET ':
-        // A browser opening the document's URL goes to its app.
-        if (o.appUrl && (req.headers.accept ?? '').includes('text/html')) {
-          res.writeHead(302, { Location: `${o.appUrl.replace(/\/?$/, '/')}${d.meta.app}/?url=${encodeURIComponent(docUrl(req, d.meta.id))}` }).end();
-          return;
-        }
-        json(res, 200, info(d));
+    const role = roleOf(req, url, d);
+    if (route === 'GET ') {
+      // A browser opening the document's URL goes to its app.
+      if (o.appUrl && (req.headers.accept ?? '').includes('text/html')) {
+        res.writeHead(302, { Location: `${o.appUrl.replace(/\/?$/, '/')}${d.meta.app}/?url=${encodeURIComponent(docUrl(req, d.meta.id))}` }).end();
         return;
+      }
+      // Without access, only what joining needs.
+      json(res, 200, role ? { ...info(d), role } : { id: d.meta.id, app: d.meta.app, protected: !!d.meta.password });
+      return;
+    }
+    if (route === 'POST join') return joinDoc(req, res, d);
+    if (!role) { json(res, 401, { error: 'Join the document first', password: !!d.meta.password }); return; }
+    switch (route) {
       case 'PATCH ': return rename_(req, res, d);
+      case 'DELETE ': return stop(res, d, role);
+      case 'POST leave': return leave(req, res, d, url);
       case 'GET events': return events(req, res, d, url);
       case 'POST changes': return changes(req, res, d);
       case 'GET snapshot': return getSnapshot(res, d, false);

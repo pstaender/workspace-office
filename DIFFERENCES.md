@@ -34,17 +34,9 @@ README (Status, Known limitations), not here.
 
 ## Shared editing (File > Share)
 
-LibreOffice edits a document together with others in Collabora Online, where the document runs on
-the server. Here every browser keeps the whole document, and a small collaboration server
-(`workspace-collab-server/`) only orders the changes.
-
-| LibreOffice | Here | Why |
-| --- | --- | --- |
-| — | **File > Share…**, after Create Copy: uploads the document to a collaboration server (the last one used, or `collabServer` of defaultSettings.json) and shows the **invitation link**, the app's page with `?url=` and the document's address on the server. Opening the link opens the shared document (asking for the user's name when Tools > Options > User Data has none). Everyone sees the others' changes as they are made, their cursors and selections with their names, and their initials beside the title (a click shows the link and who has the document open). | A browser suite has no desktop to share; a link is how documents are shared on the web. |
-| — | Two people changing the same paragraph at the same time are merged character by character; when both change the same characters, or one changes what the other deletes, the change that reaches the server first wins and the other user is told. | Merging keeps both people's typing in the common case; a clear winner keeps the documents the same everywhere. |
-| Undo undoes the user's own last action. | The same, but an undo step that touched what someone else changed since, and every step before it, can no longer be undone; the redo list is emptied by others' changes, and by their style, list style and object changes the undo list too. | Undoing over someone else's change would silently take it back. |
-| — | A shared document is not stored in the browser: it is saved on the server as it is edited. Save says so; the ● before the title shows while changes have not reached the server. File > Download gives the document as it is; the Share dialog also offers the server's copy. **Stop Sharing** keeps the document as a document of this browser. | The server's copy is the document. |
-| — | Ids of new comments and footnotes start with a few characters of the user's session. | Two users inserting a comment at the same moment must not make the same id. |
+Shared editing is new in Workspace Office (LibreOffice's own is Collabora Online's): File > Share,
+invitation links, accounts and document passwords, editing together, comment threads, leaving and
+stopping a share. It is described in [COLLAB.md](COLLAB.md).
 
 ## Templates (File > Templates)
 
@@ -96,7 +88,7 @@ both read each other's.
 | --- | --- | --- |
 | Classic menus and toolbars by default. | The **ribbon** (Writer's tabbed notebookbar with contextual tabs) is the default; Menu > Classic switches to the menus and toolbars. The choice is kept. | |
 | Window menu | **Menu** menu: Classic or Ribbon. | A browser tab has one window. |
-| Each comment and each reply is a note of its own in the sidebar, with a menu (Reply, Resolve Thread, Delete Thread). | A comment and its replies are **one card** (a thread): the comment, its replies under it, and a **Reply** field at the end (Enter sends); the top comment's ✓ resolves the thread and its × deletes it. Reply Comment, Resolve Comment Thread and Delete Comment Thread are in the menus as in LibreOffice. A reply answers the thread's last comment. | A thread reads like a conversation; the field saves a step for the most common action. |
+| Each comment and each reply is a note of its own in the sidebar, with a menu (Reply, Resolve Thread, Delete Thread). | A comment and its replies are **one card** with a Reply field at the end; see [COLLAB.md](COLLAB.md#comments-and-replies). | A thread reads like a conversation; the field saves a step for the most common action. |
 | The ribbon's quick access toolbox: Menu, Open, Save, Undo, Redo, Print. | **New** (a popup: New Document, New Template), Open, Save, **Download**, Undo, Redo, Print. | Download is the usual way to get the file; New replaces the File tab's New. |
 | The ribbon's first tab is File (New, Open, Save, Export, Print, Properties, Signatures). | **No File tab**: Home is the first tab. | The File tab repeats the menu and the quick access toolbox and pushed the editing tabs to the right. |
 | View > Navigator (F5) opens the Navigator as a floating window (or as a deck of the sidebar). | The Navigator is a panel to the right of the document, and it stays open in the next session if it was open. Previous and Next stay available when Navigate By is Page and go to the previous and next page. Going past the last (or first) element of a type shows a passing notice that the search continued from the start (or the end), where LibreOffice shows it in the Find toolbar. | The browser tab has no floating windows and no sidebar; a fixed panel beside the page needs no window management. |

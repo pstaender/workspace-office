@@ -79,7 +79,10 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
   (`workspace-collab-server/`, Node or Bun, no dependencies) and gives an invitation link
   (`?url=`); everyone with the link edits the same document and sees the others' changes, cursors
   and selections as they are made. Changes made at the same time are rebased, typing in the same
-  paragraph is merged. File > Download gives the current state; Stop Sharing keeps a copy
+  paragraph is merged. File > Download gives the current state. A share can be protected by a
+  generated six-character password; servers can require an account to share (`REQUIRE_LOGIN`,
+  `add-user`). Leave Share keeps a copy; Stop Sharing (whoever shared, or anyone once they left)
+  ends it for everyone. See COLLAB.md
 - Comment replies (Reply Comment, and Resolve and Delete Comment Thread): a comment card shows the
   thread with a reply field; `loext:parent-name` in ODT
 

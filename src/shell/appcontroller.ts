@@ -19,7 +19,7 @@ import type { RevisionTag } from '@lo/xmloff/source/meta/xmlversion.ts';
 import type { ZipEntry } from '@lo/package/source/zipapi/zip.ts';
 import { BrokenPackageError } from '@lo/package/source/zipapi/zip.ts';
 import type { LanguageToolCfg } from '@lo/lingucomponent/source/spellcheck/languagetool/languagetoolimp.ts';
-import { inviteLink, shareDocument, type CollabSession } from './collab.ts';
+import { inviteLink, shareDocument, type CollabAccess, type CollabSession } from './collab.ts';
 
 /**
  * The base URL that stands for LanguageTool running in this browser (src/languagetool, in a Web
@@ -973,8 +973,7 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
     this.edits++;
     this.scheduleSave();
     // A shared document is renamed for everyone.
-    const url = this.collabSession?.url;
-    if (url) void fetch(url, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: this.name }) }).catch(() => {});
+    this.collabSession?.renameDocument(this.name);
     this.notify();
   }
 
@@ -990,30 +989,66 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
   }
 
   /** The app shares the open document, uploaded as `url`'s first version; joining is the app's own. */
-  protected startSharing(_url: string): void { throw new Error(t('share.unsupported')); }
+  protected startSharing(_url: string, _access: CollabAccess): void { throw new Error(t('share.unsupported')); }
   /** The app ends the session of the open document. */
   protected stopSharing(): void {}
 
   /**
-   * File > Share: uploads the document to a collaboration server and edits it there from now on.
-   * The address bar gets the invitation link (the app's page with `?url=`).
+   * A shared document that asks for its password before it opens (an invitation link's): the
+   * Share dialog asks for it and calls openShared again.
    */
-  async share(server: string): Promise<void> {
+  joinRequest: { url: string; error?: string } | null = null;
+
+  /** Opens a shared document (an invitation link's `?url=`), with its password if it has one. */
+  openShared(_url: string, _password?: string): Promise<void> { return Promise.reject(new Error(t('share.unsupported'))); }
+
+  /**
+   * File > Share: uploads the document to a collaboration server (protected by `password`, when
+   * given) and edits it there from now on. The address bar gets the invitation link (the app's
+   * page with `?url=`).
+   */
+  async share(server: string, password = ''): Promise<void> {
     this.beforeSerialise();
     const bytes = await this.exportPackage(this.document, [], false);
-    const url = await shareDocument(server, this.app.id, this.name, bytes, this.app.docType.mime);
+    const { url, access } = await shareDocument(server, this.app.id, this.name, bytes, this.app.docType.mime, password);
     this.collabServer = server;
-    this.startSharing(url);
+    this.startSharing(url, access);
     try { history.replaceState(null, '', inviteLink(url)); } catch { /* not in a browser */ }
     this.notify();
   }
 
   /**
-   * Stop Sharing: the session ends and the document stays open as a document of this browser,
-   * stored as a new one (the shared one goes on without this user).
+   * Leave Share: the session ends and the document stays open as a document of this browser,
+   * stored as a new one (the shared one goes on without this user). When its owner leaves, the
+   * others may stop sharing.
    */
   leaveShared(): void {
+    const s = this.collabSession;
+    if (!s) return;
+    s.leave();
+    this.keepSharedCopy();
+  }
+
+  /**
+   * Stop Sharing (its owner, or anyone once the owner has left): the server deletes the document;
+   * everyone keeps it as a document of their browser.
+   */
+  async stopShared(): Promise<void> {
+    const s = this.collabSession;
+    if (!s) return;
+    await s.stop();
+    this.keepSharedCopy();
+  }
+
+  /** Someone else stopped sharing the open document: it stays here as a document of this browser. */
+  protected sharingEnded(): void {
     if (!this.collabSession) return;
+    this.keepSharedCopy();
+    this.setMessage(t('share.ended'));
+  }
+
+  /** The shared document becomes a document of this browser, stored as a new one. */
+  private keepSharedCopy(): void {
     this.stopSharing();
     this.docId = newId();
     this.storage.setLastDocId(this.docId);

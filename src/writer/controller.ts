@@ -41,7 +41,7 @@ import { SvxAutoCorrCfg } from '@lo/editeng/source/misc/acorrcfg.ts';
 import type { SvxAutoCorrect } from '@lo/editeng/source/misc/svxacorr.ts';
 import { CollectAutoCmplWrds } from '@lo/sw/source/core/txtnode/txtedt.ts';
 import { SwViewOption } from '@lo/sw/inc/viewopt.ts';
-import { fetchShared, type CollabSession } from '@shell/collab.ts';
+import { CollabAuthError, fetchShared, type CollabAccess, type CollabSession } from '@shell/collab.ts';
 import { WriterCollab, type CollabHost, type WriterPresence } from './collab.ts';
 
 /** The view options kept in the user profile (SwMasterUsrPref): rulers and grid. */
@@ -524,12 +524,14 @@ export class Controller extends AppController<SwDoc, Exclude<DialogId, null>, Vi
       },
       rejoin: () => { const url = this.collab?.session.url; if (url) void this.openShared(url); },
       peersChanged: () => this.notify(),
+      shareEnded: () => this.sharingEnded(),
+      renamed: (name) => { if (name !== this.name) { this.name = name; this.notify(); } },
     };
   }
 
-  protected override startSharing(url: string, version = 0): void {
+  protected override startSharing(url: string, access: CollabAccess, version = 0): void {
     this.collab?.close();
-    this.collab = new WriterCollab(this.collabHost(), url, version, this.author);
+    this.collab = new WriterCollab(this.collabHost(), url, version, this.author, access);
     this.collab.connect();
     this.lastPresence = '';
     this.notify();
@@ -544,21 +546,31 @@ export class Controller extends AppController<SwDoc, Exclude<DialogId, null>, Vi
    * Opens a shared document (an invitation link's `?url=`): its snapshot, then the changes since,
    * then everyone's changes as they are made.
    */
-  async openShared(url: string): Promise<void> {
+  override async openShared(url: string, password?: string): Promise<void> {
     this.canPersist = true;
-    if (!(await this.confirmClose())) return;
+    if (password === undefined && !(await this.confirmClose())) return;
     this.flush();
     try {
       await this.showOpening(url, 0);
-      const { info, bytes, version } = await fetchShared(url);
+      const { info, bytes, version, access } = await fetchShared(url, password);
       if (info.app !== this.app.id) throw new Error(t('share.otherApp', { app: info.app }));
       const { doc } = await ImportODT(bytes);
       await this.preloadFonts(doc);
+      const asked = this.joinRequest !== null;
+      this.joinRequest = null;
       this.install(doc, info.name, `shared-${info.id}`, null);
-      this.startSharing(url, version);
-      if (!this.userFullName) this.setDialog('share');
+      this.startSharing(url, access, version);
+      if (asked) this.setDialog(null);
+      else if (!this.userFullName) this.setDialog('share');
     } catch (e) {
       if (this.opening) { this.opening = null; this.notify(); }
+      if (e instanceof CollabAuthError && (e.password || e.status === 429)) {
+        // The document has a password: the Share dialog asks for it (again).
+        this.joinRequest = { url, ...(password !== undefined ? { error: e.message } : {}) };
+        this.setDialog('share');
+        return;
+      }
+      this.joinRequest = null;
       this.setMessage(t('share.joinFailed', { error: (e as Error).message }));
     }
   }

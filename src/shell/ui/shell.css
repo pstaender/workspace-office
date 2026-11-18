@@ -298,6 +298,9 @@
     & .share-hint { color: var(--muted); font-size: 12px; margin-block: 4px 10px; }
     & .share-people { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 6px; & li { display: flex; align-items: center; gap: 8px; } }
     & .error { color: #c92a2a; }
+    & .share-password { & input { min-width: 10ch; font-family: ui-monospace, Menlo, monospace; letter-spacing: 0.1em; } & button { padding-inline: 8px; } }
+    & button.link { border: 0; background: none; padding: 0; color: var(--accent, #1c7ed6); text-decoration: underline; cursor: pointer; font: inherit; }
+    & .check { display: flex; margin-block: 8px 4px; }
   }
   .check { display: inline-flex; align-items: center; gap: 6px; margin-inline-end: 12px; margin-block: 4px; & input[type='number'] { width: 80px; } }
   .muted { color: var(--muted); }

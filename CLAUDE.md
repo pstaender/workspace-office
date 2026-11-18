@@ -122,6 +122,7 @@ Every change that makes the application work or look different from desktop Libr
 (a renamed, moved, removed or added command, other defaults, other behaviour) must be documented
 in `DIFFERENCES.md` in the same commit: what LibreOffice does, what this application does, and why.
 Not-yet-ported features belong in the README instead.
+Shared editing (File > Share and the collaboration server) is documented in `COLLAB.md` instead.
 
 ## Upgrading to a new LibreOffice release
 

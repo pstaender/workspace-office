@@ -8,7 +8,12 @@
 // changes when they come back in the stream, and rebases the changes it has not had confirmed on
 // those of others (the app's `rebase`) before it sends them again.
 //
+// Access: sharing gives the owner's token, joining (with the document's password, when it has one)
+// an editor's; every request carries it. Servers that require a login to share give a login token
+// for an email and password first. The tokens are kept in this browser's storage.
+//
 // This module knows nothing of documents: the app gives a CollabAdapter.
+import { suiteKey } from './settings.ts';
 
 /** A change as the server streams it: `change` is the app's own JSON. */
 export interface CollabEntry { v: number; client: string; time: number; change: unknown }
@@ -17,7 +22,97 @@ export interface CollabEntry { v: number; client: string; time: number; change: 
 export interface CollabPeer { client: string; name: string; color: string; data?: unknown }
 
 /** The shared document as the server describes it (GET <url>). */
-export interface CollabInfo { id: string; app: string; name: string; mime: string; version: number; snapshotVersion: number; clients: { client: string; name: string; color: string }[] }
+export interface CollabInfo {
+  id: string; app: string; name: string; mime: string; version: number; snapshotVersion: number;
+  clients: { client: string; name: string; color: string }[];
+  protected: boolean; owned: boolean; role: CollabRole;
+}
+
+/** The owner shared the document; editors joined it. */
+export type CollabRole = 'owner' | 'editor';
+/** This browser's access to a shared document. */
+export interface CollabAccess {
+  token: string;
+  role: CollabRole;
+  /** The owner has not left: only they can stop sharing. */
+  owned: boolean;
+  /** The document's password, as its owner set it (to show it again). */
+  password?: string;
+}
+
+/** A request the server refused for want of a login or the document's password. */
+export class CollabAuthError extends Error {
+  readonly status: number;
+  /** A login is needed (to share on this server). */
+  readonly login: boolean;
+  /** The document's password is needed. */
+  readonly password: boolean;
+  constructor(status: number, message: string, login = false, password = false) {
+    super(message);
+    this.status = status; this.login = login; this.password = password;
+  }
+}
+
+async function failure(r: Response): Promise<Error> {
+  const body = (await r.json().catch(() => ({}))) as { error?: string; login?: boolean; password?: boolean };
+  const message = body.error ?? r.statusText;
+  if (r.status === 401 || r.status === 429) return new CollabAuthError(r.status, message, !!body.login, !!body.password);
+  if (r.status === 404) return new Error('The shared document does not exist (any more).');
+  return new Error(`${r.status} ${message}`);
+}
+
+const bearer = (token: string | undefined): Record<string, string> => (token ? { Authorization: `Bearer ${token}` } : {});
+const baseOf = (server: string) => server.trim().replace(/\/+$/, '');
+
+// --- what this browser keeps: logins by server, access by document ---
+
+function readMap<T>(name: string): Record<string, T> {
+  try { return JSON.parse(localStorage.getItem(suiteKey(name)) ?? '{}') as Record<string, T>; } catch { return {}; }
+}
+function writeMap<T>(name: string, key: string, value: T | null): void {
+  try {
+    const m = readMap<T>(name);
+    if (value === null) delete m[key]; else m[key] = value;
+    localStorage.setItem(suiteKey(name), JSON.stringify(m));
+  } catch { /* storage may be unavailable: the session lasts as long as the page */ }
+}
+export const storedLogin = (server: string): { email: string; token: string } | null => readMap<{ email: string; token: string }>('collablogins')[baseOf(server)] ?? null;
+export const storedAccess = (url: string): CollabAccess | null => readMap<CollabAccess>('collabaccess')[url] ?? null;
+export const storeAccess = (url: string, a: CollabAccess | null) => writeMap('collabaccess', url, a);
+
+/** What a server asks of those who share: `loginRequired`. */
+export async function serverInfo(server: string): Promise<{ loginRequired: boolean }> {
+  const r = await fetch(`${baseOf(server)}/`, { headers: { Accept: 'application/json' } });
+  if (!r.ok) throw await failure(r);
+  return { loginRequired: !!((await r.json()) as { loginRequired?: boolean }).loginRequired };
+}
+
+/** Logs in to a server (kept in this browser). */
+export async function login(server: string, email: string, password: string): Promise<{ email: string; token: string }> {
+  const r = await fetch(`${baseOf(server)}/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }) });
+  if (!r.ok) throw await failure(r);
+  const l = (await r.json()) as { email: string; token: string };
+  writeMap('collablogins', baseOf(server), { email: l.email, token: l.token });
+  return l;
+}
+export async function logout(server: string): Promise<void> {
+  const l = storedLogin(server);
+  writeMap('collablogins', baseOf(server), null);
+  if (l) await fetch(`${baseOf(server)}/logout`, { method: 'POST', headers: bearer(l.token) }).catch(() => {});
+}
+
+/** Characters of generated passwords: letters and digits, without those easily mistaken (0 O 1 l I). */
+const PASSWORD_CHARS = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+/** A password for a shared document: six letters and digits, at least one of each. */
+export function newSharePassword(length = 6): string {
+  for (;;) {
+    const v = crypto.getRandomValues(new Uint32Array(length));
+    const p = [...v].map((x) => PASSWORD_CHARS[x % PASSWORD_CHARS.length]).join('');
+    if (/\d/.test(p) && /[a-z]/i.test(p)) return p;
+  }
+}
+/** What a share password must be. */
+export const SHARE_PASSWORD = /^[A-Za-z0-9]{6}$/;
 
 /**
  * What a session needs from the app. `C` is the app's local change: applied to the document when
@@ -38,6 +133,10 @@ export interface CollabAdapter<C> {
   snapshot(): Promise<Uint8Array>;
   /** The peers or the connection changed. */
   changed(): void;
+  /** Sharing was stopped (by someone else): the session has ended. */
+  ended(): void;
+  /** The shared document was renamed. */
+  renamed?(name: string): void;
 }
 
 /** The colours of users' cursors and initials, by client. */
@@ -67,22 +166,55 @@ export function inviteLink(docUrl: string, page = location.href): string {
   return u.href;
 }
 
-/** Shares a document: uploads its file, returns the shared document's URL. */
-export async function shareDocument(server: string, app: string, name: string, bytes: Uint8Array, mime: string): Promise<string> {
-  const base = server.replace(/\/+$/, '');
-  const r = await fetch(`${base}/doc?app=${encodeURIComponent(app)}&name=${encodeURIComponent(name)}`, { method: 'POST', headers: { 'Content-Type': mime }, body: bytes as BodyInit });
-  if (!r.ok) throw new Error(`${r.status} ${(await r.json().catch(() => ({}))).error ?? r.statusText}`);
-  return ((await r.json()) as { url: string }).url;
+/**
+ * Shares a document: uploads its file (with the login of this browser for the server, if any, and
+ * the document's password, if any), returns the shared document's URL and the owner's access.
+ */
+export async function shareDocument(server: string, app: string, name: string, bytes: Uint8Array, mime: string, password = ''): Promise<{ url: string; access: CollabAccess }> {
+  const r = await fetch(`${baseOf(server)}/doc?app=${encodeURIComponent(app)}&name=${encodeURIComponent(name)}`, {
+    method: 'POST', body: bytes as BodyInit,
+    headers: { 'Content-Type': mime, ...bearer(storedLogin(server)?.token), ...(password ? { 'X-Share-Password': encodeURIComponent(password) } : {}) },
+  });
+  if (r.status === 401) writeMap('collablogins', baseOf(server), null); // the login has expired
+  if (!r.ok) throw await failure(r);
+  const b = (await r.json()) as { url: string; token: string; role: CollabRole; owned: boolean };
+  const access: CollabAccess = { token: b.token, role: b.role, owned: b.owned, ...(password ? { password } : {}) };
+  storeAccess(b.url, access);
+  return { url: b.url, access };
 }
 
-/** A shared document's description and its snapshot (the document at `version`). */
-export async function fetchShared(url: string): Promise<{ info: CollabInfo; bytes: Uint8Array; version: number }> {
-  const r = await fetch(url, { headers: { Accept: 'application/json' } });
-  if (!r.ok) throw new Error(r.status === 404 ? 'The shared document does not exist (any more).' : `${r.status} ${r.statusText}`);
-  const info = (await r.json()) as CollabInfo;
-  const s = await fetch(`${url}/snapshot`, { cache: 'no-store' });
-  if (!s.ok) throw new Error(`${s.status} ${s.statusText}`);
-  return { info, bytes: new Uint8Array(await s.arrayBuffer()), version: Number(s.headers.get('X-Collab-Version') ?? 0) };
+/** Joins a shared document (with its password, if it has one): this browser's access, kept. */
+export async function joinShared(url: string, password?: string): Promise<CollabAccess> {
+  const r = await fetch(`${url}/join`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password }) });
+  if (!r.ok) throw await failure(r);
+  const b = (await r.json()) as { token: string; role: CollabRole; owned: boolean };
+  const access: CollabAccess = { token: b.token, role: b.role, owned: b.owned };
+  storeAccess(url, access);
+  return access;
+}
+
+/**
+ * A shared document's description and its snapshot (the document at `version`), with this
+ * browser's access (joining first when it has none, which fails with a CollabAuthError asking
+ * for the password when the document has one and `password` is not it).
+ */
+export async function fetchShared(url: string, password?: string): Promise<{ info: CollabInfo; bytes: Uint8Array; version: number; access: CollabAccess }> {
+  let access = password === undefined ? storedAccess(url) : null;
+  let r = await fetch(url, { headers: { Accept: 'application/json', ...bearer(access?.token) } });
+  if (!r.ok) throw await failure(r);
+  let info = (await r.json()) as CollabInfo;
+  if (!info.role) {
+    // No access (or no longer: the token was given back).
+    access = await joinShared(url, password);
+    r = await fetch(url, { headers: { Accept: 'application/json', ...bearer(access.token) } });
+    if (!r.ok) throw await failure(r);
+    info = (await r.json()) as CollabInfo;
+  }
+  access = { ...access!, role: info.role, owned: info.owned };
+  storeAccess(url, access);
+  const s = await fetch(`${url}/snapshot`, { cache: 'no-store', headers: bearer(access.token) });
+  if (!s.ok) throw await failure(s);
+  return { info, bytes: new Uint8Array(await s.arrayBuffer()), version: Number(s.headers.get('X-Collab-Version') ?? 0), access };
 }
 
 /** How long a client waits after its last confirmed change before it uploads a snapshot. */
@@ -118,18 +250,30 @@ export class CollabSession<C> {
   private incoming: CollabEntry[] = [];
   private closed = false;
   private readonly adapter: CollabAdapter<C>;
+  /** This browser's access to the document. */
+  access: CollabAccess;
 
-  constructor(url: string, version: number, user: string, adapter: CollabAdapter<C>) {
+  constructor(url: string, version: number, user: string, adapter: CollabAdapter<C>, access: CollabAccess = { token: '', role: 'editor', owned: true }) {
     this.url = url;
     this.version = version;
     this.seen = version;
     this.name = user;
     this.adapter = adapter;
+    this.access = access;
   }
+
+  /** This user may stop sharing: they shared the document, or its owner has left. */
+  get canStop(): boolean { return this.access.role === 'owner' || !this.access.owned; }
+
+  private headers(json = true): Record<string, string> {
+    return { ...(json ? { 'Content-Type': 'application/json' } : {}), ...bearer(this.access.token) };
+  }
+  /** The token in a URL, for what cannot send headers (EventSource, a download link). */
+  private get tokenQuery(): string { return this.access.token ? `token=${encodeURIComponent(this.access.token)}` : ''; }
 
   /** Opens the event stream: the changes since `version`, then every new one. */
   connect(): void {
-    const es = new EventSource(`${this.url}/events?client=${this.client}&since=${this.version}`);
+    const es = new EventSource(`${this.url}/events?client=${this.client}&since=${this.version}${this.tokenQuery ? `&${this.tokenQuery}` : ''}`);
     this.source = es;
     es.addEventListener('change', (e) => this.onChange(JSON.parse((e as MessageEvent<string>).data) as CollabEntry));
     es.addEventListener('ready', () => { this.setStatus('online'); this.sendPresence(true); this.schedule(); });
@@ -143,6 +287,18 @@ export class CollabSession<C> {
       if (this.peers.delete((JSON.parse((e as MessageEvent<string>).data) as { client: string }).client)) this.adapter.changed();
     });
     es.addEventListener('reset', () => { this.close(); this.adapter.reload(); });
+    es.addEventListener('meta', (e) => {
+      const m = JSON.parse((e as MessageEvent<string>).data) as { name?: string; owned?: boolean };
+      if (m.owned !== undefined && m.owned !== this.access.owned) { this.access = { ...this.access, owned: m.owned }; storeAccess(this.url, this.access); }
+      if (m.name) this.adapter.renamed?.(m.name);
+      this.adapter.changed();
+    });
+    es.addEventListener('closed', () => {
+      if (this.closed) return;
+      this.close();
+      storeAccess(this.url, null);
+      this.adapter.ended();
+    });
     es.onerror = () => {
       if (this.closed) return;
       // The browser reconnects by itself, resuming after the last event (Last-Event-ID).
@@ -245,7 +401,7 @@ export class CollabSession<C> {
     this.sent = batch.length;
     try {
       const r = await fetch(`${this.url}/changes`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: this.headers(),
         body: JSON.stringify({ client: this.client, base: this.version, changes: batch.map((c) => this.adapter.encode(c)) }),
       });
       if (r.status === 409) {
@@ -278,7 +434,7 @@ export class CollabSession<C> {
     this.presenceTimer = setTimeout(() => {
       this.presenceSent = Date.now();
       void fetch(`${this.url}/presence`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: this.headers(),
         body: JSON.stringify({ client: this.client, name: this.name, color: this.color, data: this.presenceData }),
       }).catch(() => {});
     }, wait);
@@ -301,11 +457,34 @@ export class CollabSession<C> {
       const version = this.version;
       void this.adapter.snapshot().then((bytes) => {
         if (this.closed || this.version !== version || this.pending.length) return;
-        return fetch(`${this.url}/snapshot?version=${version}`, { method: 'PUT', body: bytes as BodyInit });
+        return fetch(`${this.url}/snapshot?version=${version}`, { method: 'PUT', headers: this.headers(false), body: bytes as BodyInit });
       }).catch((e) => console.warn('Uploading the snapshot failed', e));
     }, SNAPSHOT_IDLE_MS);
   }
 
   /** The server's copy of the document as a download (its last snapshot). */
-  get downloadUrl(): string { return `${this.url}/download`; }
+  get downloadUrl(): string { return `${this.url}/download${this.tokenQuery ? `?${this.tokenQuery}` : ''}`; }
+
+  /** Renames the shared document for everyone. */
+  renameDocument(name: string): void {
+    void fetch(this.url, { method: 'PATCH', headers: this.headers(), body: JSON.stringify({ name }) }).catch(() => {});
+  }
+
+  /**
+   * Leaves the shared document: the session ends and this browser gives its access back. When the
+   * owner leaves, the others may stop sharing.
+   */
+  leave(): void {
+    this.close();
+    storeAccess(this.url, null);
+    void fetch(`${this.url}/leave`, { method: 'POST', headers: this.headers(false), keepalive: true }).catch(() => {});
+  }
+
+  /** Stops sharing: the server deletes the document, everyone else's session ends. */
+  async stop(): Promise<void> {
+    const r = await fetch(this.url, { method: 'DELETE', headers: this.headers(false) });
+    if (!r.ok && r.status !== 404) throw await failure(r);
+    this.close();
+    storeAccess(this.url, null);
+  }
 }

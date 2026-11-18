@@ -84,11 +84,10 @@ open as a copy; Download As writes them as Word or OpenDocument.
 
 **Shared editing:** File > Share puts a document on a collaboration server
 ([workspace-collab-server](workspace-collab-server/README.md), Node or Bun, no dependencies) and
-gives an invitation link. Everyone who opens it edits the same document in real time, with the
-others' cursors and comment threads; File > Download gives the current state. Not yet: accounts,
-passwords and permissions (anyone with the link can edit), Calc, comment threads in DOCX (replies
-are written as comments of their own), and offline editing of a shared document beyond a dropped
-connection.
+gives an invitation link, optionally protected by a password; the server can require an account
+to share. Everyone who opens the link edits the same document in real time, with the others'
+cursors and comment threads; File > Download gives the current state. See [COLLAB.md](COLLAB.md),
+which also lists what is not there yet (finer permissions, Calc, comment threads in DOCX).
 
 **Differences from desktop Writer** that come from running in a browser (storage and autosave,
 Download instead of Save a Copy, the ribbon by default, printing, fonts) are listed in

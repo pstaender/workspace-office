@@ -5,7 +5,7 @@
 // (styles, list and page styles, page anchored objects, bookmarks, fields, settings, properties)
 // and the graphics it added. Others' changes are rebased over the local ones still unconfirmed
 // (collabsteps.ts) and applied without undo steps; the local undo history follows them.
-import { CollabSession, type CollabAdapter, type CollabEntry } from '@shell/collab.ts';
+import { CollabSession, type CollabAccess, type CollabAdapter, type CollabEntry } from '@shell/collab.ts';
 import { snap, type NodeSnap, type SwChangeRange, type SwDoc } from '@lo/sw/inc/doc.ts';
 import type { SwNumRule } from '@lo/sw/inc/numrule.ts';
 import type { SwPageDesc } from '@lo/sw/inc/pagedesc.ts';
@@ -46,6 +46,10 @@ export interface CollabHost {
   rejoin(): void;
   /** Peers or the connection changed. */
   peersChanged(): void;
+  /** Someone else stopped sharing the document. */
+  shareEnded?(): void;
+  /** The shared document was renamed. */
+  renamed?(name: string): void;
 }
 
 const b64 = (u: Uint8Array): string => {
@@ -191,10 +195,10 @@ export class WriterCollab implements CollabAdapter<WriterChange> {
   /** A change could not be sent as steps: the whole document is on its way. */
   private resetting = false;
 
-  constructor(host: CollabHost, url: string, version: number, user: string) {
+  constructor(host: CollabHost, url: string, version: number, user: string, access?: CollabAccess) {
     this.host = host;
     this.doc = host.document;
-    this.session = new CollabSession<WriterChange>(url, version, user, this);
+    this.session = new CollabSession<WriterChange>(url, version, user, this, access);
     this.attach(host.document);
   }
 
@@ -380,6 +384,10 @@ export class WriterCollab implements CollabAdapter<WriterChange> {
   snapshot(): Promise<Uint8Array> { return this.host.exportOdt(this.doc); }
 
   changed(): void { this.host.peersChanged(); }
+
+  ended(): void { this.close(); this.host.shareEnded?.(); }
+
+  renamed(name: string): void { this.host.renamed?.(name); }
 
   /** Where this user's cursor is, for the others. */
   setPresence(p: WriterPresence): void { this.session.setPresence(p); }

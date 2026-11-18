@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
-import { createCollabServer } from '../../../workspace-collab-server/server.ts';
+import { addUser, createCollabServer } from '../../../workspace-collab-server/server.ts';
 
 const model = <T,>(page: Page, f: string) => page.evaluate(`(() => { const c = globalThis.__writer; const sh = c.sh; const nodes = sh.m_pDoc.GetNodes(); const paras = () => { const o = []; for (let n = nodes.FirstTextNode(); n; n = nodes.GoNext(n.GetIndex())) o.push(n); return o; }; return (${f}); })()`) as Promise<T>;
 const texts = (page: Page) => model<string[]>(page, 'paras().map((n) => n.GetText())');
@@ -44,25 +44,41 @@ test('two users edit a shared document and its comments together', async ({ brow
   await a.getByTestId('document-input').focus();
   await a.keyboard.type('Shared text');
 
-  // File > Share: Ann's name and the server; the dialog then shows the invitation link.
+  // File > Share: Ann's name, the server and a generated password (six letters and digits); the
+  // dialog then shows the invitation link and the password.
   await a.getByRole('menuitem', { name: 'File' }).click();
   await a.getByRole('menuitem', { name: 'Share...' }).click();
   const dialog = a.getByRole('dialog', { name: 'Share Document' });
   await dialog.getByLabel('Your name').fill('Ann');
   await dialog.getByLabel('Collaboration server').fill(serverUrl);
+  await expect(dialog.getByRole('checkbox', { name: 'Protect with a password' })).toBeChecked();
+  const password = await dialog.getByLabel('Password', { exact: true }).inputValue();
+  expect(password).toMatch(/^[A-Za-z0-9]{6}$/);
+  await expect(dialog.getByLabel('Password', { exact: true })).toHaveAttribute('type', 'password');
+  await dialog.getByRole('button', { name: 'Show' }).click();
+  await expect(dialog.getByLabel('Password', { exact: true })).toHaveAttribute('type', 'text');
   await dialog.getByRole('button', { name: 'Share', exact: true }).click();
   const link = await dialog.getByRole('textbox', { name: 'Invitation link' }).inputValue();
   expect(link).toContain('?url=');
+  expect(link).not.toContain(password);
   expect(a.url()).toBe(link);
+  await expect(dialog.getByLabel('Password', { exact: true })).toHaveValue(password);
+  await expect(dialog.getByRole('button', { name: 'Stop Sharing' })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Leave Share' })).toBeVisible();
   await dialog.getByRole('button', { name: 'Close' }).click();
 
-  // Bob opens the link: the document, and the dialog asking for his name.
+  // Bob opens the link: the document asks for its password (a wrong one is refused) and his name.
   const bob = await user(browser, link);
   const b = bob.page;
-  await expect.poll(() => texts(b)).toEqual(['Shared text']);
-  const join = b.getByRole('dialog', { name: 'Share Document' });
+  const join = b.getByRole('dialog', { name: 'Protected Document' });
   await join.getByLabel('Your name').fill('Bob');
-  await join.getByRole('button', { name: 'OK' }).click();
+  await join.getByLabel('Password', { exact: true }).fill('wrong1');
+  await join.getByRole('button', { name: 'Open' }).click();
+  await expect(join.getByRole('alert')).toHaveText('Wrong password');
+  await join.getByLabel('Password', { exact: true }).fill(password);
+  await join.getByRole('button', { name: 'Open' }).click();
+  await expect(join).toBeHidden();
+  await expect.poll(() => texts(b)).toEqual(['Shared text']);
 
   // Each sees the other's typing, and the other's cursor with their name.
   await b.getByTestId('document-input').focus();
@@ -108,8 +124,63 @@ test('two users edit a shared document and its comments together', async ({ brow
   // The models are the same.
   const same = 'JSON.stringify(paras().map((n) => [n.GetText(), n.m_aHints.map((h) => [h.nStart, h.nEnd, Object.keys(h.aAttrs)])]))';
   expect(await model(b, same)).toBe(await model(a, same));
+
+  // Bob joined: he can leave, not stop. Once Ann leaves, he can stop sharing, for everyone.
+  await b.locator('.collab-badge').click();
+  const bobDialog = b.getByRole('dialog', { name: 'Share Document' });
+  await expect(bobDialog.getByRole('button', { name: 'Leave Share' })).toBeVisible();
+  await expect(bobDialog.getByRole('button', { name: 'Stop Sharing' })).toHaveCount(0);
+  await a.locator('.collab-badge').click();
+  await a.getByRole('dialog', { name: 'Share Document' }).getByRole('button', { name: 'Leave Share' }).click();
+  await expect(a.locator('.collab-badge')).toHaveCount(0);
+  expect(a.url()).not.toContain('?url=');
+  await expect(bobDialog.getByRole('button', { name: 'Stop Sharing' })).toBeVisible();
+  await bobDialog.getByRole('button', { name: 'Stop Sharing' }).click();
+  await bobDialog.getByRole('button', { name: 'Stop for Everyone?' }).click();
+  await expect(bobDialog).toBeHidden();
+  await expect(b.locator('.collab-badge')).toHaveCount(0);
+  // Both keep the document.
+  expect((await texts(a))[0]).toContain('Shared text from Bob and Ann');
+  expect(await texts(b)).toEqual(await texts(a));
   expect(ann.errors).toEqual([]);
   expect(bob.errors).toEqual([]);
   await ann.context.close();
   await bob.context.close();
+});
+
+test('a server that requires a login asks for one before sharing', async ({ browser }) => {
+  const adir = mkdtempSync(join(tmpdir(), 'collab-e2e-auth-'));
+  await addUser(adir, 'ann@example.org', 'correct horse');
+  const srv = createCollabServer({ dir: adir, requireLogin: true });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+  try {
+    const ann = await user(browser);
+    const a = ann.page;
+    await a.getByRole('menuitem', { name: 'File' }).click();
+    await a.getByRole('menuitem', { name: 'Share...' }).click();
+    const dialog = a.getByRole('dialog', { name: 'Share Document' });
+    await dialog.getByLabel('Your name').fill('Ann');
+    await dialog.getByLabel('Collaboration server').fill(url);
+    await expect(dialog.getByText('This server needs an account to share documents.')).toBeVisible();
+    await dialog.getByRole('checkbox', { name: 'Protect with a password' }).uncheck();
+    await dialog.getByLabel('Email').fill('ann@example.org');
+    await dialog.getByLabel('Account password').fill('wrong');
+    await dialog.getByRole('button', { name: 'Share', exact: true }).click();
+    await expect(dialog.getByRole('alert')).toHaveText('Wrong email or password');
+    await dialog.getByLabel('Account password').fill('correct horse');
+    await dialog.getByRole('button', { name: 'Share', exact: true }).click();
+    await expect(dialog.getByRole('textbox', { name: 'Invitation link' })).toBeVisible();
+    // Unprotected: whoever has the link joins without a password.
+    const bob = await user(browser, a.url());
+    await expect(bob.page.getByRole('dialog', { name: 'Share Document' })).toBeVisible();
+    await expect(bob.page.locator('.collab-badge')).toBeVisible();
+    expect(ann.errors).toEqual([]);
+    await ann.context.close();
+    await bob.context.close();
+  } finally {
+    srv.closeAllConnections();
+    srv.close();
+    rmSync(adir, { recursive: true, force: true });
+  }
 });
