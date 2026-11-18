@@ -197,4 +197,49 @@ describe('Collaboration server', () => {
       rmSync(adir, { recursive: true, force: true });
     }
   });
+
+  it('logs what happens, more with each level of verbosity, never passwords or tokens', async () => {
+    const run = async (verbose: number) => {
+      const lines: string[] = [];
+      const ldir = mkdtempSync(join(tmpdir(), 'collab-log-'));
+      const srv = createCollabServer({ dir: ldir, verbose, log: (l) => lines.push(l) });
+      await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+      const b = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+      try {
+        const { url: u, token: t } = (await (await share(b, { 'X-Share-Password': 'SECRET9' })).json()) as { url: string; token: string };
+        await post(`${u}/join`, { password: 'WRONG99' }, '');
+        await post(`${u}/join`, { password: 'SECRET9' }, '');
+        const seen = events(`${u}/events?client=c1&token=${t}`, (e) => e.some((x) => x.event === 'presence'));
+        await new Promise((r) => setTimeout(r, 100));
+        await post(`${u}/presence`, { client: 'c1', name: 'Ann', color: '#000', data: { node: 7 } }, t);
+        await seen;
+        await post(`${u}/changes`, { client: 'c1', base: 0, changes: [{ steps: [{ at: 3 }], state: {} }] }, t);
+        await fetch(u, { method: 'DELETE', headers: auth(t) });
+        return { text: lines.join('\n'), token: t };
+      } finally {
+        srv.closeAllConnections();
+        srv.close();
+        rmSync(ldir, { recursive: true, force: true });
+      }
+    };
+    expect((await run(0)).text).toBe('');
+    const v1 = (await run(1)).text;
+    expect(v1).toMatch(/shared \(writer, with a password\)/);
+    expect(v1).toMatch(/join refused \(wrong password\)/);
+    expect(v1).toMatch(/joined with the password/);
+    expect(v1).toMatch(/connected/);
+    expect(v1).toMatch(/sharing stopped by the owner/);
+    expect(v1).not.toMatch(/change/);
+    expect(v1).not.toMatch(/Ann|from 127/);
+    const v2 = (await run(2)).text;
+    expect(v2).toMatch(/1 change → version 1 · "Ann" \(client c1\) · \d+ B · steps/);
+    expect(v2).toMatch(/by anonymous · "Report" · 3 B application\/vnd\.oasis\.opendocument\.text/);
+    expect(v2).not.toMatch(/from 127|\{"node":7\}/);
+    const { text: v3, token: t3 } = await run(3);
+    expect(v3).toMatch(/from 127\.0\.0\.1/);
+    expect(v3).toContain('[{"steps":[{"at":3}],"state":{}}]');
+    expect(v3).toContain('{"node":7}');
+    expect(v3).toMatch(/POST \/doc\/\w+\/changes → 200/);
+    for (const secret of ['SECRET9', 'WRONG99', t3]) expect(v3).not.toContain(secret);
+  });
 });

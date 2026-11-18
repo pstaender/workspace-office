@@ -46,6 +46,15 @@ export interface CollabServerOptions {
   requireLogin?: boolean;
   /** How long a login lasts, in days (30 by default). */
   sessionDays?: number;
+  /**
+   * What the log shows (-v, -vv, -vvv of main.ts): 0 nothing but errors; 1 what happens (sharing,
+   * joining, logins, connections, stopping); 2 also who (user names, emails, clients), sizes and
+   * the kinds of changes; 3 also client addresses, the content of changes and presence, and every
+   * request. Passwords and tokens are never logged.
+   */
+  verbose?: number;
+  /** Where log lines go (console.log by default). */
+  log?: (line: string) => void;
 }
 
 /** A change as the log keeps it; `change` is the app's own JSON. */
@@ -71,6 +80,8 @@ interface Doc {
   logStart: number;
   streams: Set<Stream>;
   presence: Map<string, Presence>;
+  /** The names clients gave in their presence, for the log. */
+  names: Map<string, string>;
   /** File writes of this document, one after another. */
   writes: Promise<unknown>;
   idleSince: number;
@@ -83,6 +94,20 @@ const newId = () => [...randomBytes(12)].map((b) => (b % 36).toString(36)).join(
 const newToken = () => randomBytes(24).toString('base64url');
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 const EMAIL = /^[^\s@]+@[^\s@]+$/;
+
+/** A size for the log. */
+const bytes = (n: number) => (n < 1024 ? `${n} B` : n < 1_048_576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1_048_576).toFixed(1)} MB`);
+/** What changes carry, for the log: their non-empty members (a Writer change: steps, state, graphics, reset). */
+function kinds(changes: unknown[]): string {
+  const k = new Set<string>();
+  for (const c of changes) {
+    if (!c || typeof c !== 'object') { k.add(typeof c); continue; }
+    for (const [key, v] of Object.entries(c)) {
+      if (Array.isArray(v) ? v.length : v && typeof v === 'object' ? Object.keys(v).length : v) k.add(key);
+    }
+  }
+  return [...k].join('+') || 'empty';
+}
 
 const scryptAsync = (password: string, salt: Buffer) => new Promise<Buffer>((resolve, reject) => {
   scrypt(password.normalize('NFC'), salt, 32, (e, key) => (e ? reject(e) : resolve(key)));
@@ -138,6 +163,29 @@ export function createCollabServer(o: CollabServerOptions): Server {
   const sessionMs = (o.sessionDays ?? 30) * 86_400_000;
 
   const docDir = (id: string) => join(o.dir, id);
+
+  // --- the log ---
+
+  const verbose = o.verbose ?? 0;
+  const out = o.log ?? ((line: string) => console.log(line));
+  /**
+   * A line of the log from `level` up; `more` is added from -vv on, `all` (and the client's
+   * address) at -vvv.
+   */
+  function log(level: number, req: IncomingMessage | null, text: string, more?: () => string, all?: () => string): void {
+    if (verbose < level) return;
+    let line = `${new Date().toISOString()} ${text}`;
+    if (verbose >= 2 && more) line += ` · ${more()}`;
+    if (verbose >= 3) {
+      if (req) line += ` · from ${addressOf(req)}`;
+      if (all) line += ` · ${all()}`;
+    }
+    out(line);
+  }
+  /** A client of a document as the log names it: its name (from its presence) and id. */
+  const who = (d: Doc, client: string) => (d.names.get(client) ? `${JSON.stringify(d.names.get(client))} (client ${client})` : `client ${client}`);
+  /** A document's address with its token hidden. */
+  const masked = (path: string) => path.replace(/([?&]token=)[^&]*/, '$1…');
 
   // --- accounts and access ---
 
@@ -235,7 +283,7 @@ export function createCollabServer(o: CollabServerOptions): Server {
         // The log may begin before the snapshot: it keeps some changes behind it for resuming clients.
         const logStart = entries.length ? entries[0]!.v - 1 : meta.snapshotVersion;
         const version = logStart + entries.length;
-        return { meta, version, entries, logStart, streams: new Set(), presence: new Map(), writes: Promise.resolve(), idleSince: Date.now() };
+        return { meta, version, entries, logStart, streams: new Set(), presence: new Map(), names: new Map(), writes: Promise.resolve(), idleSince: Date.now() };
       })();
       docs.set(id, p);
       p.catch(() => docs.delete(id));
@@ -299,7 +347,7 @@ export function createCollabServer(o: CollabServerOptions): Server {
   // requireLogin, the request carries a login token. The answer's token is the owner's.
   async function create(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     const user = await userOf(req, url);
-    if (o.requireLogin && !user) { json(res, 401, { error: 'Log in to share documents', login: true }); return; }
+    if (o.requireLogin && !user) { log(1, req, 'share refused: not logged in'); json(res, 401, { error: 'Log in to share documents', login: true }); return; }
     const app = url.searchParams.get('app') ?? '';
     if (!/^[a-z]{1,32}$/.test(app)) throw new HttpError(400, 'Missing or invalid app');
     const password = decodeURIComponent(String(req.headers['x-share-password'] ?? ''));
@@ -319,6 +367,8 @@ export function createCollabServer(o: CollabServerOptions): Server {
     await mkdir(dir, { recursive: true });
     await writeFile(join(dir, 'snapshot.bin'), body);
     await writeFile(join(dir, 'meta.json'), JSON.stringify(meta));
+    log(1, req, `doc ${id} shared (${app}${password ? ', with a password' : ''})`,
+      () => `by ${user?.email ?? 'anonymous'} · ${JSON.stringify(meta.name)} · ${bytes(body.length)} ${meta.mime}`);
     json(res, 201, { id, url: docUrl(req, id), version: 0, token, role: 'owner', owned: true });
   }
 
@@ -331,10 +381,11 @@ export function createCollabServer(o: CollabServerOptions): Server {
     const user = (await readUsers(o.dir))[email];
     // Unknown accounts take as long as wrong passwords.
     const ok = await verifyPassword(String(body.password ?? ''), user?.password ?? await nobody);
-    if (!user || !ok) { failed(key); json(res, 401, { error: 'Wrong email or password', login: true }); return; }
+    if (!user || !ok) { failed(key); log(1, req, 'login failed', () => `${email}${user ? ': wrong password' : ': no such account'}`); json(res, 401, { error: 'Wrong email or password', login: true }); return; }
     const token = newToken(), expires = Date.now() + sessionMs;
     (await loadSessions()).set(sha256(token), { email, expires });
     await saveSessions();
+    log(1, req, 'login', () => email);
     json(res, 200, { token, email, expires });
   }
 
@@ -346,11 +397,14 @@ export function createCollabServer(o: CollabServerOptions): Server {
       checkAttempts(key);
       if (!password || !(await verifyPassword(String(password), d.meta.password))) {
         failed(key);
+        log(1, req, `doc ${d.meta.id}: join refused (${password ? 'wrong password' : 'no password'})`);
         json(res, 401, { error: password ? 'Wrong password' : 'This document is protected with a password', password: true });
         return;
       }
     }
-    json(res, 200, { token: await grant(d, 'editor'), role: 'editor', owned: owned(d) });
+    const token = await grant(d, 'editor');
+    log(1, req, `doc ${d.meta.id}: joined${d.meta.password ? ' with the password' : ''}`, () => `${Object.keys(d.meta.tokens ?? {}).length} tokens given out`);
+    json(res, 200, { token, role: 'editor', owned: owned(d) });
   }
 
   // POST /doc/:id/leave: the token is given back. When the owner leaves, the others can stop sharing.
@@ -362,13 +416,15 @@ export function createCollabServer(o: CollabServerOptions): Server {
     d.meta = { ...d.meta, tokens };
     await writeMeta(d);
     if (role === 'owner' && !owned(d)) broadcast(d, 'meta', { name: d.meta.name, owned: false });
+    log(1, req, `doc ${d.meta.id}: ${role ?? 'unknown token'} left${role === 'owner' ? ' (anyone may stop sharing now)' : ''}`);
     res.writeHead(204).end();
   }
 
   // DELETE /doc/:id: stops sharing (the owner, or anyone once the owner has left): the document is
   // deleted, and everyone who has it open is told.
-  async function stop(res: ServerResponse, d: Doc, role: Role): Promise<void> {
-    if (role !== 'owner' && owned(d)) throw new HttpError(403, 'Only the one who shared the document can stop sharing it');
+  async function stop(req: IncomingMessage, res: ServerResponse, d: Doc, role: Role): Promise<void> {
+    if (role !== 'owner' && owned(d)) { log(1, req, `doc ${d.meta.id}: stop refused (editor while the owner is in)`); throw new HttpError(403, 'Only the one who shared the document can stop sharing it'); }
+    log(1, req, `doc ${d.meta.id}: sharing stopped by the ${role}, document deleted`, () => `${d.streams.size} streams closed · ${JSON.stringify(d.meta.name)} at version ${d.version}`);
     docs.delete(d.meta.id);
     broadcast(d, 'closed', {});
     for (const s of d.streams) s.res.end();
@@ -387,7 +443,9 @@ export function createCollabServer(o: CollabServerOptions): Server {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
     res.write('retry: 2000\n\n');
     const s: Stream = { res, client };
-    if (!Number.isInteger(since) || since < d.logStart || since > d.version) {
+    const resetting = !Number.isInteger(since) || since < d.logStart || since > d.version;
+    log(1, req, `doc ${d.meta.id}: connected${last ? ' again' : ''}`, () => `${who(d, client)} · since version ${since} of ${d.version}${resetting ? ', too far behind: reloads' : ''} · ${d.streams.size + 1} streams`);
+    if (resetting) {
       // The changes since then are no longer kept (or never were): the client loads the snapshot again.
       send(s, 'reset', { version: d.version, snapshotVersion: d.meta.snapshotVersion });
     } else {
@@ -398,6 +456,7 @@ export function createCollabServer(o: CollabServerOptions): Server {
     send(s, 'ready', { version: d.version });
     req.on('close', () => {
       d.streams.delete(s);
+      if (docs.has(d.meta.id)) log(1, req, `doc ${d.meta.id}: disconnected`, () => `${who(d, client)} · ${d.streams.size} streams`);
       if (![...d.streams].some((x) => x.client === client) && d.presence.delete(client)) broadcast(d, 'leave', { client });
       if (!d.streams.size) d.idleSince = Date.now();
     });
@@ -408,13 +467,20 @@ export function createCollabServer(o: CollabServerOptions): Server {
     const body = await readJson<{ client?: string; base?: number; changes?: unknown[] }>(req);
     if (!body.client || !Array.isArray(body.changes) || typeof body.base !== 'number') throw new HttpError(400, 'Expected {client, base, changes}');
     // Node runs one request's code at a time: nothing comes between this check and the append.
-    if (body.base !== d.version) { json(res, 409, { version: d.version }); return; }
+    if (body.base !== d.version) {
+      log(2, req, `doc ${d.meta.id}: changes refused, made on version ${body.base} of ${d.version}`, () => who(d, body.client!));
+      json(res, 409, { version: d.version });
+      return;
+    }
     const time = Date.now();
     const added = body.changes.map((change) => ({ v: ++d.version, client: body.client!, time, change }));
     d.entries.push(...added);
     for (const e of added) broadcast(d, 'change', e, e.v);
     const lines = added.map((e) => JSON.stringify(e) + '\n').join('');
     await write(d, () => appendFile(join(docDir(d.meta.id), 'log.jsonl'), lines));
+    log(2, req, `doc ${d.meta.id}: ${added.length} change${added.length === 1 ? '' : 's'} → version ${d.version}`,
+      () => `${who(d, body.client!)} · ${bytes(Buffer.byteLength(lines))} · ${kinds(body.changes!)}`,
+      () => JSON.stringify(body.changes));
     json(res, 200, { version: d.version });
   }
 
@@ -440,19 +506,21 @@ export function createCollabServer(o: CollabServerOptions): Server {
       await writeFile(join(dir, `log.${version}.tmp`), entries.map((e) => JSON.stringify(e) + '\n').join(''));
       await rename(join(dir, `log.${version}.tmp`), join(dir, 'log.jsonl'));
     });
+    log(2, req, `doc ${d.meta.id}: snapshot at version ${version}`, () => `${bytes(body.length)} ${d.meta.mime} · ${entries.length} changes kept in the log`);
     json(res, 200, { snapshotVersion: version });
   }
 
-  async function getSnapshot(res: ServerResponse, d: Doc, download: boolean): Promise<void> {
+  async function getSnapshot(req: IncomingMessage, res: ServerResponse, d: Doc, download: boolean): Promise<void> {
     await d.writes;
-    const bytes = await readFile(join(docDir(d.meta.id), 'snapshot.bin'));
+    const file = await readFile(join(docDir(d.meta.id), 'snapshot.bin'));
+    log(download ? 1 : 2, req, `doc ${d.meta.id}: ${download ? 'downloaded' : 'snapshot loaded'} (version ${d.meta.snapshotVersion})`, () => `${bytes(file.length)} ${d.meta.mime}`);
     const ext = ({ writer: 'odt', calc: 'ods', impress: 'odp' } as Record<string, string>)[d.meta.app] ?? 'bin';
     res.writeHead(200, {
-      'Content-Type': d.meta.mime, 'Content-Length': bytes.length, 'Cache-Control': 'no-store',
+      'Content-Type': d.meta.mime, 'Content-Length': file.length, 'Cache-Control': 'no-store',
       'X-Collab-Version': String(d.meta.snapshotVersion),
       ...(download ? { 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(`${d.meta.name}.${ext}`)}` } : {}),
     });
-    res.end(bytes);
+    res.end(file);
   }
 
   // POST /doc/:id/presence {client, name, color, data}: where a client is (its cursor), to the others.
@@ -462,6 +530,10 @@ export function createCollabServer(o: CollabServerOptions): Server {
     const entry: Presence = { client: p.client, name: String(p.name ?? '').slice(0, 100), color: String(p.color ?? '').slice(0, 32), data: p.data, time: Date.now() };
     // Only clients with an open stream are present.
     if ([...d.streams].some((s) => s.client === p.client)) {
+      const before = d.names.get(p.client);
+      d.names.set(p.client, entry.name);
+      if (before !== entry.name) log(2, req, `doc ${d.meta.id}: ${before === undefined ? 'a user is present' : 'a user renamed themselves'}`, () => who(d, p.client!));
+      log(3, req, `doc ${d.meta.id}: presence`, () => who(d, p.client!), () => JSON.stringify(entry.data));
       d.presence.set(p.client, entry);
       broadcast(d, 'presence', entry);
     }
@@ -475,10 +547,17 @@ export function createCollabServer(o: CollabServerOptions): Server {
     d.meta = { ...d.meta, name: name.trim().slice(0, 200) };
     await writeMeta(d);
     broadcast(d, 'meta', { name: d.meta.name, owned: owned(d) });
+    log(1, req, `doc ${d.meta.id}: renamed`, () => JSON.stringify(d.meta.name));
     json(res, 200, info(d));
   }
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (verbose >= 3) {
+      const started = Date.now();
+      res.on('finish', () => log(3, req, `${req.method} ${masked(req.url ?? '/')} → ${res.statusCode} in ${Date.now() - started} ms`,
+        () => `${bytes(Number(req.headers['content-length'] ?? 0))} in${req.headers['content-type'] ? ` (${req.headers['content-type']})` : ''}${req.headers.authorization || /[?&]token=/.test(req.url ?? '') ? ' · with a token' : ''}`,
+        () => `user agent ${JSON.stringify(req.headers['user-agent'] ?? '')}`));
+    }
     res.setHeader('Access-Control-Allow-Origin', cors);
     res.setHeader('Access-Control-Expose-Headers', 'X-Collab-Version');
     if (cors !== '*') res.setHeader('Vary', 'Origin');
@@ -495,7 +574,7 @@ export function createCollabServer(o: CollabServerOptions): Server {
       case 'POST login': return login(req, res);
       case 'POST logout': {
         const user = await userOf(req, url);
-        if (user) { sessions!.delete(user.hash); await saveSessions(); }
+        if (user) { sessions!.delete(user.hash); await saveSessions(); log(1, req, 'logout', () => user.email); }
         res.writeHead(204).end();
         return;
       }
@@ -528,12 +607,12 @@ export function createCollabServer(o: CollabServerOptions): Server {
     if (!role) { json(res, 401, { error: 'Join the document first', password: !!d.meta.password }); return; }
     switch (route) {
       case 'PATCH ': return rename_(req, res, d);
-      case 'DELETE ': return stop(res, d, role);
+      case 'DELETE ': return stop(req, res, d, role);
       case 'POST leave': return leave(req, res, d, url);
       case 'GET events': return events(req, res, d, url);
       case 'POST changes': return changes(req, res, d);
-      case 'GET snapshot': return getSnapshot(res, d, false);
-      case 'GET download': return getSnapshot(res, d, true);
+      case 'GET snapshot': return getSnapshot(req, res, d, false);
+      case 'GET download': return getSnapshot(req, res, d, true);
       case 'PUT snapshot': return putSnapshot(req, res, d, url);
       case 'POST presence': return presence(req, res, d);
       default: throw new HttpError(404, 'Not found');
@@ -544,6 +623,7 @@ export function createCollabServer(o: CollabServerOptions): Server {
     handle(req, res).catch((e: unknown) => {
       const status = e instanceof HttpError ? e.status : 500;
       if (status === 500) console.error(e);
+      else log(status === 429 || status === 403 ? 1 : 2, req, `${req.method} ${masked(req.url ?? '/')} refused: ${status} ${e instanceof Error ? e.message : String(e)}`);
       if (!res.headersSent) json(res, status, { error: e instanceof Error ? e.message : String(e) });
       else res.end();
     });

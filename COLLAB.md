@@ -17,7 +17,8 @@ cd workspace-collab-server && npm start    # the same; `bun main.ts` runs it on 
 ```
 
 The server's [README](workspace-collab-server/README.md) has its settings (port, data directory,
-CORS, reverse proxies) and its protocol.
+CORS, reverse proxies), its log (`-v` what happens, `-vv` also who and sizes, `-vvv` also
+addresses and content) and its protocol.
 
 ### Accounts
 

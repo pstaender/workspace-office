@@ -22,6 +22,19 @@ npm run start:bun    # bun main.ts
 | `CORS_ORIGIN` | `*` | the origin the suite is served from |
 | `APP_URL` | — | where the suite is served (`https://office.example/`): a document URL opened in a browser then redirects to the document's app |
 | `REQUIRE_LOGIN` | — | `1`: only users with an account can share documents |
+| `VERBOSE` | `0` | `1` to `3`, as `-v` to `-vvv` |
+
+What the server logs (errors always):
+
+| Option | |
+| --- | --- |
+| `-v` | what happens: documents shared, joins (and refused passwords), logins and logouts, connections and disconnections, renames, leaving, stopping, downloads |
+| `-vv` | also who (the names users give, emails, client ids), sizes, the kinds of changes (a Writer change's `steps`, `state`, `graphics`, `reset`) and the files' types; every accepted or refused change and snapshot |
+| `-vvv` | also the client's address, the content of every change and presence, and every request with its status, size and timing |
+
+`npm start -- -vv` passes it through npm. Passwords and tokens are never logged (`?token=` shows
+as `token=…`); at `-vvv` the log holds the documents' content, so keep it as private as the data
+directory.
 
 In the suite, **File > Share…** uploads the open document to a server (the dialog remembers the
 last one; `collabServer` in `defaultSettings.json` sets the default for everyone) and shows the

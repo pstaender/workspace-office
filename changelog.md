@@ -82,7 +82,7 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
   paragraph is merged. File > Download gives the current state. A share can be protected by a
   password (a generated one is six uppercase letters and digits); servers can require an account to share (`REQUIRE_LOGIN`,
   `add-user`). Leave Share keeps a copy; Stop Sharing (whoever shared, or anyone once they left)
-  ends it for everyone. See COLLAB.md
+  ends it for everyone. The server logs with `-v`, `-vv` and `-vvv`. See COLLAB.md
 - Comment replies (Reply Comment, and Resolve and Delete Comment Thread): a comment card shows the
   thread with a reply field; `loext:parent-name` in ODT
 
