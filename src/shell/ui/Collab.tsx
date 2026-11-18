@@ -3,7 +3,7 @@
 // title with the other users' initials. Not LibreOffice's: its collaboration is Collabora Online's.
 import { useEffect, useState, type FormEvent } from 'react';
 import { t } from '../i18n.ts';
-import { CollabAuthError, inviteLink, login, logout, newSharePassword, serverInfo, SHARE_PASSWORD_MIN, storedLogin, type CollabPeer } from '../collab.ts';
+import { CollabAuthError, inviteLink, SHARED_URL_PARAM, login, logout, newSharePassword, serverInfo, SHARE_PASSWORD_MIN, storedLogin, type CollabPeer } from '../collab.ts';
 import type { AnyController as Controller } from '../appcontroller.ts';
 import { Field, Modal } from './Dialogs.tsx';
 
@@ -64,7 +64,7 @@ function JoinDialog({ c, url, error: shownError }: { c: Controller; url: string;
   const cancel = () => {
     c.joinRequest = null;
     c.setDialog(null);
-    try { const u = new URL(location.href); u.searchParams.delete('url'); history.replaceState(null, '', u.href); } catch { /* not in a browser */ }
+    try { const u = new URL(location.href); u.searchParams.delete(SHARED_URL_PARAM); history.replaceState(null, '', u.href); } catch { /* not in a browser */ }
     void c.restore();
   };
   return (
@@ -93,7 +93,7 @@ export function ShareDialog({ c }: { c: Controller }) {
   // What the server asks of those who share, and this browser's login there.
   const [loginRequired, setLoginRequired] = useState(false);
   const [account, setAccount] = useState(() => storedLogin(c.collabServer));
-  const [protect, setProtect] = useState(true);
+  const [protect, setProtect] = useState(false);
   const [password, setPassword] = useState(newSharePassword);
 
   useEffect(() => {

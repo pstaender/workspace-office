@@ -38,7 +38,7 @@ directory.
 
 In the suite, **File > Share…** uploads the open document to a server (the dialog remembers the
 last one; `collabServer` in `defaultSettings.json` sets the default for everyone) and shows the
-invitation link: the app's page with `?url=<the document's URL>`. Whoever opens the link edits the
+invitation link: the app's page with `?openSharedUrl=<the document's URL>`. Whoever opens the link edits the
 same document. File > Download gives the document as it is at that moment.
 
 Behind a reverse proxy, pass `X-Forwarded-Proto`, `X-Forwarded-Host` (and `X-Forwarded-Prefix` for

@@ -33,7 +33,7 @@ export interface CollabServerOptions {
   corsOrigin?: string;
   /**
    * Where the suite is served (`https://office.example/`): a browser opening a document's URL is
-   * sent to the document's app there (`<appUrl><app>/?url=<document URL>`).
+   * sent to the document's app there (`<appUrl><app>/?openSharedUrl=<document URL>`).
    */
   appUrl?: string;
   /** The largest request body accepted, in bytes (64 MiB by default). */
@@ -596,7 +596,7 @@ export function createCollabServer(o: CollabServerOptions): Server {
     if (route === 'GET ') {
       // A browser opening the document's URL goes to its app.
       if (o.appUrl && (req.headers.accept ?? '').includes('text/html')) {
-        res.writeHead(302, { Location: `${o.appUrl.replace(/\/?$/, '/')}${d.meta.app}/?url=${encodeURIComponent(docUrl(req, d.meta.id))}` }).end();
+        res.writeHead(302, { Location: `${o.appUrl.replace(/\/?$/, '/')}${d.meta.app}/?openSharedUrl=${encodeURIComponent(docUrl(req, d.meta.id))}` }).end();
         return;
       }
       // Without access, only what joining needs.

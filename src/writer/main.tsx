@@ -38,7 +38,7 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
 createRoot(document.getElementById('root')!).render(<App c={controller} />);
 
 // The splash stays until the last document is restored and laid out with its real fonts.
-// An invitation link (?url=<shared document>) opens the shared document instead of the last one.
+// An invitation link (?openSharedUrl=<shared document>) opens the shared document instead of the last one.
 const shared = sharedUrlOf(location.search);
 const opened = shared ? controller.openShared(shared) : controller.restore();
 void Promise.allSettled([opened, fontsReady]).then(() => {

@@ -51,7 +51,8 @@ test('two users edit a shared document and its comments together', async ({ brow
   const dialog = a.getByRole('dialog', { name: 'Share Document' });
   await dialog.getByLabel('Your name').fill('Ann');
   await dialog.getByLabel('Collaboration server').fill(serverUrl);
-  await expect(dialog.getByRole('checkbox', { name: 'Protect with a password' })).toBeChecked();
+  await expect(dialog.getByRole('checkbox', { name: 'Protect with a password' })).not.toBeChecked();
+  await dialog.getByRole('checkbox', { name: 'Protect with a password' }).check();
   const password = await dialog.getByLabel('Password', { exact: true }).inputValue();
   expect(password).toMatch(/^[A-Z2-9]{6}$/);
   await expect(dialog.getByLabel('Password', { exact: true })).toHaveAttribute('type', 'password');
@@ -59,7 +60,7 @@ test('two users edit a shared document and its comments together', async ({ brow
   await expect(dialog.getByLabel('Password', { exact: true })).toHaveAttribute('type', 'text');
   await dialog.getByRole('button', { name: 'Share', exact: true }).click();
   const link = await dialog.getByRole('textbox', { name: 'Invitation link' }).inputValue();
-  expect(link).toContain('?url=');
+  expect(link).toContain('?openSharedUrl=');
   expect(link).not.toContain(password);
   expect(a.url()).toBe(link);
   await expect(dialog.getByLabel('Password', { exact: true })).toHaveValue(password);
@@ -133,7 +134,7 @@ test('two users edit a shared document and its comments together', async ({ brow
   await a.locator('.collab-badge').click();
   await a.getByRole('dialog', { name: 'Share Document' }).getByRole('button', { name: 'Leave Share' }).click();
   await expect(a.locator('.collab-badge')).toHaveCount(0);
-  expect(a.url()).not.toContain('?url=');
+  expect(a.url()).not.toContain('openSharedUrl=');
   await expect(bobDialog.getByRole('button', { name: 'Stop Sharing' })).toBeVisible();
   await bobDialog.getByRole('button', { name: 'Stop Sharing' }).click();
   await expect(bobDialog).toBeHidden();
@@ -162,8 +163,7 @@ test('a server that requires a login asks for one before sharing', async ({ brow
     await dialog.getByLabel('Your name').fill('Ann');
     await dialog.getByLabel('Collaboration server').fill(url);
     await expect(dialog.getByText('This server needs an account to share documents.')).toBeVisible();
-    await dialog.getByRole('checkbox', { name: 'Protect with a password' }).uncheck();
-    await dialog.getByLabel('Email').fill('ann@example.org');
+        await dialog.getByLabel('Email').fill('ann@example.org');
     await dialog.getByLabel('Account password').fill('wrong');
     await dialog.getByRole('button', { name: 'Share', exact: true }).click();
     await expect(dialog.getByRole('alert')).toHaveText('Wrong email or password');

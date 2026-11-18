@@ -147,9 +147,12 @@ export const colorOf = (client: string): string => {
   return COLORS[h % COLORS.length]!;
 };
 
-/** The document URL of an invitation link (`?url=` of the app's page), or null. */
+/** The search parameter of an invitation link: the shared document's URL, opened by the app's page. */
+export const SHARED_URL_PARAM = 'openSharedUrl';
+
+/** The document URL of an invitation link (`?openSharedUrl=` of the app's page), or null. */
 export function sharedUrlOf(search: string): string | null {
-  const url = new URLSearchParams(search).get('url');
+  const url = new URLSearchParams(search).get(SHARED_URL_PARAM);
   if (!url) return null;
   try {
     const u = new URL(url);
@@ -157,12 +160,12 @@ export function sharedUrlOf(search: string): string | null {
   } catch { return null; }
 }
 
-/** The link that invites others to a shared document: the app's page with `?url=`. */
+/** The link that invites others to a shared document: the app's page with `?openSharedUrl=`. */
 export function inviteLink(docUrl: string, page = location.href): string {
   const u = new URL(page);
   u.search = '';
   u.hash = '';
-  u.searchParams.set('url', docUrl);
+  u.searchParams.set(SHARED_URL_PARAM, docUrl);
   return u.href;
 }
 

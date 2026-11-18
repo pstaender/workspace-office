@@ -19,7 +19,7 @@ import type { RevisionTag } from '@lo/xmloff/source/meta/xmlversion.ts';
 import type { ZipEntry } from '@lo/package/source/zipapi/zip.ts';
 import { BrokenPackageError } from '@lo/package/source/zipapi/zip.ts';
 import type { LanguageToolCfg } from '@lo/lingucomponent/source/spellcheck/languagetool/languagetoolimp.ts';
-import { inviteLink, shareDocument, type CollabAccess, type CollabSession } from './collab.ts';
+import { inviteLink, SHARED_URL_PARAM, shareDocument, type CollabAccess, type CollabSession } from './collab.ts';
 
 /**
  * The base URL that stands for LanguageTool running in this browser (src/languagetool, in a Web
@@ -999,13 +999,13 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
    */
   joinRequest: { url: string; error?: string } | null = null;
 
-  /** Opens a shared document (an invitation link's `?url=`), with its password if it has one. */
+  /** Opens a shared document (an invitation link's `?openSharedUrl=`), with its password if it has one. */
   openShared(_url: string, _password?: string): Promise<void> { return Promise.reject(new Error(t('share.unsupported'))); }
 
   /**
    * File > Share: uploads the document to a collaboration server (protected by `password`, when
    * given) and edits it there from now on. The address bar gets the invitation link (the app's
-   * page with `?url=`).
+   * page with `?openSharedUrl=`).
    */
   async share(server: string, password = ''): Promise<void> {
     this.beforeSerialise();
@@ -1052,7 +1052,7 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
     this.stopSharing();
     this.docId = newId();
     this.storage.setLastDocId(this.docId);
-    try { const u = new URL(location.href); u.searchParams.delete('url'); history.replaceState(null, '', u.href); } catch { /* not in a browser */ }
+    try { const u = new URL(location.href); u.searchParams.delete(SHARED_URL_PARAM); history.replaceState(null, '', u.href); } catch { /* not in a browser */ }
     this.edits++;
     this.scheduleSave();
     this.notify();

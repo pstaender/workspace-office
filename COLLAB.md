@@ -44,12 +44,12 @@ it from there:
 - **Collaboration server**: the last one used, or `collabServer` of `defaultSettings.json`.
 - **Email** and **Account password**: only when the server requires a login, and only until this
   browser is signed in there.
-- **Protect with a password** (on by default): the document's password, made up for you as six
-  uppercase letters and digits (**New** makes another). You can type your own instead, of at
+- **Protect with a password** (off unless you check it): the document's password, made up for you
+  as six uppercase letters and digits (**New** makes another). You can type your own instead, of at
   least six characters and as long as you like (up to 200). **Show** shows it, **Copy** puts it on
   the clipboard. Send it to those you invite separately from the link.
 
-Once shared, the dialog shows the **invitation link** (the app's page with `?url=` and the
+Once shared, the dialog shows the **invitation link** (the app's page with `?openSharedUrl=` and the
 document's address on the server; it never contains the password), the password with Show and
 Copy, who has the document open, the connection, and a link to download the server's copy. The
 address bar shows the invitation link too. The badge beside the document's title shows the

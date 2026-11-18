@@ -77,9 +77,9 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
   and plain text
 - Shared editing in Writer: File > Share uploads the document to a collaboration server
   (`workspace-collab-server/`, Node or Bun, no dependencies) and gives an invitation link
-  (`?url=`); everyone with the link edits the same document and sees the others' changes, cursors
+  (`?openSharedUrl=`); everyone with the link edits the same document and sees the others' changes, cursors
   and selections as they are made. Changes made at the same time are rebased, typing in the same
-  paragraph is merged. File > Download gives the current state. A share can be protected by a
+  paragraph is merged. File > Download gives the current state. A share can optionally be protected by a
   password (a generated one is six uppercase letters and digits); servers can require an account to share (`REQUIRE_LOGIN`,
   `add-user`). Leave Share keeps a copy; Stop Sharing (whoever shared, or anyone once they left)
   ends it for everyone. The server logs with `-v`, `-vv` and `-vvv`. See COLLAB.md

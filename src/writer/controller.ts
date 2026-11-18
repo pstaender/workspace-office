@@ -41,7 +41,7 @@ import { SvxAutoCorrCfg } from '@lo/editeng/source/misc/acorrcfg.ts';
 import type { SvxAutoCorrect } from '@lo/editeng/source/misc/svxacorr.ts';
 import { CollectAutoCmplWrds } from '@lo/sw/source/core/txtnode/txtedt.ts';
 import { SwViewOption } from '@lo/sw/inc/viewopt.ts';
-import { CollabAuthError, fetchShared, type CollabAccess, type CollabSession } from '@shell/collab.ts';
+import { CollabAuthError, fetchShared, SHARED_URL_PARAM, type CollabAccess, type CollabSession } from '@shell/collab.ts';
 import { WriterCollab, type CollabHost, type WriterPresence } from './collab.ts';
 
 /** The view options kept in the user profile (SwMasterUsrPref): rulers and grid. */
@@ -543,7 +543,7 @@ export class Controller extends AppController<SwDoc, Exclude<DialogId, null>, Vi
   }
 
   /**
-   * Opens a shared document (an invitation link's `?url=`): its snapshot, then the changes since,
+   * Opens a shared document (an invitation link's `?openSharedUrl=`): its snapshot, then the changes since,
    * then everyone's changes as they are made.
    */
   override async openShared(url: string, password?: string): Promise<void> {
@@ -664,7 +664,7 @@ export class Controller extends AppController<SwDoc, Exclude<DialogId, null>, Vi
     if (!this.keepCollab && this.collab) {
       this.collab.close();
       this.collab = null;
-      try { const u = new URL(location.href); if (u.searchParams.has('url')) { u.searchParams.delete('url'); history.replaceState(null, '', u.href); } } catch { /* not in a browser */ }
+      try { const u = new URL(location.href); if (u.searchParams.has(SHARED_URL_PARAM)) { u.searchParams.delete(SHARED_URL_PARAM); history.replaceState(null, '', u.href); } } catch { /* not in a browser */ }
     }
     const onLoaded = this.graphics.onLoaded;
     this.graphics = new GraphicManager();
