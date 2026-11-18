@@ -101,18 +101,18 @@ export async function logout(server: string): Promise<void> {
   if (l) await fetch(`${baseOf(server)}/logout`, { method: 'POST', headers: bearer(l.token) }).catch(() => {});
 }
 
-/** Characters of generated passwords: letters and digits, without those easily mistaken (0 O 1 l I). */
-const PASSWORD_CHARS = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-/** A password for a shared document: six letters and digits, at least one of each. */
+/** Characters of generated passwords: uppercase letters and digits, without those easily mistaken (0 O 1 I). */
+const PASSWORD_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+/** A generated password for a shared document: six uppercase letters and digits, at least one of each. */
 export function newSharePassword(length = 6): string {
   for (;;) {
     const v = crypto.getRandomValues(new Uint32Array(length));
     const p = [...v].map((x) => PASSWORD_CHARS[x % PASSWORD_CHARS.length]).join('');
-    if (/\d/.test(p) && /[a-z]/i.test(p)) return p;
+    if (/\d/.test(p) && /[A-Z]/.test(p)) return p;
   }
 }
-/** What a share password must be. */
-export const SHARE_PASSWORD = /^[A-Za-z0-9]{6}$/;
+/** The shortest password a user may give a shared document. */
+export const SHARE_PASSWORD_MIN = 6;
 
 /**
  * What a session needs from the app. `C` is the app's local change: applied to the document when

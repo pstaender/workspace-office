@@ -3,7 +3,7 @@
 // title with the other users' initials. Not LibreOffice's: its collaboration is Collabora Online's.
 import { useEffect, useState, type FormEvent } from 'react';
 import { t } from '../i18n.ts';
-import { CollabAuthError, inviteLink, login, logout, newSharePassword, serverInfo, storedLogin, type CollabPeer } from '../collab.ts';
+import { CollabAuthError, inviteLink, login, logout, newSharePassword, serverInfo, SHARE_PASSWORD_MIN, storedLogin, type CollabPeer } from '../collab.ts';
 import type { AnyController as Controller } from '../appcontroller.ts';
 import { Field, Modal } from './Dialogs.tsx';
 
@@ -40,8 +40,8 @@ function PasswordField({ name, label, value, onChange, generate, readOnly }: { n
     <Field label={label}>
       <span className="share-link share-password">
         <input name={name} type={shown ? 'text' : 'password'} value={value} readOnly={readOnly} required={!readOnly}
-          pattern="[A-Za-z0-9]{6}" minLength={6} maxLength={6} title={t('share.passwordRule')} autoComplete="off" spellCheck={false}
-          onChange={(e) => onChange?.(e.target.value.replace(/[^A-Za-z0-9]/g, ''))} aria-label={label} />
+          minLength={readOnly ? undefined : SHARE_PASSWORD_MIN} maxLength={200} title={t('share.passwordRule', { n: SHARE_PASSWORD_MIN })} autoComplete="off" spellCheck={false}
+          onChange={(e) => onChange?.(e.target.value)} aria-label={label} />
         <button type="button" aria-pressed={shown} onClick={() => setShown(!shown)}>{t(shown ? 'share.hide' : 'share.show')}</button>
         {generate && <button type="button" onClick={generate} title={t('share.generate')}>{t('share.generate')}</button>}
         <button type="button" onClick={() => void copy()}>{copied ? t('share.copied') : t('share.copy')}</button>
@@ -95,7 +95,6 @@ export function ShareDialog({ c }: { c: Controller }) {
   const [account, setAccount] = useState(() => storedLogin(c.collabServer));
   const [protect, setProtect] = useState(true);
   const [password, setPassword] = useState(newSharePassword);
-  const [confirmStop, setConfirmStop] = useState(false);
 
   useEffect(() => {
     if (s || c.joinRequest) return;
@@ -125,7 +124,6 @@ export function ShareDialog({ c }: { c: Controller }) {
   };
 
   const stop = async () => {
-    if (!confirmStop) { setConfirmStop(true); return; }
     try { await c.stopShared(); c.setDialog(null); } catch (err) { setError(t('share.stopFailed', { error: (err as Error).message })); }
   };
 
@@ -172,7 +170,7 @@ export function ShareDialog({ c }: { c: Controller }) {
         </>}
         {error && <p className="error" role="alert">{error}</p>}
         <footer>
-          {s && s.canStop && <button type="button" className="danger" onClick={() => void stop()}>{t(confirmStop ? 'share.stopConfirm' : 'share.stop')}</button>}
+          {s && s.canStop && <button type="button" className="danger" onClick={() => void stop()}>{t('share.stop')}</button>}
           {s && <button type="button" onClick={() => { c.leaveShared(); c.setDialog(null); }}>{t('share.leave')}</button>}
           <button type="button" onClick={() => c.setDialog(null)}>{t(s ? 'common.close' : 'common.cancel')}</button>
           <button type="submit" className="primary" disabled={busy}>{s ? t('common.ok') : busy ? t('share.sharing') : t('share.ok')}</button>

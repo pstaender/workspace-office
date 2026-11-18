@@ -80,7 +80,7 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
   (`?url=`); everyone with the link edits the same document and sees the others' changes, cursors
   and selections as they are made. Changes made at the same time are rebased, typing in the same
   paragraph is merged. File > Download gives the current state. A share can be protected by a
-  generated six-character password; servers can require an account to share (`REQUIRE_LOGIN`,
+  password (a generated one is six uppercase letters and digits); servers can require an account to share (`REQUIRE_LOGIN`,
   `add-user`). Leave Share keeps a copy; Stop Sharing (whoever shared, or anyone once they left)
   ends it for everyone. See COLLAB.md
 - Comment replies (Reply Comment, and Resolve and Delete Comment Thread): a comment card shows the

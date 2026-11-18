@@ -53,7 +53,7 @@ test('two users edit a shared document and its comments together', async ({ brow
   await dialog.getByLabel('Collaboration server').fill(serverUrl);
   await expect(dialog.getByRole('checkbox', { name: 'Protect with a password' })).toBeChecked();
   const password = await dialog.getByLabel('Password', { exact: true }).inputValue();
-  expect(password).toMatch(/^[A-Za-z0-9]{6}$/);
+  expect(password).toMatch(/^[A-Z2-9]{6}$/);
   await expect(dialog.getByLabel('Password', { exact: true })).toHaveAttribute('type', 'password');
   await dialog.getByRole('button', { name: 'Show' }).click();
   await expect(dialog.getByLabel('Password', { exact: true })).toHaveAttribute('type', 'text');
@@ -136,7 +136,6 @@ test('two users edit a shared document and its comments together', async ({ brow
   expect(a.url()).not.toContain('?url=');
   await expect(bobDialog.getByRole('button', { name: 'Stop Sharing' })).toBeVisible();
   await bobDialog.getByRole('button', { name: 'Stop Sharing' }).click();
-  await bobDialog.getByRole('button', { name: 'Stop for Everyone?' }).click();
   await expect(bobDialog).toBeHidden();
   await expect(b.locator('.collab-badge')).toHaveCount(0);
   // Both keep the document.

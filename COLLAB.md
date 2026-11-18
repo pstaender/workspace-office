@@ -43,9 +43,10 @@ it from there:
 - **Collaboration server**: the last one used, or `collabServer` of `defaultSettings.json`.
 - **Email** and **Account password**: only when the server requires a login, and only until this
   browser is signed in there.
-- **Protect with a password** (on by default): the document's password, six letters and digits,
-  made up for you (**New** makes another; you can type your own). **Show** shows it, **Copy** puts
-  it on the clipboard. Send it to those you invite separately from the link.
+- **Protect with a password** (on by default): the document's password, made up for you as six
+  uppercase letters and digits (**New** makes another). You can type your own instead, of at
+  least six characters and as long as you like (up to 200). **Show** shows it, **Copy** puts it on
+  the clipboard. Send it to those you invite separately from the link.
 
 Once shared, the dialog shows the **invitation link** (the app's page with `?url=` and the
 document's address on the server; it never contains the password), the password with Show and
@@ -100,7 +101,7 @@ copy (its last snapshot, at most a few seconds behind).
   again joins anew, with the password).
 - **Stop Sharing** (whoever shared the document): ends sharing for everyone. The server deletes
   the document; everyone who has it open keeps it as a document of their browser and is told.
-  The button asks once more ("Stop for Everyone?").
+  It stops at once, without asking.
 - When the one who shared the document leaves it, anyone still in it may stop sharing it.
 
 ## Not yet
