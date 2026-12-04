@@ -14,6 +14,8 @@ import { DetectGraphic } from '../../src/lo/vcl/source/filter/GraphicFormatDetec
 import { GraphicSizeCheckGUIEntryText, GraphicSizeCheckGUIResult } from '../../src/lo/sw/source/core/graphic/GraphicSizeCheck.ts';
 import { parseXml } from '../../src/lo/xmloff/source/core/xmlparse.ts';
 import type { FontDesc, TextMeasurer } from '../../src/lo/vcl/source/outdev/text.ts';
+import { CustomProperties, GetCustomProperties, IsLineValid, NewLine, ReloadLine, convertDuration, parseDuration } from '../../src/lo/sfx2/source/dialog/dinfdlg.ts';
+import { GetUpdatedDocStat, UpdateDocStat } from '../../src/lo/sw/source/core/doc/DocumentStatisticsManager.ts';
 
 const mono: TextMeasurer = { GetTextWidth: (_f: FontDesc, t: string) => t.length * 100, GetFontMetric: () => ({ ascent: 200, descent: 40 }) };
 
@@ -104,6 +106,77 @@ describe('Document properties', () => {
     p.resetUserData('Linus', DateTimeNow(new Date(2026, 4, 5, 6, 7, 8)));
     expect([p.getAuthor(), p.getModifiedBy(), p.getEditingCycles(), p.getEditingDuration(), p.getModificationDate().Year]).toEqual(['Linus', '', 1, 0, 0]);
     expect(p.getCreationDate()).toMatchObject({ Year: 2026, Month: 5, Day: 5, Hours: 6, Minutes: 7, Seconds: 8 });
+  });
+});
+
+describe('Custom properties', () => {
+  it('shows each value type in its line and stores it back', () => {
+    const props = [
+      { name: 'Client', type: 'string', value: 'ACME' }, { name: 'Pages', type: 'float', value: '12.5' },
+      { name: 'Final', type: 'boolean', value: 'false' }, { name: 'Due', type: 'date', value: '2026-12-24' },
+      { name: 'Sent', type: 'date', value: '2026-12-04T10:20:30' }, { name: 'Effort', type: 'time', value: 'P2DT3H4M' },
+    ];
+    const lines = props.map((p) => ReloadLine(p, 'de'));
+    expect(lines.map((l) => l.m_nType)).toEqual([CustomProperties.Custom_Type_Text, CustomProperties.Custom_Type_Number, CustomProperties.Custom_Type_Boolean, CustomProperties.Custom_Type_Date, CustomProperties.Custom_Type_Datetime, CustomProperties.Custom_Type_Duration]);
+    // The number in the locale's input format.
+    expect(lines[1]!.m_sValue).toBe('12,5');
+    expect([lines[2]!.m_bYes, lines[4]!.m_sDate, lines[4]!.m_sTime, lines[5]!.m_aDuration.Days, lines[5]!.m_aDuration.Hours]).toEqual([false, '2026-12-04', '10:20:30', 2, 3]);
+    expect(GetCustomProperties(lines, 'de')).toEqual(props);
+  });
+
+  it('checks numbers, leaves out lines without a name and keeps the first of equal names', () => {
+    const l = { ...NewLine(), m_sName: 'N', m_nType: CustomProperties.Custom_Type_Number, m_sValue: '1e3' };
+    expect(IsLineValid(l, 'en')).toBe(true);
+    expect(IsLineValid({ ...l, m_sValue: 'abc' }, 'en')).toBe(false);
+    expect(GetCustomProperties([l, { ...NewLine(), m_sValue: 'no name' }, { ...l, m_sValue: '2' }], 'en')).toEqual([{ name: 'N', type: 'float', value: '1000' }]);
+  });
+
+  it('writes durations as xsd:duration', () => {
+    expect(convertDuration({ Negative: true, Years: 1, Months: 0, Days: 0, Hours: 0, Minutes: 5, Seconds: 1, NanoSeconds: 500_000_000 })).toBe('-P1YT5M1.5S');
+    expect(parseDuration('-P1YT5M1.5S')).toMatchObject({ Negative: true, Years: 1, Minutes: 5, Seconds: 1, NanoSeconds: 500_000_000 });
+    expect(convertDuration(parseDuration('P0D')!)).toBe('P0D');
+    expect(parseDuration('P')).toBeNull();
+  });
+
+  it('keeps typed custom properties through ODT and DOCX', async () => {
+    const doc = new SwDoc();
+    doc.m_xDocProps.m_aUserDefined = [{ name: 'Count', type: 'float', value: '3' }, { name: 'Ok', type: 'boolean', value: 'true' }, { name: 'Due', type: 'date', value: '2026-12-24T00:00:00' }];
+    const odt = (await ImportODT(await ExportODT(doc))).doc.m_xDocProps.m_aUserDefined;
+    expect(odt).toEqual(doc.m_xDocProps.m_aUserDefined);
+    const docx = (await ImportDOCX(await ExportDOCX(doc))).doc.m_xDocProps.m_aUserDefined;
+    expect(docx.map((p) => [p.name, p.type])).toEqual([['Count', 'float'], ['Ok', 'boolean'], ['Due', 'date']]);
+  });
+});
+
+describe('Document statistics', () => {
+  it('counts characters without spaces and writes the statistics to meta.xml and app.xml', async () => {
+    const sh = new SwWrtShell(new SwDoc(), mono);
+    sh.Insert('Two words');
+    sh.SplitNode();
+    sh.Insert('and three more');
+    const stat = GetUpdatedDocStat(sh.m_pDoc, 1);
+    expect([stat.nPara, stat.nWord, stat.nChar, stat.nCharExcludingSpaces]).toEqual([2, 5, 23, 20]);
+    const bModified = sh.m_pDoc.IsModified();
+    UpdateDocStat(sh.m_pDoc, 1);
+    // #i96786#: updating the statistics does not modify the document.
+    expect(sh.m_pDoc.IsModified()).toBe(bModified);
+    const bytes = await ExportODT(sh.m_pDoc);
+    const meta = new TextDecoder().decode((await readZip(bytes)).get('meta.xml')!);
+    expect(meta).toContain('<meta:document-statistic meta:table-count="0" meta:image-count="0" meta:object-count="0" meta:page-count="1" meta:paragraph-count="2" meta:word-count="5" meta:character-count="23" meta:non-whitespace-character-count="20"/>');
+    const back = (await ImportODT(bytes)).doc.m_xDocProps.getDocumentStatistics();
+    expect(Object.fromEntries(back)).toMatchObject({ PageCount: 1, WordCount: 5, CharacterCount: 23, NonWhitespaceCharacterCount: 20 });
+    const docx = await ExportDOCX(sh.m_pDoc);
+    const app = new TextDecoder().decode((await readZip(docx)).get('docProps/app.xml')!);
+    expect(app).toContain('<Pages>1</Pages><Words>5</Words><Characters>20</Characters><CharactersWithSpaces>23</CharactersWithSpaces><Paragraphs>2</Paragraphs>');
+    expect(Object.fromEntries((await ImportDOCX(docx)).doc.m_xDocProps.getDocumentStatistics())).toEqual({ PageCount: 1, ParagraphCount: 2, WordCount: 5, CharacterCount: 23, NonWhitespaceCharacterCount: 20 });
+  });
+
+  it('counts the laid out lines', () => {
+    const sh = new SwWrtShell(new SwDoc(), mono);
+    sh.Insert('one');
+    sh.SplitNode();
+    sh.Insert('two');
+    expect(sh.GetLineCount()).toBe(2);
   });
 });
 

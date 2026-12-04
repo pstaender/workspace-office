@@ -2723,6 +2723,27 @@ export class SwWrtShell {
     return { words: w, chars: c };
   }
 
+  /**
+   * SwEditShell::GetLineCount: the laid out lines of every paragraph that has a frame (a header's
+   * or footer's paragraph counted once, though it is shown on many pages; a paragraph continued on
+   * another page with all its lines).
+   */
+  GetLineCount(): number {
+    let nRet = 0;
+    const seen = new Set<SwTextNode>(), frames = new Set<object>();
+    const count = (f: { node: SwTextNode; lines: unknown[]; pArea?: string }) => {
+      if (frames.has(f)) return;
+      frames.add(f);
+      if (f.pArea === 'header' || f.pArea === 'footer') { if (seen.has(f.node)) return; seen.add(f.node); }
+      nRet += f.lines.length;
+    };
+    for (const page of this.m_pRoot.pages) {
+      for (const f of page.frames) count(f);
+      for (const fly of page.flys) for (const f of fly.frames) count(f);
+    }
+    return nRet;
+  }
+
   /** The reference device the layout measures with (SwViewShell::GetRefDev). */
   GetTextMeasurer(): TextMeasurer { return this.m; }
 

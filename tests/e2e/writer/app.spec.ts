@@ -1321,6 +1321,55 @@ test('File > Properties sets the title and image resolution, and Graphic Size Ch
   expect(errors).toEqual([]);
 });
 
+test('File > Properties adds typed custom properties and shows the statistics', async ({ page }) => {
+  const errors = await fresh(page);
+  await page.keyboard.type('Two words');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('and three more');
+  await page.getByRole('menuitem', { name: 'File', exact: true }).click();
+  await page.getByRole('menuitem', { name: /^Properties/ }).click();
+  const dlg = page.getByRole('dialog', { name: /^Properties of/ });
+  await dlg.getByRole('tab', { name: 'Statistics' }).click();
+  const stat = dlg.getByRole('tabpanel', { name: 'Statistics' });
+  await expect(stat.getByText('Words:').locator('xpath=following-sibling::dd[1]')).toHaveText('5');
+  await expect(stat.getByText('Characters excluding spaces:').locator('xpath=following-sibling::dd[1]')).toHaveText('20');
+  await stat.getByRole('button', { name: 'Update' }).click();
+  await expect(stat.getByText('Lines:').locator('xpath=following-sibling::dd[1]')).toHaveText('2');
+  await page.screenshot({ path: 'test-results/properties-statistics.png' });
+  await dlg.getByRole('tab', { name: 'Custom Properties' }).click();
+  const custom = dlg.getByRole('tabpanel', { name: 'Custom Properties' });
+  await custom.getByRole('button', { name: 'Add Property' }).click();
+  await custom.getByLabel('Name').nth(0).fill('Client');
+  await custom.getByLabel('Value').nth(0).fill('ACME');
+  await custom.getByRole('button', { name: 'Add Property' }).click();
+  await custom.getByLabel('Name').nth(1).fill('Pages');
+  await custom.getByLabel('Type').nth(1).selectOption({ label: 'Number' });
+  // A value that is not a number asks to store it as text; Cancel goes back to it.
+  await custom.getByLabel('Value').nth(1).fill('many');
+  await custom.getByLabel('Name').nth(1).click();
+  await expect(custom.getByRole('alertdialog')).toBeVisible();
+  await custom.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click();
+  await custom.getByLabel('Value').nth(1).fill('12');
+  await custom.getByRole('button', { name: 'Add Property' }).click();
+  await custom.getByLabel('Name').nth(2).fill('Final');
+  await custom.getByLabel('Type').nth(2).selectOption({ label: 'Yes or no' });
+  await custom.getByRole('radio', { name: 'No' }).check();
+  await page.screenshot({ path: 'test-results/properties-custom.png' });
+  await dlg.getByRole('button', { name: 'OK' }).click();
+  expect(await model(page, 'sh.m_pDoc.m_xDocProps.m_aUserDefined')).toEqual([
+    { name: 'Client', type: 'string', value: 'ACME' }, { name: 'Pages', type: 'float', value: '12' }, { name: 'Final', type: 'boolean', value: 'false' },
+  ]);
+  // Opened again, the lines show them; removing one removes the property.
+  await page.getByRole('menuitem', { name: 'File', exact: true }).click();
+  await page.getByRole('menuitem', { name: /^Properties/ }).click();
+  await dlg.getByRole('tab', { name: 'Custom Properties' }).click();
+  await expect(custom.getByLabel('Name').nth(1)).toHaveValue('Pages');
+  await custom.getByRole('button', { name: 'Remove Property' }).first().click();
+  await dlg.getByRole('button', { name: 'OK' }).click();
+  expect(await model(page, 'sh.m_pDoc.m_xDocProps.m_aUserDefined.map((p) => p.name)')).toEqual(['Pages', 'Final']);
+  expect(errors).toEqual([]);
+});
+
 test('The image toolbar sets the image mode, transparency and colours', async ({ page }) => {
   const errors = await fresh(page);
   await page.keyboard.type('x');

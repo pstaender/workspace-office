@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ShareDialog } from '@shell/ui/Collab.tsx';
 import { ImportBitmap } from '@lo/vcl/source/graphic/Manager.ts';
 import { SmDocShell } from '@lo/starmath/source/document.ts';
@@ -35,6 +35,8 @@ import { DrawTextFlags, type SwPageNumberDlg, type SwPageNumberDlgCheckButton } 
 import { GetWatermark, SetWatermark } from '@lo/sw/source/core/edit/edfcol.ts';
 import { GraphicSizeCheckGUIEntryText, GraphicSizeCheckGUIResult } from '@lo/sw/source/core/graphic/GraphicSizeCheck.ts';
 import type { DateTime } from '@lo/sfx2/source/doc/SfxDocumentMetaData.ts';
+import { CustomProperties, GetCustomProperties, IsLineValid, NewLine, ReloadLine, SFX_CB_PROPERTY_STRINGARRAY, SFX_LB_PROPERTY_TYPES, type CustomPropertyLine, type Duration } from '@lo/sfx2/source/dialog/dinfdlg.ts';
+import { GetUpdatedDocStat } from '@lo/sw/source/core/doc/DocumentStatisticsManager.ts';
 import { CAPTION_CATEGORIES, SplitTable_HeadlineOption, T2T_PARA } from '@lo/sw/inc/doc.ts';
 import { AutoFormatPos, DefaultTableStyle, type SwTableAutoFormat } from '@lo/sw/source/core/doc/tblafmt.ts';
 import { SwSortDirection, SwSortOrder } from '@lo/sw/source/core/doc/docsort.ts';
@@ -1856,10 +1858,109 @@ function ConvertDateTime_Impl(rName: string, uDT: DateTime, lang: string): strin
 /** comphelper::string::convertCommaSeparated, both ways. */
 const fromCommaSeparated = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean);
 
+/** The duration field of a custom property (CustomPropertiesDurationField with its DurationDialog_Impl's fields). */
+function DurationField({ value, onChange }: { value: Duration; onChange: (d: Duration) => void }) {
+  const parts: [keyof Duration, string][] = [['Years', 'docinfo.years'], ['Months', 'docinfo.months'], ['Days', 'docinfo.days'], ['Hours', 'docinfo.hours'], ['Minutes', 'docinfo.minutes'], ['Seconds', 'docinfo.seconds']];
+  const ms = Math.trunc(value.NanoSeconds / 1_000_000);
+  return (
+    <span className="docinfo-duration">
+      <label className="check"><input type="checkbox" checked={value.Negative} onChange={(e) => onChange({ ...value, Negative: e.target.checked })} />{t('docinfo.negative')}</label>
+      {parts.map(([k, label]) => (
+        <label key={k}>{t(label)} <input type="number" min={0} value={value[k] as number} onChange={(e) => onChange({ ...value, [k]: Math.max(0, Math.trunc(Number(e.target.value) || 0)) })} /></label>
+      ))}
+      <label>{t('docinfo.milliseconds')} <input type="number" min={0} max={999} value={ms} onChange={(e) => onChange({ ...value, NanoSeconds: Math.max(0, Math.min(999, Math.trunc(Number(e.target.value) || 0))) * 1_000_000 })} /></label>
+    </span>
+  );
+}
+
 /**
- * File > Properties (SfxDocumentInfoDialog), reduced to its General and Description pages. Not
- * ported: the location, template, signature and password parts of General, the thumbnail
- * option, and the Custom Properties, CMIS, Security, Font and Statistics pages.
+ * File > Properties > Custom Properties (SfxCustomPropertiesPage): a line per property with its
+ * name, type and value, Add Property and a remove button per line. A number that is not one asks,
+ * when its value edit loses focus, to store it as text (CustomPropertiesWindow::ValidateLine).
+ */
+function CustomPropertiesPage({ lines, setLines, lang }: { lines: CustomPropertyLine[]; setLines: (l: CustomPropertyLine[]) => void; lang: string }) {
+  const [invalid, setInvalid] = useState<number | null>(null);
+  const valueRefs = useRef<(HTMLInputElement | null)[]>([]);
+  const types: [CustomProperties, string][] = SFX_LB_PROPERTY_TYPES.map((n) => [n, t(`docinfo.type.${n}`)]);
+  const update = (i: number, change: Partial<CustomPropertyLine>) => setLines(lines.map((l, j) => (j === i ? { ...l, ...change } : l)));
+  return (
+    <>
+      <datalist id="docinfo-names">{SFX_CB_PROPERTY_STRINGARRAY.map((n, i) => <option key={n} value={t('docinfo.names').split('|')[i] ?? n} />)}</datalist>
+      {invalid !== null && (
+        <div className="docinfo-query" role="alertdialog" aria-label={t('docinfo.wrongType')}>
+          <p>{t('docinfo.wrongType')}</p>
+          <button type="button" className="primary" onClick={() => { update(invalid, { m_nType: CustomProperties.Custom_Type_Text }); setInvalid(null); }}>{t('common.ok')}</button>
+          <button type="button" onClick={() => { const i = invalid; setInvalid(null); setTimeout(() => valueRefs.current[i]?.focus(), 0); }}>{t('common.cancel')}</button>
+        </div>
+      )}
+      <table className="docinfo-custom">
+        <thead><tr><th>{t('docinfo.name')}</th><th>{t('docinfo.propType')}</th><th>{t('docinfo.value')}</th><th /></tr></thead>
+        <tbody>
+          {lines.map((l, i) => (
+            <tr key={i}>
+              <td><input list="docinfo-names" value={l.m_sName} aria-label={t('docinfo.name')} autoFocus={i === lines.length - 1 && !l.m_sName} onChange={(e) => update(i, { m_sName: e.target.value })} /></td>
+              <td>
+                <select value={l.m_nType} aria-label={t('docinfo.propType')} onChange={(e) => update(i, { m_nType: Number(e.target.value) as CustomProperties })}>
+                  {types.map(([n, label]) => <option key={n} value={n}>{label}</option>)}
+                </select>
+              </td>
+              <td>
+                {l.m_nType === CustomProperties.Custom_Type_Boolean ? (
+                  <span className="inline">
+                    <label className="check"><input type="radio" name={`yesno${i}`} checked={l.m_bYes} onChange={() => update(i, { m_bYes: true })} />{t('common.yes')}</label>
+                    <label className="check"><input type="radio" name={`yesno${i}`} checked={!l.m_bYes} onChange={() => update(i, { m_bYes: false })} />{t('common.no')}</label>
+                  </span>
+                ) : l.m_nType === CustomProperties.Custom_Type_Date || l.m_nType === CustomProperties.Custom_Type_Datetime ? (
+                  <span className="inline">
+                    <input type="date" value={l.m_sDate} aria-label={t('docinfo.value')} onChange={(e) => e.target.value && update(i, { m_sDate: e.target.value })} />
+                    {l.m_nType === CustomProperties.Custom_Type_Datetime && <input type="time" step={1} value={l.m_sTime} aria-label={t('fields.time')} onChange={(e) => update(i, { m_sTime: e.target.value || '00:00:00' })} />}
+                  </span>
+                ) : l.m_nType === CustomProperties.Custom_Type_Duration ? (
+                  <DurationField value={l.m_aDuration} onChange={(d) => update(i, { m_aDuration: d })} />
+                ) : (
+                  <input ref={(el) => { valueRefs.current[i] = el; }} value={l.m_sValue} aria-label={t('docinfo.value')} aria-invalid={!IsLineValid(l, lang)}
+                    onChange={(e) => update(i, { m_sValue: e.target.value })} onBlur={() => { if (!IsLineValid(l, lang)) setInvalid(i); }} />
+                )}
+              </td>
+              <td><button type="button" title={t('docinfo.remove')} aria-label={t('docinfo.remove')} onClick={() => { setInvalid(null); setLines(lines.filter((_, j) => j !== i)); }}>✕</button></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p><button type="button" onClick={() => setLines([...lines, NewLine()])}>{t('docinfo.add')}</button></p>
+    </>
+  );
+}
+
+/**
+ * File > Properties > Statistics (SwDocStatPage): the counts of DocumentStatisticsManager, the
+ * lines only after Update (SwEditShell::GetLineCount lays out the whole document).
+ */
+function DocStatPage({ c }: { c: Controller }) {
+  const lang = navigator.language || 'en';
+  const nf = new Intl.NumberFormat(lang, { maximumFractionDigits: 0 });
+  const update = () => GetUpdatedDocStat(c.sh.m_pDoc, c.sh.GetPageCnt());
+  const [stat, setStat] = useState(update);
+  const [lines, setLineCount] = useState<number | null>(null);
+  const rows: [string, number | null][] = [
+    ['docinfo.stat.pages', stat.nPage], ['docinfo.stat.tables', stat.nTable], ['docinfo.stat.images', stat.nGrf], ['docinfo.stat.oles', stat.nOLE],
+    ['docinfo.stat.paras', stat.nPara], ['docinfo.stat.words', stat.nWord], ['docinfo.stat.chars', stat.nChar], ['docinfo.stat.charsExSpaces', stat.nCharExcludingSpaces],
+    ['docinfo.stat.lines', lines],
+  ];
+  return (
+    <>
+      <dl className="docinfo">
+        {rows.map(([key, n]) => <Fragment key={key}><dt>{t(key)}</dt><dd>{n === null ? '' : nf.format(n)}</dd></Fragment>)}
+      </dl>
+      <p><button type="button" onClick={() => { setStat(update()); setLineCount(c.sh.GetLineCount()); }}>{t('docinfo.stat.update')}</button></p>
+    </>
+  );
+}
+
+/**
+ * File > Properties (SfxDocumentInfoDialog), reduced to its General, Description, Custom
+ * Properties and Statistics pages. Not ported: the location, template, signature and password
+ * parts of General, the thumbnail option, and the CMIS, Security and Font pages.
  */
 function DocumentProperties({ c }: { c: Controller }) {
   const doc = c.sh.m_pDoc, p = doc.m_xDocProps, lang = navigator.language || 'en';
@@ -1868,6 +1969,7 @@ function DocumentProperties({ c }: { c: Controller }) {
   const [reset, setReset] = useState(false);
   const [dpiOn, setDpiOn] = useState(doc.m_nImagePreferredDPI > 0);
   const [size, setSize] = useState<number | null>(null);
+  const [custom, setCustom] = useState(() => p.m_aUserDefined.map((u) => ReloadLine(u, lang)));
   useEffect(() => { void c.handle?.getFile().then((f) => setSize(f.size)).catch(() => {}); }, [c]);
   const ext = c.handle?.name.match(/\.(\w+)$/)?.[1]?.toLowerCase();
   const type = !c.handle ? t('docinfo.typeNew') : ext === 'docx' ? t('docinfo.typeDocx') : ext === 'txt' ? t('docinfo.typeTxt') : ext === 'md' || ext === 'markdown' ? t('docinfo.typeMd') : ext === 'html' || ext === 'htm' ? t('docinfo.typeHtml') : t('docinfo.typeOdt');
@@ -1900,15 +2002,18 @@ function DocumentProperties({ c }: { c: Controller }) {
     p.setContributor(fromCommaSeparated(str('contributor'))); p.setCoverage(str('coverage')); p.setIdentifier(str('identifier'));
     p.setPublisher(fromCommaSeparated(str('publisher'))); p.setRelation(fromCommaSeparated(str('relation'))); p.setRights(str('rights'));
     p.setSource(str('source')); p.setType(str('type')); p.setDescription(str('comments'));
+    // SfxCustomPropertiesPage::FillItemSet: a value that is not its type's is stored as text.
+    const lines = custom.map((l) => (IsLineValid(l, lang) ? l : { ...l, m_nType: CustomProperties.Custom_Type_Text }));
+    p.m_aUserDefined = GetCustomProperties(lines, lang, p.m_aUserDefined);
     c.setDialog(null);
     if (p.Write() + doc.m_bUseUserData + doc.m_nImagePreferredDPI !== before) doc.SetModified();
     c.notify();
   };
-  const labels = { general: t('docinfo.general'), description: t('docinfo.description') };
+  const labels = { general: t('docinfo.general'), description: t('docinfo.description'), custom: t('docinfo.custom'), statistics: t('docinfo.statistics') };
   return (
     <Modal c={c} title={t('docinfo.title', { name: c.name })} wide>
       <form method="dialog" onSubmit={submit}>
-        <Tabs ids={['general', 'description']} labels={labels} current={page} onChange={setPage} label={t('docinfo.title', { name: c.name })} />
+        <Tabs ids={['general', 'description', 'custom', 'statistics']} labels={labels} current={page} onChange={setPage} label={t('docinfo.title', { name: c.name })} />
         <section role="tabpanel" id="panel-general" aria-labelledby="tab-general" hidden={page !== 'general'}>
           <dl className="docinfo">
             <dt>{t('docinfo.type')}</dt><dd>{type}</dd>
@@ -1930,6 +2035,12 @@ function DocumentProperties({ c }: { c: Controller }) {
         <section role="tabpanel" id="panel-description" aria-labelledby="tab-description" hidden={page !== 'description'}>
           {desc.map(([name, key, value]) => <Field key={name} label={t(key)}><input name={name} defaultValue={value} /></Field>)}
           <Field label={t('docinfo.comments')}><textarea name="comments" rows={4} defaultValue={p.getDescription()} /></Field>
+        </section>
+        <section role="tabpanel" id="panel-custom" aria-labelledby="tab-custom" hidden={page !== 'custom'}>
+          <CustomPropertiesPage lines={custom} setLines={setCustom} lang={lang} />
+        </section>
+        <section role="tabpanel" id="panel-statistics" aria-labelledby="tab-statistics" hidden={page !== 'statistics'}>
+          {page === 'statistics' && <DocStatPage c={c} />}
         </section>
         <Actions c={c} />
       </form>

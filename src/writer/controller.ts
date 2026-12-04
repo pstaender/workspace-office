@@ -1,4 +1,5 @@
 // Owns the open document and everything the React tree renders from it.
+import { UpdateDocStat } from '@lo/sw/source/core/doc/DocumentStatisticsManager.ts';
 import {
   AppController, LOCAL_LANGUAGETOOL_URL, NOTICE_TIMEOUT, newId, type AppDescription, type AppFileType, type FileHandle, type LanguageToolSettings,
   type PackageImport, type PickerWindow,
@@ -701,8 +702,14 @@ export class Controller extends AppController<SwDoc, Exclude<DialogId, null>, Vi
   protected exportPackage(doc: SwDoc, extra: readonly ZipEntry[], template: boolean): Promise<Uint8Array> { return ExportODT(doc, [...extra], template); }
   /** The web fonts a document uses, before it is laid out. */
   protected override prepareDocument(doc: SwDoc): Promise<void> { return this.preloadFonts(doc); }
-  /** A style preview is not stored. */
-  protected override beforeSerialise(): void { this.endParaStylePreview(); }
+  /**
+   * A style preview is not stored. The statistics go to the document properties (SwDocShell's
+   * save updates them through DocumentStatisticsManager::UpdateDocStat).
+   */
+  protected override beforeSerialise(): void {
+    this.endParaStylePreview();
+    UpdateDocStat(this.sh.m_pDoc, this.sh.GetPageCnt());
+  }
 
   /** File > New > Text Document from the default template, when there is one. */
   protected override async newFromDefaultTemplate(): Promise<boolean> {
