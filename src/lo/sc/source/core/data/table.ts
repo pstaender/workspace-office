@@ -31,6 +31,7 @@ import type { ScSetStringParam } from '../../../inc/stringutil.ts';
 import type { RefUpdateContext, RefUpdateDeleteTabContext, RefUpdateInsertTabContext, RefUpdateMoveTabContext } from '../../../inc/refupdatecontext.ts';
 import { ScRangeName } from '../tool/rangenam.ts';
 import { ScColumn, type ScPostIt } from './column.ts';
+import { CommentCaptionState, type NoteEntry } from './postit.ts';
 import { ScFormulaCell } from './formulacell.ts';
 import type { ScDBData } from '../tool/dbdata.ts';
 import { ScConditionalFormatList } from './conditio.ts';
@@ -292,6 +293,55 @@ export class ScTable {
   }
   SetNote(nCol: SCCOL, nRow: SCROW, pNote: ScPostIt | null): void {
     if (this.ValidColRow(nCol, nRow)) this.CreateColumnIfNotExists(nCol).SetCellNote(nRow, pNote);
+  }
+  ReleaseNote(nCol: SCCOL, nRow: SCROW): ScPostIt | null {
+    const c = this.FetchColumn(nCol);
+    return c ? c.ReleaseNote(nRow) : null;
+  }
+  GetAllNoteEntries(rNotes: NoteEntry[]): void {
+    for (let nCol = 0; nCol < this.aCol.length; ++nCol) this.aCol[nCol]!.GetAllNoteEntries(rNotes);
+  }
+  GetNotesInRange(rRange: ScRange, rNotes: NoteEntry[]): void {
+    const nStartRow = rRange.aStart.Row();
+    const nEndRow = rRange.aEnd.Row();
+    const nEndCol = Math.min(rRange.aEnd.Col(), this.aCol.length - 1);
+    for (let nCol = rRange.aStart.Col(); nCol <= nEndCol; ++nCol) this.aCol[nCol]!.GetNotesInRange(nStartRow, nEndRow, rNotes);
+  }
+  GetAllNoteCaptionsState(rRange: ScRange, rNotes: NoteEntry[]): CommentCaptionState {
+    const nStartRow = rRange.aStart.Row();
+    const nEndRow = rRange.aEnd.Row();
+    let bIsFirstNoteShownState = true; // because of error: -Werror=maybe-uninitialized
+    let bFirstControl = true;
+
+    const nEndCol = Math.min(rRange.aEnd.Col(), this.aCol.length - 1);
+    for (let nCol = rRange.aStart.Col(); nCol <= nEndCol; ++nCol) {
+      if (bFirstControl && this.aCol[nCol]!.HasCellNotes()) { // detect status of first note caption
+        this.aCol[nCol]!.GetNotesInRange(nStartRow, nEndRow, rNotes);
+        if (rNotes.length) {
+          bIsFirstNoteShownState = rNotes[0]!.mpNote.IsCaptionShown();
+          bFirstControl = false;
+        }
+      }
+
+      if (this.aCol[nCol]!.HasCellNotes()) {
+        this.aCol[nCol]!.GetNotesInRange(nStartRow, nEndRow, rNotes);
+
+        // compare the first note caption with others
+        const bIsMixedState = rNotes.some((rNote) => bIsFirstNoteShownState !== rNote.mpNote.IsCaptionShown());
+        if (bIsMixedState) return CommentCaptionState.MIXED;
+      }
+    }
+    return bIsFirstNoteShownState ? CommentCaptionState.ALLSHOWN : CommentCaptionState.ALLHIDDEN;
+  }
+  ContainsNotesInRange(rRange: ScRange): boolean {
+    const nStartRow = rRange.aStart.Row();
+    const nEndRow = rRange.aEnd.Row();
+    const nEndCol = Math.min(rRange.aEnd.Col(), this.aCol.length - 1);
+    for (let nCol = rRange.aStart.Col(); nCol <= nEndCol; ++nCol) {
+      const bContainsNote = !this.aCol[nCol]!.IsNotesEmptyBlock(nStartRow, nEndRow);
+      if (bContainsNote) return true;
+    }
+    return false;
   }
 
   /** Whether the block has no cells (IsBlockEmpty). */

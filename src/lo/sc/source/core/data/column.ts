@@ -28,9 +28,9 @@ import { GetLocaleNotation } from '../../../../svl/source/numbers/zformat.ts';
 import { ScAttrArray } from './attarray.ts';
 import { ScFormulaCell, ScMatrixMode } from './formulacell.ts';
 import type { ScDocument } from './document.ts';
+import type { NoteEntry, ScPostIt } from './postit.ts';
 
-/** ScPostIt, reduced: a cell note's text, author and date. */
-export interface ScPostIt { maText: string; maAuthor: string; maDate: string; mbShown: boolean }
+export type { ScPostIt } from './postit.ts';
 
 export class ScColumn {
   private nCol: SCCOL;
@@ -608,6 +608,25 @@ export class ScColumn {
   }
   HasCellNotes(): boolean { return this.maNotes.size > 0; }
   GetNoteRows(): number[] { return [...this.maNotes.keys()].sort((a, b) => a - b); }
+  /** Take a note out of the column (ReleaseNote). */
+  ReleaseNote(nRow: SCROW): ScPostIt | null {
+    const p = this.maNotes.get(nRow) ?? null;
+    this.maNotes.delete(nRow);
+    return p;
+  }
+  /** Whether a row range has notes (HasCellNote). */
+  HasCellNote(nStartRow: SCROW, nEndRow: SCROW): boolean {
+    for (const nRow of this.maNotes.keys()) if (nRow >= nStartRow && nRow <= nEndRow) return true;
+    return false;
+  }
+  /** Whether a row range has no notes (IsNotesEmptyBlock). */
+  IsNotesEmptyBlock(nStartRow: SCROW, nEndRow: SCROW): boolean { return !this.HasCellNote(nStartRow, nEndRow); }
+  /** The notes of the column, by row (GetAllNoteEntries). */
+  GetAllNoteEntries(rNotes: NoteEntry[]): void { this.GetNotesInRange(0, this.rDoc.MaxRow(), rNotes); }
+  /** The notes of a row range, by row (GetNotesInRange, NoteEntryCollector). */
+  GetNotesInRange(nStartRow: SCROW, nEndRow: SCROW, rNotes: NoteEntry[]): void {
+    for (const nRow of this.GetNoteRows()) if (nRow >= nStartRow && nRow <= nEndRow) rNotes.push({ maPos: new ScAddress(this.nCol, nRow, this.nTab), mpNote: this.maNotes.get(nRow)! });
+  }
 
   // --- attributes --------------------------------------------------------------------------------
 
@@ -695,7 +714,7 @@ export class ScColumn {
       });
     }
     if (nFlags & InsertDeleteFlags.NOTE) {
-      for (const [nRow, n] of this.maNotes) if (nRow >= nRow1 && nRow <= nRow2) rColumn.maNotes.set(nRow + nRowOffset, { ...n });
+      for (const [nRow, n] of this.maNotes) if (nRow >= nRow1 && nRow <= nRow2) rColumn.maNotes.set(nRow + nRowOffset, n.Clone(null, rColumn.rDoc, null, true));
     }
   }
 }

@@ -48,7 +48,7 @@ import { ScSingleRefData } from '../../../inc/refdata.ts';
 import { ScRangeName } from '../tool/rangenam.ts';
 import { ScTokenArray } from '../tool/token.ts';
 import { ScBroadcastAreaSlotMachine, type ScListener } from './bcaslot.ts';
-import type { ScPostIt } from './column.ts';
+import { CommentCaptionState, ScPostIt, type NoteEntry } from './postit.ts';
 import { ScFormulaCell, ScMatrixMode, ScRecursionHelper } from './formulacell.ts';
 import { ScTable } from './table.ts';
 import './table3.ts';
@@ -667,8 +667,97 @@ export class ScDocument {
     return f ? f.GetErrCode() : FormulaError.NONE;
   }
 
-  GetNote(rPos: ScAddress): ScPostIt | null { return this.FetchTable(rPos.Tab())?.GetNote(rPos.Col(), rPos.Row()) ?? null; }
+  // Notes
+  /** GetNote(rPos) or GetNote(nCol, nRow, nTab). */
+  GetNote(rPos: ScAddress | SCCOL, nRow?: SCROW, nTab?: SCTAB): ScPostIt | null {
+    if (rPos instanceof ScAddress) return this.GetNote(rPos.Col(), rPos.Row(), rPos.Tab());
+    return this.FetchTable(nTab!)?.GetNote(rPos, nRow!) ?? null;
+  }
   SetNote(rPos: ScAddress, pNote: ScPostIt | null): void { this.FetchTable(rPos.Tab())?.SetNote(rPos.Col(), rPos.Row(), pNote); }
+  /** Whether a cell has a note (HasNote(rPos)); the block form is HasNote(nTab, nStartCol, nStartRow, nEndCol, nEndRow) below. */
+  HasNoteAt(rPos: ScAddress): boolean { return this.GetNote(rPos) !== null; }
+  HasColNotes(nCol: SCCOL, nTab: SCTAB): boolean {
+    if (!this.ValidCol(nCol)) return false;
+    const pTable = this.FetchTable(nTab);
+    if (!pTable || nCol >= pTable.GetAllocatedColumnsCount()) return false;
+    return pTable.FetchColumn(nCol)!.HasCellNotes();
+  }
+  HasTabNotes(nTab: SCTAB): boolean {
+    const pTable = this.FetchTable(nTab);
+    if (pTable) {
+      for (let nCol = 0, nColSize = pTable.GetAllocatedColumnsCount(); nCol < nColSize; ++nCol)
+        if (this.HasColNotes(nCol, nTab)) return true;
+    }
+    return false;
+  }
+  HasNotes(): boolean {
+    for (let i = 0; i < this.GetTableCount(); ++i) if (this.HasTabNotes(i)) return true;
+    return false;
+  }
+  ReleaseNote(rPos: ScAddress): ScPostIt | null {
+    return this.FetchTable(rPos.Tab())?.ReleaseNote(rPos.Col(), rPos.Row()) ?? null;
+  }
+  GetOrCreateNote(rPos: ScAddress): ScPostIt {
+    return this.GetNote(rPos) ?? this.CreateNote(rPos);
+  }
+  CreateNote(rPos: ScAddress): ScPostIt {
+    const pPostIt = new ScPostIt(this, rPos);
+    this.SetNote(rPos, pPostIt);
+    return pPostIt;
+  }
+  GetAllNoteCaptionsState(rRanges: ScRangeList): CommentCaptionState {
+    let aTmpState: CommentCaptionState = CommentCaptionState.ALLHIDDEN;
+    let aState: CommentCaptionState = CommentCaptionState.ALLHIDDEN;
+    let bFirstControl = true;
+    const aNotes: NoteEntry[] = [];
+
+    for (let i = 0, n = rRanges.size(); i < n; ++i) {
+      const rRange = rRanges.at(i);
+
+      for (let nTab = rRange.aStart.Tab(); nTab <= rRange.aEnd.Tab(); ++nTab) {
+        const pTab = this.FetchTable(nTab);
+        if (!pTab) continue;
+        aState = pTab.GetAllNoteCaptionsState(rRange, aNotes);
+
+        if (aState === CommentCaptionState.MIXED) return aState;
+
+        if (bFirstControl) { // it is possible that a range is ALLSHOWN, another range is ALLHIDDEN,
+          aTmpState = aState; // we have to detect that situation as mixed.
+          bFirstControl = false;
+        } else if (aTmpState !== aState) {
+          aState = CommentCaptionState.MIXED;
+          return aState;
+        }
+      }
+    }
+    return aState;
+  }
+  /** GetAllNoteEntries(rNotes) or GetAllNoteEntries(nTab, rNotes). */
+  GetAllNoteEntries(nTab: SCTAB | NoteEntry[], rNotes?: NoteEntry[]): void {
+    if (Array.isArray(nTab)) {
+      for (let i = 0; i < this.GetTableCount(); i++) this.FetchTable(i)?.GetAllNoteEntries(nTab);
+      return;
+    }
+    this.FetchTable(nTab)?.GetAllNoteEntries(rNotes!);
+  }
+  GetNotesInRange(rRangeList: ScRangeList, rNotes: NoteEntry[]): void {
+    for (let i = 0; i < rRangeList.size(); ++i) {
+      const rRange = rRangeList.at(i);
+      for (let nTab = rRange.aStart.Tab(); nTab <= rRange.aEnd.Tab(); ++nTab) this.FetchTable(nTab)?.GetNotesInRange(rRange, rNotes);
+    }
+  }
+  ContainsNotesInRange(rRangeList: ScRangeList): boolean {
+    for (let i = 0; i < rRangeList.size(); ++i) {
+      const rRange = rRangeList.at(i);
+      for (let nTab = rRange.aStart.Tab(); nTab <= rRange.aEnd.Tab(); ++nTab) {
+        const pTab = this.FetchTable(nTab);
+        if (!pTab) continue;
+        const bContainsNote = pTab.ContainsNotesInRange(rRange);
+        if (bContainsNote) return true;
+      }
+    }
+    return false;
+  }
 
   IsBlockEmpty(nStartCol: SCCOL, nStartRow: SCROW, nEndCol: SCCOL, nEndRow: SCROW, nTab: SCTAB): boolean {
     return this.FetchTable(nTab)?.IsBlockEmpty(nStartCol, nStartRow, nEndCol, nEndRow) ?? true;
@@ -1852,7 +1941,7 @@ export class ScDocument {
               pDestCol.SetCellRaw(nDestRow, pNew);
             });
             if (nInsFlag & InsertDeleteFlags.NOTE) {
-              for (const r of pSrcCol.GetNoteRows()) if (r >= aClipRange.aStart.Row() && r <= aClipRange.aStart.Row() + nRowEnd) pDestCol.SetCellNote(r + nDy, { ...pSrcCol.GetCellNote(r)! });
+              for (const r of pSrcCol.GetNoteRows()) if (r >= aClipRange.aStart.Row() && r <= aClipRange.aStart.Row() + nRowEnd) pDestCol.SetCellNote(r + nDy, pSrcCol.GetCellNote(r)!.Clone(null, this, null, true));
             }
           }
           void nDx;

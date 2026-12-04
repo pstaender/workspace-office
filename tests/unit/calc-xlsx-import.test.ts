@@ -64,7 +64,7 @@ describe('XLSX import (subsequent_filters_test)', () => {
       expect(rDoc.GetValue(2, 3, 0)).toBe(11);
       const m = rDoc.ExtendMerge(4, 1, 4, 1, 0);
       expect([m.nEndCol, m.nEndRow]).toEqual([5, 2]);
-      expect(rDoc.GetNote(A(7, 2))?.maText).toBe('Test');
+      expect(rDoc.GetNote(A(7, 2))?.GetText()).toBe('Test');
     });
   }
 

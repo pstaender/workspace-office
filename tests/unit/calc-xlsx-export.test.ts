@@ -2,6 +2,7 @@
 // assertions (subsequent_export_test*.cxx) on parts of the package.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { ScNoteData, ScPostIt } from '../../src/lo/sc/source/core/data/postit.ts';
 import { ExportXLSX, ImportXLSX } from '../../src/lo/sc/source/filter/oox/xlsx.ts';
 import { readZip } from '../../src/lo/package/source/zipapi/zip.ts';
 import { ScDocShell } from '../../src/lo/sc/source/ui/docshell/docsh.ts';
@@ -41,7 +42,7 @@ function buildDoc(): ScDocShell {
   d.SetManualHeight(6, 6, 0, true);
   d.SetColHidden(8, 8, 0, true);
   d.SetRowHidden(9, 9, 0, true);
-  d.SetNote(A(0, 0), { maText: 'A note', maAuthor: 'Me', maDate: '', mbShown: false });
+  d.SetNote(A(0, 0), note('A note', 'Me', '', false));
   d.SetTabBgColor(1, '#00ff00');
   d.InsertTab(2, 'Hidden');
   d.SetVisible(2, false);
@@ -119,7 +120,7 @@ describe('XLSX export and re-import', () => {
     expect(d.ColHidden(8, 0)).toBe(true);
     expect(d.RowHidden(9, 0)).toBe(true);
     // notes, names, array formula, hyperlink
-    expect(d.GetNote(A(0, 0))).toMatchObject({ maText: 'A note', maAuthor: 'Me' });
+    expect(d.GetNote(A(0, 0))?.GetNoteData()).toMatchObject({ maText: 'A note', maAuthor: 'Me' });
     expect(d.GetRangeName()!.findByUpperName('TOTAL')!.GetSymbol()).toBe('$Sheet1.$A$1:$A$4');
     expect(d.GetRangeName(1)!.findByUpperName('LOCAL')).toBeTruthy();
     expect(d.GetFormula(A(0, 10))).toBe('{=A1:B2*1}');
@@ -239,3 +240,10 @@ describe('XLSX round trips of upstream documents', () => {
     }, 60000);
   }
 });
+
+/** A note from its text, author, date and shown state. */
+function note(maText: string, maAuthor: string, maDate: string, mbShown: boolean): ScPostIt {
+  const d = new ScNoteData(mbShown);
+  Object.assign(d, { maText, maAuthor, maDate });
+  return new ScPostIt(null, null, d, false);
+}

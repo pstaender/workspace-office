@@ -7,10 +7,11 @@
 // with the document shell's undo manager: cell input (EnterData, from ScViewFunc::EnterData with
 // checkFormula and the formula compilation of applyFormulaToCell), setting cells, deleting
 // contents, attributes and cell styles, inserting and deleting cells, rows and columns, column
-// widths and row heights, merging, sheets, filling and array formulas.
+// widths and row heights, merging, sheets, filling and array formulas, and cell notes (ShowNote,
+// SetNoteText, ReplaceNote: notes have no caption drawing objects).
 // Left out: the editable test is reduced to sheet protection (cell protection, matrix
 // fragments, sheet views and pivot tables are not checked), change tracking, the drawing layer
-// and note captions, detective, validation circles, the formula AutoCorrection and its query
+// and note captions' drawing undo, detective, validation circles, the formula AutoCorrection and its query
 // dialog, the list of recent functions, EnterData's automatic formats (TestFormatArea /
 // DoAutoAttributes) and matrix expansion, the input handler notifications, paint extension
 // flags (UpdatePaintExt), outlines, AutoFilter buttons, scenarios, VBA and LOK. Manual page
@@ -40,7 +41,8 @@ import { ScRefUndoData } from '../undo/refundo.ts';
 import { ScUndoConditionalFormat, ScUndoDeleteCells, ScUndoEnterMatrix, ScUndoInsertCells, ScUndoRemoveMerge, ScUndoSelectionStyle } from '../undo/undoblk.ts';
 import { ScUndoWidthOrHeight } from '../undo/undoblk2.ts';
 import { ScUndoAutoFill, ScUndoDeleteContents, ScUndoMerge, ScUndoSelectionAttr } from '../undo/undoblk3.ts';
-import { ScUndoEnterData, ScUndoEnterDataValue, ScUndoPageBreak, ScUndoSetCell } from '../undo/undocell.ts';
+import { ScUndoEnterData, ScUndoEnterDataValue, ScUndoPageBreak, ScUndoReplaceNote, ScUndoSetCell, ScUndoShowHideNote } from '../undo/undocell.ts';
+import { ScNoteUtil } from '../../core/data/postit.ts';
 import { ScUndoDeleteTab, ScUndoInsertTab, ScUndoRenameTab } from '../undo/undotab.ts';
 import { ScCellMergeOption } from '../view/cellmergeoption.ts';
 import { PaintPartFlags, SC_PF_LINES, ScDocShellModificator, type ScDocShell } from './docsh.ts';
@@ -612,6 +614,87 @@ export class ScDocFunc {
   }
 
   // --- attributes ------------------------------------------------------------------------------
+
+  ShowNote(rPos: ScAddress, bShow: boolean): boolean {
+    const rDoc = this.rDocShell.GetDocument();
+    const pNote = rDoc.GetNote(rPos);
+    if (!pNote || bShow === pNote.IsCaptionShown()) return false;
+
+    // move the caption to internal or hidden layer and create undo action
+    pNote.ShowCaption(rPos, bShow);
+    if (rDoc.IsUndoEnabled()) this.rDocShell.GetUndoManager().AddUndoAction(new ScUndoShowHideNote(this.rDocShell, rPos, bShow));
+
+    rDoc.SetStreamValid(rPos.Tab(), false);
+
+    this.rDocShell.PostPaintCell(rPos);
+    this.rDocShell.SetDocumentModified();
+
+    return true;
+  }
+
+  SetNoteText(rPos: ScAddress, rText: string, bApi: boolean): void {
+    const aModificator = new ScDocShellModificator(this.rDocShell);
+
+    const rDoc = this.rDocShell.GetDocument();
+
+    if (!lcl_TestEditable(rDoc, null, rPos.Tab())) {
+      if (!bApi) this.rDocShell.ErrorMessage(STR_PROTECTIONERR);
+      return;
+    }
+
+    const aNewText = rText.replace(/\r\n?/g, '\n'); //! is this necessary ???
+
+    const pNote = aNewText ? rDoc.GetOrCreateNote(rPos) : rDoc.GetNote(rPos);
+    if (pNote) pNote.SetText(rPos, aNewText);
+
+    //! Undo !!!
+
+    rDoc.SetStreamValid(rPos.Tab(), false);
+
+    this.rDocShell.PostPaintCell(rPos);
+    aModificator.SetDocumentModified();
+  }
+
+  ReplaceNote(rPos: ScAddress, rNoteText: string, pAuthor: string | null, pDate: string | null, bApi: boolean): void {
+    const aModificator = new ScDocShellModificator(this.rDocShell);
+    const rDoc = this.rDocShell.GetDocument();
+
+    if (lcl_TestEditable(rDoc, null, rPos.Tab())) {
+      const bUndo = rDoc.IsUndoEnabled();
+
+      let aOldData = null;
+      const pOldNote = rDoc.ReleaseNote(rPos);
+      let nNoteId = 0;
+      if (pOldNote) {
+        nNoteId = pOldNote.GetId();
+        // rescue note data for undo
+        aOldData = pOldNote.GetNoteData().Clone();
+      }
+
+      // create new note
+      let aNewData = null;
+      const pNewNote = ScNoteUtil.CreateNoteFromString(rDoc, rPos, rNoteText, false, true, nNoteId);
+      if (pNewNote) {
+        if (pAuthor !== null) pNewNote.SetAuthor(pAuthor);
+        if (pDate !== null) pNewNote.SetDate(pDate);
+
+        // rescue note data for undo
+        aNewData = pNewNote.GetNoteData().Clone();
+      }
+
+      // create the undo action
+      if (bUndo && (aOldData || aNewData)) this.rDocShell.GetUndoManager().AddUndoAction(new ScUndoReplaceNote(this.rDocShell, rPos, aOldData, aNewData));
+
+      // repaint cell (to make note marker visible)
+      this.rDocShell.PostPaintCell(rPos);
+
+      rDoc.SetStreamValid(rPos.Tab(), false);
+
+      aModificator.SetDocumentModified();
+    } else if (!bApi) {
+      this.rDocShell.ErrorMessage(STR_PROTECTIONERR);
+    }
+  }
 
   ApplyAttributes(rMark: ScMarkData, rPattern: ScPatternAttr | ScItemSet, bApi = false): boolean {
     const rDoc = this.rDocShell.GetDocument();

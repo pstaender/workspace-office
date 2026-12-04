@@ -29,7 +29,7 @@ import { EditTextObject } from '../../../../editeng/source/editeng/editobj.ts';
 import { ScFormulaCell } from '../../core/data/formulacell.ts';
 import type { ScDocumentImport } from '../../core/data/documentimport.ts';
 import type { ScDocument } from '../../core/data/document.ts';
-import type { ScPostIt } from '../../core/data/column.ts';
+import { ScNoteData, ScPostIt } from '../../core/data/postit.ts';
 import { childElements, type XmlElement } from '../../../../xmloff/source/core/xmlparse.ts';
 import type { AttributeList } from '../../../../oox/source/helper/attributelist.ts';
 import { AddressConverter, parseOoxAddress2d } from './addressconverter.ts';
@@ -491,8 +491,11 @@ export class WorksheetFragment {
       const s = new RichString();
       if (t) { s.importString(t, this.mrCtx.styles); s.finalizeImport(); }
       if (s.maTextPortions.some((x) => x.hasFont())) this.lose('Formatting of note text');
-      const pNote: ScPostIt = { maText: s.getStringContent(), maAuthor: aAuthors[a.getInteger('authorId', -1)] ?? '', maDate: '', mbShown: aVisible.has(`${p.nCol}:${p.nRow}`) };
-      this.mrCtx.doc.SetNote(new ScAddress(p.nCol, p.nRow, this.mnTab), pNote);
+      const aNoteData = new ScNoteData(aVisible.has(`${p.nCol}:${p.nRow}`));
+      aNoteData.maText = s.getStringContent();
+      aNoteData.maAuthor = aAuthors[a.getInteger('authorId', -1)] ?? '';
+      const aPos = new ScAddress(p.nCol, p.nRow, this.mnTab);
+      this.mrCtx.doc.SetNote(aPos, new ScPostIt(this.mrCtx.doc, aPos, aNoteData, false));
     }
   }
 
