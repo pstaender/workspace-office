@@ -911,6 +911,30 @@ test('File > Merge Document carries over the tracked changes of a copy', async (
   expect(errors).toEqual([]);
 });
 
+test('formatting with changes recorded is a tracked change that rejecting undoes', async ({ page }) => {
+  const errors = await fresh(page);
+  await page.keyboard.type('Tracked formatting');
+  await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
+  await page.getByRole('menuitem', { name: /^Track Changes/ }).hover();
+  await page.getByRole('menuitem', { name: 'Record', exact: true }).click();
+  expect(await model<boolean>(page, 'sh.IsRedlineOn()')).toBe(true);
+  await page.keyboard.press('Shift+Home');
+  await page.keyboard.press(`${mod}+i`);
+  const table = () => model<string[]>(page, 'sh.GetRedlineTable().map((r) => r.data.type + ":" + r.pieces.map((p) => p.node.GetText().slice(p.start, p.end)).join(""))');
+  expect(await table()).toEqual(['Format:Tracked formatting']);
+  expect(await model<boolean>(page, 'paras()[0].GetCharAttrAt("RES_CHRATR_POSTURE", 0)')).toBe(true);
+  // Shown bold in the author's colour.
+  expect(await model<boolean>(page, 'sh.m_pRoot.pages[0].frames[0].lines[0].portions[0].font.bold')).toBe(true);
+  await page.evaluate("globalThis.__writer.setDialog('redlines')");
+  const dlg = page.getByRole('dialog', { name: 'Manage Changes' });
+  await expect(dlg.getByRole('gridcell', { name: 'Attributes' })).toBeVisible();
+  await page.screenshot({ path: 'test-results/tracked-format-change.png' });
+  await dlg.getByRole('button', { name: 'Reject', exact: true }).click();
+  expect(await table()).toEqual([]);
+  expect(await model<boolean>(page, 'paras()[0].GetCharAttrAt("RES_CHRATR_POSTURE", 0)')).toBe(false);
+  expect(errors).toEqual([]);
+});
+
 test('an image is inserted from a file and painted', async ({ page }) => {
   const errors = await fresh(page);
   await page.keyboard.type('Logo: ');

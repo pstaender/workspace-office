@@ -212,10 +212,12 @@ export interface SwPostItField {
 
 /**
  * SwRedlineData, reduced: the type, author and time of a tracked change (no stacked changes, no
- * comment, and formatting changes are not recorded). Text in a change carries it as
- * RES_TXTATR_REDLINE; a paragraph whose end mark is inserted or deleted as RES_PARATR_REDLINE.
+ * comment). Text in a change carries it as RES_TXTATR_REDLINE; a paragraph whose end mark is
+ * inserted or deleted as RES_PARATR_REDLINE. A change of character formatting ('Format') keeps
+ * the text's direct formatting before the change (SwRedlineExtraData_FormatColl's item set), which
+ * rejecting it restores.
  */
-export interface SwRedlineData { type: 'Insert' | 'Delete'; author: string; date: string }
+export interface SwRedlineData { type: 'Insert' | 'Delete' | 'Format'; author: string; date: string; pExtraData?: SwCharAttrSet }
 
 /** SwFormatPageDesc: the paragraph starts a page of this style, optionally renumbering pages. */
 export interface SwFormatPageDesc { name: string; numOffset: number | null }

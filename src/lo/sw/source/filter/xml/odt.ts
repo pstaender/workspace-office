@@ -995,11 +995,11 @@ export async function ImportODT(bytes: Uint8Array, bRepairPackage = false): Prom
           break;
         }
         case 'draw:frame': readFrame(c, node, inherited); break;
-        // XMLChangeImportContext: insertions are open between change-start and change-end; a
+        // XMLChangeImportContext: insertions and format changes are open between change-start and change-end; a
         // deletion's text comes back from its region, its paragraph ends split later (PARA_MARK).
         case 'text:change-start': case 'text:change-end': {
           const r = changes.get(c.attrs.get('text:change-id') ?? '');
-          if (r?.data.type === 'Insert') openInsert = c.name === 'text:change-start' ? r.data : null;
+          if (r?.data.type === 'Insert' || r?.data.type === 'Format') openInsert = c.name === 'text:change-start' ? r.data : null;
           break;
         }
         case 'text:change': {
@@ -1359,7 +1359,7 @@ export async function ImportODT(bytes: Uint8Array, bRepairPackage = false): Prom
     }
     collectText(el, node, {});
     // An insertion still open at the end covers the paragraph's end mark.
-    if (openInsert) node.m_aSet.RES_PARATR_REDLINE = openInsert;
+    if (openInsert?.type === 'Insert') node.m_aSet.RES_PARATR_REDLINE = openInsert;
     let cur = node;
     for (let k = cur.GetText().indexOf(PARA_MARK); k >= 0; k = cur.GetText().indexOf(PARA_MARK)) {
       const data = cur.GetCharAttrAt('RES_TXTATR_REDLINE', k);
@@ -1439,11 +1439,12 @@ export async function ImportODT(bytes: Uint8Array, bRepairPackage = false): Prom
           for (const region of childElements(el).filter((x) => x.name === 'text:changed-region')) {
             const id = region.attrs.get('text:id') ?? region.attrs.get('xml:id') ?? '';
             const kind = childElements(region)[0];
-            if (!kind || (kind.name !== 'text:insertion' && kind.name !== 'text:deletion')) { if (kind) lost.add('tracked formatting changes (the current formatting is kept)'); continue; }
+            // A format change has no formatting before the change in ODF: rejecting it removes the direct formatting.
+            if (!kind || (kind.name !== 'text:insertion' && kind.name !== 'text:deletion' && kind.name !== 'text:format-change')) continue;
             const info = child(kind, 'office:change-info');
             const date = textOf(child(info, 'dc:date') ?? EMPTY_EL);
             changes.set(id, {
-              data: { type: kind.name === 'text:insertion' ? 'Insert' : 'Delete', author: textOf(child(info, 'dc:creator') ?? EMPTY_EL) || 'Unknown Author', date: date && !/Z|[+-]\d\d:?\d\d$/.test(date) ? `${date}Z` : date },
+              data: { type: kind.name === 'text:insertion' ? 'Insert' : kind.name === 'text:format-change' ? 'Format' : 'Delete', author: textOf(child(info, 'dc:creator') ?? EMPTY_EL) || 'Unknown Author', date: date && !/Z|[+-]\d\d:?\d\d$/.test(date) ? `${date}Z` : date },
               content: childElements(kind).filter((x) => x.name !== 'office:change-info'),
             });
           }
@@ -2018,10 +2019,10 @@ export async function ExportODT(doc: SwDoc, extra: readonly ZipEntry[] = [], bTe
     return out;
   };
 
-  // XMLRedlineExport: every change gets a changed-region; insertions are marked by change-start and
+  // XMLRedlineExport: every change gets a changed-region; insertions and format changes are marked by change-start and
   // change-end, deletions by a text:change point where their text (kept in the region) was.
   const redlines = doc.m_pDocumentRedlineManager.GetRedlineTable();
-  const redlinePiece = new Map<string, { id: string; first: boolean; last: boolean; type: 'Insert' | 'Delete' }>();
+  const redlinePiece = new Map<string, { id: string; first: boolean; last: boolean; type: SwRedlineData['type'] }>();
   redlines.forEach((r, i) => r.pieces.forEach((p, k) => redlinePiece.set(`${p.node.GetIndex()}:${p.mark ? 'm' : p.start}`, { id: `ct${i + 1}`, first: k === 0, last: k === r.pieces.length - 1, type: r.data.type })));
   const changeRegions = redlines.map((r, i) => {
     const info = `<office:change-info><dc:creator>${escapeXml(r.data.author)}</dc:creator><dc:date>${escapeXml(r.data.date.replace(/Z$/, ''))}</dc:date></office:change-info>`;
@@ -2031,7 +2032,8 @@ export async function ExportODT(doc: SwDoc, extra: readonly ZipEntry[] = [], bTe
       for (const p of r.pieces) body += p.mark ? '</text:p><text:p>' : serialiseRun(p.node.GetText().slice(p.start, p.end).replace(/\u0001/g, ''), p.start === 0);
       body += '</text:p>';
     }
-    return `<text:changed-region xml:id="ct${i + 1}" text:id="ct${i + 1}"><text:${r.data.type === 'Insert' ? 'insertion' : 'deletion'}>${info}${body}</text:${r.data.type === 'Insert' ? 'insertion' : 'deletion'}></text:changed-region>`;
+    const kind = r.data.type === 'Insert' ? 'insertion' : r.data.type === 'Format' ? 'format-change' : 'deletion';
+    return `<text:changed-region xml:id="ct${i + 1}" text:id="ct${i + 1}"><text:${kind}>${info}${body}</text:${kind}></text:changed-region>`;
   });
   /** Change marks before a paragraph's text: the end of an insertion that covered the previous paragraph's end. */
   const markBefore = (n: SwTextNode): string => {

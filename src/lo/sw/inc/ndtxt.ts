@@ -17,18 +17,19 @@ import { RndStdIds, type SwAnchoredFly } from './frmfmt.ts';
 
 export interface SwTextAttr { nStart: number; nEnd: number; aAttrs: SwCharAttrSet }
 
-/** SwRedlineData::CanCombine: same type and author, made within the same minute. */
+/** SwRedlineData::CanCombine: same type and author, made within the same minute, with the same extra data. */
 export const SameRedline = (a: SwRedlineData | null | undefined, b: SwRedlineData | null | undefined): boolean =>
-  a === b || (!!a && !!b && a.type === b.type && a.author === b.author && Math.abs(Date.parse(a.date) - Date.parse(b.date)) < 60000);
+  a === b || (!!a && !!b && a.type === b.type && a.author === b.author && Math.abs(Date.parse(a.date) - Date.parse(b.date)) < 60000
+    && (a.pExtraData === b.pExtraData || (!!a.pExtraData && !!b.pExtraData && sameAttrs(a.pExtraData, b.pExtraData))));
 
 /** The same index marks (by identity), in the same order. */
 const SameMarks = (a: readonly unknown[] | null | undefined, b: readonly unknown[] | null | undefined): boolean =>
   !!a && !!b && a.length === b.length && a.every((m, i) => m === b[i]);
 
-const sameAttrs = (a: SwCharAttrSet, b: SwCharAttrSet): boolean => {
+function sameAttrs(a: SwCharAttrSet, b: SwCharAttrSet): boolean {
   const ka = Object.keys(a) as (keyof SwCharAttrSet)[];
   return ka.length === Object.keys(b).length && ka.every((k) => a[k] === b[k] || (k === 'RES_TXTATR_REDLINE' && SameRedline(a[k], b[k])) || (k === 'RES_TXTATR_TOXMARK' && SameMarks(a[k], b[k])));
-};
+}
 
 export class SwTextNode extends SwContentNode {
   m_Text = '';

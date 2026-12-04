@@ -170,6 +170,14 @@ both read each other's.
 | The Text Flow tab also has the hyphenation keep options (across last line, column, page, spread, Move Line) and the end zones of paragraph, column, page and spread. | Not offered, and not kept from files. | Not ported yet. |
 | Tools > Language > Hyphenation hyphenates interactively, inserting soft hyphens. | Not offered. | Not ported yet. |
 
+## Tracked formatting changes
+
+| LibreOffice | Here | Why |
+| --- | --- | --- |
+| Formatting text that is a tracked insertion or deletion stacks a format change on it (shown as "Attributes" over the insertion). | The text stays an insertion or deletion; its formatting changes untracked. | Text carries one change; stacked changes are not ported. |
+| Paragraph formatting changes from DOCX (w:pPrChange) are tracked changes ("Paragraph formatting changed"). | They are dropped on import (the current formatting is kept), and the document opens as a copy. | ParagraphFormat changes are not ported. |
+| Tools > Options > Writer > Changes sets how changed attributes are shown. | Always bold in the author's colour, LibreOffice's default. | The Changes options page is not ported. |
+
 ## Printing and PDF
 
 | LibreOffice | Here | Why |

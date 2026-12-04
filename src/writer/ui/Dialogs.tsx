@@ -775,7 +775,7 @@ function ManageChanges({ c }: { c: Controller }) {
           <tbody>
             {table.map((r, i) => (
               <tr key={i} aria-selected={r === cur} className={r === cur ? 'selected' : undefined} onClick={() => { setSel(i); sh.SelectRedline(r); c.notify(); }}>
-                <td>{r.data.type === 'Insert' ? 'Insertion' : 'Deletion'}</td><td>{r.data.author}</td>
+                <td>{r.data.type === 'Insert' ? 'Insertion' : r.data.type === 'Format' ? 'Attributes' : 'Deletion'}</td><td>{r.data.author}</td>
                 <td>{r.data.date ? new Date(r.data.date).toLocaleString() : ''}</td><td className="excerpt">{excerpt(r)}</td>
               </tr>
             ))}
