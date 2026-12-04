@@ -27,7 +27,10 @@ import { DocumentRedlineManager } from '../source/core/doc/DocumentRedlineManage
 import { MarkManager, MarkType, type MarkSnap } from '../source/core/doc/docbm.ts';
 import { AutoFormatPos, BoxBorders, type SwTableAutoFormat } from '../source/core/doc/tblafmt.ts';
 import { BoxLanguage, BoxText, CalcFormula } from '../source/core/fields/cellfml.ts';
-import { DefaultTOXTypes, type SwTOXMark, type SwTOXType } from './tox.ts';
+import { DefaultTOXTypes, FORM_ALPHA_DELIMITER, FORM_TITLE, GetTOXBaseType, type SwTOXBase, type SwTOXMark, type SwTOXType } from './tox.ts';
+import { TOXTypes } from './toxe.ts';
+import { SwTOXBaseSection, type SwTOXGeneratedEntry, type SwTOXPageNum } from '../source/core/doc/doctxm.ts';
+import { SwTOXPara } from '../source/core/tox/txmsrt.ts';
 import { SwAuthorityFieldType } from './authfld.ts';
 import { GetOutputString, GetType, IsNumberFormat, IsTextFormat, SvNumFormatType } from '../../svl/source/numbers/zforlist.ts';
 import { SfxDocumentMetaData } from '../../sfx2/source/doc/SfxDocumentMetaData.ts';
@@ -1814,17 +1817,46 @@ export class SwDoc {
   // --- tables of contents (doctxm.cxx, reduced: entries are text, refreshed by Update Index) ---
 
   /** RES_POOLCOLL_TOX_CNTNTH and RES_POOLCOLL_TOX_CNTNT1..10 (lcl_SetRegister). */
-  GetTocColl(level: number): SwTextFormatColl {
-    const name = level ? `Contents ${level}` : 'Contents Heading';
+  /**
+   * GetTextCollFromPool for the index styles (lcl_SetRegister): "Index" below "Standard", the
+   * headings below "Index Heading" (itself below "Heading"), bold 16 pt; the levels 5 mm further
+   * in each, with a right tab with dots at the right margin where the pool puts one.
+   */
+  GetTOXColl(name: string): SwTextFormatColl {
     const got = this.FindTextFormatCollByName(name);
     if (got) return got;
-    if (!level) return this.MakeColl(name, this.FindTextFormatCollByName('Heading')!, { RES_LR_SPACE: { left: 0, right: 0, firstLine: 0 }, RES_CHRATR_WEIGHT: true, RES_CHRATR_FONTSIZE: 320 });
-    const left = Math.round((5 * (level - 1) * 1440) / 25.4);
-    const right = this.m_aPageDesc.PrintWidth();
-    return this.MakeColl(name, this.FindTextFormatCollByName('Standard')!, {
-      RES_LR_SPACE: { left, right: 0, firstLine: 0 },
-      RES_PARATR_TABSTOP: [{ pos: right - left, adjust: 'right', fill: '.', decimal: '.' }],
-    });
+    const reg = (nFact: number, bHeader: boolean, bTab: boolean, parent: SwTextFormatColl): SwTextFormatColl => {
+      const nLeft = Math.round((5 * nFact * 1440) / 25.4);
+      const set: SwAttrSet = { RES_LR_SPACE: { left: nLeft, right: 0, firstLine: 0 } };
+      if (bHeader) Object.assign(set, { RES_CHRATR_WEIGHT: true, RES_CHRATR_FONTSIZE: 320 });
+      if (bTab) set.RES_PARATR_TABSTOP = [{ pos: this.m_aPageDesc.PrintWidth() - nLeft, adjust: 'right', fill: '.', decimal: '.' }];
+      return this.MakeColl(name, parent, set);
+    };
+    const base = () => this.FindTextFormatCollByName('Index') ?? this.MakeColl('Index', this.FindTextFormatCollByName('Standard')!, {});
+    if (name === 'Index') return base();
+    if (name === 'Index Heading') return reg(0, true, false, this.FindTextFormatCollByName('Heading')!);
+    if (/Heading$/.test(name)) return reg(0, true, false, this.GetTOXColl('Index Heading'));
+    if (name === 'Index Separator') return reg(0, false, false, base());
+    let m = /^Index (\d)$/.exec(name);
+    if (m) return reg(+m[1]! - 1, false, false, base());
+    m = /^(?:Contents|User Index) (\d+)$/.exec(name);
+    if (m) return reg(+m[1]! - 1, false, true, base());
+    if (name === 'Bibliography 1') return reg(0, false, true, base());
+    return this.MakeColl(name, base(), {});
+  }
+
+  /** SwTOXBaseSection::GetTextFormatColl: the pool style of an index's level (SwForm's templates). */
+  GetTOXLevelColl(eType: TOXTypes, nLevel: number): SwTextFormatColl {
+    switch (eType) {
+      case TOXTypes.TOX_INDEX: return this.GetTOXColl(nLevel === 0 ? 'Index Heading' : nLevel === FORM_ALPHA_DELIMITER ? 'Index Separator' : `Index ${nLevel - 1}`);
+      case TOXTypes.TOX_USER: return this.GetTOXColl(nLevel ? `User Index ${nLevel}` : 'User Index Heading');
+      case TOXTypes.TOX_AUTHORITIES: return this.GetTOXColl(nLevel ? 'Bibliography 1' : 'Bibliography Heading');
+      default: return this.GetTocColl(nLevel);
+    }
+  }
+
+  GetTocColl(level: number): SwTextFormatColl {
+    return this.GetTOXColl(level ? `Contents ${level}` : 'Contents Heading');
   }
 
   /**
@@ -1892,14 +1924,17 @@ export class SwDoc {
     return true;
   }
 
-  /** Each index's settings, as SwTOXBase keeps them (title and outline levels evaluated). */
-  m_aTocSettings = new Map<string, { title: string; levels: number }>();
+  /** Each index's settings (SwTOXBase), by the id its paragraphs carry. */
+  m_aTocSettings = new Map<string, SwTOXBase>();
 
-  NewTocId(): string {
+  /** A new index id: "Table of Contents1", "Alphabetical Index1", ... (SwDoc::GetUniqueTOXBaseName). */
+  NewTocId(eType: TOXTypes = TOXTypes.TOX_CONTENT, sTypeName?: string): string {
     const used = new Set([...this.allText()].map((n) => n.m_aSet.RES_PARATR_TOX_ID).filter(Boolean));
+    for (const k of this.m_aTocSettings.keys()) used.add(k);
+    const name = eType === TOXTypes.TOX_INDEX ? 'Alphabetical Index' : eType === TOXTypes.TOX_USER ? (sTypeName ?? 'User-Defined') : eType === TOXTypes.TOX_AUTHORITIES ? 'Bibliography' : 'Table of Contents';
     let k = 1;
-    while (used.has(`Table of Contents${k}`)) k++;
-    return `Table of Contents${k}`;
+    while (used.has(`${name}${k}`)) k++;
+    return `${name}${k}`;
   }
 
   /** Paragraphs of an index, in order. */
@@ -1908,14 +1943,17 @@ export class SwDoc {
   }
 
   /**
-   * SwDoc::InsertTableOf and SwTOXBaseSection::Update: the title and one entry per heading up to
-   * `levels`, each "text, tab, page". `pageOf` reads the layout, which `relayout` refreshes, so that
-   * the page numbers are those after the index itself has been inserted.
+   * SwDoc::InsertTableOf and SwTOXBaseSection::Update: the title and the entries of the index
+   * (SwTOXBaseSection collects and words them), each with its page numbers. `pageOf` reads the
+   * layout, which `relayout` refreshes, so that the page numbers are those after the index itself
+   * has been inserted.
    */
-  InsertTableOf(pam: SwPaM, opts: { title: string; levels: number; id?: string }, pageOf: (n: SwTextNode) => number, relayout: () => void): string {
+  InsertTableOf(pam: SwPaM, opts: SwTOXBase & { id?: string }, pageOf: (n: SwTextNode, nPos: number) => SwTOXPageNum, relayout: () => void): string {
     const nodes = this.m_aNodes;
-    const id = opts.id ?? this.NewTocId();
-    this.m_aTocSettings.set(id, { title: opts.title, levels: opts.levels });
+    const { id: givenId, ...base } = opts;
+    const eType = GetTOXBaseType(base);
+    const id = givenId ?? this.NewTocId(eType, base.sTypeName);
+    this.m_aTocSettings.set(id, base);
     const old = this.GetTocParas(id);
     const pt = pam.GetPoint();
     let first: number, last: number;
@@ -1932,33 +1970,51 @@ export class SwDoc {
         before = pt.GetNode();
         if (pt.GetContentIndex() !== 0) { before = before.SplitContentNode(pt.GetContentIndex()); pt.Assign(before, 0); }
       }
-      const headings = [...this.allText()].filter((n) => !n.m_aSet.RES_PARATR_TOX_ID && n.m_pStartOfSection === nodes.m_pStartOfContent)
-        .map((n) => ({ n, level: SwDoc.OutlineLevel(n) })).filter((h) => h.level > 0 && h.level <= opts.levels && h.n.GetText().trim());
-      const made: { node: SwTextNode; heading: SwTextNode | null }[] = [];
-      const add = (text: string, level: number, heading: SwTextNode | null) => {
-        const n = nodes.MakeTextNode(before.GetIndex(), this.GetTocColl(level), text);
+      const sect = new SwTOXBaseSection(this, base);
+      sect.Update();
+      const made: { node: SwTextNode; entry: SwTOXGeneratedEntry | null }[] = [];
+      const add = (text: string, entry: SwTOXGeneratedEntry | null) => {
+        const n = nodes.MakeTextNode(before.GetIndex(), this.GetTOXLevelColl(eType, entry?.nLevel ?? FORM_TITLE), text);
         n.m_aSet.RES_PARATR_TOX_ID = id;
-        made.push({ node: n, heading });
+        // DefaultToxTabStopTokenHandler: the tab of the page numbers is right aligned at the end of the line.
+        if (entry && entry.sText.includes('\t') && !n.GetAttr('RES_PARATR_TABSTOP').length) {
+          n.m_aSet.RES_PARATR_TABSTOP = [{ pos: this.m_aPageDesc.PrintWidth() - n.GetAttr('RES_LR_SPACE').left, adjust: 'right', fill: '.', decimal: '.' }];
+        }
+        made.push({ node: n, entry });
       };
-      if (opts.title) add(opts.title, 0, null);
-      for (const h of headings) add(`${h.n.GetText().split(CH_TXTATR_BREAKWORD).join('')}\t`, h.level, h.n);
+      if (base.title) add(base.title, null);
+      for (let i = 0; i < sect.m_aSortArr.length; i++) {
+        const e = sect.GenerateText(i);
+        add(e.sText, e);
+      }
       // Page numbers settle once the index's own length is known.
+      const mainRanges = new Map<SwTextNode, [number, number][]>();
       for (let pass = 0; pass < 3; pass++) {
         relayout();
         let changed = false;
         for (const m of made) {
-          if (!m.heading) continue;
+          if (!m.entry || m.entry.nPageNums < 0) continue;
+          const { sText, aMain } = sect.PageNumText(m.entry.pSort, pageOf);
           const t = m.node.GetText();
-          const want = `${t.slice(0, t.lastIndexOf('\t') + 1)}${pageOf(m.heading)}`;
+          const want = t.slice(0, m.entry.nPageNums) + sText;
+          mainRanges.set(m.node, aMain.map(([a, b]) => [a + m.entry!.nPageNums, b + m.entry!.nPageNums]));
           if (want !== t) { m.node.m_Text = want; m.node.m_nVersion++; changed = true; }
         }
         if (!changed) break;
       }
-      // SwTOXPara::GetURL: each entry (LS to LE of the default form) links to its heading's
-      // cross-reference bookmark, in the "Index Link" style.
+      // The main entries' page numbers in their character style (UpdatePageNum_).
+      const sMain = base.sMainEntryCharStyle;
+      for (const [n, ranges] of mainRanges) {
+        if (!sMain || !ranges.length) continue;
+        const cf = this.FindCharFormatByName(sMain) ?? this.MakeCharFormat(sMain, sMain === 'Main Index Entry' ? { RES_CHRATR_WEIGHT: true } : {});
+        for (const [a, b] of ranges) n.SetAttr(a, b, { RES_TXTATR_CHARFMT: cf });
+      }
+      // SwTOXPara::GetURL: each entry from a heading (LS to LE of the default form) links to its
+      // heading's cross-reference bookmark, in the "Index Link" style.
       for (const m of made) {
-        if (!m.heading) continue;
-        const mark = this.m_pMarkManager.getMarkForTextNode(m.heading, MarkType.CROSSREF_HEADING_BOOKMARK);
+        if (!(m.entry?.pSort instanceof SwTOXPara)) continue;
+        const heading = m.entry.pSort.aTOXSources[0]!.pNd;
+        const mark = this.m_pMarkManager.getMarkForTextNode(heading, MarkType.CROSSREF_HEADING_BOOKMARK);
         m.node.SetAttr(0, m.node.Len(), { RES_TXTATR_INETFMT: `#${mark.GetName()}`, RES_TXTATR_INETFMT_CHARFMT: this.GetIndexLinkFormat() });
       }
       pam.DeleteMark();

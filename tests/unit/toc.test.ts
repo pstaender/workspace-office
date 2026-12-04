@@ -52,6 +52,6 @@ describe('table of contents', () => {
     const { doc, lost } = await ImportODT(await ExportODT(sh.m_pDoc));
     expect(lost).toEqual([]);
     expect(doc.GetTocParas(id).map((n) => n.GetText())).toEqual(['Contents', 'The Intro\t1']);
-    expect(doc.m_aTocSettings.get(id)).toEqual({ title: 'Contents', levels: 1 });
+    expect(doc.m_aTocSettings.get(id)).toMatchObject({ title: 'Contents', levels: 1 });
   });
 });

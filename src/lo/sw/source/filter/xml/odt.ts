@@ -48,7 +48,7 @@ import { NumberingType, makeNumberingString, makeNumberingIdentifier, getNumberi
 import { ExpandSeq, FindUserFieldType, GetDocLanguage, GetSeqNumbers, SwGetSetExpType, SwInputFieldSubType, SwSetExpFieldType, UpdateExpFields } from '../../core/fields/expfld.ts';
 import { DoubleToString, SwUserFieldType, SwUserType } from '../../core/fields/usrfld.ts';
 import { ArrangedMathFly, DefaultExpand } from '../../core/text/itrform2.ts';
-import { SwTOXMark } from '../../../inc/tox.ts';
+import { DefaultTOXBase, GetTOXBaseType, SwTOIOptions, SwTOXElement, SwTOXMark, type SwTOXBase } from '../../../inc/tox.ts';
 import { TOXTypes, ToxAuthorityField } from '../../../inc/toxe.ts';
 import { GetTOXType, GetUserTOXType, SetMarks } from '../../core/doc/doctxm.ts';
 import { ConditionalExpandAuthIdentifier, SwAuthEntry } from '../../../inc/authfld.ts';
@@ -1450,15 +1450,34 @@ export async function ImportODT(bytes: Uint8Array, bRepairPackage = false): Prom
           }
           break;
         }
-        // Indexes keep their current text (SwTOXBase is not ported).
-        case 'text:table-of-content': {
-          // XMLIndexTOCContext: the body's paragraphs become the index, which Update Index regenerates.
-          const id = el.attrs.get('text:name') ?? doc.NewTocId();
-          const source = child(el, 'text:table-of-content-source');
-          doc.m_aTocSettings.set(id, {
-            title: textOf(child(source, 'text:index-title-template') ?? EMPTY),
-            levels: parseInt(source?.attrs.get('text:outline-level') ?? '10', 10) || 10,
-          });
+        // XMLIndexTOCContext and the XMLIndex*SourceContexts: the index's settings, and the body's
+        // paragraphs become the index, which Update Index regenerates.
+        case 'text:table-of-content': case 'text:alphabetical-index': case 'text:user-index': case 'text:bibliography': {
+          const eType = el.name === 'text:alphabetical-index' ? TOXTypes.TOX_INDEX : el.name === 'text:user-index' ? TOXTypes.TOX_USER : el.name === 'text:bibliography' ? TOXTypes.TOX_AUTHORITIES : TOXTypes.TOX_CONTENT;
+          const source = child(el, `${el.name}-source`);
+          const a = (k: string) => source?.attrs.get(k);
+          const flag = (k: string, dflt: boolean) => (a(k) ?? String(dflt)) === 'true';
+          const base: SwTOXBase = { ...DefaultTOXBase(eType), title: textOf(child(source, 'text:index-title-template') ?? EMPTY) };
+          if (eType === TOXTypes.TOX_CONTENT || eType === TOXTypes.TOX_USER) {
+            if (eType === TOXTypes.TOX_CONTENT) base.levels = parseInt(a('text:outline-level') ?? '10', 10) || 10;
+            if (eType === TOXTypes.TOX_USER) {
+              base.sTypeName = a('text:index-name') ?? 'User-Defined';
+              GetUserTOXType(doc, base.sTypeName);
+            }
+            base.nCreateType = (flag('text:use-index-marks', true) ? SwTOXElement.Mark : 0)
+              | (eType === TOXTypes.TOX_CONTENT && flag('text:use-outline-level', true) ? SwTOXElement.OutlineLevel : 0);
+            if (eType === TOXTypes.TOX_CONTENT && flag('text:use-index-source-styles', false)) lost.add('tables of contents from other paragraph styles (their current text is kept)');
+          } else if (eType === TOXTypes.TOX_INDEX) {
+            base.nOptions = (flag('text:combine-entries', true) ? SwTOIOptions.SameEntry : 0) | (flag('text:combine-entries-with-pp', true) ? SwTOIOptions.FF : 0)
+              | (flag('text:ignore-case', false) ? 0 : SwTOIOptions.CaseSensitive) | (flag('text:use-keys-as-entries', false) ? SwTOIOptions.KeyAsEntry : 0)
+              | (flag('text:alphabetical-separators', false) ? SwTOIOptions.AlphaDelimiter : 0) | (flag('text:combine-entries-with-dash', false) ? SwTOIOptions.Dash : 0)
+              | (flag('text:capitalize-entries', false) ? SwTOIOptions.InitialCaps : 0);
+            const main = a('text:main-entry-style-name');
+            base.sMainEntryCharStyle = main ? charFormats.get(main)?.GetName() ?? main.replace(/_20_/g, ' ') : undefined;
+          }
+          if (a('text:index-scope') === 'chapter') lost.add('indexes of a chapter only (the whole document is indexed)');
+          const id = el.attrs.get('text:name') ?? doc.NewTocId(eType, base.sTypeName);
+          doc.m_aTocSettings.set(id, base);
           const initialFree = !initialUsed;
           const firstNew = nodes.GetEndOfContent().GetIndex();
           const indexBody = child(el, 'text:index-body');
@@ -1470,9 +1489,8 @@ export async function ImportODT(bytes: Uint8Array, bRepairPackage = false): Prom
           }
           break;
         }
-        case 'text:alphabetical-index': case 'text:bibliography': case 'text:illustration-index':
-        case 'text:table-index': case 'text:object-index': case 'text:user-index': {
-          lost.add('tables of contents and indexes (their current text is kept)');
+        case 'text:illustration-index': case 'text:table-index': case 'text:object-index': {
+          lost.add('indexes of illustrations, tables and objects (their current text is kept)');
           const indexBody = child(el, 'text:index-body');
           if (indexBody) readBlocks(indexBody);
           break;
@@ -2530,20 +2548,55 @@ export async function ExportODT(doc: SwDoc, extra: readonly ZipEntry[] = [], bTe
     for (let i = from; i < to;) {
       const n = nodes.node(i);
       if (n.IsTextNode() && n.m_aSet.RES_PARATR_TOX_ID) {
-        // XMLTextParagraphExport::exportIndex: a table of contents with its current text.
+        // XMLTextParagraphExport::exportIndex (XMLSectionExport::ExportIndexStart and its source):
+        // the index's settings, SwForm's default templates and its current text.
         const id = n.m_aSet.RES_PARATR_TOX_ID;
         const kept = doc.m_aTocSettings.get(id);
+        const eType = GetTOXBaseType(kept);
+        const headStyle = eType === TOXTypes.TOX_INDEX ? 'Index Heading' : eType === TOXTypes.TOX_USER ? 'User Index Heading' : eType === TOXTypes.TOX_AUTHORITIES ? 'Bibliography Heading' : 'Contents Heading';
         let body = '', j = i, title = kept?.title ?? '', levels = kept?.levels ?? 0;
         for (; j < to; j++) {
           const m = nodes.node(j);
           if (!m.IsTextNode() || m.m_aSet.RES_PARATR_TOX_ID !== id) break;
           const lvl = /^Contents (\d+)$/.exec(m.GetTextColl().GetName());
           if (lvl && !kept) levels = Math.max(levels, parseInt(lvl[1]!, 10));
-          if (j === i && m.GetTextColl().GetName() === 'Contents Heading') { title ||= m.GetText(); body += `<text:index-title text:name="${escapeXml(id)}_Head">${paraXml(m)}</text:index-title>`; }
+          if (j === i && m.GetTextColl().GetName() === headStyle) { title ||= m.GetText(); body += `<text:index-title text:name="${escapeXml(id)}_Head">${paraXml(m)}</text:index-title>`; }
           else body += paraXml(m);
         }
-        const templates = Array.from({ length: Math.max(levels, 1) }, (_, k) => `<text:table-of-content-entry-template text:outline-level="${k + 1}" text:style-name="Contents_20_${k + 1}"><text:index-entry-chapter/><text:index-entry-text/><text:index-entry-tab-stop style:type="right" style:leader-char="."/><text:index-entry-page-number/></text:table-of-content-entry-template>`).join('');
-        out += closeAll() + `<text:table-of-content text:protected="true" text:name="${escapeXml(id)}"><text:table-of-content-source text:outline-level="${Math.max(levels, 1)}"><text:index-title-template text:style-name="Contents_20_Heading">${escapeXml(title)}</text:index-title-template>${templates}</text:table-of-content-source><text:index-body>${body}</text:index-body></text:table-of-content>`;
+        const tab = '<text:index-entry-tab-stop style:type="right" style:leader-char="."/>';
+        const titleTemplate = `<text:index-title-template text:style-name="${styleId(headStyle)}">${escapeXml(title)}</text:index-title-template>`;
+        const create = kept?.nCreateType ?? DefaultTOXBase(eType).nCreateType!;
+        const bool = (b: boolean) => (b ? 'true' : 'false');
+        let element: string, source: string;
+        if (eType === TOXTypes.TOX_INDEX) {
+          const o = kept?.nOptions ?? 0;
+          const main = kept?.sMainEntryCharStyle && doc.FindCharFormatByName(kept.sMainEntryCharStyle) ? ` text:main-entry-style-name="${styleId(kept.sMainEntryCharStyle)}"` : '';
+          element = 'text:alphabetical-index';
+          source = `<text:alphabetical-index-source text:ignore-case="${bool(!(o & SwTOIOptions.CaseSensitive))}"${main} text:alphabetical-separators="${bool(!!(o & SwTOIOptions.AlphaDelimiter))}" text:combine-entries="${bool(!!(o & SwTOIOptions.SameEntry))}" text:combine-entries-with-dash="${bool(!!(o & SwTOIOptions.Dash))}" text:combine-entries-with-pp="${bool(!!(o & SwTOIOptions.FF))}" text:use-keys-as-entries="${bool(!!(o & SwTOIOptions.KeyAsEntry))}" text:capitalize-entries="${bool(!!(o & SwTOIOptions.InitialCaps))}">${titleTemplate}`
+            + `<text:alphabetical-index-entry-template text:outline-level="separator" text:style-name="Index_20_Separator"><text:index-entry-text/></text:alphabetical-index-entry-template>`
+            + [1, 2, 3].map((k) => `<text:alphabetical-index-entry-template text:outline-level="${k}" text:style-name="Index_20_${k}"><text:index-entry-text/>${tab}<text:index-entry-page-number/></text:alphabetical-index-entry-template>`).join('')
+            + '</text:alphabetical-index-source>';
+        } else if (eType === TOXTypes.TOX_USER) {
+          element = 'text:user-index';
+          source = `<text:user-index-source text:index-name="${escapeXml(kept?.sTypeName ?? 'User-Defined')}" text:use-index-marks="${bool(!!(create & SwTOXElement.Mark))}">${titleTemplate}`
+            + Array.from({ length: 10 }, (_, k) => `<text:user-index-entry-template text:outline-level="${k + 1}" text:style-name="User_20_Index_20_${k + 1}"><text:index-entry-text/>${tab}<text:index-entry-page-number/></text:user-index-entry-template>`).join('')
+            + '</text:user-index-source>';
+        } else if (eType === TOXTypes.TOX_AUTHORITIES) {
+          // lcl_FillAuthPattern for each type of source
+          const field = (f: string) => `<text:index-entry-bibliography text:bibliography-data-field="${f}"/>`;
+          const span = (t: string) => `<text:index-entry-span>${t}</text:index-entry-span>`;
+          element = 'text:bibliography';
+          source = `<text:bibliography-source>${titleTemplate}`
+            + BIBLIOGRAPHY_TYPES.map((t) => `<text:bibliography-entry-template text:bibliography-type="${t}" text:style-name="Bibliography_20_1">${field('identifier')}${span(': ')}${field('author')}${span(', ')}${field('title')}${span(', ')}${field('year')}${t === 'www' ? span(', ') + field('url') : ''}</text:bibliography-entry-template>`).join('')
+            + '</text:bibliography-source>';
+        } else {
+          const templates = Array.from({ length: Math.max(levels, 1) }, (_, k) => `<text:table-of-content-entry-template text:outline-level="${k + 1}" text:style-name="Contents_20_${k + 1}"><text:index-entry-chapter/><text:index-entry-text/>${tab}<text:index-entry-page-number/></text:table-of-content-entry-template>`).join('');
+          const marks = kept && !(create & SwTOXElement.Mark) ? ' text:use-index-marks="false"' : '';
+          const outline = kept && !(create & SwTOXElement.OutlineLevel) ? ' text:use-outline-level="false"' : '';
+          element = 'text:table-of-content';
+          source = `<text:table-of-content-source text:outline-level="${Math.max(levels, 1)}"${marks}${outline}>${titleTemplate}${templates}</text:table-of-content-source>`;
+        }
+        out += closeAll() + `<${element} text:protected="true" text:name="${escapeXml(id)}">${source}<text:index-body>${body}</text:index-body></${element}>`;
         i = j;
       } else if (n.IsTextNode()) {
         const rule = doc.FindNumRulePtr(n.GetAttr('RES_PARATR_NUMRULE'));

@@ -28,7 +28,7 @@ import { SwReader_Read } from '../../filter/basflt/shellio.ts';
 import { SwDoc_CompareDoc, SwDoc_MergeDoc, type SwCompareOptions } from '../../core/doc/doccomp.ts';
 import { SwRootFrame, type SwCellFrame, type SwTabFrame } from '../../core/layout/pagechg.ts';
 import { CalcHiddenRanges, FormatParagraph, HiddenCharsHidePara, LineRangeX, LineXAt } from '../../core/text/itrform2.ts';
-import { NumberingType } from '../../../../i18npool/source/defaultnumberingprovider/defaultnumberingprovider.ts';
+import { NumberingType, makeNumberingString } from '../../../../i18npool/source/defaultnumberingprovider/defaultnumberingprovider.ts';
 import { MAXLEVEL, SwNumRule, numfunc } from '../../../inc/numrule.ts';
 import { GetActualListLevel } from '../../core/doc/list.ts';
 import { CH_TXTATR_BREAKWORD, ODF_FORMCHECKBOX, ODF_FORMCHECKBOX_RESULT, type SwAttrs, type SwAttrSet, type SwCharAttrSet, type SwField, type SwFlyCnt, type SwPostItField } from '../../../inc/hintids.ts';
@@ -59,9 +59,9 @@ import type { SwSectionNode, SwStartNode, SwTableNode } from '../../../inc/node.
 import type { SwSpotlight } from '../../core/text/inftxt.ts';
 import type { TextMeasurer } from '../../../../vcl/source/outdev/text.ts';
 import { CountWords } from '../../core/doc/DocumentStatisticsManager.ts';
-import type { SwTOXMark } from '../../../inc/tox.ts';
-import { FindTextTOXMark, GetCurTOXMark } from '../../core/doc/doctxm.ts';
-import { ToxAuthorityField } from '../../../inc/toxe.ts';
+import { DefaultTOXBase, type SwTOXBase, type SwTOXMark } from '../../../inc/tox.ts';
+import { FindTextTOXMark, GetCurTOXMark, type SwTOXPageNum } from '../../core/doc/doctxm.ts';
+import { ToxAuthorityField, TOXTypes } from '../../../inc/toxe.ts';
 import type { SwAuthEntry } from '../../../inc/authfld.ts';
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
@@ -1245,12 +1245,27 @@ export class SwWrtShell {
 
   // --- tables of contents (SwWrtShell::InsertTableOf, UpdateTableOf) ---
 
-  private pageOf = (n: SwTextNode): number => (this.m_pRoot.FindLine(n, 0)?.page.nIndex ?? 0) + 1;
+  /** The page a position is on: SwPageFrame::GetVirtPageNum, and as its page style numbers it. */
+  private pageOf = (n: SwTextNode, nPos = 0): SwTOXPageNum => {
+    const page = this.m_pRoot.FindLine(n, nPos)?.page;
+    const nNum = page ? page.nVirtNum : 1;
+    return { nNum, sNum: makeNumberingString((page?.pDesc.m_nNumType ?? NumberingType.ARABIC) as NumberingType, nNum) };
+  };
   private relayout = (): void => this.m_pRoot.Layout();
 
-  InsertTableOf(title = 'Table of Contents', levels = 10): string {
+  /** SwWrtShell::InsertTableOf: a new index of the settings' type at the cursor. */
+  InsertTableOf(title: string | SwTOXBase = 'Table of Contents', levels = 10): string {
     this.m_nUpDownX = null;
-    return this.m_pDoc.InsertTableOf(this.m_pCursor, { title, levels }, this.pageOf, this.relayout);
+    const base = typeof title === 'string' ? { ...DefaultTOXBase(TOXTypes.TOX_CONTENT), title, levels } : title;
+    return this.m_pDoc.InsertTableOf(this.m_pCursor, base, this.pageOf, this.relayout);
+  }
+
+  /** SwEditShell::GetTOX: the settings of an index. */
+  GetTOXBase(id: string): SwTOXBase | undefined { return this.m_pDoc.m_aTocSettings.get(id); }
+
+  /** SwWrtShell::UpdateTableOf with changed settings (Edit Index). */
+  ChangeTableOf(id: string, base: SwTOXBase): void {
+    this.m_pDoc.InsertTableOf(this.m_pCursor, { ...base, id }, this.pageOf, this.relayout);
   }
 
   /** SwCursorShell::GetCurTOXMarks: the index marks at the cursor's start. */
@@ -1344,7 +1359,13 @@ export class SwWrtShell {
     const paras = this.m_pDoc.GetTocParas(id);
     const kept = this.m_pDoc.m_aTocSettings.get(id);
     const title = kept?.title ?? (paras[0]?.GetTextColl().GetName() === 'Contents Heading' ? paras[0].GetText() : '');
-    this.m_pDoc.InsertTableOf(this.m_pCursor, { title, levels: kept?.levels ?? 10, id }, this.pageOf, this.relayout);
+    this.m_pDoc.InsertTableOf(this.m_pCursor, { ...(kept ?? DefaultTOXBase(TOXTypes.TOX_CONTENT)), title, id }, this.pageOf, this.relayout);
+  }
+
+  /** SwEditShell::DeleteTOX: the index the cursor is in goes (Delete Index). */
+  DeleteTableOf(id: string): void {
+    this.m_nUpDownX = null;
+    this.m_pDoc.DeleteTableOf(this.m_pCursor, id);
   }
 
   UpdateAllTableOf(): void {

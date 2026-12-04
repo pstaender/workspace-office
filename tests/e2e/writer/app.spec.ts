@@ -2816,6 +2816,9 @@ test('Index entries and citations: insert, edit and delete through their dialogs
   await model(page, '(() => { sh.SelectRange(paras()[0], paras()[0].Len(), paras()[0].Len()); globalThis.__writer.notify(); })()');
   await menu('Insert', 'Table of Contents and Index ›', /^Citation\.\.\./);
   const cit = page.getByRole('dialog', { name: 'Insert Citation' });
+  // Entries come from the bibliography database at first; new ones are defined in the document.
+  await expect(cit.getByRole('button', { name: 'New…' })).toBeDisabled();
+  await cit.getByRole('radio', { name: 'Document Content' }).check();
   await cit.getByRole('button', { name: 'New…' }).click();
   const def = page.getByRole('dialog', { name: 'Define Bibliography Entry' });
   await def.getByRole('textbox', { name: 'Short name' }).fill('Knuth84');
@@ -2836,6 +2839,56 @@ test('Index entries and citations: insert, edit and delete through their dialogs
   await editCit.getByRole('textbox', { name: 'Short name' }).fill('Knuth86');
   await editCit.getByRole('button', { name: 'Apply' }).click();
   await expect.poll(shown).toBe('Cold weather and cold winds. <[Knuth86]>');
+  expect(errors).toEqual([]);
+});
+
+test('Bibliography database, citations from it, and an alphabetical index and bibliography from the index dialog', async ({ page }) => {
+  const errors = await fresh(page);
+  await page.keyboard.type('Read about spreadsheets ');
+  const menu = async (top: string, ...path: (string | RegExp)[]) => {
+    await page.getByRole('menuitem', { name: top, exact: true }).click();
+    for (const [i, name] of path.entries()) {
+      const it = page.getByRole('menuitem', { name, exact: typeof name === 'string' ? true : undefined });
+      if (i < path.length - 1) await it.hover(); else await it.click();
+    }
+  };
+  // Tools > Bibliography Database: the sample database; a record is edited and kept.
+  await menu('Tools', /^Bibliography Database/);
+  const db = page.getByRole('dialog', { name: 'Bibliography Database' });
+  await expect(db.getByRole('row')).toHaveCount(21);
+  await db.getByRole('searchbox', { name: 'Search' }).fill('Calc Functions');
+  await expect(db.getByRole('row')).toHaveCount(2);
+  await db.getByRole('gridcell', { name: 'ARJ00' }).click();
+  await db.getByRole('textbox', { name: 'Year' }).fill('2012');
+  await page.screenshot({ path: 'test-results/bibliography-database.png' });
+  await db.getByRole('button', { name: 'Close' }).click();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('officetab:bibliography')!)[0][23])).toBe('2012');
+  // A citation of a database entry.
+  await menu('Insert', 'Table of Contents and Index ›', /^Citation\.\.\./);
+  const cit = page.getByRole('dialog', { name: 'Insert Citation' });
+  await cit.getByRole('combobox', { name: 'Short name' }).selectOption('ARJ00');
+  await expect(cit).toContainText('Artymiak, Jacek');
+  await cit.getByRole('button', { name: 'Insert', exact: true }).click();
+  await expect(cit).toBeHidden();
+  // An index entry, then a bibliography and an alphabetical index through the index dialog.
+  await model(page, '(() => { sh.SelectRange(paras()[0], 11, 23); globalThis.__writer.notify(); })()');
+  await menu('Insert', 'Table of Contents and Index ›', /^Index Entry\.\.\./);
+  const entry = page.getByRole('dialog', { name: 'Insert Index Entry' });
+  await entry.getByRole('button', { name: 'Insert', exact: true }).click();
+  await expect(entry).toBeHidden();
+  await model(page, '(() => { const n = paras()[0]; sh.SelectRange(n, n.Len(), n.Len()); sh.SplitNode(); globalThis.__writer.notify(); })()');
+  const texts = () => model<string>(page, 'paras().map((n) => n.GetText()).join("|")');
+  await menu('Insert', 'Table of Contents and Index ›', /^Table of Contents, Index or Bibliography/);
+  const dlg = page.getByRole('dialog', { name: 'Table of Contents, Index or Bibliography' });
+  await dlg.getByLabel('Type').selectOption({ label: 'Bibliography' });
+  await page.screenshot({ path: 'test-results/index-dialog.png' });
+  await dlg.getByRole('button', { name: 'OK' }).click();
+  await expect.poll(texts).toContain('Bibliography|ARJ00: Artymiak, Jacek, LibreOffice Calc Functions and Formulas Tips, 2012');
+  await menu('Insert', 'Table of Contents and Index ›', /^Table of Contents, Index or Bibliography/);
+  await dlg.getByLabel('Type').selectOption({ label: 'Alphabetical Index' });
+  await dlg.getByLabel('Alphabetical delimiter').check();
+  await dlg.getByRole('button', { name: 'OK' }).click();
+  await expect.poll(texts).toContain('Alphabetical Index|S|spreadsheets\t1|');
   expect(errors).toEqual([]);
 });
 
