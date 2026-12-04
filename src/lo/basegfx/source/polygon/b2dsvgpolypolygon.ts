@@ -188,3 +188,24 @@ export function importFromSvgPoints(rSvgPointsAttribute: string): B2DPolygon {
   while (!sc.done) pts.push({ x: sc.importDouble(), y: sc.importDouble() });
   return { pts, closed: false };
 }
+
+/** exportToSvgD, with absolute coordinates only (bUseRelativeCoordinates false) and no shorthands. */
+export function exportToSvgD(rPolyPolygon: B2DPolygon[]): string {
+  const num = (v: number) => String(Math.round(v * 1000) / 1000);
+  let out = '';
+  for (const p of rPolyPolygon) {
+    const pts = p.pts;
+    if (!pts.length) continue;
+    out += `M${num(pts[0]!.x)} ${num(pts[0]!.y)}`;
+    const edges = pts.length - 1 + (p.closed ? 1 : 0);
+    for (let k = 0; k < edges; k++) {
+      const a = pts[k]!, b = pts[(k + 1) % pts.length]!;
+      if (a.next || b.prev) {
+        const c1 = a.next ?? [a.x, a.y], c2 = b.prev ?? [b.x, b.y];
+        out += `C${num(c1[0])} ${num(c1[1])} ${num(c2[0])} ${num(c2[1])} ${num(b.x)} ${num(b.y)}`;
+      } else if (!(p.closed && k === edges - 1)) out += `L${num(b.x)} ${num(b.y)}`;
+    }
+    if (p.closed) out += 'Z';
+  }
+  return out;
+}

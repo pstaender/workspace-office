@@ -11,6 +11,8 @@
 // @upstream sw/source/core/frmedt/feshview.cxx reduced
 // @upstream sw/source/core/frmedt/fecopy.cxx reduced
 // @upstream sw/source/uibase/uiview/view2.cxx partial
+import type { B2DPolygon } from '../../../../svx/source/customshapes/EnhancedCustomShape2d.ts';
+import { PolygonsToGeometry } from '../../../../xmloff/source/draw/ximpshap.ts';
 import { FindUserFieldType, SwInputFieldSubType } from '../../core/fields/expfld.ts';
 import { BoxLanguage, BoxText, GetAutoSum, GetBoxName } from '../../core/fields/cellfml.ts';
 import { IsNumberFormat } from '../../../../svl/source/numbers/zforlist.ts';
@@ -33,7 +35,7 @@ import { MAXLEVEL, SwNumRule, numfunc } from '../../../inc/numrule.ts';
 import { GetActualListLevel } from '../../core/doc/list.ts';
 import { CH_TXTATR_BREAKWORD, ODF_FORMCHECKBOX, ODF_FORMCHECKBOX_RESULT, type SwAttrs, type SwAttrSet, type SwCharAttrSet, type SwField, type SwFlyCnt, type SwPostItField } from '../../../inc/hintids.ts';
 import { SwStartNodeType } from '../../../inc/ndtyp.ts';
-import { AsCharFormat, GraphicFlyFormat, ShapeFlyFormat, TextFlyFormat, TextObjFlyFormat, HoriOrientation, RelOrientation, RndStdIds, RotatedBoundSize, SwChainRet, VertOrientation, type SwFlyFrameFormat, type SwSignatureLine } from '../../../inc/frmfmt.ts';
+import { AsCharFormat, GraphicFlyFormat, ShapeFlyFormat, TextFlyFormat, TextObjFlyFormat, HoriOrientation, RelOrientation, RndStdIds, RotatedBoundSize, SwChainRet, VertOrientation, type SdrShape, type SwFlyFrameFormat, type SwSignatureLine } from '../../../inc/frmfmt.ts';
 import { SwRect } from '../../../inc/swrect.ts';
 import { ProofreadParagraph, type SwProofreadResult, type SwWrongArea } from '../../core/txtnode/txtedt.ts';
 import type { GrammarCheckingIterator } from '../../../../linguistic/source/gciterator.ts';
@@ -75,6 +77,21 @@ export function nextGrapheme(text: string, pos: number): number {
 
 export function prevGrapheme(text: string, pos: number): number {
   return pos > 0 ? graphemes.segment(text).containing(pos - 1)!.index : 0;
+}
+
+/** Cubic Bézier segments through the points (Catmull-Rom with the usual tension of 1/6). */
+export function SmoothPolygon(pts: [number, number][], bClosed: boolean): B2DPolygon {
+  const n = pts.length;
+  const at = (k: number): [number, number] => (bClosed ? pts[(k + n) % n]! : pts[Math.min(n - 1, Math.max(0, k))]!);
+  const out: B2DPolygon = { closed: bClosed, pts: pts.map(([x, y]) => ({ x, y })) };
+  for (let k = 0; k < n; k++) {
+    const p0 = at(k - 1), p2 = at(k + 1);
+    const tx = (p2[0] - p0[0]) / 6, ty = (p2[1] - p0[1]) / 6;
+    const p = out.pts[k]!;
+    if (bClosed || k > 0) p.prev = [p.x - tx, p.y - ty];
+    if (bClosed || k < n - 1) p.next = [p.x + tx, p.y + ty];
+  }
+  return out;
 }
 
 export class SwWrtShell {
@@ -810,16 +827,49 @@ export class SwWrtShell {
    * SwFEShell::BeginCreate / EndCreate with ImpEndCreate: a drawing shape of a type in a document
    * rectangle, anchored to the paragraph there and selected. One undo step.
    */
-  InsertShape(type: string, r: SwRect): string {
+  InsertShape(type: string, r: SwRect, aAttr: Partial<SdrShape> = {}): string {
     if (this.HasSelection()) this.DelSelection();
     const doc = this.m_pDoc;
     const at = this.m_pRoot.GetModelPositionForViewPoint(new Point(r.Left(), r.Top()));
     this.place(at.node, at.content, false);
     const name = doc.GetUniqueShapeName();
-    doc.MakeFlyFrameFormat(this.m_pCursor, ShapeFlyFormat(name, type, Math.max(56, Math.round(r.Width())), Math.max(56, Math.round(r.Height())), 0, 0));
+    const fmt = ShapeFlyFormat(name, type, Math.max(56, Math.round(r.Width())), Math.max(56, Math.round(r.Height())), 0, 0);
+    if (Object.keys(aAttr).length) fmt.m_pShape = { ...fmt.m_pShape!, ...aAttr };
+    doc.MakeFlyFrameFormat(this.m_pCursor, fmt);
     this.SelectFly(name);
     if (this.MoveFly(r.Left(), r.Top())) doc.MergeLastUndo();
     return name;
+  }
+
+  /**
+   * SwFEShell::EndCreate for a line (SdrObjKind::Line, ConstRectangle with SID_DRAW_LINE and the
+   * SID_LINE_* slots): a line from one document point to another, with the slot's line ends. The
+   * line is a custom shape in the box of its points, mirrored so that it starts at the first.
+   */
+  InsertLine(aStart: Point, aEnd: Point, aAttr: Partial<SdrShape> = {}): string {
+    const r = new SwRect(Math.min(aStart.X(), aEnd.X()), Math.min(aStart.Y(), aEnd.Y()), Math.abs(aEnd.X() - aStart.X()), Math.abs(aEnd.Y() - aStart.Y()));
+    const flips: Partial<SdrShape> = {};
+    if (aEnd.X() < aStart.X()) flips.m_bFlipH = true;
+    if (aEnd.Y() < aStart.Y()) flips.m_bFlipV = true;
+    return this.InsertShape('line', r, { ...flips, ...aAttr });
+  }
+
+  /**
+   * SwFEShell::EndCreate for a polygon, polyline, curve or freehand line (SdrPathObj, SwView::ExecDraw
+   * with SID_DRAW_POLYGON*, SID_DRAW_BEZIER*, SID_DRAW_FREELINE*): the points in document
+   * coordinates become the shape's own geometry in their bounding box. Closed outlines are filled.
+   * Curves are smooth through the points (Catmull-Rom segments), where upstream makes each point's
+   * control points by dragging; freehand lines are smoothed the same way.
+   */
+  InsertPolyShape(aPoints: [number, number][], bClosed: boolean, bCurve: boolean, aAttr: Partial<SdrShape> = {}): string | null {
+    const pts = aPoints.filter((p, k) => k === 0 || Math.hypot(p[0] - aPoints[k - 1]![0], p[1] - aPoints[k - 1]![1]) > 0);
+    if (pts.length < 2) return null;
+    const minX = Math.min(...pts.map((p) => p[0])), minY = Math.min(...pts.map((p) => p[1]));
+    const w = Math.max(1, Math.max(...pts.map((p) => p[0])) - minX), h = Math.max(1, Math.max(...pts.map((p) => p[1])) - minY);
+    const local = pts.map(([x, y]): [number, number] => [Math.round(x - minX), Math.round(y - minY)]);
+    const poly = bCurve ? SmoothPolygon(local, bClosed) : { closed: bClosed, pts: local.map(([x, y]) => ({ x, y })) };
+    const geom = PolygonsToGeometry([poly], [0, 0, w, h], bClosed);
+    return this.InsertShape('non-primitive', new SwRect(minX, minY, w, h), { m_aGeometry: geom, ...(bClosed ? {} : { m_aFill: null }), ...aAttr });
   }
 
   /**

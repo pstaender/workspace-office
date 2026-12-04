@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { DICTIONARIES, findDictionary, languageName } from '@shell/spell.ts';
 import { LANGUAGE_NONE } from '@lo/lingucomponent/source/spellcheck/spell/sspellimp.ts';
 import type { Controller } from '../controller.ts';
-import { OPTIMIZE_TABLE, dispatch } from '../commands.ts';
+import { LINE_END_NAMES, OPTIMIZE_TABLE, ToolboxTools, dispatch } from '../commands.ts';
 import { GrafSpin, ToolButton, ToolColor, ToolPopup, isEnabled, isImplemented } from '@shell/ui/Bars.tsx';
 import { iconUrl } from '@shell/icons.ts';
 import { RndStdIds } from '@lo/sw/inc/frmfmt.ts';
@@ -211,9 +211,59 @@ const CONTROLS: Record<string, (c: Controller) => ReactNode> = {
   '.uno:CharBackColor': (c) => <HighlightPick key=".uno:CharBackColor" c={c} />,
 };
 
+/** A toolbox of the drawing toolbar: its tools in a popup (SvxTbxCtlDraw, SvxTbxCtlCustomShapes). */
+const ToolboxPopup = ({ c, cmd }: { c: Controller; cmd: string }) => <ToolPopup key={cmd} c={c} cmd={cmd} options={ToolboxTools(cmd).map((x, i): [number, string] => [i, tooltip(x)])} />;
+
+/** drawbar, the Drawing toolbar (.uno:InsertDraw), its toolboxes as popups. */
+function DrawBar({ c, render, items }: { c: Controller; render: (l: typeof toolbars[string]) => ReactNode; items: (n: string) => typeof toolbars[string] }) {
+  const bar = toolbars.drawbar!.filter((x) => x.sep || (x.visible && x.cmd && (isImplemented(x.cmd) || ToolboxTools(x.cmd).length)));
+  const pieces: ReactNode[] = [];
+  let run: typeof bar = [];
+  const flush = () => { if (run.length) pieces.push(<span key={`r${pieces.length}`} className="tool-run">{render(run)}</span>); run = []; };
+  for (const tb of bar) {
+    if (tb.cmd && ToolboxTools(tb.cmd).length) { flush(); pieces.push(<ToolboxPopup key={tb.cmd} c={c} cmd={tb.cmd} />); }
+    else run.push(tb);
+  }
+  flush();
+  void items;
+  return <div className="tool-break" role="group" aria-label={tooltip('.uno:InsertDraw')}>{pieces}</div>;
+}
+
+/**
+ * drawingobjectbar, shown while a drawing shape is selected (SwDrawShell): the line's style, width,
+ * colour and ends and the area's style and colour as their controls.
+ */
+function DrawObjectBar({ c, render, items }: { c: Controller; render: (l: typeof toolbars[string]) => ReactNode; items: (n: string) => typeof toolbars[string] }) {
+  const s = c.sh.GetFlyFrameFormat()?.m_pShape;
+  const endName = (m: { sName: string } | undefined) => (m ? t(`lineend.${m.sName}`) : t('lineend.none'));
+  const special: Record<string, () => ReactNode> = {
+    '.uno:XLineStyle': () => <ToolPopup key="ls" c={c} cmd=".uno:XLineStyle" options={[[0, t('linestyle.none')], [1, t('linestyle.continuous')]]} />,
+    '.uno:LineWidth': () => <ToolPopup key="lw" c={c} cmd=".uno:LineWidth" options={LINE_WIDTHS} />,
+    '.uno:XLineColor': () => <ToolColor key="lc" c={c} cmd=".uno:XLineColor" value={s?.m_aLine?.color ?? '#3465a4'} />,
+    '.uno:LineEndStyle': () => <ToolPopup key="le" c={c} cmd=".uno:LineEndStyle" options={[
+      ...LINE_END_NAMES.map((n, i): [number, string] => [i, `${t('lineend.start')}: ${endName(n ? { sName: n } : undefined)}`]),
+      ...LINE_END_NAMES.map((n, i): [number, string] => [10 + i, `${t('lineend.end')}: ${endName(n ? { sName: n } : undefined)}`]),
+    ]} />,
+    '.uno:FillStyle': () => <ToolPopup key="fs" c={c} cmd=".uno:FillStyle" options={[[0, t('fillstyle.none')], [1, t('fillstyle.color')]]} />,
+    '.uno:FillColor': () => <ToolColor key="fc" c={c} cmd=".uno:FillColor" value={s?.m_aFill ?? '#729fcf'} />,
+  };
+  const list = toolbars.drawingobjectbar!.filter((x) => x.sep || (x.visible && x.cmd && (isImplemented(x.cmd) || special[x.cmd])));
+  const pieces: ReactNode[] = [];
+  let run: typeof list = [];
+  const flush = () => { if (run.length) pieces.push(<span key={`r${pieces.length}`} className="tool-run">{render(run)}</span>); run = []; };
+  for (const tb of list) {
+    if (tb.cmd && special[tb.cmd]) { flush(); pieces.push(special[tb.cmd]!()); }
+    else run.push(tb);
+  }
+  flush();
+  void items;
+  return <><AnchorBox c={c} />{pieces}</>;
+}
+
 /** frameobjectbar, shown instead of the text bars while an object is selected (SwView's shell switch). */
 function FrameBar({ c, render, items }: { c: Controller; render: (l: typeof toolbars[string]) => ReactNode; items: (n: string) => typeof toolbars[string] }) {
   const isGraphic = c.sh.GetFlyFrameFormat()?.graphic !== undefined;
+  if (c.sh.GetFlyFrameFormat()?.m_pShape) return <DrawObjectBar c={c} render={render} items={items} />;
   return (
     <>
       <AnchorBox c={c} />
@@ -233,7 +283,7 @@ export function ToolBar({ c }: { c: Controller }) {
   const size = twipsToPt(sh.GetAttr('RES_CHRATR_FONTSIZE'));
   // The offered and system fonts and those the document uses; all web fonts on request (Tools > Options > Fonts).
   const families = c.fonts.listFonts([font, ...c.documentFonts()]);
-  const render = (list: typeof toolbars[string]) => tidy(list).map((t, i) => (t.sep ? <span key={i} className="tool-sep" /> : CONTROLS[t.cmd!]?.(c) ?? <ToolButton key={t.cmd} c={c} cmd={t.cmd!} />));
+  const render = (list: typeof toolbars[string]) => tidy(list).map((t, i) => (t.sep ? <span key={i} className="tool-sep" /> : CONTROLS[t.cmd!]?.(c) ?? (ToolboxTools(t.cmd!).length ? <ToolboxPopup key={t.cmd} c={c} cmd={t.cmd!} /> : <ToolButton key={t.cmd} c={c} cmd={t.cmd!} />)));
   return (
     <div className="toolbar" role="toolbar" aria-label="Formatting">
       {render(items('standardbar'))}
@@ -246,6 +296,7 @@ export function ToolBar({ c }: { c: Controller }) {
       {render(items('textobjectbar'))}
       {sh.IsCursorInTable() && <TableBar c={c} render={render} items={items} />}
       </>}
+      {c.showDrawBar && <DrawBar c={c} render={render} items={items} />}
     </div>
   );
 }

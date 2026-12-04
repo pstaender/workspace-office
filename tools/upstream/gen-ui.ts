@@ -67,7 +67,7 @@ const MODULES: Module[] = [
     popupControllers: { '.uno:InsertFieldCtrl': 'insertfield' },
     // text, table, graphic …
     popupMenus: ['text', 'table', 'graphic', 'frame', 'draw', 'drawtext', 'annotation', 'oleobject', 'media'],
-    toolbars: ['standardbar', 'textobjectbar', 'tableobjectbar', 'frameobjectbar', 'graphicobjectbar', 'colorbar', 'notebookbarshortcuts'],
+    toolbars: ['standardbar', 'textobjectbar', 'tableobjectbar', 'frameobjectbar', 'graphicobjectbar', 'drawbar', 'drawingobjectbar', 'arrowsbar', 'linesbar', 'colorbar', 'notebookbarshortcuts'],
     out: 'src/writer/generated/upstream-ui.json',
   },
   {

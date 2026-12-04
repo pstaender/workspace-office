@@ -22,7 +22,9 @@ import { GetExpand, RefFieldFormat, ReferencesSubtype, SetExpand } from '../../c
 import { DocInfoExpandImpl, GetContent, SetContent, SwDocInfoSubType, SwDocStatSubType } from '../../core/fields/docufld.ts';
 import { ExportGradientStyle, ImportGradientStyle } from '../../../../xmloff/source/style/GradientStyle.ts';
 import type { BGradient } from '../../../../basegfx/source/tools/gradienttools.ts';
-import { EnhancedCustomShapeSegmentCommand } from '../../../../svx/source/customshapes/EnhancedCustomShape2d.ts';
+import { EnhancedCustomShapeSegmentCommand, type B2DPolygon } from '../../../../svx/source/customshapes/EnhancedCustomShape2d.ts';
+import { exportToSvgD, importFromSvgD } from '../../../../basegfx/source/polygon/b2dsvgpolypolygon.ts';
+import { LINE_END_WIDTH_DEFAULT } from '../../../../svx/source/xoutdev/xtablend.ts';
 import { ImportPolyShape } from '../../../../xmloff/source/draw/ximpshap.ts';
 import { readZip, writeZip, type ZipEntry } from '../../../../package/source/zipapi/zip.ts';
 import { child, childElements, escapeXml, parseXml, type XmlElement } from '../../../../xmloff/source/core/xmlparse.ts';
@@ -58,7 +60,7 @@ import { DEFAULT_PAGE_DESC, type SwPageDesc } from '../../../inc/pagedesc.ts';
 import { SwNodeType, SwStartNodeType } from '../../../inc/ndtyp.ts';
 import { SwTable, SwTableBox, SwTableLine, defaultBoxAttrs, type SwTableAdjust, type SwTableBoxAttrs } from '../../../inc/swtable.ts';
 import type { SwTextNode } from '../../../inc/ndtxt.ts';
-import { AsCharFormat, COL_DEFAULT_SHAPE_FILLING, FlyCntOf, COL_DEFAULT_SHAPE_STROKE, HoriOrientation, RelOrientation, RndStdIds, VertOrientation, WrapTextMode, type SdrShape, type SwFlyFrameFormat } from '../../../inc/frmfmt.ts';
+import { AsCharFormat, COL_DEFAULT_SHAPE_FILLING, FlyCntOf, COL_DEFAULT_SHAPE_STROKE, HoriOrientation, RelOrientation, RndStdIds, VertOrientation, WrapTextMode, type SdrLineEnd, type SdrShape, type SwFlyFrameFormat } from '../../../inc/frmfmt.ts';
 
 /** lcl_aReferenceTypeTokenMap: text:reference-format by RefFieldFormat (page-desc is written as page). */
 const REFERENCE_FORMATS = ['page', 'chapter', 'text', 'direction', 'page-desc', 'category-and-value', 'caption', 'value', 'number', 'number-no-superior', 'number-all-superior'];
@@ -564,7 +566,18 @@ export async function ImportODT(bytes: Uint8Array, bRepairPackage = false): Prom
   const numberStyles = ImportNumberStyles([child(stylesDoc, 'office:styles'), child(stylesDoc, 'office:automatic-styles'), child(content, 'office:automatic-styles')]);
   // The named gradients of draw:fill-gradient-name (XMLGradientStyleImport).
   const gradients = new Map<string, BGradient>();
-  for (const root of [stylesDoc, content]) for (const g of childElements(child(root, 'office:styles') ?? EMPTY_EL)) if (g.name === 'draw:gradient') gradients.set(g.attrs.get('draw:name') ?? '', ImportGradientStyle(g));
+  // XMLMarkerStyleImport: the line ends by their (encoded) names, with their display names.
+  const markers = new Map<string, { sName: string; aPolyPolygon: B2DPolygon[] }>();
+  for (const root of [stylesDoc, content]) for (const g of childElements(child(root, 'office:styles') ?? EMPTY_EL)) {
+    if (g.name === 'draw:gradient') gradients.set(g.attrs.get('draw:name') ?? '', ImportGradientStyle(g));
+    else if (g.name === 'draw:marker') {
+      try {
+        const aPolyPolygon = importFromSvgD(g.attrs.get('svg:d') ?? '');
+        const name = g.attrs.get('draw:name') ?? '';
+        if (aPolyPolygon.some((p) => p.pts.length > 1)) markers.set(name, { sName: g.attrs.get('draw:display-name') ?? name.replace(/_20_/g, ' '), aPolyPolygon });
+      } catch { /* a broken path: no mark */ }
+    }
+  }
   // XMLTextImportHelper / SwXMLImport: style:default-style family="paragraph" sets the document defaults.
   const defaultStyle = childElements(child(stylesDoc, 'office:styles') ?? EMPTY_EL).find((e) => e.name === 'style:default-style' && e.attrs.get('style:family') === 'paragraph');
   if (defaultStyle) Object.assign(doc.m_aDefaults, readProps(defaultStyle, fonts));
@@ -1199,7 +1212,7 @@ export async function ImportODT(bytes: Uint8Array, bRepairPackage = false): Prom
    */
   const readShapeFormat = (el: XmlElement): SwFlyFrameFormat | null => {
     const POLY = ['draw:polygon', 'draw:polyline', 'draw:path'];
-    if (![...POLY, 'draw:custom-shape', 'draw:rect', 'draw:ellipse', 'draw:line'].includes(el.name)) { lost.add(el.name === 'draw:g' ? 'grouped shapes' : 'connectors'); return null; }
+    if (![...POLY, 'draw:custom-shape', 'draw:rect', 'draw:ellipse', 'draw:circle', 'draw:line'].includes(el.name)) { lost.add(el.name === 'draw:g' ? 'grouped shapes' : 'connectors'); return null; }
     const polyGeom = POLY.includes(el.name) ? ImportPolyShape(el) : null;
     if (POLY.includes(el.name) && !polyGeom) { lost.add('polygons and curves without valid points'); return null; }
     const attrs = new Map(el.attrs);
@@ -1243,7 +1256,16 @@ export async function ImportODT(bytes: Uint8Array, bRepairPackage = false): Prom
     }
     const st = el.attrs.get('draw:style-name');
     const gp = (k: string) => graphicProp(st, k);
-    const shape: SdrShape = { m_sType: el.name === 'draw:ellipse' ? 'ellipse' : el.name === 'draw:line' ? 'line' : 'rectangle', m_aFill: null, m_aLine: null };
+    const shape: SdrShape = { m_sType: el.name === 'draw:ellipse' || el.name === 'draw:circle' ? 'ellipse' : el.name === 'draw:line' ? 'line' : 'rectangle', m_aFill: null, m_aLine: null };
+    // SdXMLEllipseShapeContext: draw:kind arc, section and cut (SdrCircKind) are the OOXML arc, pie
+    // and chord, whose angles run clockwise on the screen from the start to the end.
+    const kind = el.name === 'draw:ellipse' || el.name === 'draw:circle' ? el.attrs.get('draw:kind') : undefined;
+    if (kind === 'arc' || kind === 'section' || kind === 'cut') {
+      const deg = (k: string) => { const v = parseFloat(el.attrs.get(k) ?? ''); return Number.isFinite(v) ? v : k === 'draw:start-angle' ? 0 : 360; };
+      const a60k = (d: number) => Math.round((((-d % 360) + 360) % 360) * 60000);
+      shape.m_sType = kind === 'arc' ? 'ooxml-arc' : kind === 'section' ? 'ooxml-pie' : 'ooxml-chord';
+      shape.m_aAdjust = [a60k(deg('draw:end-angle')), a60k(deg('draw:start-angle'))];
+    }
     const geom = child(el, 'draw:enhanced-geometry');
     if (polyGeom) { shape.m_sType = 'non-primitive'; shape.m_aGeometry = polyGeom; }
     else if (geom) {
@@ -1254,7 +1276,7 @@ export async function ImportODT(bytes: Uint8Array, bRepairPackage = false): Prom
       if (g.aAdjust) shape.m_aAdjust = g.aAdjust;
       flipH ||= g.bFlipH; flipV ||= g.bFlipV;
     }
-    const fill = gp('draw:fill') ?? 'solid';
+    const fill = shape.m_sType === 'ooxml-arc' ? 'none' : gp('draw:fill') ?? 'solid';
     // An open outline has no fill (PolyLineShape, OpenBezierShape).
     const bOpen = !!polyGeom?.segments?.some(([c]) => c === EnhancedCustomShapeSegmentCommand.NOFILL);
     if (el.name !== 'draw:line' && !bOpen && fill !== 'none') {
@@ -1266,6 +1288,11 @@ export async function ImportODT(bytes: Uint8Array, bRepairPackage = false): Prom
       } else if (fill !== 'solid') lost.add('hatch and bitmap fills (shown in the fill colour)');
     }
     if ((gp('draw:stroke') ?? 'solid') !== 'none') shape.m_aLine = { color: gp('svg:stroke-color') ?? COL_DEFAULT_SHAPE_STROKE, width: toTwips(gp('svg:stroke-width')) ?? 0 };
+    // draw:marker-start and draw:marker-end with their width and centring.
+    for (const [k, key] of [['start', 'm_aLineStart'], ['end', 'm_aLineEnd']] as const) {
+      const m = markers.get(gp(`draw:marker-${k}`) ?? '');
+      if (m) shape[key] = { ...m, nWidth: toTwips(gp(`draw:marker-${k}-width`)) ?? LINE_END_WIDTH_DEFAULT, ...(gp(`draw:marker-${k}-center`) === 'true' ? { bCenter: true } : {}) };
+    }
     if (flipH) shape.m_bFlipH = true;
     if (flipV) shape.m_bFlipV = true;
     if (rotate) shape.m_nRotate = rotate;
@@ -2326,6 +2353,23 @@ export async function ExportODT(doc: SwDoc, extra: readonly ZipEntry[] = [], bTe
     return `<draw:contour-polygon svg:width="${twipsToCm(f.m_nWidth)}" svg:height="${twipsToCm(f.m_nHeight)}" svg:viewBox="0 0 ${w} ${h}" draw:points="${pts}" draw:recreate-on-edit="${!!f.m_bAutoContour}"/>`;
   };
   const gradientStyles = new Map<string, string>();
+  /** The markers written, by their XML (name placeholder %NAME%): the encoded names. */
+  const markerStyles = new Map<string, string>();
+  const markerStyle = (m: SdrLineEnd): string => {
+    const pts = m.aPolyPolygon.flatMap((p) => p.pts);
+    const minX = Math.min(...pts.map((p) => p.x)), minY = Math.min(...pts.map((p) => p.y));
+    const w = Math.max(1, Math.max(...pts.map((p) => p.x)) - minX), h = Math.max(1, Math.max(...pts.map((p) => p.y)) - minY);
+    const enc = m.sName.replace(/[^A-Za-z0-9]/g, (ch) => (ch === ' ' ? '_20_' : `_${ch.charCodeAt(0).toString(16)}_`));
+    const xml = `<draw:marker draw:name="%NAME%"${enc !== m.sName ? ` draw:display-name="${escapeXml(m.sName)}"` : ''} svg:viewBox="${Math.round(minX)} ${Math.round(minY)} ${Math.round(w)} ${Math.round(h)}" svg:d="${exportToSvgD(m.aPolyPolygon)}"/>`;
+    let name = markerStyles.get(xml);
+    if (!name) {
+      name = enc;
+      // Another mark of the same name: a number after it.
+      for (let n = 2; [...markerStyles.values()].includes(name); n++) name = `${enc}_${n}`;
+      markerStyles.set(xml, name);
+    }
+    return name;
+  };
   /** XMLShapeExport::ImpExportCustomShape: a drawing shape as draw:custom-shape with its geometry. */
   const shapeXml = (f: SwFlyFrameFormat, props: string[]): string => {
     const sh = f.m_pShape!;
@@ -2338,6 +2382,12 @@ export async function ExportODT(doc: SwDoc, extra: readonly ZipEntry[] = [], bTe
       props.push(`draw:fill="gradient" draw:fill-color="${sh.m_aFill}" draw:fill-gradient-name="${name}"${sh.m_aGradient.nStepCount ? ` draw:gradient-step-count="${sh.m_aGradient.nStepCount}"` : ''}`);
     } else props.push(sh.m_aFill ? `draw:fill="solid" draw:fill-color="${sh.m_aFill}"` : 'draw:fill="none"');
     props.push(sh.m_aLine ? `draw:stroke="solid" svg:stroke-color="${sh.m_aLine.color}" svg:stroke-width="${twipsToCm(sh.m_aLine.width)}"` : 'draw:stroke="none"');
+    // XMLMarkerStyleExport: a line end is a named marker in office:styles.
+    for (const [k, m] of [['start', sh.m_aLineStart], ['end', sh.m_aLineEnd]] as const) {
+      if (!m) continue;
+      const name = markerStyle(m);
+      props.push(`draw:marker-${k}="${name}" draw:marker-${k}-width="${twipsToCm(m.nWidth)}"${m.bCenter ? ` draw:marker-${k}-center="true"` : ''}`);
+    }
     if (f.m_aBox) props.push(`fo:padding="${twipsToCm(f.m_aBox.padding)}"`);
     props.push(`draw:textarea-vertical-align="${sh.m_eTextVertAdjust === 'top' ? 'top' : sh.m_eTextVertAdjust === 'bottom' ? 'bottom' : 'middle'}"`);
     if (sh.m_bVerticalWriting) props.push('style:writing-mode="tb-rl"');
@@ -2724,7 +2774,7 @@ export async function ExportODT(doc: SwDoc, extra: readonly ZipEntry[] = [], bTe
     + `${pAuthType.m_sSortAlgorithm ? ` text:sort-algorithm="${escapeXml(pAuthType.m_sSortAlgorithm)}"` : ''}>`
     + pAuthType.m_SortKeyArr.map((k) => `<text:sort-key text:key="${BIBLIOGRAPHY_ATTRS[k.eField]}" text:sort-ascending="${k.bSortAscending}"/>`).join('')
     + '</text:bibliography-configuration>';
-  const stylesXml = `${head}<office:document-styles ${NS}>${fontDecls}<office:styles>${defaults}${named}${namedLists}${biblioConf}${[...gradientStyles].map(([xml, name]) => xml.replace('%NAME%', name)).join('')}</office:styles><office:automatic-styles>${pageLayouts}${[...stylesAuto.values()].map((e) => e.xml).join('')}</office:automatic-styles><office:master-styles>${masterPages}</office:master-styles></office:document-styles>`;
+  const stylesXml = `${head}<office:document-styles ${NS}>${fontDecls}<office:styles>${defaults}${named}${namedLists}${biblioConf}${[...markerStyles].map(([xml, name]) => xml.replace('%NAME%', name)).join('')}${[...gradientStyles].map(([xml, name]) => xml.replace('%NAME%', name)).join('')}</office:styles><office:automatic-styles>${pageLayouts}${[...stylesAuto.values()].map((e) => e.xml).join('')}</office:automatic-styles><office:master-styles>${masterPages}</office:master-styles></office:document-styles>`;
   // SvXMLMetaExport: the document properties, with this application as their generator.
   doc.m_xDocProps.setGenerator(GetGeneratorString());
   const metaXml = `${head}<office:document-meta ${NS}>${doc.m_xDocProps.Write()}</office:document-meta>`;

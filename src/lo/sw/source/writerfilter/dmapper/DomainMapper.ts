@@ -13,6 +13,7 @@
 // WordprocessingML elements directly into the document model, with the same conversions:
 // half-points, twips, EMU, lvlText list formats, gridSpan and vMerge, the default header and
 // footer of the last section. Content the model cannot hold is reported in `lost`.
+import { lclPushMarkerProperties } from '../../../../oox/source/drawingml/lineproperties.ts';
 import { SwGetSetExpType, SwInputFieldSubType, SwSetExpFieldType } from '../../core/fields/expfld.ts';
 import { SwUserFieldType } from '../../core/fields/usrfld.ts';
 import { RefFieldFormat, ReferencesSubtype } from '../../core/fields/reffld.ts';
@@ -1240,6 +1241,12 @@ export async function ImportDOCX(bytes: Uint8Array, bRepairPackage = false): Pro
     const ln = child(spPr, 'a:ln');
     const lineColor = ln && child(ln, 'a:noFill') ? null : GetColor(child(ln, 'a:solidFill'), themeColors) ?? ref('a:lnRef');
     if (lineColor) shape.m_aLine = { color: lineColor, width: emuToTwips(int(ln?.attrs.get('w')) ?? 12700) };
+    // a:headEnd and a:tailEnd: the line's start and end (lclPushMarkerProperties).
+    if (shape.m_aLine) {
+      const aStart = lclPushMarkerProperties(child(ln, 'a:headEnd'), shape.m_aLine.width), aEnd = lclPushMarkerProperties(child(ln, 'a:tailEnd'), shape.m_aLine.width);
+      if (aStart) shape.m_aLineStart = aStart;
+      if (aEnd) shape.m_aLineEnd = aEnd;
+    }
     const xfrm = child(spPr, 'a:xfrm');
     if (xfrm?.attrs.get('flipH') === '1') shape.m_bFlipH = true;
     if (xfrm?.attrs.get('flipV') === '1') shape.m_bFlipV = true;

@@ -163,7 +163,7 @@ function createPolygonFromEllipseSegment(cx: number, cy: number, rx: number, ry:
 }
 
 /** basegfx::utils::createPolygonFromEllipse: a closed ellipse starting at angle 0. */
-function createPolygonFromEllipse(cx: number, cy: number, rx: number, ry: number): B2DPolygon {
+export function createPolygonFromEllipse(cx: number, cy: number, rx: number, ry: number): B2DPolygon {
   const k = impDistanceBezierPointToControl(Math.PI / 2 / STEPSPERQUARTER);
   const p: B2DPolygon = { pts: [], closed: true };
   const n = STEPSPERQUARTER * 4;
@@ -257,7 +257,8 @@ export class EnhancedCustomShape2d implements CustomShapeContext {
     this.m_aGeometry = aGeometry;
     this.m_nLogicWidth = nWidth;
     this.m_nLogicHeight = nHeight;
-    this.m_bOOXMLShape = sShapeType.startsWith('ooxml-');
+    // A straight line ("line") is the OOXML line preset (GetCustomShapeContent).
+    this.m_bOOXMLShape = sShapeType.startsWith('ooxml-') || sShapeType === 'line';
     this.m_bFilled = bFilled;
     this.m_bStroked = bStroked;
     // ApplyShapeAttributes
