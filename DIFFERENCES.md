@@ -142,6 +142,16 @@ both read each other's.
 | The phonetic reading fields of Insert Index Entry appear with Asian language support. | They are not shown; marks keep phonetic readings from ODT files. | There is no Asian language support option. |
 | An index entry with its own text shows as a shaded space where it is, moving the text after it (with View > Field Shadings). | The shaded space is drawn over the text after it, which stays where it is. | Field shadings only paint; they do not change the layout. |
 
+## Hyphenation
+
+| LibreOffice | Here | Why |
+| --- | --- | --- |
+| The hyphenation patterns of the installed dictionaries are on disk. | They are downloaded from LibreOffice's dictionaries repository when a paragraph with automatic hyphenation in their language is laid out (the paragraph is laid out again once they are there), and kept for offline use. | There is nothing installed in a browser. |
+| "Compound characters at line end" (more than 2) uses Hunspell's morphological analysis of compound words. | With LanguageTool running in the browser (Tools > Options > LanguageTool), German compounds are analysed by its compound splitter (jwordsplitter) instead; a word's analysis arrives after its first layout. Otherwise compounds are not analysed. | The browser's Hunspell has no morphological analysis. |
+| Non-standard hyphenation (patterns that change letters, such as Hungarian "ssz" to "sz-sz") is applied. | Such patterns are not used: those words are not hyphenated at those points. | Not ported yet. |
+| The Text Flow tab also has the hyphenation keep options (across last line, column, page, spread, Move Line) and the end zones of paragraph, column, page and spread. | Not offered, and not kept from files. | Not ported yet. |
+| Tools > Language > Hyphenation hyphenates interactively, inserting soft hyphens. | Not offered. | Not ported yet. |
+
 ## Printing and PDF
 
 | LibreOffice | Here | Why |

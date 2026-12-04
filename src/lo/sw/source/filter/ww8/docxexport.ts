@@ -20,7 +20,7 @@ import { WriteCustGeom } from '../../../../oox/source/drawingml/customshapegeome
 import { ShapePaths } from '../../core/view/paint.ts';
 import { writeZip } from '../../../../package/source/zipapi/zip.ts';
 import { GraphicDrawMode } from '../../../../drawinglayer/source/primitive2d/graphicprimitivehelper2d.ts';
-import type { SwGrfAttr } from '../../../inc/hintids.ts';
+import type { SvxHyphenZoneItem, SwGrfAttr } from '../../../inc/hintids.ts';
 import { escapeXml } from '../../../../xmloff/source/core/xmlparse.ts';
 import { writeAppProperties, writeCoreProperties, writeCustomProperties } from '../../../../oox/source/core/xmlfilterbase.ts';
 import { GetGeneratorString } from '../../../../unotools/source/config/docinfohelper.ts';
@@ -127,6 +127,23 @@ function rPrXml(s: SwCharAttrSet, charStyle?: string): string {
 const borderXml = (tag: string, b: SvxBorderLine | null | undefined, space = 0) =>
   b ? `<w:${tag} w:val="single"${attr('sz', Math.max(2, Math.round((b.width * 8) / 20)))}${attr('space', Math.round(space / 20))}${attr('color', color(b.color))}/>` : `<w:${tag} w:val="nil"/>`;
 
+/**
+ * DocxExport::WriteSettings: automatic hyphenation is a document setting in Word and a paragraph
+ * one in Writer, so it is on, and paragraphs without it suppress it; its details come from the
+ * default paragraph style, else Text Body.
+ */
+function hyphenationSettings(doc: SwDoc): string {
+  let o = '<w:autoHyphenation w:val="true"/>';
+  const std = doc.FindTextFormatCollByName('Standard');
+  const coll = std?.m_aSet.RES_PARATR_HYPHENZONE ? std : doc.FindTextFormatCollByName('Text Body');
+  const hz = coll?.m_aSet.RES_PARATR_HYPHENZONE;
+  if (hz?.nMaxHyphens) o += `<w:consecutiveHyphenLimit w:val="${hz.nMaxHyphens}"/>`;
+  // export 0, if hyphenation zone is not defined (otherwise it would be the default 360 twips)
+  o += `<w:hyphenationZone w:val="${hz?.nTextHyphenZone ?? 0}"/>`;
+  if (hz?.bNoCapsHyphenation) o += '<w:doNotHyphenateCaps/>';
+  return o;
+}
+
 /** DocxAttributeOutput's paragraph properties (without style, numbering and section). */
 function pPrInner(s: SwAttrSet): string {
   let o = '';
@@ -139,6 +156,8 @@ function pPrInner(s: SwAttrSet): string {
   if (s.RES_PARATR_TABSTOP?.length) {
     o += `<w:tabs>${s.RES_PARATR_TABSTOP.map((t) => `<w:tab${attr('val', t.adjust === 'decimal' ? 'decimal' : t.adjust === 'center' ? 'center' : t.adjust === 'right' ? 'right' : 'left')}${t.fill === '.' ? ' w:leader="dot"' : t.fill === '-' ? ' w:leader="hyphen"' : t.fill === '_' ? ' w:leader="underscore"' : ''}${attr('pos', t.pos)}/>`).join('')}</w:tabs>`;
   }
+  // DocxAttributeOutput::ParaHyphenZone
+  if (s.RES_PARATR_HYPHENZONE) o += `<w:suppressAutoHyphens w:val="${!s.RES_PARATR_HYPHENZONE.bHyphen}"/>`;
   const ul = s.RES_UL_SPACE, ls = s.RES_PARATR_LINESPACING;
   if (ul || ls) {
     let sp = '';
@@ -856,7 +875,10 @@ export async function ExportDOCX(doc: SwDoc): Promise<Uint8Array> {
   const styleXml = (type: 'paragraph' | 'character', f: SwFormat, extra = '', pPrFirst = ''): string => {
     const ws = { ...wordStyle(f.GetName()), id: sid(f.GetName()) };
     const parent = f.DerivedFrom();
-    const set = f.m_aSet as SwAttrSet;
+    let set = f.m_aSet as SwAttrSet;
+    // MSWordStyles::GetStyleData: static defaults that differ between Word and Writer, such as
+    // the hyphenation (off in Writer, on with w:autoHyphenation in Word), go into Normal.
+    if (ws.id === 'Normal' && !set.RES_PARATR_HYPHENZONE) set = { ...set, RES_PARATR_HYPHENZONE: (f.GetFormatAttr('RES_PARATR_HYPHENZONE') as SvxHyphenZoneItem) };
     const pPr = type === 'paragraph' ? pPrFirst + pPrInner(set) : '';
     const rPr = rPrXml(charOnly(set));
     return `<w:style w:type="${type}"${ws.id === 'Normal' || ws.id === 'DefaultParagraphFont' ? ' w:default="1"' : ''}${attr('styleId', ws.id)}><w:name${attr('val', ws.name)}/>${parent && parent.GetName() !== 'Default Character Style' ? `<w:basedOn${attr('val', sid(parent.GetName()))}/>` : ''}${extra}<w:qFormat/>${pPr ? `<w:pPr>${pPr}</w:pPr>` : ''}${rPr}</w:style>`;
@@ -892,7 +914,7 @@ export async function ExportDOCX(doc: SwDoc): Promise<Uint8Array> {
   // --- the package ---
   // DocxExport::WriteDocVars: the user fields with their contents.
   const docVars = doc.m_aUserFieldTypes.size ? `<w:docVars>${[...doc.m_aUserFieldTypes.values()].filter((t) => t.GetName()).map((t) => `<w:docVar w:name="${escapeXml(t.GetName())}" w:val="${escapeXml(t.GetContent())}"/>`).join('')}</w:docVars>` : '';
-  const settings = `${HEAD}<w:settings xmlns:w="${NS_W}">${doc.m_pDocumentRedlineManager.m_bRecord ? '<w:trackRevisions/>' : ''}<w:defaultTabStop w:val="709"/>${anyLeft ? '<w:evenAndOddHeaders/>' : ''}<w:compat>${doc.m_bParaSpaceMax ? '<w:doNotUseHTMLParagraphAutoSpacing/>' : ''}<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>${docVars}</w:settings>`;
+  const settings = `${HEAD}<w:settings xmlns:w="${NS_W}">${doc.m_pDocumentRedlineManager.m_bRecord ? '<w:trackRevisions/>' : ''}<w:defaultTabStop w:val="709"/>${hyphenationSettings(doc)}${anyLeft ? '<w:evenAndOddHeaders/>' : ''}<w:compat>${doc.m_bParaSpaceMax ? '<w:doNotUseHTMLParagraphAutoSpacing/>' : ''}<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>${docVars}</w:settings>`;
   files.push({ name: 'word/document.xml', data: enc.encode(documentXml) });
   files.push({ name: 'word/styles.xml', data: enc.encode(stylesXml) });
   files.push({ name: 'word/settings.xml', data: enc.encode(settings) });

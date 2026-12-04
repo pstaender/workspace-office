@@ -762,5 +762,435 @@
    "aff": "vi/vi_VN.aff",
    "dic": "vi/vi_VN.dic"
   }
+ ],
+ "hyphenation": [
+  {
+   "locale": "af-NA",
+   "dic": "af_ZA/hyph_af_ZA.dic"
+  },
+  {
+   "locale": "af-ZA",
+   "dic": "af_ZA/hyph_af_ZA.dic"
+  },
+  {
+   "locale": "be-BY",
+   "dic": "be_BY/hyph_be_BY.dic"
+  },
+  {
+   "locale": "bg-BG",
+   "dic": "bg_BG/hyph_bg_BG.dic"
+  },
+  {
+   "locale": "ca-AD",
+   "dic": "ca/dictionaries/hyph_ca.dic"
+  },
+  {
+   "locale": "ca-ES",
+   "dic": "ca/dictionaries/hyph_ca.dic"
+  },
+  {
+   "locale": "ca-ES-valencia",
+   "dic": "ca/dictionaries/hyph_ca.dic"
+  },
+  {
+   "locale": "ca-FR",
+   "dic": "ca/dictionaries/hyph_ca.dic"
+  },
+  {
+   "locale": "ca-IT",
+   "dic": "ca/dictionaries/hyph_ca.dic"
+  },
+  {
+   "locale": "cs-CZ",
+   "dic": "cs_CZ/hyph_cs_CZ.dic"
+  },
+  {
+   "locale": "da-DK",
+   "dic": "da_DK/hyph_da_DK.dic"
+  },
+  {
+   "locale": "de",
+   "dic": "de/hyph_de_DE.dic"
+  },
+  {
+   "locale": "de-AT",
+   "dic": "de/hyph_de_AT.dic"
+  },
+  {
+   "locale": "de-CH",
+   "dic": "de/hyph_de_CH.dic"
+  },
+  {
+   "locale": "de-DE",
+   "dic": "de/hyph_de_DE.dic"
+  },
+  {
+   "locale": "el-GR",
+   "dic": "el_GR/hyph_el_GR.dic"
+  },
+  {
+   "locale": "en-AU",
+   "dic": "en/hyph_en_GB.dic"
+  },
+  {
+   "locale": "en-BS",
+   "dic": "en/hyph_en_GB.dic"
+  },
+  {
+   "locale": "en-BZ",
+   "dic": "en/hyph_en_GB.dic"
+  },
+  {
+   "locale": "en-CA",
+   "dic": "en/hyph_en_GB.dic"
+  },
+  {
+   "locale": "en-GB",
+   "dic": "en/hyph_en_GB.dic"
+  },
+  {
+   "locale": "en-GH",
+   "dic": "en/hyph_en_GB.dic"
+  },
+  {
+   "locale": "en-IE",
+   "dic": "en/hyph_en_GB.dic"
+  },
+  {
+   "locale": "en-IL",
+   "dic": "en/hyph_en_US.dic"
+  },
+  {
+   "locale": "en-IN",
+   "dic": "en/hyph_en_GB.dic"
+  },
+  {
+   "locale": "en-JM",
+   "dic": "en/hyph_en_GB.dic"
+  },
+  {
+   "locale": "en-MW",
+   "dic": "en/hyph_en_GB.dic"
+  },
+  {
+   "locale": "en-NA",
+   "dic": "en/hyph_en_GB.dic"
+  },
+  {
+   "locale": "en-NZ",
+   "dic": "en/hyph_en_GB.dic"
+  },
+  {
+   "locale": "en-PH",
+   "dic": "en/hyph_en_US.dic"
+  },
+  {
+   "locale": "en-TT",
+   "dic": "en/hyph_en_GB.dic"
+  },
+  {
+   "locale": "en-US",
+   "dic": "en/hyph_en_US.dic"
+  },
+  {
+   "locale": "en-ZA",
+   "dic": "en/hyph_en_GB.dic"
+  },
+  {
+   "locale": "en-ZW",
+   "dic": "en/hyph_en_GB.dic"
+  },
+  {
+   "locale": "eo",
+   "dic": "eo/hyph_eo.dic"
+  },
+  {
+   "locale": "es-AR",
+   "dic": "es/hyph_es.dic"
+  },
+  {
+   "locale": "es-BO",
+   "dic": "es/hyph_es.dic"
+  },
+  {
+   "locale": "es-CL",
+   "dic": "es/hyph_es.dic"
+  },
+  {
+   "locale": "es-CO",
+   "dic": "es/hyph_es.dic"
+  },
+  {
+   "locale": "es-CR",
+   "dic": "es/hyph_es.dic"
+  },
+  {
+   "locale": "es-CU",
+   "dic": "es/hyph_es.dic"
+  },
+  {
+   "locale": "es-DO",
+   "dic": "es/hyph_es.dic"
+  },
+  {
+   "locale": "es-EC",
+   "dic": "es/hyph_es.dic"
+  },
+  {
+   "locale": "es-ES",
+   "dic": "es/hyph_es.dic"
+  },
+  {
+   "locale": "es-GQ",
+   "dic": "es/hyph_es.dic"
+  },
+  {
+   "locale": "es-GT",
+   "dic": "es/hyph_es.dic"
+  },
+  {
+   "locale": "es-HN",
+   "dic": "es/hyph_es.dic"
+  },
+  {
+   "locale": "es-MX",
+   "dic": "es/hyph_es.dic"
+  },
+  {
+   "locale": "es-NI",
+   "dic": "es/hyph_es.dic"
+  },
+  {
+   "locale": "es-PA",
+   "dic": "es/hyph_es.dic"
+  },
+  {
+   "locale": "es-PE",
+   "dic": "es/hyph_es.dic"
+  },
+  {
+   "locale": "es-PH",
+   "dic": "es/hyph_es.dic"
+  },
+  {
+   "locale": "es-PR",
+   "dic": "es/hyph_es.dic"
+  },
+  {
+   "locale": "es-PY",
+   "dic": "es/hyph_es.dic"
+  },
+  {
+   "locale": "es-SV",
+   "dic": "es/hyph_es.dic"
+  },
+  {
+   "locale": "es-US",
+   "dic": "es/hyph_es.dic"
+  },
+  {
+   "locale": "es-UY",
+   "dic": "es/hyph_es.dic"
+  },
+  {
+   "locale": "es-VE",
+   "dic": "es/hyph_es.dic"
+  },
+  {
+   "locale": "et-EE",
+   "dic": "et_EE/hyph_et_EE.dic"
+  },
+  {
+   "locale": "fr-BE",
+   "dic": "fr_FR/dictionaries/hyph_fr.dic"
+  },
+  {
+   "locale": "fr-BF",
+   "dic": "fr_FR/dictionaries/hyph_fr.dic"
+  },
+  {
+   "locale": "fr-BJ",
+   "dic": "fr_FR/dictionaries/hyph_fr.dic"
+  },
+  {
+   "locale": "fr-CA",
+   "dic": "fr_FR/dictionaries/hyph_fr.dic"
+  },
+  {
+   "locale": "fr-CH",
+   "dic": "fr_FR/dictionaries/hyph_fr.dic"
+  },
+  {
+   "locale": "fr-CI",
+   "dic": "fr_FR/dictionaries/hyph_fr.dic"
+  },
+  {
+   "locale": "fr-FR",
+   "dic": "fr_FR/dictionaries/hyph_fr.dic"
+  },
+  {
+   "locale": "fr-LU",
+   "dic": "fr_FR/dictionaries/hyph_fr.dic"
+  },
+  {
+   "locale": "fr-MC",
+   "dic": "fr_FR/dictionaries/hyph_fr.dic"
+  },
+  {
+   "locale": "fr-ML",
+   "dic": "fr_FR/dictionaries/hyph_fr.dic"
+  },
+  {
+   "locale": "fr-NE",
+   "dic": "fr_FR/dictionaries/hyph_fr.dic"
+  },
+  {
+   "locale": "fr-SN",
+   "dic": "fr_FR/dictionaries/hyph_fr.dic"
+  },
+  {
+   "locale": "fr-TG",
+   "dic": "fr_FR/dictionaries/hyph_fr.dic"
+  },
+  {
+   "locale": "gl",
+   "dic": "gl/hyph_gl.dic"
+  },
+  {
+   "locale": "gl-ES",
+   "dic": "gl/hyph_gl.dic"
+  },
+  {
+   "locale": "hr-HR",
+   "dic": "hr_HR/hyph_hr_HR.dic"
+  },
+  {
+   "locale": "hu-HU",
+   "dic": "hu_HU/hyph_hu_HU.dic"
+  },
+  {
+   "locale": "id-ID",
+   "dic": "id/hyph_id_ID.dic"
+  },
+  {
+   "locale": "is",
+   "dic": "is/hyph_is.dic"
+  },
+  {
+   "locale": "is-IS",
+   "dic": "is/hyph_is.dic"
+  },
+  {
+   "locale": "it-CH",
+   "dic": "it_IT/hyph_it_IT.dic"
+  },
+  {
+   "locale": "it-IT",
+   "dic": "it_IT/hyph_it_IT.dic"
+  },
+  {
+   "locale": "lt-LT",
+   "dic": "lt_LT/hyph_lt.dic"
+  },
+  {
+   "locale": "lv-LV",
+   "dic": "lv_LV/hyph_lv_LV.dic"
+  },
+  {
+   "locale": "mn-Cyrl-MN",
+   "dic": "mn_MN/hyph_mn_MN.dic"
+  },
+  {
+   "locale": "nb-NO",
+   "dic": "no/hyph_nb_NO.dic"
+  },
+  {
+   "locale": "nl-AW",
+   "dic": "nl_NL/hyph_nl_NL.dic"
+  },
+  {
+   "locale": "nl-BE",
+   "dic": "nl_NL/hyph_nl_NL.dic"
+  },
+  {
+   "locale": "nl-NL",
+   "dic": "nl_NL/hyph_nl_NL.dic"
+  },
+  {
+   "locale": "nl-SR",
+   "dic": "nl_NL/hyph_nl_NL.dic"
+  },
+  {
+   "locale": "nn-NO",
+   "dic": "no/hyph_nn_NO.dic"
+  },
+  {
+   "locale": "pl-PL",
+   "dic": "pl_PL/hyph_pl_PL.dic"
+  },
+  {
+   "locale": "pt-BR",
+   "dic": "pt_BR/hyph_pt_BR.dic"
+  },
+  {
+   "locale": "pt-PT",
+   "dic": "pt_PT/hyph_pt_PT.dic"
+  },
+  {
+   "locale": "ro-RO",
+   "dic": "ro/hyph_ro_RO.dic"
+  },
+  {
+   "locale": "ru-RU",
+   "dic": "ru_RU/hyph_ru_RU.dic"
+  },
+  {
+   "locale": "sk-SK",
+   "dic": "sk_SK/hyph_sk_SK.dic"
+  },
+  {
+   "locale": "sl-SI",
+   "dic": "sl_SI/hyph_sl_SI.dic"
+  },
+  {
+   "locale": "sq-AL",
+   "dic": "sq_AL/hyph_sq_AL.dic"
+  },
+  {
+   "locale": "sr-CS",
+   "dic": "sr/hyph_sr.dic"
+  },
+  {
+   "locale": "sr-Latn-CS",
+   "dic": "sr/hyph_sr-Latn.dic"
+  },
+  {
+   "locale": "sr-Latn-RS",
+   "dic": "sr/hyph_sr-Latn.dic"
+  },
+  {
+   "locale": "sr-RS",
+   "dic": "sr/hyph_sr.dic"
+  },
+  {
+   "locale": "sv-FI",
+   "dic": "sv_SE/hyph_sv.dic"
+  },
+  {
+   "locale": "sv-SE",
+   "dic": "sv_SE/hyph_sv.dic"
+  },
+  {
+   "locale": "te",
+   "dic": "te_IN/hyph_te_IN.dic"
+  },
+  {
+   "locale": "te-IN",
+   "dic": "te_IN/hyph_te_IN.dic"
+  },
+  {
+   "locale": "uk-UA",
+   "dic": "uk_UA/hyph_uk_UA.dic"
+  }
  ]
 }

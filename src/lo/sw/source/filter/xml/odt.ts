@@ -275,6 +275,26 @@ function readProps(styleEl: XmlElement, fonts: Map<string, string>, inherited?: 
       }).sort((x, y) => x.pos - y.pos);
     }
   }
+  // SvxHyphenZoneItem: fo:hyphenate and the hyphenation counts (text properties, the ladder count in
+  // the paragraph properties); what an attribute leaves out comes from the parent style.
+  const hyphAttr = (k: string) => tp?.attrs.get(k) ?? pp?.attrs.get(k);
+  const HYPH = ['fo:hyphenate', 'fo:hyphenation-remain-char-count', 'fo:hyphenation-push-char-count', 'fo:hyphenation-ladder-count', 'loext:hyphenation-no-caps', 'loext:hyphenation-no-last-word', 'loext:hyphenation-word-char-count', 'loext:hyphenation-zone', 'loext:hyphenation-compound-remain-char-count'];
+  if (HYPH.some((k) => hyphAttr(k) !== undefined)) {
+    const hz = { ...(inherited?.('RES_PARATR_HYPHENZONE') ?? POOL_DEFAULTS.RES_PARATR_HYPHENZONE) };
+    const int = (k: string, f: (v: number) => void) => { const v = hyphAttr(k); if (v !== undefined) f(v === 'no-limit' ? 0 : parseInt(v, 10) || 0); };
+    const bool = (k: string, f: (v: boolean) => void) => { const v = hyphAttr(k); if (v !== undefined) f(v === 'true'); };
+    bool('fo:hyphenate', (v) => { hz.bHyphen = v; });
+    int('fo:hyphenation-remain-char-count', (v) => { hz.nMinLead = v; });
+    int('fo:hyphenation-push-char-count', (v) => { hz.nMinTrail = v; });
+    int('fo:hyphenation-ladder-count', (v) => { hz.nMaxHyphens = v; });
+    bool('loext:hyphenation-no-caps', (v) => { hz.bNoCapsHyphenation = v; });
+    bool('loext:hyphenation-no-last-word', (v) => { hz.bNoLastWordHyphenation = v; });
+    int('loext:hyphenation-word-char-count', (v) => { hz.nMinWordLength = v; });
+    const zone = hyphAttr('loext:hyphenation-zone');
+    if (zone !== undefined) hz.nTextHyphenZone = toTwips(zone) ?? 0;
+    int('loext:hyphenation-compound-remain-char-count', (v) => { hz.nCompoundMinLead = v; });
+    out.RES_PARATR_HYPHENZONE = hz;
+  }
   return out;
 }
 
@@ -1732,6 +1752,7 @@ function paragraphProps(s: SwAttrSet, pageNumber?: number): string {
   const ls = s.RES_PARATR_LINESPACING;
   if (ls) p.push(ls.rule === 'proportional' ? `fo:line-height="${ls.value}%"` : ls.rule === 'fix' ? `fo:line-height="${twipsToCm(ls.value)}"` : `style:line-height-at-least="${twipsToCm(ls.value)}"`);
   if (s.RES_PARATR_WIDOWS !== undefined) p.push(`fo:widows="${s.RES_PARATR_WIDOWS}"`);
+  if (s.RES_PARATR_HYPHENZONE) p.push(`fo:hyphenation-ladder-count="${s.RES_PARATR_HYPHENZONE.nMaxHyphens || 'no-limit'}"`);
   if (s.RES_PARATR_ORPHANS !== undefined) p.push(`fo:orphans="${s.RES_PARATR_ORPHANS}"`);
   if (s.RES_KEEP !== undefined) p.push(`fo:keep-with-next="${s.RES_KEEP ? 'always' : 'auto'}"`);
   if (s.RES_BREAK === 'page-before') p.push('fo:break-before="page"');
@@ -1752,6 +1773,15 @@ function paragraphProps(s: SwAttrSet, pageNumber?: number): string {
 
 function textProps(s: SwAttrSet): string {
   const p: string[] = [];
+  // the hyphenation item's text properties (txtprmap.cxx); the ladder count is a paragraph property
+  const hz = s.RES_PARATR_HYPHENZONE;
+  if (hz) {
+    p.push(`fo:hyphenate="${hz.bHyphen}"`);
+    if (hz.nMinLead) p.push(`fo:hyphenation-remain-char-count="${hz.nMinLead}"`);
+    if (hz.nMinTrail) p.push(`fo:hyphenation-push-char-count="${hz.nMinTrail}"`);
+    p.push(`loext:hyphenation-no-caps="${hz.bNoCapsHyphenation}" loext:hyphenation-no-last-word="${hz.bNoLastWordHyphenation}" loext:hyphenation-word-char-count="${hz.nMinWordLength}" loext:hyphenation-zone="${twipsToCm(hz.nTextHyphenZone)}"`);
+    if (hz.nCompoundMinLead) p.push(`loext:hyphenation-compound-remain-char-count="${hz.nCompoundMinLead}"`);
+  }
   if (s.RES_CHRATR_FONT) { const f = escapeXml(s.RES_CHRATR_FONT); p.push(`style:font-name="${f}" fo:font-family="'${f}'"`); }
   if (s.RES_CHRATR_FONTSIZE) p.push(`fo:font-size="${s.RES_CHRATR_FONTSIZE / 20}pt"`);
   if (s.RES_CHRATR_WEIGHT !== undefined) p.push(`fo:font-weight="${s.RES_CHRATR_WEIGHT ? 'bold' : 'normal'}"`);
@@ -1990,7 +2020,8 @@ export async function ExportODT(doc: SwDoc, extra: readonly ZipEntry[] = [], bTe
     noteFont(n.m_aSet);
     const pdesc = n.m_aSet.RES_PAGEDESC;
     // A page style break: the automatic style names the master page and may renumber pages.
-    const direct = paragraphProps(n.m_aSet, pdesc?.numOffset ?? undefined) + textProps(charOnly(n.m_aSet));
+    // the hyphenation item goes with the text properties (txtprmap.cxx)
+    const direct = paragraphProps(n.m_aSet, pdesc?.numOffset ?? undefined) + textProps({ ...charOnly(n.m_aSet), ...(n.m_aSet.RES_PARATR_HYPHENZONE ? { RES_PARATR_HYPHENZONE: n.m_aSet.RES_PARATR_HYPHENZONE } : {}) });
     const master = pdesc && doc.m_aPageDescs.has(pdesc.name) ? ` style:master-page-name="${masterName(pdesc.name)}"` : '';
     const pStyle = direct || master ? autoStyle('paragraph', direct, collId, master) : collId;
     const text = n.GetText();

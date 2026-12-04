@@ -23,6 +23,7 @@ import type { SwTextNode } from '../../../inc/ndtxt.ts';
 import type { SwNodeNum } from '../doc/list.ts';
 import { GetAuthorColor } from '../../uibase/app/swmodul1.ts';
 import { GetFormula } from '../../../../starmath/source/document.ts';
+import type { HyphValues, Hyphenator } from '../../../../lingucomponent/source/hyphenator/hyphen/hyphenimp.ts';
 
 /** The measurer formulas were last arranged with: frames anchored outside the text draw with it. */
 let lastMeasurer: TextMeasurer | null = null;
@@ -136,6 +137,8 @@ export interface SwLinePortion {
   pFly?: SwFlyCnt;
   /** The bidi embedding level (SwScriptInfo's direction runs); odd runs right to left. */
   nLevel?: number;
+  /** SwHyphPortion: the hyphen of automatic hyphenation at the line's end (a "-" taking no text). */
+  bHyph?: boolean;
 }
 
 export interface SwLineLayout {
@@ -410,13 +413,22 @@ const MIN_SEG = 283;
  * formats a follow frame from that offset.
  */
 export function FormatParagraph(node: SwTextNode, nAreaWidth: number, m: TextMeasurer, num?: SwNodeNum, expand: FieldExpander = DefaultExpand,
-  footnote: (id: string) => string = () => '1', opt: { lineArea?: LineAreaFn; nStart?: number; hideDeleted?: boolean; propLineSpacingShrinksFirstLine?: boolean; tabAtLeftIndentForParaInList?: boolean } = {}): SwParaPortion {
+  footnote: (id: string) => string = () => '1', opt: { lineArea?: LineAreaFn; nStart?: number; hideDeleted?: boolean; propLineSpacingShrinksFirstLine?: boolean; tabAtLeftIndentForParaInList?: boolean; pHyph?: Hyphenator | null } = {}): SwParaPortion {
   const text = node.GetText();
   const lr = ListIndents(node, num);
   const tabStops = node.GetAttr('RES_PARATR_TABSTOP');
   const adjust = node.GetAttr('RES_PARATR_ADJUST');
   const spacing = node.GetAttr('RES_PARATR_LINESPACING');
   const runs = buildRuns(node, opt.hideDeleted);
+  // SwTextFormatInfo::InitHyph: automatic hyphenation and its values.
+  const hz = node.GetAttr('RES_PARATR_HYPHENZONE');
+  const pHyph = hz.bHyphen ? opt.pHyph ?? null : null;
+  const aHyphValues: HyphValues = {
+    MinLeading: Math.max(hz.nMinLead, 2), MinTrailing: hz.nMinTrail, NoCaps: hz.bNoCapsHyphenation,
+    MinWordLength: hz.nMinWordLength, CompoundMinLeading: Math.max(hz.nCompoundMinLead, 2),
+  };
+  /** SwTextFormatter::CntHyphens: consecutive lines ending in an automatic hyphen so far. */
+  let nEndHyph = 0;
   // SvxFrameDirection: a right-to-left paragraph is formatted from its start (right) edge; its
   // indents are "before" and "after" text, while its alignment stays physical (SvxAdjust).
   const rtl = node.GetAttr('RES_FRAMEDIR') === 'rl-tb';
@@ -539,6 +551,43 @@ export function FormatParagraph(node: SwTextNode, nAreaWidth: number, m: TextMea
     }
 
     const inLastSeg = () => segIdx === segs.length - 1;
+
+    /**
+     * SwTextGuess::Guess and the break iterator's hyphenation (LineBreakHyphenationOptions): the
+     * position after the hyphen of the word around `lo` (the first character that does not fit),
+     * or -1. `brk` is the last break opportunity in the portion before it.
+     */
+    const HyphenateAt = (font: SwFont, nPorStart: number, lo: number, nPorEnd: number, brk: number): number => {
+      if (!pHyph || isHanging(text[lo])) return -1;
+      // IsHyphForbud: no more than nMaxHyphens consecutive hyphenated lines
+      if (hz.nMaxHyphens && nEndHyph >= hz.nMaxHyphens) return -1;
+      // getWordBoundary (DICTIONARY_WORD): the word around the first character that does not fit
+      const isWordChar = (c: string | undefined) => c !== undefined && /[\p{L}\p{M}'\u2019\u00ad]/u.test(c);
+      if (!isWordChar(text[lo])) return -1;
+      let nWrdStart = lo, nWrdEnd = lo;
+      while (nWrdStart > nPorStart && isWordChar(text[nWrdStart - 1])) nWrdStart--;
+      while (nWrdEnd < nPorEnd && isWordChar(text[nWrdEnd])) nWrdEnd++;
+      // a word that began in an earlier portion of the line is not hyphenated
+      if (nWrdStart === nPorStart && nPorStart > lineStart && isWordChar(text[nPorStart - 1])) return -1;
+      // a hyphenation zone: the space left at the break before the word is small enough
+      const nAvailHyph = avail - GetTextSize(m, font, '-');
+      if (hz.nTextHyphenZone && brk > nPorStart && avail - (x + measure(font, nPorStart, brk)) <= hz.nTextHyphenZone) return -1;
+      // the last word of the paragraph (ParaHyphenationNoLastWord)
+      if (hz.bNoLastWordHyphenation && !/[\p{L}\p{N}]/u.test(text.slice(nWrdEnd))) return -1;
+      // nHyphPos: the first character that does not fit together with a hyphen
+      let a = nPorStart, b = lo;
+      while (a < b) {
+        const mid = Math.ceil((a + b) / 2);
+        if (x + measure(font, nPorStart, mid) <= nAvailHyph) a = mid; else b = mid - 1;
+      }
+      const nHyphPos = a;
+      if (nHyphPos <= nWrdStart) return -1;
+      const lang = node.GetCharAttrAt('RES_CHRATR_LANGUAGE', nWrdStart);
+      const xHyphWord = pHyph.hyphenate(text.slice(nWrdStart, nWrdEnd), lang, nHyphPos - nWrdStart, aHyphValues);
+      if (!xHyphWord) return -1;
+      const nCut = nWrdStart + xHyphWord.nHyphenationPos + 1;
+      return nCut > nPorStart && nCut <= nHyphPos ? nCut : -1;
+    };
     const hasContent = () => portions.some((p) => p.kind !== 'number' && p.nStart >= minBreak && !(p.kind === 'fly' && !p.pFly));
 
     for (;;) {
@@ -616,6 +665,18 @@ export function FormatParagraph(node: SwTextNode, nAreaWidth: number, m: TextMea
         let brk = -1;
         for (let i = pos + 1; i <= fit; i++) if (canBreakBefore(text, i)) brk = i;
         if (fit === segEnd && fit < text.length && canBreakBefore(text, fit)) brk = fit;
+        // SwTextGuess::Guess with hyphenation: the word that does not fit is hyphenated.
+        const hyph = fit < segEnd ? HyphenateAt(run.font, pos, lo, segEnd, brk) : -1;
+        if (hyph > pos) {
+          const w = measure(run.font, pos, hyph);
+          portions.push({ kind: 'text', nStart: pos, nLen: hyph - pos, nX: x, nWidth: w, font: run.font });
+          x += w; pos = hyph;
+          const hw = GetTextSize(m, run.font, '-');
+          portions.push({ kind: 'field', nStart: pos, nLen: 0, nX: x, nWidth: hw, font: run.font, aExpand: '-', bHyph: true });
+          x += hw;
+          overflow = true;
+          break;
+        }
         let cut: number;
         if (brk > pos) cut = brk;
         else if (lastBreak > minBreak) {
@@ -800,6 +861,7 @@ export function FormatParagraph(node: SwTextNode, nAreaWidth: number, m: TextMea
       if (JSON.stringify(again) !== JSON.stringify(segs)) { pos = pos0; runIdx = run0; segs = again; built = buildLine(segs, isFirst); }
     }
     lines.push(built.line);
+    nEndHyph = built.line.portions[built.line.portions.length - 1]?.bHyph ? nEndHyph + 1 : 0;
     hadText = true;
     lineTop += built.line.nRealHeight;
     estHeight = built.line.nRealHeight;

@@ -4,6 +4,8 @@
 // (RuleMatchesAsJsonSerializer). A language's rules and dictionaries are fetched on its first
 // check and kept in Cache Storage (the URLs name the pinned release), so later sessions and
 // offline use load them from there.
+// It also answers POST /hyphenation/split (not a LanguageTool server endpoint): the compound parts
+// of German words by jwordsplitter, which the hyphenator uses as its morphological analysis.
 /// <reference lib="webworker" />
 import '../languagetool/languagetool/languagetool-language-modules/en/language-module.ts';
 import { GERMAN_EXTRA_RESOURCES } from '../languagetool/languagetool/languagetool-language-modules/de/language-module.ts';
@@ -16,6 +18,7 @@ import { DetectedLanguage } from '../languagetool/languagetool/languagetool-core
 import { AnnotatedTextBuilder } from '../languagetool/languagetool/languagetool-core/org/languagetool/markup/AnnotatedTextBuilder.ts';
 import { RuleMatchesAsJsonSerializer } from '../languagetool/languagetool/languagetool-core/org/languagetool/tools/RuleMatchesAsJsonSerializer.ts';
 import { EnglishChunker } from '../languagetool/languagetool/languagetool-language-modules/en/org/languagetool/chunking/EnglishChunker.ts';
+import { GermanWordSplitter } from '../languagetool/jwordsplitter/de/danielnaber/jwordsplitter/GermanWordSplitter.ts';
 import { DumontsHunspellDictionary } from '../languagetool/languagetool/languagetool-core/org/languagetool/rules/spelling/hunspell/DumontsHunspellDictionary.ts';
 
 const CACHE = 'writer-languagetool-v1';
@@ -41,18 +44,34 @@ function languageFor(code: string): Language {
   return lang.getCountries().length === 0 ? (lang.getDefaultLanguageVariant() ?? lang) : lang;
 }
 
+function initBroker(base: string): DefaultResourceDataBroker {
+  const broker = JLanguageTool.getDataBroker() as DefaultResourceDataBroker;
+  if (!brokerReady) {
+    broker.setLocalBaseUrl(base);
+    broker.setFetch(cachedFetch);
+    brokerReady = true;
+  }
+  return broker;
+}
+
+/** The German compound splitter, with its dictionary and exceptions in memory. */
+let splitter: Promise<GermanWordSplitter> | null = null;
+function splitterFor(base: string): Promise<GermanWordSplitter> {
+  splitter ??= (async () => {
+    await initBroker(base).preload(['/de/danielnaber/jwordsplitter/wordsGerman.txt', '/de/danielnaber/jwordsplitter/exceptionsGerman.txt']);
+    return new GermanWordSplitter(false);
+  })();
+  splitter.catch(() => { splitter = null; });
+  return splitter;
+}
+
 function toolFor(code: string, base: string): Promise<{ lt: JLanguageTool; lang: Language }> {
   const lang = languageFor(code);
   const key = lang.getShortCodeWithCountryAndVariant();
   let t = tools.get(key);
   if (!t) {
     t = (async () => {
-      const broker = JLanguageTool.getDataBroker() as DefaultResourceDataBroker;
-      if (!brokerReady) {
-        broker.setLocalBaseUrl(base);
-        broker.setFetch(cachedFetch);
-        brokerReady = true;
-      }
+      const broker = initBroker(base);
       // The language's resources, without the spelling dictionaries of its other variants.
       const variant = key.replace('-', '_');
       if (lang.getShortCode() === 'de') {
@@ -82,6 +101,18 @@ function toolFor(code: string, base: string): Promise<{ lt: JLanguageTool; lang:
 self.onmessage = async (e: MessageEvent<{ id: number; path: string; body: string; base: string }>) => {
   const { id, path, body, base } = e.data;
   try {
+    if (path === '/hyphenation/split') {
+      // The parts of each word (interfixes kept, so that they make up the word); none for a simple word.
+      const ws = await splitterFor(base);
+      const words = JSON.parse(body) as string[];
+      const splits = Object.fromEntries(words.map((w) => {
+        let parts: string[] = [];
+        try { parts = ws.splitWord(w); } catch { /* too long */ }
+        return [w, parts.length > 1 && parts.join('').toLowerCase() === w.toLowerCase() ? parts : []];
+      }));
+      self.postMessage({ id, status: 200, body: JSON.stringify(splits) });
+      return;
+    }
     if (path !== '/v2/check') {
       self.postMessage({ id, status: 404, body: '' });
       return;

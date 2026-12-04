@@ -257,6 +257,8 @@ export async function ImportDOC(bytes: Uint8Array): Promise<ImportResult> {
         }
         case 0x2405: case 0x2406: if (op[0]) set.RES_KEEP = true; break; // sprmPFKeep, sprmPFKeepFollow
         case 0x2407: if (op[0]) set.RES_BREAK = 'page-before'; break; // sprmPFPageBreakBefore
+        // sprmPFNoAutoHyph (Read_Hyphenation): hyphenation, with Word's values when on
+        case 0x242a: set.RES_PARATR_HYPHENZONE = { ...(set.RES_PARATR_HYPHENZONE ?? POOL_DEFAULTS.RES_PARATR_HYPHENZONE), bHyphen: !op[0], ...(op[0] ? {} : { nMinLead: 2, nMinTrail: 2, nMaxHyphens: 0 }) }; break;
         case 0x2431: set.RES_PARATR_WIDOWS = op[0] ? 2 : 0; set.RES_PARATR_ORPHANS = op[0] ? 2 : 0; break; // sprmPFWidowControl
         case 0xc63e: if (anl) anl.anld = op; break; // sprmPAnld: Word 6 autonumbering
         case 0x240a: if (anl) anl.nLvlAnm = op[0] ?? 0; break; // sprmPNLvlAnm

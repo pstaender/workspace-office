@@ -664,6 +664,30 @@ test('the font name list previews each font, finds by typing and lists the fonts
   await page.keyboard.press('Escape');
 });
 
+test('Format > Paragraph turns on automatic hyphenation, with the patterns loaded on demand', async ({ page }) => {
+  let requested = '';
+  await page.route('**/hyph_*.dic', (route) => {
+    requested = route.request().url();
+    return route.fulfill({ body: 'UTF-8\nLEFTHYPHENMIN 2\nRIGHTHYPHENMIN 2\nhy3ph\nhen5at\n1tio\n' });
+  });
+  const errors = await fresh(page);
+  await page.keyboard.type('The hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation');
+  const ends = () => model<string[]>(page, 'sh.m_pRoot.pages[0].frames[0].lines.map((l) => l.portions.at(-1)?.bHyph ? "-" : "")');
+  expect((await ends()).filter(Boolean)).toEqual([]);
+  await page.evaluate("globalThis.__writer.setDialog('paragraph')");
+  const dlg = page.getByRole('dialog', { name: 'Paragraph' });
+  await dlg.getByRole('checkbox', { name: 'Automatically' }).check();
+  await dlg.getByLabel('Maximum consecutive hyphenated lines').fill('1');
+  await dlg.getByRole('button', { name: 'OK' }).click();
+  expect(await model(page, 'paras()[0].GetAttr("RES_PARATR_HYPHENZONE")')).toMatchObject({ bHyphen: true, nMaxHyphens: 1, nMinLead: 2 });
+  await expect.poll(ends).toContain('-');
+  expect(requested).toContain('/en/hyph_en_US.dic');
+  // never two hyphenated lines in a row
+  expect((await ends()).join(',')).not.toContain('-,-');
+  await page.screenshot({ path: 'test-results/hyphenation.png' });
+  expect(errors).toEqual([]);
+});
+
 test('Format > Character has the font name and size boxes with their lists', async ({ page }) => {
   await fresh(page);
   await page.keyboard.type('Some text');

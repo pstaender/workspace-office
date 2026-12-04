@@ -33,6 +33,7 @@
 // area and as high as their content, without headers and footers, page breaks or page style
 // changes. Upstream also widens them to the widest table or object (SwRootFrame::GetBrowseWidth);
 // here they keep the visible width.
+import type { Hyphenator } from '../../../../lingucomponent/source/hyphenator/hyphen/hyphenimp.ts';
 import { DocInfoExpandImpl, SetContent, SwDocStatFieldType, SwDocStatSubType } from '../fields/docufld.ts';
 import { GetUpdatedDocStat, type SwDocStat } from '../doc/DocumentStatisticsManager.ts';
 import { GatherGetRefFields, GetExpand, SetExpand, UpdateField, type SwRefContext } from '../fields/reffld.ts';
@@ -277,6 +278,8 @@ export class SwRootFrame {
   m_bShowComments = true;
   /** The view's options the layout depends on (SwViewShell::GetViewOptions). */
   m_pViewOpt = new SwViewOption();
+  /** The hyphenator (LinguMgr::GetHyphenator), set by the web shell; null: no automatic hyphenation. */
+  m_pHyph: Hyphenator | null = null;
   /** SwViewShell::maVisArea: the size of the visible area, in twips. */
   maVisArea = new Size();
   /** SwViewShell::maBrowseBorder, here already in twips (upstream converts it from pixels). */
@@ -501,17 +504,20 @@ export class SwRootFrame {
     // Lines around objects depend on where the paragraph is: never cached.
     const hideDeleted = !this.doc.m_pDocumentRedlineManager.m_bShow;
     if (opt?.lineArea || opt?.nStart) {
-      return FormatParagraph(node, width, this.m, this.m_aNums.get(node), this.expand, (id) => this.m_aFootnoteNums.get(id) ?? '', { ...opt, hideDeleted, propLineSpacingShrinksFirstLine: this.doc.m_bPropLineSpacingShrinksFirstLine, tabAtLeftIndentForParaInList: this.doc.m_bTabAtLeftIndentForParagraphsInList });
+      return FormatParagraph(node, width, this.m, this.m_aNums.get(node), this.expand, (id) => this.m_aFootnoteNums.get(id) ?? '', { ...opt, hideDeleted, propLineSpacingShrinksFirstLine: this.doc.m_bPropLineSpacingShrinksFirstLine, tabAtLeftIndentForParaInList: this.doc.m_bTabAtLeftIndentForParagraphsInList, pHyph: this.m_pHyph });
     }
     const hit = this.cache.get(node);
     const num = this.m_aNums.get(node);
     // Paragraphs with fields depend on the page context.
-    const fields = node.GetText().includes(CH_TXTATR_BREAKWORD)
+    let fields = node.GetText().includes(CH_TXTATR_BREAKWORD)
       ? `${this.m_nPage}/${this.m_nPageCount}/${this.m_nPageNumType}/${node.m_aHints.filter((h) => h.aAttrs.RES_TXTATR_FIELD?.type === 'DocInfo' || h.aAttrs.RES_TXTATR_FIELD?.type === 'DocStat' || h.aAttrs.RES_TXTATR_FIELD?.type === 'TableOfAuthorities' || IsVarField(h.aAttrs.RES_TXTATR_FIELD)).map((h) => this.expand(h.aAttrs.RES_TXTATR_FIELD!)).join(',')}/${new Date().toDateString()}/${node.m_aHints.filter((h) => h.aAttrs.RES_TXTATR_FTN).map((h) => this.m_aFootnoteNums.get(h.aAttrs.RES_TXTATR_FTN!.id)).join(',')}/${node.m_aHints.filter((h) => h.aAttrs.RES_TXTATR_FIELD?.type === 'Sequence').map((h) => this.m_aSeqNums.get(h.aAttrs.RES_TXTATR_FIELD!)).join(',')}/${node.m_aHints.filter((h) => h.aAttrs.RES_TXTATR_FIELD?.type === 'GetRef').map((h) => this.m_aRefTexts.get(h.aAttrs.RES_TXTATR_FIELD!)).join('\u0000')}`
       : '';
+    // Hyphenated paragraphs are formatted again when the hyphenation dictionaries change.
+    const hyph = this.m_pHyph && node.GetAttr('RES_PARATR_HYPHENZONE').bHyphen ? `${this.m_pHyph.m_nVersion}|` : '';
+    fields = hyph + fields;
     const format = this.doc.m_nFormatVersion;
     if (hit && hit.version === node.m_nVersion && hit.format === format && hit.width === width && sameNum(hit.num, num) && hit.fields === fields) return hit.para;
-    const para = FormatParagraph(node, width, this.m, num, this.expand, (id) => this.m_aFootnoteNums.get(id) ?? '', { hideDeleted, propLineSpacingShrinksFirstLine: this.doc.m_bPropLineSpacingShrinksFirstLine, tabAtLeftIndentForParaInList: this.doc.m_bTabAtLeftIndentForParagraphsInList });
+    const para = FormatParagraph(node, width, this.m, num, this.expand, (id) => this.m_aFootnoteNums.get(id) ?? '', { hideDeleted, propLineSpacingShrinksFirstLine: this.doc.m_bPropLineSpacingShrinksFirstLine, tabAtLeftIndentForParaInList: this.doc.m_bTabAtLeftIndentForParagraphsInList, pHyph: this.m_pHyph });
     this.cache.set(node, { version: node.m_nVersion, format, width, num, fields, para });
     return para;
   }

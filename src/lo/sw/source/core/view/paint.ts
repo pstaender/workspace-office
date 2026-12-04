@@ -134,8 +134,9 @@ function paintPortion(ctx: CanvasRenderingContext2D, node: SwTextNode, text: str
     return;
   }
   if (p.kind === 'field') {
-    // Field shadings (View > Field Shadings) are a screen aid only.
-    if (o.fieldShading && !f.background) { ctx.fillStyle = o.fieldShading; ctx.fillRect(x, lineTop, p.nWidth, lineHeight); }
+    // Field shadings (View > Field Shadings) are a screen aid only; an automatic hyphen
+    // (SwHyphPortion, unlike SwSoftHyphPortion) has none.
+    if (o.fieldShading && !f.background && !p.bHyph) { ctx.fillStyle = o.fieldShading; ctx.fillRect(x, lineTop, p.nWidth, lineHeight); }
     DrawText(ctx, f, p.aExpand ?? '', x, baseline - f.rise, p.nWidth, f.color ?? autoColor, 0, false);
     return;
   }

@@ -111,6 +111,10 @@
     "src/lo/include/svtools/htmltokn.ts": {
       "include/svtools/htmltokn.h": "89d8ee868535ad9ef83a6818e32f19c820728ee5"
     },
+    "src/lo/lingucomponent/source/hyphenator/hyphen/hyphenimp.ts": {
+      "lingucomponent/source/hyphenator/hyphen/hyphenimp.cxx": "a00b4e5a3d2f4ed7880305b8a19677b0601c96e6",
+      "linguistic/source/hyphdsp.cxx": "d04c3a9b668bae7dffea8e14fb8d24a430c38d0f"
+    },
     "src/lo/lingucomponent/source/spellcheck/languagetool/languagetoolimp.ts": {
       "lingucomponent/config/Linguistic-lingucomponent-grammarchecker.xcu": "6fa455d969b8269e9fd0c7e96beadcbdfc415e41",
       "lingucomponent/source/spellcheck/languagetool/languagetoolimp.cxx": "d8a9da3fd7a4b7f55e706bac2d85a643b68dc522",

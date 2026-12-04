@@ -29,7 +29,7 @@ export function languageName(locale: string): string {
   } catch { return locale; }
 }
 
-async function fetchCached(path: string): Promise<Uint8Array> {
+export async function fetchCached(path: string): Promise<Uint8Array> {
   const url = `${BASE}/${path}`;
   let cache: Cache | null = null;
   try { cache = await caches.open(CACHE); } catch { /* no Cache Storage (insecure context) */ }
