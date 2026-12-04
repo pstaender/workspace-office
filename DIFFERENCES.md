@@ -97,6 +97,14 @@ both read each other's.
 | Versions are deleted one at a time. | **Delete All** deletes every version at once, without asking. | Automatic versions and Save add up; clearing them one by one is tedious. |
 | CMIS shows a server's versions (experimental mode). | Not shown. | No CMIS servers, as in LibreOffice without experimental mode. |
 
+## Document properties (File > Properties)
+
+| LibreOffice | Here | Why |
+| --- | --- | --- |
+| The statistics are counted on idle and written to the document properties as they change. | They are counted when the Statistics page opens (and on Update) and written to the document properties (`meta:document-statistic`, `docProps/app.xml`) when the document is saved. | The layout is not idle-driven; counting on save gives the file the same numbers. |
+| A custom property's value that does not match its type asks in a message box whether to store it as text. | The question is shown inside the Custom Properties page, with OK and Cancel. | A second modal dialog would close File > Properties. |
+| The duration of a custom property is edited in a dialog opened from its field. | The years, months, days, hours, minutes, seconds and milliseconds are edited in the line itself. | Fewer nested dialogs. |
+
 ## Menus, toolbars and look
 
 | LibreOffice | Here | Why |

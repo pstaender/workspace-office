@@ -4,9 +4,10 @@
 // The document properties (XDocumentProperties) and their meta.xml form. As upstream, the
 // standard elements are kept as text by their qualified name (m_meta) and the list elements as
 // lists (m_metaList), meta:template as its attributes (m_TemplateName, m_TemplateURL,
-// m_TemplateDate). Left out: the auto-reload and hyperlink-behaviour elements, the
-// document statistics, and the types of user-defined properties beyond their text (they are kept
-// as read, so a document does not lose them).
+// m_TemplateDate), meta:document-statistic as its attributes (getDocumentStatistics,
+// setDocumentStatistics). Left out: the auto-reload and hyperlink-behaviour elements, and the
+// types of user-defined properties beyond their ODF value type and text (a date's time zone is
+// kept in the text as read).
 import { child, childElements, escapeXml, type XmlElement } from '../../../xmloff/source/core/xmlparse.ts';
 
 /** css::util::DateTime; Year 0 is the invalid date. */
@@ -73,6 +74,18 @@ export const s_stdMeta = [
 /** s_stdMetaList: the elements that may occur more than once (meta:user-defined apart). */
 export const s_stdMetaList = ['meta:keyword', 'dc:contributor', 'dc:publisher', 'dc:relation'] as const;
 
+/** s_stdStats and s_stdStatAttrs: the statistics' names and their attributes of meta:document-statistic. */
+export const s_stdStats = [
+  ['PageCount', 'meta:page-count'], ['TableCount', 'meta:table-count'], ['DrawCount', 'meta:draw-count'],
+  ['ImageCount', 'meta:image-count'], ['ObjectCount', 'meta:object-count'], ['OLEObjectCount', 'meta:ole-object-count'],
+  ['ParagraphCount', 'meta:paragraph-count'], ['WordCount', 'meta:word-count'], ['CharacterCount', 'meta:character-count'],
+  ['RowCount', 'meta:row-count'], ['FrameCount', 'meta:frame-count'], ['SentenceCount', 'meta:sentence-count'],
+  ['SyllableCount', 'meta:syllable-count'], ['NonWhitespaceCharacterCount', 'meta:non-whitespace-character-count'],
+  ['CellCount', 'meta:cell-count'],
+] as const;
+/** A statistic's name, as s_stdStats has it. */
+export type DocumentStatistic = (typeof s_stdStats)[number][0];
+
 type StdMeta = (typeof s_stdMeta)[number];
 type StdMetaList = (typeof s_stdMetaList)[number];
 
@@ -89,6 +102,8 @@ export class SfxDocumentMetaData {
   m_TemplateName = '';
   m_TemplateURL = '';
   m_TemplateDate: DateTime = InvalidDateTime();
+  /** meta:document-statistic's attributes, by attribute name, in the order they were set. */
+  m_aStatistics = new Map<string, string>();
 
   getMetaText(name: StdMeta): string { return this.m_meta.get(name) ?? ''; }
   /** setMetaText: whether the value changed. */
@@ -162,6 +177,29 @@ export class SfxDocumentMetaData {
   getRelation(): string[] { return this.getMetaList('dc:relation'); }
   setRelation(v: readonly string[]): void { this.setMetaList('dc:relation', v); }
 
+  /** getDocumentStatistics: the statistics that are set, each a number not below 0. */
+  getDocumentStatistics(): Map<DocumentStatistic, number> {
+    const stats = new Map<DocumentStatistic, number>();
+    for (const [name, attr] of s_stdStats) {
+      const text = this.m_aStatistics.get(attr);
+      if (!text) continue;
+      const val = Number(text);
+      // Invalid number
+      stats.set(name, Number.isInteger(val) && val >= 0 ? val : 0);
+    }
+    return stats;
+  }
+  /** setDocumentStatistics: replaces the statistics with these (unknown names are left out). */
+  setDocumentStatistics(the_value: Iterable<readonly [string, number]>): void {
+    const attributes = new Map<string, string>();
+    for (const [name, val] of the_value) {
+      // inefficiently search for matching attribute
+      const j = s_stdStats.find(([n]) => n === name);
+      if (j && Number.isFinite(val)) attributes.set(j[1], String(Math.trunc(val)));
+    }
+    this.m_aStatistics = attributes;
+  }
+
   /** createClone */
   Clone(): SfxDocumentMetaData {
     const p = new SfxDocumentMetaData();
@@ -171,6 +209,7 @@ export class SfxDocumentMetaData {
     p.m_TemplateName = this.m_TemplateName;
     p.m_TemplateURL = this.m_TemplateURL;
     p.m_TemplateDate = { ...this.m_TemplateDate };
+    p.m_aStatistics = new Map(this.m_aStatistics);
     return p;
   }
 
@@ -197,6 +236,8 @@ export class SfxDocumentMetaData {
         p.m_TemplateName = e.attrs.get('xlink:title') ?? '';
         p.m_TemplateURL = e.attrs.get('xlink:href') ?? '';
         p.m_TemplateDate = textToDateTime(e.attrs.get('meta:date') ?? '');
+      } else if (name === 'meta:document-statistic') {
+        for (const [k, v] of e.attrs) if (s_stdStats.some(([, attr]) => attr === k)) p.m_aStatistics.set(k, v);
       } else if (name === 'meta:user-defined') p.m_aUserDefined.push({ name: e.attrs.get('meta:name') ?? '', type: e.attrs.get('meta:value-type') ?? 'string', value: textOf(e) });
     }
     return p;
@@ -214,6 +255,7 @@ export class SfxDocumentMetaData {
       }
     }
     for (const name of s_stdMetaList) for (const v of this.m_metaList.get(name) ?? []) s += `<${name}>${escapeXml(v)}</${name}>`;
+    if (this.m_aStatistics.size) s += `<meta:document-statistic${[...this.m_aStatistics].map(([k, v]) => ` ${k}="${escapeXml(v)}"`).join('')}/>`;
     for (const u of this.m_aUserDefined) s += `<meta:user-defined meta:name="${escapeXml(u.name)}"${u.type !== 'string' ? ` meta:value-type="${escapeXml(u.type)}"` : ''}>${escapeXml(u.value)}</meta:user-defined>`;
     return `<office:meta>${s}</office:meta>`;
   }

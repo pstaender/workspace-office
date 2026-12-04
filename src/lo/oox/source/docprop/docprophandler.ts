@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 // @upstream oox/source/docprop/docprophandler.cxx reduced
-// OOXMLDocPropHandler for docProps/core.xml, docProps/app.xml's TotalTime and Application, and
-// docProps/custom.xml's custom properties (kept as their ODF value type and text). The
-// statistics and the other app.xml elements are not read.
+// OOXMLDocPropHandler for docProps/core.xml, docProps/app.xml's TotalTime, Application and
+// statistics, and docProps/custom.xml's custom properties (kept as their ODF value type and
+// text). The other app.xml elements are not read.
 import { childElements, type XmlElement } from '../../../xmloff/source/core/xmlparse.ts';
-import { convertDateTime, type DateTime, type SfxDocumentMetaData } from '../../../sfx2/source/doc/SfxDocumentMetaData.ts';
+import { convertDateTime, type DateTime, type DocumentStatistic, type SfxDocumentMetaData } from '../../../sfx2/source/doc/SfxDocumentMetaData.ts';
 
 /** GetDateTimeFromW3CDTF: a W3CDTF date, in UTC. */
 export function GetDateTimeFromW3CDTF(aChars: string): DateTime {
@@ -57,8 +57,18 @@ export function ReadAppProperties(m_xDocProp: SfxDocumentMetaData, root: XmlElem
       // The TotalTime is in mins as per ECMA specification.
       const n = parseInt(aChars, 10);
       if (n >= 0 && n * 60 <= 0x7fffffff) m_xDocProp.setEditingDuration(n * 60);
-    }
+    } else if (local in STATISTICS) UpdateDocStatistic(m_xDocProp, STATISTICS[local as keyof typeof STATISTICS], aChars);
   }
+}
+
+/** The extended properties that are statistics, and their names (UpdateDocStatistic's switch). */
+const STATISTICS = { Characters: 'NonWhitespaceCharacterCount', CharactersWithSpaces: 'CharacterCount', Pages: 'PageCount', Words: 'WordCount', Paragraphs: 'ParagraphCount' } as const;
+
+/** OOXMLDocPropHandler::UpdateDocStatistic: sets one statistic, keeping the others. */
+function UpdateDocStatistic(m_xDocProp: SfxDocumentMetaData, aName: DocumentStatistic, aChars: string): void {
+  const aSet = m_xDocProp.getDocumentStatistics();
+  aSet.set(aName, parseInt(aChars, 10) || 0);
+  m_xDocProp.setDocumentStatistics(aSet);
 }
 
 /**

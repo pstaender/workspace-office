@@ -55,7 +55,12 @@ export function writeCoreProperties(xProperties: SfxDocumentMetaData): OoxPart {
 
 export function writeAppProperties(xProperties: SfxDocumentMetaData, sGenerator: string): OoxPart {
   // EditingDuration is in seconds, TotalTime is in minutes.
-  const s = `<TotalTime>${Math.trunc(xProperties.getEditingDuration() / 60)}</TotalTime>${writeString('Application', sGenerator)}`;
+  let s = `<TotalTime>${Math.trunc(xProperties.getEditingDuration() / 60)}</TotalTime>${writeString('Application', sGenerator)}<AppVersion>15.0000</AppVersion>`;
+  const aStats = xProperties.getDocumentStatistics();
+  for (const [name, el] of [['PageCount', 'Pages'], ['WordCount', 'Words'], ['NonWhitespaceCharacterCount', 'Characters'], ['CharacterCount', 'CharactersWithSpaces'], ['ParagraphCount', 'Paragraphs']] as const) {
+    const nValue = aStats.get(name);
+    if (nValue !== undefined) s += `<${el}>${nValue}</${el}>`;
+  }
   return {
     name: 'docProps/app.xml', contentType: 'application/vnd.openxmlformats-officedocument.extended-properties+xml',
     relType: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties',

@@ -283,3 +283,12 @@ dialog .auth-grid {
   @media (width < 640px) { grid-template-columns: 1fr; }
 }
 dialog.wide:has(.auth-grid) { width: min(900px, 96vw); }
+table.docinfo-custom { border-collapse: collapse; width: 100%; margin: 8px 0; }
+table.docinfo-custom th { text-align: start; font-weight: normal; color: var(--muted, inherit); padding: 2px 4px; }
+table.docinfo-custom td { padding: 2px 4px; vertical-align: middle; }
+table.docinfo-custom td input:not([type='radio']):not([type='checkbox']) { width: 100%; box-sizing: border-box; }
+table.docinfo-custom input[aria-invalid='true'] { outline: 1px solid #c00; }
+.docinfo-duration { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
+.docinfo-duration input[type='number'] { width: 56px !important; }
+.docinfo-query { border: 1px solid var(--border, #ccc); padding: 8px; margin: 8px 0; white-space: pre-line; }
+.docinfo-query button { margin-inline-end: 8px; }

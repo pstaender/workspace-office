@@ -744,6 +744,10 @@
     "src/lo/sfx2/source/commandpopup/CommandPopup.ts": {
       "sfx2/source/commandpopup/CommandPopup.cxx": "8a7a05fff0dce6a51899a4d502dd8ec19f08de10"
     },
+    "src/lo/sfx2/source/dialog/dinfdlg.ts": {
+      "sfx2/inc/dinfdlg.hrc": "ef47615e7e22208cd6928773c4e258fa753e0a13",
+      "sfx2/source/dialog/dinfdlg.cxx": "e1dd1bc3b6eb22a5c9c193ba7fc3bc7ab5f6cc95"
+    },
     "src/lo/sfx2/source/dialog/StyleList.ts": {
       "sal/rtl/strtmpl.hxx": "1384c891d41d62c3ad43bf6b5ed0757774da64f8",
       "sfx2/source/dialog/StyleList.cxx": "b3f9aa5043c1100fe7a95765eae63b63bee0d6e0"
