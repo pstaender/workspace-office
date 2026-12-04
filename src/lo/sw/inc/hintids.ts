@@ -173,6 +173,28 @@ export interface SwMathObj {
 }
 
 /** SvxTabStop: position relative to the paragraph indent (TABS_RELATIVE_TO_INDENT). */
+/**
+ * SvxHyphenZoneItem (RES_PARATR_HYPHENZONE): automatic hyphenation of the paragraph. The keep
+ * options and the column, page and spread zones are not ported.
+ */
+export interface SvxHyphenZoneItem {
+  bHyphen: boolean;
+  bNoCapsHyphenation: boolean;
+  bNoLastWordHyphenation: boolean;
+  /** Characters at line end (at least 2 apply). */
+  nMinLead: number;
+  /** Characters at line begin. */
+  nMinTrail: number;
+  /** Maximum consecutive hyphenated lines; 0: no limit. */
+  nMaxHyphens: number;
+  /** Words with fewer characters are not hyphenated. */
+  nMinWordLength: number;
+  /** Hyphenation zone in twips: no hyphenation when a word break leaves at most this space. */
+  nTextHyphenZone: number;
+  /** Characters between a compound word's boundary and a hyphen (at least 2 apply). */
+  nCompoundMinLead: number;
+}
+
 export interface SvxTabStop { pos: number; adjust: 'left' | 'right' | 'center' | 'decimal'; fill: string; decimal: string }
 
 /** SwFormatFootnote: refers to the footnote's section by id; m_bEndNote for endnotes. */
@@ -268,6 +290,7 @@ export interface SwParaAttrs {
   RES_PARATR_ADJUST: SvxAdjust;
   RES_PARATR_LINESPACING: SvxLineSpacing;
   RES_PARATR_WIDOWS: number;
+  RES_PARATR_HYPHENZONE: SvxHyphenZoneItem;
   RES_PARATR_ORPHANS: number;
   RES_LR_SPACE: SvxLRSpace;
   RES_UL_SPACE: SvxULSpace;
@@ -342,6 +365,8 @@ export const POOL_DEFAULTS: SwAttrs = {
   RES_PARATR_ADJUST: 'left',
   RES_PARATR_LINESPACING: { rule: 'proportional', value: 100 },
   RES_PARATR_WIDOWS: 2,
+  // init.cxx: SvxHyphenZoneItem(false) with GetMaxHyphens() = 0
+  RES_PARATR_HYPHENZONE: { bHyphen: false, bNoCapsHyphenation: false, bNoLastWordHyphenation: false, nMinLead: 0, nMinTrail: 0, nMaxHyphens: 0, nMinWordLength: 0, nTextHyphenZone: 0, nCompoundMinLead: 0 },
   RES_PARATR_ORPHANS: 2,
   RES_LR_SPACE: { left: 0, right: 0, firstLine: 0 },
   RES_UL_SPACE: { upper: 0, lower: 0 },

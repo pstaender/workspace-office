@@ -33,7 +33,9 @@ import { LoadStylesFromFile, ReaderOptions, type SfxTemplateFlags } from '@lo/sw
 import type { ZipEntry } from '@lo/package/source/zipapi/zip.ts';
 import { readZip } from '@lo/package/source/zipapi/zip.ts';
 import { SpellChecker, LANGUAGE_NONE } from '@lo/lingucomponent/source/spellcheck/spell/sspellimp.ts';
-import { findDictionary, isDictionaryCached, loadDictionary } from '@shell/spell.ts';
+import { findDictionary, isDictionaryCached, languageName, loadDictionary } from '@shell/spell.ts';
+import { findHyphenation, languageToolCompounds, loadHyphenation } from '@shell/hyphenation.ts';
+import { Hyphenator, type HyphenDict } from '@lo/lingucomponent/source/hyphenator/hyphen/hyphenimp.ts';
 import { LANGUAGETOOL_DEFAULT_URL, LanguageToolGrammarChecker } from '@lo/lingucomponent/source/spellcheck/languagetool/languagetoolimp.ts';
 import { GrammarCheckingIterator } from '@lo/linguistic/source/gciterator.ts';
 import { LOCAL_LANGUAGETOOL_LOCALES, localLanguageTool } from '@shell/languagetool.ts';
@@ -147,6 +149,13 @@ export class Controller extends AppController<SwDoc, Exclude<DialogId, null>, Vi
   /** The spell checker shared by all documents, and the state of each dictionary by locale. */
   readonly spell = new SpellChecker();
   dictionaries = new Map<string, 'loading' | 'ready' | 'error'>();
+  /** The hyphenator (LinguMgr::GetHyphenator): its patterns load when a hyphenated paragraph needs them. */
+  readonly hyph = (() => {
+    const h = new Hyphenator();
+    h.m_fnMissing = (lang) => void this.ensureHyphenation(lang);
+    return h;
+  })();
+  private hyphenation = new Map<string, Promise<HyphenDict>>();
   /** The grammar checker (LanguageTool), while it is enabled in Tools > Options > LanguageTool. */
   grammar: GrammarCheckingIterator | null = null;
   /** Set by the edit window: paints again (without moving to the caret). */
@@ -340,6 +349,9 @@ export class Controller extends AppController<SwDoc, Exclude<DialogId, null>, Vi
       this.grammar = new GrammarCheckingIterator(checker, () => this.onRepaint(), { nMaxRequestsPerMinute: free ? 18 : 0, nDelay: local ? 300 : 800 });
     }
     this.sh.m_pGrammar = this.grammar;
+    // LanguageTool in this browser analyses German compounds for the hyphenator (upstream asks
+    // Hunspell's morphological analysis, which the browser's Hunspell does not offer).
+    this.hyph.SetAnalyzer(cfg.IsEnabled && cfg.BaseURL === LOCAL_LANGUAGETOOL_URL ? languageToolCompounds(() => { this.hyph.m_nVersion++; this.hyphenationChanged(); }) : null);
   }
 
   /**
@@ -391,6 +403,29 @@ export class Controller extends AppController<SwDoc, Exclude<DialogId, null>, Vi
       const d = findDictionary(lang);
       if (d && (download || await isDictionaryCached(d))) await this.ensureDictionary(lang);
     }
+  }
+
+  /** Loads the hyphenation patterns of a language (downloading them once); hyphenated text is laid out again. */
+  async ensureHyphenation(lang: string): Promise<void> {
+    const d = lang && lang !== LANGUAGE_NONE ? findHyphenation(lang) : undefined;
+    if (!d) return;
+    // locales sharing a file share its patterns
+    let p = this.hyphenation.get(d.dic);
+    if (!p) this.hyphenation.set(d.dic, p = loadHyphenation(d));
+    try {
+      this.hyph.SetDictionary(lang, await p);
+    } catch (e) {
+      this.setMessage(t('hyphenation.unavailable', { lang: languageName(lang), message: (e as Error).message }));
+      return;
+    }
+    this.hyphenationChanged();
+  }
+
+  /** Paragraphs with automatic hyphenation are formatted again (new patterns or analyses). */
+  private hyphenationChanged(): void {
+    this.sh.m_pRoot.Layout();
+    this.onRepaint();
+    this.notify();
   }
 
   /** Sets the text language (of the selection, else all text) and loads its dictionary. */
@@ -477,6 +512,7 @@ export class Controller extends AppController<SwDoc, Exclude<DialogId, null>, Vi
     // The document opens in Paper View; it does not keep Screen View.
     this.viewOpt.setBrowseMode(false);
     this.sh.m_pRoot.m_pViewOpt = this.viewOpt;
+    this.sh.m_pRoot.m_pHyph = this.hyph;
     void this.loadUsedDictionaries();
     this.unsubscribeDoc();
     this.unsubscribeDoc = this.sh.m_pDoc.Subscribe(() => {

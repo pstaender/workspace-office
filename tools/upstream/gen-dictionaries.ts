@@ -1,6 +1,7 @@
-// Generates src/shell/generated/dictionaries.json: the Hunspell spelling dictionaries of
-// LibreOffice's dictionaries repository at the pinned release, as their dictionaries.xcu
-// files describe them (files and locales). The app loads a dictionary's files on demand.
+// Generates src/shell/generated/dictionaries.json: the Hunspell spelling dictionaries and the
+// hyphenation patterns (libhyphen's hyph_*.dic) of LibreOffice's dictionaries repository at the
+// pinned release, as their dictionaries.xcu files describe them (files and locales). The app
+// loads a dictionary's files on demand.
 import { readFileSync, writeFileSync } from 'node:fs';
 
 const { tag } = JSON.parse(readFileSync('upstream.json', 'utf8')) as { tag: string };
@@ -12,6 +13,8 @@ const DIRS = ['af_ZA', 'an_ES', 'ar', 'be_BY', 'bg_BG', 'bn_BD', 'bo', 'br_FR', 
 
 interface Dict { locale: string; aff: string; dic: string }
 const out: Dict[] = [];
+interface HyphDict { locale: string; dic: string }
+const hyph: HyphDict[] = [];
 /** Whether a file exists at the CDN; jsDelivr answers 403 while it fetches a file first, so retry. */
 async function exists(path: string): Promise<boolean> {
   const raw = await fetch(`${FALLBACK}/${path}`, { headers: { Range: 'bytes=0-0' } });
@@ -37,8 +40,15 @@ for (const dir of DIRS) {
   const xcu = await res.text();
   for (const node of xcu.matchAll(/<node oor:name="[^"]*" oor:op="fuse">([\s\S]*?)<\/node>/g)) {
     const prop = (name: string) => new RegExp(`<prop oor:name="${name}"[^>]*>\\s*<value>([^<]*)</value>`).exec(node[1]!)?.[1]?.trim();
-    if (prop('Format') !== 'DICT_SPELL') continue;
     const files = (prop('Locations') ?? '').split(/\s+/).map((p) => p.replace('%origin%/', ''));
+    if (prop('Format') === 'DICT_HYPH') {
+      const name = files.find((p) => p.endsWith('.dic'));
+      const dic = name && await locate(dir, name);
+      if (!dic) { console.warn(`skip ${dir}/${name}: not found`); continue; }
+      for (const locale of (prop('Locales') ?? '').split(/\s+/).filter(Boolean)) hyph.push({ locale, dic });
+      continue;
+    }
+    if (prop('Format') !== 'DICT_SPELL') continue;
     const affName = files.find((p) => p.endsWith('.aff')), dicName = files.find((p) => p.endsWith('.dic'));
     if (!affName || !dicName) continue;
     const aff = await locate(dir, affName), dic = await locate(dir, dicName);
@@ -47,5 +57,6 @@ for (const dir of DIRS) {
   }
 }
 out.sort((a, b) => a.locale.localeCompare(b.locale));
-writeFileSync('src/shell/generated/dictionaries.json', `${JSON.stringify({ base: BASE, fallback: FALLBACK, dictionaries: out }, null, 1)}\n`);
-console.log(`${out.length} spelling dictionaries`);
+hyph.sort((a, b) => a.locale.localeCompare(b.locale));
+writeFileSync('src/shell/generated/dictionaries.json', `${JSON.stringify({ base: BASE, fallback: FALLBACK, dictionaries: out, hyphenation: hyph }, null, 1)}\n`);
+console.log(`${out.length} spelling dictionaries, ${hyph.length} hyphenation dictionaries`);

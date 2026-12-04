@@ -157,6 +157,40 @@ function ParaFields({ get }: { get: Get }) {
   );
 }
 
+/** Text Flow > Hyphenation (SvxExtParagraphTabPage, textflowpage.ui), without the keep options. */
+function HyphenationFields({ get }: { get: Get }) {
+  const hz = get('RES_PARATR_HYPHENZONE');
+  const [on, setOn] = useState(hz.bHyphen);
+  return (
+    <fieldset className="hyphenation">
+      <legend>{t('hyph.title')}</legend>
+      <label className="check"><input name="hyph" type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} /> {t('hyph.auto')}</label>
+      <label className="check"><input name="hyphcaps" type="checkbox" disabled={!on} defaultChecked={!hz.bNoCapsHyphenation} /> {t('hyph.caps')}</label>
+      <label className="check"><input name="hyphlast" type="checkbox" disabled={!on} defaultChecked={!hz.bNoLastWordHyphenation} /> {t('hyph.lastWord')}</label>
+      <Field label={t('hyph.lineEnd')}><input name="hyphlead" type="number" min={2} max={9} disabled={!on} defaultValue={Math.max(2, hz.nMinLead)} /></Field>
+      <Field label={t('hyph.lineBegin')}><input name="hyphtrail" type="number" min={2} max={9} disabled={!on} defaultValue={Math.max(2, hz.nMinTrail)} /></Field>
+      <Field label={t('hyph.compound')}><input name="hyphcompound" type="number" min={2} max={9} disabled={!on} defaultValue={Math.max(2, hz.nCompoundMinLead)} /></Field>
+      <Field label={t('hyph.maxNum')}><input name="hyphmax" type="number" min={0} max={99} disabled={!on} defaultValue={hz.nMaxHyphens} /></Field>
+      <Field label={t('hyph.minLen')}><input name="hyphminlen" type="number" min={0} max={99} disabled={!on} defaultValue={hz.nMinWordLength} /></Field>
+      <Field label={t('hyph.zone')}><input name="hyphzone" type="number" step="any" min={0} disabled={!on} defaultValue={toCm(hz.nTextHyphenZone)} /></Field>
+    </fieldset>
+  );
+}
+
+/** SvxExtParagraphTabPage::FillItemSet: the hyphenation item. Disabled fields keep their values. */
+function readHyphenationFields(f: FormData, get: Get): SwAttrSet {
+  const hz = get('RES_PARATR_HYPHENZONE');
+  if (!f.get('hyph')) return { RES_PARATR_HYPHENZONE: { ...hz, bHyphen: false } };
+  const n = (k: string, lo: number, hi: number) => Math.max(lo, Math.min(hi, parseInt(String(f.get(k)), 10) || 0));
+  return {
+    RES_PARATR_HYPHENZONE: {
+      ...hz, bHyphen: true, bNoCapsHyphenation: !f.get('hyphcaps'), bNoLastWordHyphenation: !f.get('hyphlast'),
+      nMinLead: n('hyphlead', 2, 9), nMinTrail: n('hyphtrail', 2, 9), nCompoundMinLead: n('hyphcompound', 2, 9),
+      nMaxHyphens: n('hyphmax', 0, 99), nMinWordLength: n('hyphminlen', 0, 99), nTextHyphenZone: Math.max(0, fromCm(String(f.get('hyphzone') ?? '0'))),
+    },
+  };
+}
+
 function readParaFields(f: FormData): SwAttrSet {
   const g = (k: string) => String(f.get(k));
   const rule = g('rule') as SvxLineSpacing['rule'];
@@ -193,7 +227,7 @@ function Paragraph({ c }: { c: Controller }) {
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
-    c.sh.SetParaAttr({ ...readParaFields(f), ...readDropCapsFields(c, f) });
+    c.sh.SetParaAttr({ ...readParaFields(f), ...readDropCapsFields(c, f), ...readHyphenationFields(f, (k) => n.GetAttr(k)) });
     c.setDialog(null);
   };
   return (
@@ -201,6 +235,7 @@ function Paragraph({ c }: { c: Controller }) {
       <form onSubmit={submit}>
         <ParaFields get={(k) => n.GetAttr(k)} />
         <DropCapsFields c={c} get={(k) => n.GetAttr(k)} />
+        <HyphenationFields get={(k) => n.GetAttr(k)} />
         <Actions c={c} />
       </form>
     </Modal>
@@ -220,7 +255,7 @@ function StyleDialog({ c }: { c: Controller }) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
     const parent = isStandard ? null : doc.FindTextFormatCollByName(String(f.get('parent'))) ?? null;
-    const wanted: SwAttrSet = { ...readParaFields(f), ...readDropCapsFields(c, f), ...readCharFields(f) };
+    const wanted: SwAttrSet = { ...readParaFields(f), ...readDropCapsFields(c, f), ...readHyphenationFields(f, (k) => coll.GetFormatAttr(k)), ...readCharFields(f) };
     // Keep the style's own values, and add those that now differ from what it would inherit.
     const set: SwAttrSet = {};
     for (const [k, v] of Object.entries(wanted) as [keyof SwAttrs, unknown][]) {
@@ -251,6 +286,7 @@ function StyleDialog({ c }: { c: Controller }) {
         <h3>Indents, spacing and flow</h3>
         <ParaFields get={(k) => coll.GetFormatAttr(k)} />
         <DropCapsFields c={c} get={(k) => coll.GetFormatAttr(k)} />
+        <HyphenationFields get={(k) => coll.GetFormatAttr(k)} />
         <h3>Font</h3>
         <CharFields c={c} get={(k) => coll.GetFormatAttr(k)} />
         <Actions c={c} />

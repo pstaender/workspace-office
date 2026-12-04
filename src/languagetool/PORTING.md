@@ -7,6 +7,8 @@ the pinned release; the Java code that reads and applies them is ported file by 
 new LanguageTool release can be applied by reading its diff side by side, as `src/lo/` follows
 LibreOffice (see the repository's `CLAUDE.md`, "Porting rules").
 
+What is ported and what is missing (languages and features) is tracked in `STATUS.md`.
+
 ## Layout
 
 - `upstream.json`: the pinned upstreams (`languagetool`, `morfologik-stemming`, `segment`,

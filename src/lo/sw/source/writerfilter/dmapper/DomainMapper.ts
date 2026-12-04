@@ -32,7 +32,7 @@ import { ReadAppProperties, ReadCoreProperties, ReadCustomProperties } from '../
 import { SwDoc } from '../../../inc/doc.ts';
 import { SwEndNode, SwSectionNode, SwStartNode, SwTableNode, type SwNode } from '../../../inc/node.ts';
 import { SwNodeType, SwStartNodeType } from '../../../inc/ndtyp.ts';
-import { CH_TXTATR_BREAKWORD, ODF_FORMCHECKBOX, ODF_FORMCHECKBOX_RESULT, ODF_FORMDROPDOWN, ODF_FORMDROPDOWN_LISTENTRY, ODF_FORMDROPDOWN_RESULT, ODF_FORMTEXT, POOL_DEFAULTS, type SvxLRSpace, type SvxULSpace, type SwCropGrf, type SwRedlineData, type FontLineStyle, type SvxTabStop, type SwAttrSet, type SwCharAttrSet, type SwPostItField, type SwField } from '../../../inc/hintids.ts';
+import { CH_TXTATR_BREAKWORD, ODF_FORMCHECKBOX, ODF_FORMCHECKBOX_RESULT, ODF_FORMDROPDOWN, ODF_FORMDROPDOWN_LISTENTRY, ODF_FORMDROPDOWN_RESULT, ODF_FORMTEXT, POOL_DEFAULTS, type SvxLRSpace, type SvxULSpace, type SwCropGrf, type SwRedlineData, type FontLineStyle, type SvxTabStop, type SvxHyphenZoneItem, type SwAttrSet, type SwCharAttrSet, type SwPostItField, type SwField } from '../../../inc/hintids.ts';
 import { MAXLEVEL, SwNumFormat, SwNumRule } from '../../../inc/numrule.ts';
 import { NumberingType } from '../../../../i18npool/source/defaultnumberingprovider/defaultnumberingprovider.ts';
 import { SwTable, SwTableBox, SwTableLine, defaultBoxAttrs, type SvxBorderLine, type SvxBoxItem, type SwTableAdjust } from '../../../inc/swtable.ts';
@@ -399,6 +399,16 @@ export async function ImportDOCX(bytes: Uint8Array, bRepairPackage = false): Pro
    * properties (ParaTopMargin, ParaBottomMargin, ParaContextMargin); here they share one item, so
    * the ones not set come from `inherited`, the value the paragraph or style would otherwise have.
    */
+  // SettingsTable: the hyphenation settings, which SettingsTable::ApplyProperties gives the
+  // default paragraph style; w:suppressAutoHyphens switches hyphenation per paragraph or style.
+  const settingsEl = child(xml('word/settings.xml'), 'w:settings');
+  const hyphSettings: SvxHyphenZoneItem = {
+    ...POOL_DEFAULTS.RES_PARATR_HYPHENZONE,
+    bHyphen: !!onOff(child(settingsEl, 'w:autoHyphenation')),
+    bNoCapsHyphenation: !!onOff(child(settingsEl, 'w:doNotHyphenateCaps')),
+    nTextHyphenZone: int(val(child(settingsEl, 'w:hyphenationZone'))) ?? 0,
+    nMaxHyphens: int(val(child(settingsEl, 'w:consecutiveHyphenLimit'))) ?? 0,
+  };
   const paraProps = (pPr: XmlElement | undefined, inherited: SvxULSpace = POOL_DEFAULTS.RES_UL_SPACE, inheritedLR: SvxLRSpace = POOL_DEFAULTS.RES_LR_SPACE): SwAttrSet => {
     const out: SwAttrSet = {};
     if (!pPr) return out;
@@ -437,6 +447,8 @@ export async function ImportDOCX(bytes: Uint8Array, bRepairPackage = false): Pro
     if (context !== undefined) out.RES_UL_SPACE = { ...(out.RES_UL_SPACE ?? inherited), context };
     const keep = onOff(child(pPr, 'w:keepNext')); if (keep !== undefined) out.RES_KEEP = keep;
     if (onOff(child(pPr, 'w:pageBreakBefore'))) out.RES_BREAK = 'page-before';
+    const suppress = onOff(child(pPr, 'w:suppressAutoHyphens'));
+    if (suppress !== undefined) out.RES_PARATR_HYPHENZONE = { ...hyphSettings, bHyphen: !suppress };
     const widow = onOff(child(pPr, 'w:widowControl'));
     if (widow !== undefined) { out.RES_PARATR_WIDOWS = widow ? 2 : 0; out.RES_PARATR_ORPHANS = widow ? 2 : 0; }
     const shd = W(child(pPr, 'w:shd'), 'fill');
@@ -1733,6 +1745,10 @@ export async function ImportDOCX(bytes: Uint8Array, bRepairPackage = false): Pro
   for (const v of kids(child(settings, 'w:docVars'), 'w:docVar')) {
     const t = doc.InsertFieldType(new SwUserFieldType(W(v, 'name') ?? ''));
     t.SetContent(W(v, 'val') ?? '');
+  }
+  // SettingsTable::ApplyProperties: auto hyphenation and its details on the default paragraph style.
+  if ((hyphSettings.bHyphen || hyphSettings.bNoCapsHyphenation || hyphSettings.nTextHyphenZone || hyphSettings.nMaxHyphens) && !standard.m_aSet.RES_PARATR_HYPHENZONE) {
+    standard.m_aSet = { ...standard.m_aSet, RES_PARATR_HYPHENZONE: hyphSettings };
   }
   // SettingsTable: w:trackRevisions turns recording on.
   if (onOff(child(settings, 'w:trackRevisions'))) doc.m_pDocumentRedlineManager.m_bRecord = true;
