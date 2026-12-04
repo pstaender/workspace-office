@@ -4,6 +4,8 @@
 // TransferVersionList_Impl and SaveVersionList_Impl, and the part of GetStorage that opens a
 // version (SID_VERSION). The medium's storage is the package's streams by path; only the version
 // list and the versions are kept of it, as the document itself is read by the import filter.
+// The item set is reduced to the encryption data (SID_ENCRYPTIONDATA) the document is saved with.
+import type { EncryptionData } from '../../../comphelper/source/misc/storagehelper.ts';
 import { XMLVersionListPersistence, type RevisionTag, type Storage } from '../../../xmloff/source/meta/xmlversion.ts';
 
 export class SfxMedium {
@@ -11,11 +13,13 @@ export class SfxMedium {
     m_bVersionsAlreadyLoaded: boolean;
     aVersions: RevisionTag[];
     xStorage: Storage | null;
+    /** SID_ENCRYPTIONDATA of the medium's item set: the keys the document is saved with; null without a password. */
+    aEncryptionData: EncryptionData | null;
   };
 
   /** A medium on a package's streams, or with null, the medium of a new document. */
   constructor(xStorage: Storage | null = null) {
-    this.pImpl = { m_bVersionsAlreadyLoaded: false, aVersions: [], xStorage: null };
+    this.pImpl = { m_bVersionsAlreadyLoaded: false, aVersions: [], xStorage: null, aEncryptionData: null };
     if (xStorage) {
       // Only the version list and the versions of the package are needed later.
       const kept: Storage = new Map();
@@ -25,6 +29,11 @@ export class SfxMedium {
   }
 
   GetStorage(): Storage | null { return this.pImpl.xStorage; }
+
+  /** The item set's SID_ENCRYPTIONDATA; null when the document has no password. */
+  GetEncryptionData(): EncryptionData | null { return this.pImpl.aEncryptionData; }
+  /** Puts SID_ENCRYPTIONDATA into the item set, or clears it (null). */
+  SetEncryptionData(aEncryptionData: EncryptionData | null): void { this.pImpl.aEncryptionData = aEncryptionData && Object.keys(aEncryptionData).length ? aEncryptionData : null; }
 
   /** Replaces the storage, after saving to a new one (SfxMedium's storage switch on DoSaveCompleted). */
   SetStorage_Impl(xStorage: Storage): void { this.pImpl.xStorage = xStorage; }

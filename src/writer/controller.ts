@@ -968,39 +968,40 @@ export class Controller extends AppController<SwDoc, Exclude<DialogId, null>, Vi
         this.install(doc, file.name.replace(/\.txt$/i, ''), newId(), handle);
       } else if (/\.odt$/i.test(file.name)) {
         const data = new Uint8Array(await file.arrayBuffer());
-        const r = await this.importPackage(file.name, (repair) => ImportODT(data, repair));
+        const r = await this.importPackage(file.name, (repair) => this.readOwnPackage(data, file.name, repair));
         if (!r) return false;
-        const { doc, lost, storage, template } = r.result;
+        const { doc, lost, storage, template, encryptionData } = r.result;
         // A repaired document is a new one: saving must not overwrite the broken file.
         const keep = !r.repaired && !lost.length;
         await this.preloadFonts(doc);
-        this.install(doc, file.name.replace(/\.odt$/i, ''), newId(), keep ? handle : null, storage ?? null, file.lastModified, template);
+        this.install(doc, file.name.replace(/\.odt$/i, ''), newId(), keep ? handle : null, storage ?? null, file.lastModified, template, encryptionData ?? null);
         if (lost.length) this.openedAsCopy(lost);
       } else if (/\.ott$/i.test(file.name)) {
         // A template opens as a new, untitled document made from it (SfxObjectShell's AsTemplate).
         const data = new Uint8Array(await file.arrayBuffer());
-        const r = await this.importPackage(file.name, (repair) => ImportODT(data, repair));
+        const r = await this.importPackage(file.name, (repair) => this.readOwnPackage(data, file.name, repair));
         if (!r) return false;
-        const { doc, lost } = r.result;
+        const { doc, lost, encryptionData } = r.result;
         ResetFromTemplate(doc, doc.m_xDocProps.getTitle() || file.name.replace(/\.ott$/i, ''), file.name);
         await this.preloadFonts(doc);
-        this.install(doc, file.name.replace(/\.ott$/i, ''), newId(), null);
+        this.install(doc, file.name.replace(/\.ott$/i, ''), newId(), null, null, undefined, false, encryptionData ?? null);
         if (lost.length) this.openedAsCopy(lost);
-      } else if (/\.do[ct]$/i.test(file.name) || file.type === 'application/msword') {
+      } else if ((/\.do[ct]$/i.test(file.name) || file.type === 'application/msword') && !(await this.isEncryptedOOXML(new Uint8Array(await file.arrayBuffer())))) {
         // Word 6.0 to 2003 (.doc, and .dot templates, which open as new documents): never written back.
         const { doc, lost } = await ImportDOC(new Uint8Array(await file.arrayBuffer()));
         await this.preloadFonts(doc);
         this.install(doc, file.name.replace(/\.do[ct]$/i, ''), newId(), null);
         this.openedAsCopy(lost);
-      } else if (/\.do[ct]x$/i.test(file.name)) {
+      } else if (/\.do[ct][xm]?$/i.test(file.name)) {
         // A Word template (.dotx) is the same package: it opens as a new document, as in Word.
         // Word files are never written back: they are stored as ODT, and Download As writes Word again.
-        const data = new Uint8Array(await file.arrayBuffer());
+        // An encrypted one is an OLE storage (whatever its extension): its password is asked for first.
+        const { bytes: data, encryptionData } = await this.decryptOOXML(new Uint8Array(await file.arrayBuffer()), file.name);
         const r = await this.importPackage(file.name, (repair) => ImportDOCX(data, repair));
         if (!r) return false;
         const { doc, lost } = r.result;
         await this.preloadFonts(doc);
-        this.install(doc, file.name.replace(/\.do[ct]x$/i, ''), newId(), null);
+        this.install(doc, file.name.replace(/\.do[ct][xm]?$/i, ''), newId(), null, null, undefined, false, encryptionData);
         this.openedAsCopy(lost);
       } else {
         this.setMessage(`${file.name}: this file type is not supported yet. Writer can open .odt, .ott, .docx, .dotx, .doc, .dot, .html, .md and .txt files.`);
@@ -1093,9 +1094,12 @@ export class Controller extends AppController<SwDoc, Exclude<DialogId, null>, Vi
     if (/\.(html?|xhtml)$/i.test(file.name) || file.type === 'text/html' || file.type === 'application/xhtml+xml') return ImportHTML(new Uint8Array(await file.arrayBuffer()));
     if (/\.txt$/i.test(file.name) || file.type === 'text/plain') return { doc: ImportText(await file.text()), lost: [] };
     const data = new Uint8Array(await file.arrayBuffer());
-    if (/\.o[dt]t$/i.test(file.name)) return (await this.importPackage(file.name, (repair) => ImportODT(data, repair)))?.result ?? null;
-    if (/\.do[ct]$/i.test(file.name) || file.type === 'application/msword') return ImportDOC(data);
-    if (/\.do[ct]x$/i.test(file.name)) return (await this.importPackage(file.name, (repair) => ImportDOCX(data, repair)))?.result ?? null;
+    if (/\.o[dt]t$/i.test(file.name)) return (await this.importPackage(file.name, (repair) => this.readOwnPackage(data, file.name, repair)))?.result ?? null;
+    if ((/\.do[ct]$/i.test(file.name) || file.type === 'application/msword') && !(await this.isEncryptedOOXML(data))) return ImportDOC(data);
+    if (/\.do[ct][xm]?$/i.test(file.name)) {
+      const plain = (await this.decryptOOXML(data, file.name)).bytes;
+      return (await this.importPackage(file.name, (repair) => ImportDOCX(plain, repair)))?.result ?? null;
+    }
     this.setMessage(t(unsupported, { name: file.name }));
     return null;
   }

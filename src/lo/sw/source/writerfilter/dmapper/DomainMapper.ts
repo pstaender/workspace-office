@@ -295,7 +295,7 @@ function ReadBlipEffects(blip: XmlElement, lost: Set<string>): SwGrfAttr | undef
 /** bRepairPackage: the MediaDescriptor's RepairPackage, which reads a broken package's entries from their local headers. */
 export async function ImportDOCX(bytes: Uint8Array, bRepairPackage = false): Promise<ImportResult> {
   // An encrypted document is an OLE compound file, not a zip.
-  if (bytes[0] === 0xd0 && bytes[1] === 0xcf) throw new Error('This Word document is password-protected. Encrypted documents cannot be opened yet.');
+  if (bytes[0] === 0xd0 && bytes[1] === 0xcf) throw new Error('This Word document is password-protected: open it in the app, which asks for its password.');
   const files = await readZip(bytes, bRepairPackage);
   const text = (path: string) => { const b = files.get(path); return b ? new TextDecoder().decode(b) : undefined; };
   const xml = (path: string) => { const t = text(path); return t ? parseXml(t) : undefined; };

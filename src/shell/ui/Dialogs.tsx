@@ -21,11 +21,11 @@ import { ShareDialog } from './Collab.tsx';
 
 type FileFormat = string;
 
-export function Modal({ c, title, children, wide }: { c: Controller; title: string; children: ReactNode; wide?: boolean }) {
+export function Modal({ c, title, children, wide, onClose }: { c: Controller; title: string; children: ReactNode; wide?: boolean; onClose?: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { ref.current?.showModal(); }, []);
   return (
-    <dialog ref={ref} className={wide ? 'wide' : undefined} aria-label={title} onClose={() => { c.setDialog(null); c.focusEditor(); }}>
+    <dialog ref={ref} className={wide ? 'wide' : undefined} aria-label={title} onClose={onClose ?? (() => { c.setDialog(null); c.focusEditor(); })}>
       <h2>{title}</h2>
       {children}
     </dialog>
@@ -592,11 +592,24 @@ export function Download({ c }: { c: Controller }) {
   const [format, setFormat] = useState<FileFormat>(c.fileFormat());
   const n = c.versions.length;
   const carriesVersions = n > 0 && (format === c.app.docType.id || format === c.app.templateType.id);
-  const submit = (e: FormEvent<HTMLFormElement>) => {
+  const canEncrypt = c.canEncrypt(format);
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
+    const name = String(f.get('name') ?? '').trim() || c.name;
+    const versions = !carriesVersions || f.get('versions') === 'on';
     c.setDialog(null);
-    void c.download(String(f.get('name') ?? '').trim() || c.name, String(f.get('format')) as FileFormat, !carriesVersions || f.get('versions') === 'on');
+    // "Save with password": the document's own password, or a new one asked for (sfx2::RequestPassword).
+    let enc = null;
+    if (canEncrypt && f.get('password') === 'on') {
+      enc = c.medium.GetEncryptionData();
+      if (!enc) {
+        const pw = await c.queryNewPassword(false);
+        if (pw === null) return;
+        enc = c.encryptionDataFor(pw);
+      }
+    }
+    void c.download(name, String(f.get('format')) as FileFormat, versions, enc);
   };
   return (
     <Modal c={c} title={t('download.title')}>
@@ -604,7 +617,69 @@ export function Download({ c }: { c: Controller }) {
         <Field label={t('download.name')}><input name="name" defaultValue={c.name} autoFocus /></Field>
         <Field label={t('download.format')}><FormatSelect c={c} format={c.fileFormat()} onChange={setFormat} /></Field>
         {carriesVersions && <label className="check"><input type="checkbox" name="versions" defaultChecked /> {t(n === 1 ? 'download.versions1' : 'download.versions', { n })}</label>}
+        <label className="check"><input type="checkbox" name="password" disabled={!canEncrypt} defaultChecked={c.hasPassword} /> {t('download.password')}</label>
         <Actions c={c} ok={t('download.ok')} />
+      </form>
+    </Modal>
+  );
+}
+
+/**
+ * uui's PasswordDialog for a file being opened (PasswordRequestMode ENTER, then REENTER after a
+ * wrong password, which shows STR_ERROR_PASSWORD_TO_OPEN_WRONG).
+ */
+export function PasswordDialog({ c }: { c: Controller }) {
+  const q = c.passwordQuery;
+  if (!q) return null;
+  const submit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    c.answerPassword(String(new FormData(e.currentTarget).get('password') ?? ''));
+  };
+  return (
+    <Modal c={c} title={t('password.enterTitle')}>
+      <form onSubmit={submit}>
+        {q.reenter && <p role="alert" className="error"><strong>{t('password.wrong')}</strong></p>}
+        <p>{t('password.toOpen', { name: q.name })}</p>
+        <Field label={t('password.password')}><input key={String(q.reenter)} name="password" type="password" autoComplete="off" autoFocus /></Field>
+        <footer><button type="button" onClick={() => c.answerPassword(null)}>{t('common.cancel')}</button><button type="submit" className="primary">{t('common.ok')}</button></footer>
+      </form>
+    </Modal>
+  );
+}
+
+/**
+ * cui's PasswordToOpenModifyDialog (password.ui), reduced to the password to open and its
+ * confirmation: a mismatch clears both fields (RID_CUISTR_ONE_PASSWORD_MISMATCH). With
+ * `allowEmpty` (Change Password), an empty password removes the document's password. `nested`
+ * shows it over another dialog (Properties), which stays open.
+ */
+export function SetPasswordDialog({ c, nested }: { c: Controller; nested?: boolean }) {
+  const q = c.setPasswordQuery;
+  const [error, setError] = useState(false);
+  const [empty, setEmpty] = useState(true);
+  const form = useRef<HTMLFormElement>(null);
+  if (!q) return null;
+  const submit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    const pw = String(f.get('password') ?? ''), confirm = String(f.get('confirm') ?? '');
+    if (pw !== confirm) {
+      setError(true);
+      form.current?.reset();
+      setEmpty(true);
+      (form.current?.elements.namedItem('password') as HTMLInputElement | null)?.focus();
+      return;
+    }
+    c.answerSetPassword(pw);
+  };
+  return (
+    <Modal c={c} title={t('password.setTitle')} onClose={nested ? () => c.answerSetPassword(null) : undefined}>
+      <form ref={form} onSubmit={submit} onInput={(e) => setEmpty(!(e.currentTarget.elements.namedItem('password') as HTMLInputElement).value)}>
+        {error && <p role="alert" className="error"><strong>{t('password.mismatch')}</strong></p>}
+        <Field label={t('password.enterToOpen')}><input name="password" type="password" autoComplete="new-password" autoFocus /></Field>
+        <Field label={t('password.confirm')}><input name="confirm" type="password" autoComplete="new-password" /></Field>
+        <p className="muted">{t('password.note')}</p>
+        <footer><button type="button" onClick={() => c.answerSetPassword(null)}>{t('common.cancel')}</button><button type="submit" className="primary" disabled={empty && !q.allowEmpty}>{t('common.ok')}</button></footer>
       </form>
     </Modal>
   );
@@ -647,6 +722,8 @@ export function ShellDialogs({ c }: { c: Controller }) {
     case 'options': return <Options c={c} />;
     case 'versions': return <Versions c={c} />;
     case 'download': return <Download c={c} />;
+    case 'password': return <PasswordDialog c={c} />;
+    case 'setpassword': return <SetPasswordDialog c={c} />;
     default: return null;
   }
 }
