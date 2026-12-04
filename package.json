@@ -19,7 +19,7 @@
     "test:e2e": "playwright test",
     "test:e2e:writer": "playwright test --project writer",
     "upstream:fetch": "bash tools/upstream/fetch.sh",
-    "upstream:gen": "node tools/upstream/gen-ui.ts && node tools/upstream/gen-shapes.ts && node tools/upstream/gen-tableautoformats.ts && node tools/upstream/gen-autocorr.ts && node tools/upstream/gen-templates.ts",
+    "upstream:gen": "node tools/upstream/gen-ui.ts && node tools/upstream/gen-shapes.ts && node tools/upstream/gen-tableautoformats.ts && node tools/upstream/gen-autocorr.ts && node tools/upstream/gen-templates.ts && node tools/upstream/gen-biblio.ts",
     "upstream:check": "node tools/upstream/check-ports.ts",
     "upstream:report": "node tools/upstream/coverage.ts",
     "upstream:migrate": "node tools/upstream/migrate.ts",

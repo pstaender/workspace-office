@@ -146,9 +146,17 @@ both read each other's.
 | LibreOffice | Here | Why |
 | --- | --- | --- |
 | Insert Index Entry and Insert Citation are modeless windows: they stay open after Insert, and the selection in the document can change while they are open. | Both are **modal** dialogs, and **Insert closes them**; Insert Index Entry therefore has no "Update entry from selection" button. | The application shows one dialog at a time, over the document. |
-| Insert Citation offers entries from the **Bibliography Database** (Tools > Bibliography Database), its default source. | The Bibliography Database choice is shown but disabled: citations come from the **document's own entries** and new ones made with New…. The Define Bibliography Entry dialog has no Browse button for the local copy. | There is no bibliography database (a Base data source) and no file system to browse in a browser. |
+| The bibliography database is a Base data source (dBASE files in the user profile) shown by Tools > Bibliography Database as a database form with a table, filters and a column mapping. | The database is kept in the browser's storage (with the suite's settings), starting with LibreOffice's sample entries; Tools > Bibliography Database is a dialog with the entries' table, a search, the selected entry's fields and New and Delete Record. Other data sources, the column mapping and filters are not offered. | There are no Base data sources in a browser. |
+| The Define Bibliography Entry dialog has a Browse button for the local copy. | There is no Browse button. | There is no file system to browse in a browser. |
 | The phonetic reading fields of Insert Index Entry appear with Asian language support. | They are not shown; marks keep phonetic readings from ODT files. | There is no Asian language support option. |
 | An index entry with its own text shows as a shaded space where it is, moving the text after it (with View > Field Shadings). | The shaded space is drawn over the text after it, which stays where it is. | Field shadings only paint; they do not change the layout. |
+
+## Tables of contents, indexes and bibliographies
+
+| LibreOffice | Here | Why |
+| --- | --- | --- |
+| Insert > Table of Contents, Index or Bibliography is a tabbed dialog (Type, Entries, Styles, Columns, Background) with a preview. | One page: the Type page's type, title, what a table of contents or user-defined index is made of, an alphabetical index's options (with the Entries page's alphabetical delimiter) and a bibliography's numbering, brackets and sort key. Entries are made with LibreOffice's default patterns and index styles. Tables of figures, tables and objects are not offered. | The Entries and Styles pages are not ported yet. |
+| Edit Index and Delete Index in an index's context menu. | The same, through the commands (Edit Index keeps the index's type). | |
 
 ## Hidden text and drop caps
 

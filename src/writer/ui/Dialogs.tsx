@@ -47,7 +47,7 @@ import type { SvxBorderLine } from '@lo/sw/inc/swtable.ts';
 import { FontNameField, FontSizeCombo } from './FontBoxes.tsx';
 import { LoadStyles, SaveAsTemplate, TemplateManager } from './Templates.tsx';
 import { CommandPopup } from '@shell/ui/CommandPopup.tsx';
-import { CitationDialog, IndexEntryDialog } from './IndexDialogs.tsx';
+import { CitationDialog, IndexEntryDialog, InsertIndexDialog, BibliographyDatabase } from './IndexDialogs.tsx';
 import { SvxAutoCorrCfg } from '@lo/editeng/source/misc/acorrcfg.ts';
 import { ACFlags, LANGUAGE_UNDETERMINED, SvxAutocorrWord, type SvxAutoCorrLangData } from '@lo/editeng/source/misc/svxacorr.ts';
 import { KEY_END, KEY_RETURN, KEY_RIGHT, KEY_SPACE, KEY_TAB, type SvxSwAutoFormatFlag, type SvxSwAutoFormatFlags } from '@lo/editeng/source/misc/swafopt.ts';
@@ -626,27 +626,6 @@ function SpecialChar({ c }: { c: Controller }) {
     </Modal>
   );
 }
-
-/** sw's tocindexpage, reduced to the title and the outline levels evaluated. */
-function InsertToc({ c }: { c: Controller }) {
-  const submit = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const f = new FormData(e.currentTarget);
-    c.sh.InsertTableOf(String(f.get('title')), Math.max(1, Math.min(10, parseInt(String(f.get('levels')), 10) || 10)));
-    c.setDialog(null);
-  };
-  return (
-    <Modal c={c} title="Table of Contents">
-      <form onSubmit={submit}>
-        <Field label="Title"><input name="title" defaultValue="Table of Contents" autoFocus /></Field>
-        <Field label="Evaluate up to level"><input name="levels" type="number" min={1} max={10} defaultValue={10} /></Field>
-        <p className="muted">Entries come from paragraphs in the Heading 1 to Heading 10 styles. Use Update Index after editing.</p>
-        <Actions c={c} ok="Insert" />
-      </form>
-    </Modal>
-  );
-}
-
 
 // sw/uiconfig/swriter/ui/frmtypepage.ui and wrappage.ui, reduced: size, anchor, position, wrap.
 const H_ORIENT: [number, string][] = [[HoriOrientation.LEFT, 'Left'], [HoriOrientation.CENTER, 'Center'], [HoriOrientation.RIGHT, 'Right'], [HoriOrientation.NONE, 'From left']];
@@ -3233,7 +3212,9 @@ export function Dialogs({ c }: { c: Controller }) {
     case 'autocorrect': return <AutoCorrectDialog c={c} />;
     case 'style': return <StyleDialog c={c} />;
     case 'newstyle': return <NewStyle c={c} />;
-    case 'toc': return <InsertToc c={c} />;
+    case 'toc': return <InsertIndexDialog c={c} />;
+    case 'toc-edit': return <InsertIndexDialog c={c} editId={c.sh.GetCurTOX()} />;
+    case 'bibliography': return <BibliographyDatabase c={c} />;
     case 'fly': return <FlyProperties c={c} />;
     case 'redlines': return <ManageChanges c={c} />;
     case 'versions': return <Versions c={c} />;

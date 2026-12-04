@@ -8,7 +8,84 @@
 // can share it, and changing a mark replaces it. A mark with an alternative text sits on a
 // placeholder character (SwTextTOXMark::HasDummyChar; CH_TXTATR_BREAKWORD here, CH_TXTATR_INWORD
 // upstream); a mark without one covers the runs of its text, within one paragraph.
+// SwTOXBase, reduced: an index's settings, kept by the document per index id (the index is the
+// paragraphs carrying RES_PARATR_TOX_ID); its form is SwForm's default, not editable.
 import { TOXTypes } from './toxe.ts';
+
+/** Where a table of contents or user-defined index takes its entries from (SwTOXElement, flags). */
+export const SwTOXElement = {
+  NONE: 0x0000,
+  Mark: 0x0001,
+  OutlineLevel: 0x0002,
+  Template: 0x0004,
+  Ole: 0x0008,
+  Table: 0x0010,
+  Graphic: 0x0020,
+  Frame: 0x0040,
+  Sequence: 0x0080,
+  TableLeader: 0x0100,
+  TableInToc: 0x0200,
+  Bookmark: 0x0400,
+  Newline: 0x0800,
+  ParagraphOutlineLevel: 0x1000,
+} as const;
+
+/** The options of an alphabetical index (SwTOIOptions, flags). */
+export const SwTOIOptions = {
+  NONE: 0x00,
+  SameEntry: 0x01,
+  FF: 0x02,
+  CaseSensitive: 0x04,
+  KeyAsEntry: 0x08,
+  AlphaDelimiter: 0x10,
+  Dash: 0x20,
+  InitialCaps: 0x40,
+} as const;
+
+/** SwForm's levels: the title, and for an alphabetical index the delimiter, the keys and the entry. */
+export const FORM_TITLE = 0;
+export const FORM_ALPHA_DELIMITER = 1;
+export const FORM_PRIMARY_KEY = 2;
+export const FORM_SECONDARY_KEY = 3;
+export const FORM_ENTRY = 4;
+
+/** SwTOXBase, reduced: the settings of an index. */
+export interface SwTOXBase {
+  /** The index type; a table of contents when not given (documents from before the other types). */
+  eType?: TOXTypes;
+  /** The SwTOXType's name of a user-defined index ("User-Defined" unless another type was made). */
+  sTypeName?: string;
+  title: string;
+  /** m_nLevel: the outline levels evaluated (table of contents, user-defined index). */
+  levels: number;
+  /** m_nCreateType: what the entries come from (SwTOXElement). */
+  nCreateType?: number;
+  /** m_nOptions: alphabetical index options (SwTOIOptions). */
+  nOptions?: number;
+  /** SwForm::IsCommaSeparated: an alphabetical index's entries of a key in one paragraph. */
+  bCommaSeparated?: boolean;
+  /** m_sMainEntryCharStyle: the character style of the page numbers of main entries. */
+  sMainEntryCharStyle?: string;
+  /** m_bFromChapter: only entries of the index's own chapter. */
+  bFromChapter?: boolean;
+}
+
+/** SwTOXBase's defaults for a new index of the type (SwTOXMgr::UpdateOrInsertTOX, SwForm). */
+export function DefaultTOXBase(eType: TOXTypes): SwTOXBase {
+  switch (eType) {
+    case TOXTypes.TOX_INDEX:
+      return { eType, title: 'Alphabetical Index', levels: 3, nCreateType: SwTOXElement.Mark, nOptions: SwTOIOptions.SameEntry | SwTOIOptions.FF | SwTOIOptions.CaseSensitive, sMainEntryCharStyle: 'Main Index Entry' };
+    case TOXTypes.TOX_USER:
+      return { eType, sTypeName: 'User-Defined', title: 'User-Defined Index', levels: 10, nCreateType: SwTOXElement.Mark };
+    case TOXTypes.TOX_AUTHORITIES:
+      return { eType, title: 'Bibliography', levels: 1, nCreateType: SwTOXElement.NONE };
+    default:
+      return { eType: TOXTypes.TOX_CONTENT, title: 'Table of Contents', levels: 10, nCreateType: SwTOXElement.OutlineLevel | SwTOXElement.Mark };
+  }
+}
+
+/** The type of an index's settings, a table of contents when unset. */
+export const GetTOXBaseType = (b: SwTOXBase | undefined): TOXTypes => b?.eType ?? TOXTypes.TOX_CONTENT;
 
 /** Index types (SwTOXType): the type of index and its name; user-defined indexes are told apart by name. */
 export class SwTOXType {

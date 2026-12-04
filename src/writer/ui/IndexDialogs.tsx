@@ -11,7 +11,8 @@ import { GetTOIKeys, GetTOXMarkText, GotoTOXMark } from '@lo/sw/source/core/doc/
 import { SwTOIKeyType, SwTOXSearch, TOXTypes, ToxAuthorityField, ToxAuthorityType } from '@lo/sw/inc/toxe.ts';
 import { MAXLEVEL } from '@lo/sw/inc/numrule.ts';
 import { SwAuthEntry, TargetType } from '@lo/sw/inc/authfld.ts';
-import type { SwTOXMark } from '@lo/sw/inc/tox.ts';
+import { DefaultTOXBase, SwTOIOptions, SwTOXElement, type SwTOXBase, type SwTOXMark } from '@lo/sw/inc/tox.ts';
+import { BIBLIO_FIELDS, findBibliographyEntry, loadBibliography, saveBibliography } from '@shell/bibliography.ts';
 
 /** A question inside a dialog (the query boxes upstream opens on top of it). */
 function Ask({ text, onAnswer }: { text: ReactNode; onAnswer: (yes: boolean) => void }) {
@@ -368,21 +369,27 @@ function CreateAuthEntry({ c, pFields, bNewEntryMode, bCreate, isAllowed, onDone
  * Reference > Citation for the citation at the cursor. The bibliography database is not
  * available, so citations come from the document's own entries and new ones (see DIFFERENCES.md).
  */
+/** SwAuthorMarkPane::s_bIsFromComponent: whether entries come from the bibliography database (the last choice). */
+let s_bIsFromComponent = true;
+
 export function CitationDialog({ c, bNewEntry }: { c: Controller; bNewEntry: boolean }) {
   const sh = c.sh, pFType = sh.m_pDoc.m_pAuthorityFieldType;
+  const [bFromComp, setFromComp] = useState(bNewEntry && s_bIsFromComponent);
+  const bib = useMemo(() => loadBibliography(), []);
   // InitControls: an edited citation's entry.
   const [m_sFields, setFields] = useState<string[]>(() => {
     const pField = bNewEntry ? null : sh.GetCurField();
     return pField?.type === 'TableOfAuthorities' && pField.m_xAuthEntry ? [...pField.m_xAuthEntry.m_aAuthFields] : emptyFields();
   });
   const [m_sCreatedEntry, setCreated] = useState<string[]>(emptyFields);
-  // ChangeSourceHdl: the document's entries and the one created, sorted (tdf#90641).
+  // ChangeSourceHdl: the database's entries, or the document's and the one created, sorted (tdf#90641).
   const entries = useMemo(() => {
+    if (bFromComp) return [...new Set(bib.map((r) => r[ToxAuthorityField.AUTH_FIELD_IDENTIFIER]!))].sort((a, b) => a.localeCompare(b));
     const aIds: string[] = [];
     pFType.GetAllEntryIdentifiers(aIds);
     if (m_sCreatedEntry[ToxAuthorityField.AUTH_FIELD_IDENTIFIER] && !aIds.includes(m_sCreatedEntry[ToxAuthorityField.AUTH_FIELD_IDENTIFIER]!)) aIds.push(m_sCreatedEntry[ToxAuthorityField.AUTH_FIELD_IDENTIFIER]!);
     return [...new Set(aIds)].sort((a, b) => a.localeCompare(b));
-  }, [pFType, m_sCreatedEntry]);
+  }, [pFType, m_sCreatedEntry, bFromComp, bib]);
   const sOrgId = useRef(m_sFields[ToxAuthorityField.AUTH_FIELD_IDENTIFIER]);
   const [sEdit, setEdit] = useState(m_sFields[ToxAuthorityField.AUTH_FIELD_IDENTIFIER] ?? '');
   const [define, setDefine] = useState<{ bCreate: boolean } | null>(null);
@@ -391,10 +398,12 @@ export function CitationDialog({ c, bNewEntry }: { c: Controller; bNewEntry: boo
   // CompEntryHdl: the fields of the entry chosen.
   const CompEntry = (sEntry: string) => {
     if (!sEntry) { setFields(emptyFields()); return; }
+    const row = bFromComp ? findBibliographyEntry(bib, sEntry) : null;
+    if (row) { setFields([...row]); return; }
     const pEntry = pFType.GetEntryByIdentifier(sEntry);
     setFields(pEntry ? [...pEntry.m_aAuthFields] : sEntry === m_sCreatedEntry[ToxAuthorityField.AUTH_FIELD_IDENTIFIER] ? [...m_sCreatedEntry] : emptyFields());
   };
-  useEffect(() => { if (bNewEntry && entries.length) CompEntry(entries[0]!); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (bNewEntry) CompEntry(entries[0] ?? ''); }, [bFromComp]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // IsEditAllowedHdl: a new short name must not be another entry's.
   const bEditAllowed = !!sEdit && (sEdit === sOrgId.current || !pFType.GetEntryByIdentifier(sEdit));
@@ -426,8 +435,8 @@ export function CitationDialog({ c, bNewEntry }: { c: Controller; bNewEntry: boo
       <form method="dialog" onSubmit={submit}>
         {bNewEntry && (
           <fieldset><legend>{t('authmrk.source')}</legend>
-            <label className="check"><input type="radio" name="authsource" disabled />{t('authmrk.frombibliography')}</label>
-            <label className="check"><input type="radio" name="authsource" defaultChecked />{t('authmrk.fromdocument')}</label>
+            <label className="check"><input type="radio" name="authsource" checked={bFromComp} onChange={() => { s_bIsFromComponent = true; setFromComp(true); }} />{t('authmrk.frombibliography')}</label>
+            <label className="check"><input type="radio" name="authsource" checked={!bFromComp} onChange={() => { s_bIsFromComponent = false; setFromComp(false); }} />{t('authmrk.fromdocument')}</label>
           </fieldset>
         )}
         <fieldset><legend>{t('authmrk.citation')}</legend>
@@ -449,7 +458,7 @@ export function CitationDialog({ c, bNewEntry }: { c: Controller; bNewEntry: boo
           <p className="field"><span>{t('authmrk.author')}</span><output>{m_sFields[ToxAuthorityField.AUTH_FIELD_AUTHOR]}</output></p>
           <p className="field"><span>{t('authmrk.title')}</span><output>{m_sFields[ToxAuthorityField.AUTH_FIELD_TITLE]}</output></p>
           <p className="row">
-            {bNewEntry && <button type="button" onClick={() => setDefine({ bCreate: true })}>{t('authmrk.new')}</button>}
+            {bNewEntry && <button type="button" disabled={bFromComp} onClick={() => setDefine({ bCreate: true })}>{t('authmrk.new')}</button>}
             <button type="button" disabled={!m_sFields[ToxAuthorityField.AUTH_FIELD_IDENTIFIER]} onClick={() => setDefine({ bCreate: false })}>{t('authmrk.editbutton')}</button>
           </p>
         </fieldset>
@@ -474,6 +483,202 @@ export function CitationDialog({ c, bNewEntry }: { c: Controller; bNewEntry: boo
           }} />
       )}
       {ask && <Ask text={t('authmrk.query.change')} onAnswer={(yes) => { const run = ask; setAsk(null); if (yes) run(); }} />}
+    </Modal>
+  );
+}
+
+// --- Tables of contents, indexes and bibliographies ---
+
+/** tocindexpage's types offered: their SwTOXBase types. */
+const TOX_TYPES: TOXTypes[] = [TOXTypes.TOX_CONTENT, TOXTypes.TOX_INDEX, TOXTypes.TOX_USER, TOXTypes.TOX_AUTHORITIES];
+/** tocindexpage's brackets of numbered or named citations. */
+const BRACKETS = ['', '[]', '()', '{}', '<>'];
+
+/**
+ * SwMultiTOXTabDialog's Type page (tocindexpage.ui), reduced: the type and title, what a table of
+ * contents or user-defined index is made of, an alphabetical index's options (with the Entries
+ * page's alphabetical delimiter) and a bibliography's numbering, brackets and sorting. With an
+ * index id, it edits that index (Edit Index).
+ */
+export function InsertIndexDialog({ c, editId }: { c: Controller; editId?: string }) {
+  const sh = c.sh, pAuth = sh.m_pDoc.m_pAuthorityFieldType;
+  const kept = editId ? sh.GetTOXBase(editId) : undefined;
+  const [eType, setType] = useState<TOXTypes>(kept?.eType ?? TOXTypes.TOX_CONTENT);
+  const base = kept && (kept.eType ?? TOXTypes.TOX_CONTENT) === eType ? kept : DefaultTOXBase(eType);
+  const create = base.nCreateType ?? 0, opts = base.nOptions ?? 0;
+  const [combine, setCombine] = useState(!!(opts & SwTOIOptions.SameEntry));
+  const [sortByDoc, setSortByDoc] = useState(pAuth.IsSortByDocument());
+  const userNames = sh.m_pDoc.m_pTOXTypes.filter((x) => x.GetType() === TOXTypes.TOX_USER).map((x) => x.GetTypeName());
+  const titleOf = (e: TOXTypes) => t(`tox.title.${e}`);
+  const brackets = (pAuth.GetPrefix() + pAuth.GetSuffix()).trim();
+
+  const submit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    const on = (k: string) => f.get(k) === 'on';
+    const out: SwTOXBase = { ...DefaultTOXBase(eType), ...(kept && (kept.eType ?? TOXTypes.TOX_CONTENT) === eType ? kept : {}) };
+    out.eType = eType;
+    out.title = on('usetitle') ? String(f.get('title') ?? '') : '';
+    if (eType === TOXTypes.TOX_CONTENT) {
+      out.levels = Math.max(1, Math.min(MAXLEVEL, parseInt(String(f.get('level')), 10) || MAXLEVEL));
+      out.nCreateType = (on('fromheadings') ? SwTOXElement.OutlineLevel : 0) | (on('indexmarks') ? SwTOXElement.Mark : 0);
+    } else if (eType === TOXTypes.TOX_USER) {
+      out.sTypeName = String(f.get('username') ?? 'User-Defined');
+      out.nCreateType = on('indexmarks') ? SwTOXElement.Mark : 0;
+    } else if (eType === TOXTypes.TOX_INDEX) {
+      out.nOptions = (on('combinesame') ? SwTOIOptions.SameEntry : 0) | (on('combinesame') && on('useff') ? SwTOIOptions.FF : 0)
+        | (on('combinesame') && on('usedash') ? SwTOIOptions.Dash : 0) | (on('casesens') ? SwTOIOptions.CaseSensitive : 0)
+        | (on('initcaps') ? SwTOIOptions.InitialCaps : 0) | (on('keyasentry') ? SwTOIOptions.KeyAsEntry : 0)
+        | (on('alphadelim') ? SwTOIOptions.AlphaDelimiter : 0);
+    } else {
+      // The citations' numbering and brackets are the document's (SwAuthorityFieldType).
+      pAuth.SetSequence(on('numberentries'));
+      const b = String(f.get('brackets') ?? '');
+      pAuth.SetPreSuffix(b.slice(0, 1), b.slice(1, 2));
+      pAuth.SetSortByDocument(f.get('sortby') !== 'content');
+      if (f.get('sortby') === 'content') pAuth.SetSortKeys([{ eField: parseInt(String(f.get('sortkey')), 10) as ToxAuthorityField, bSortAscending: f.get('sortorder') !== 'desc' }]);
+      sh.m_pDoc.Changed(null);
+    }
+    if (editId) sh.ChangeTableOf(editId, out);
+    else sh.InsertTableOf(out);
+    c.setDialog(null);
+    c.notify();
+  };
+
+  return (
+    <Modal c={c} title={t('tox.dialog')}>
+      <form method="dialog" onSubmit={submit} key={eType}>
+        <fieldset><legend>{t('tox.typeandtitle')}</legend>
+          <label className="field"><span>{t('tox.type')}</span>
+            <select name="type" value={eType} disabled={!!editId} onChange={(e) => setType(parseInt(e.target.value, 10) as TOXTypes)}>
+              {TOX_TYPES.map((x) => <option key={x} value={x}>{titleOf(x)}</option>)}
+            </select>
+          </label>
+          <label className="check"><input type="checkbox" name="usetitle" defaultChecked={!kept || !!base.title} /> {t('tox.usetitle')}</label>
+          <label className="field"><span>{t('tox.titlefield')}</span><input name="title" defaultValue={kept && base === kept ? base.title : titleOf(eType)} autoFocus /></label>
+        </fieldset>
+        {eType === TOXTypes.TOX_CONTENT && (
+          <fieldset><legend>{t('tox.create')}</legend>
+            <label className="field"><span>{t('tox.level')}</span><input name="level" type="number" min={1} max={MAXLEVEL} defaultValue={base.levels} /></label>
+            <label className="check"><input type="checkbox" name="fromheadings" defaultChecked={!!(create & SwTOXElement.OutlineLevel)} /> {t('tox.fromheadings')}</label>
+            <label className="check"><input type="checkbox" name="indexmarks" defaultChecked={!!(create & SwTOXElement.Mark)} /> {t('tox.indexmarks')}</label>
+          </fieldset>
+        )}
+        {eType === TOXTypes.TOX_USER && (
+          <fieldset><legend>{t('tox.create')}</legend>
+            <label className="field"><span>{t('tox.userindex')}</span>
+              <select name="username" defaultValue={base.sTypeName ?? 'User-Defined'}>
+                {userNames.map((n) => <option key={n} value={n}>{n === 'User-Defined' ? t('idxmrk.type.user') : n}</option>)}
+              </select>
+            </label>
+            <label className="check"><input type="checkbox" name="indexmarks" defaultChecked={!!(create & SwTOXElement.Mark)} /> {t('tox.indexmarks')}</label>
+          </fieldset>
+        )}
+        {eType === TOXTypes.TOX_INDEX && (
+          <fieldset><legend>{t('tox.options')}</legend>
+            <label className="check"><input type="checkbox" name="combinesame" checked={combine} onChange={(e) => setCombine(e.target.checked)} /> {t('tox.combinesame')}</label>
+            <label className="check"><input type="checkbox" name="useff" disabled={!combine} defaultChecked={!!(opts & SwTOIOptions.FF)} /> {t('tox.useff')}</label>
+            <label className="check"><input type="checkbox" name="usedash" disabled={!combine} defaultChecked={!!(opts & SwTOIOptions.Dash)} /> {t('tox.usedash')}</label>
+            <label className="check"><input type="checkbox" name="casesens" defaultChecked={!!(opts & SwTOIOptions.CaseSensitive)} /> {t('tox.casesens')}</label>
+            <label className="check"><input type="checkbox" name="initcaps" defaultChecked={!!(opts & SwTOIOptions.InitialCaps)} /> {t('tox.initcaps')}</label>
+            <label className="check"><input type="checkbox" name="keyasentry" defaultChecked={!!(opts & SwTOIOptions.KeyAsEntry)} /> {t('tox.keyasentry')}</label>
+            <label className="check"><input type="checkbox" name="alphadelim" defaultChecked={!!(opts & SwTOIOptions.AlphaDelimiter)} /> {t('tox.alphadelim')}</label>
+          </fieldset>
+        )}
+        {eType === TOXTypes.TOX_AUTHORITIES && (
+          <fieldset><legend>{t('tox.authformat')}</legend>
+            <label className="check"><input type="checkbox" name="numberentries" defaultChecked={pAuth.IsSequence()} /> {t('tox.numberentries')}</label>
+            <label className="field"><span>{t('tox.brackets')}</span>
+              <select name="brackets" defaultValue={brackets}>
+                {BRACKETS.map((b) => <option key={b} value={b}>{b || t('tox.nobrackets')}</option>)}
+              </select>
+            </label>
+            <label className="field"><span>{t('tox.sortby')}</span>
+              <select name="sortby" value={sortByDoc ? 'document' : 'content'} onChange={(e) => setSortByDoc(e.target.value === 'document')}>
+                <option value="document">{t('tox.sortdocument')}</option>
+                <option value="content">{t('tox.sortcontent')}</option>
+              </select>
+            </label>
+            <label className="field"><span>{t('tox.sortkey')}</span>
+              <select name="sortkey" disabled={sortByDoc} defaultValue={pAuth.GetSortKey(0)?.eField ?? ToxAuthorityField.AUTH_FIELD_AUTHOR}>
+                {aTextInfoArr.map((x) => <option key={x} value={x}>{t(`authfld.${x}`)}</option>)}
+              </select>
+            </label>
+            <label className="field"><span>{t('tox.sortorder')}</span>
+              <select name="sortorder" disabled={sortByDoc} defaultValue={pAuth.GetSortKey(0)?.bSortAscending === false ? 'desc' : 'asc'}>
+                <option value="asc">{t('tox.ascending')}</option>
+                <option value="desc">{t('tox.descending')}</option>
+              </select>
+            </label>
+          </fieldset>
+        )}
+        <footer>
+          <button type="button" onClick={() => c.setDialog(null)}>{t('common.cancel')}</button>
+          <button type="submit" className="primary">{t('common.ok')}</button>
+        </footer>
+      </form>
+    </Modal>
+  );
+}
+
+/** The columns the bibliography database's table shows (BibGeneralPage's first fields). */
+const BIB_COLUMNS: ToxAuthorityField[] = [ToxAuthorityField.AUTH_FIELD_IDENTIFIER, ToxAuthorityField.AUTH_FIELD_AUTHORITY_TYPE, ToxAuthorityField.AUTH_FIELD_AUTHOR, ToxAuthorityField.AUTH_FIELD_TITLE, ToxAuthorityField.AUTH_FIELD_YEAR];
+
+/**
+ * Tools > Bibliography Database (extensions/source/bibliography, reduced): the entries of the
+ * database as a table with a search, and the fields of the selected entry below it (BibGeneralPage);
+ * new and deleted records. Changes are kept at once, as the database's form does.
+ */
+export function BibliographyDatabase({ c }: { c: Controller }) {
+  const [rows, setRows] = useState<string[][]>(() => loadBibliography());
+  const [sel, setSel] = useState(0);
+  const [query, setQuery] = useState('');
+  const shown = rows.map((r, i) => ({ r, i })).filter(({ r }) => !query || r.some((v) => v.toLowerCase().includes(query.toLowerCase())));
+  const cur = rows[sel];
+  const update = (next: string[][]) => { setRows(next); saveBibliography(next); };
+  const setField = (k: number, v: string) => update(rows.map((r, i) => (i === sel ? r.map((x, j) => (j === k ? v : x)) : r)));
+  const typeName = (v: string) => (v !== '' && !Number.isNaN(parseInt(v, 10)) ? t(`authtype.${parseInt(v, 10)}`) : v);
+  return (
+    <Modal c={c} title={t('bib.title')} wide>
+      <label className="field"><span>{t('bib.search')}</span><input type="search" value={query} onChange={(e) => setQuery(e.target.value)} /></label>
+      <div className="changes-scroll">
+        <table className="changes" role="grid" aria-label={t('bib.title')}>
+          <thead><tr>{BIB_COLUMNS.map((k) => <th key={k}>{t(`authfld.${k}`)}</th>)}</tr></thead>
+          <tbody>
+            {shown.map(({ r, i }) => (
+              <tr key={i} aria-selected={i === sel} className={i === sel ? 'selected' : undefined} onClick={() => setSel(i)}>
+                {BIB_COLUMNS.map((k) => <td key={k}>{k === ToxAuthorityField.AUTH_FIELD_AUTHORITY_TYPE ? typeName(r[k] ?? '') : r[k]}</td>)}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {cur && (
+        <div className="bib-fields">
+          {aTextInfoArr.map((k) => (
+            <label key={k} className="field"><span>{t(`authfld.${k}`)}</span>
+              {k === ToxAuthorityField.AUTH_FIELD_AUTHORITY_TYPE ? (
+                <select value={cur[k]} onChange={(e) => setField(k, e.target.value)}>
+                  {Array.from({ length: ToxAuthorityType.AUTH_TYPE_END }, (_, j) => <option key={j} value={String(j)}>{t(`authtype.${j}`)}</option>)}
+                </select>
+              ) : <input value={cur[k] ?? ''} onChange={(e) => setField(k, e.target.value)} />}
+            </label>
+          ))}
+        </div>
+      )}
+      <footer>
+        <button type="button" onClick={() => {
+          // BibDataManager's new record: a free short name.
+          let n = rows.length + 1;
+          while (rows.some((r) => r[0] === `New${n}`)) n++;
+          const row = Array.from({ length: BIBLIO_FIELDS }, (_, j) => (j === ToxAuthorityField.AUTH_FIELD_IDENTIFIER ? `New${n}` : j === ToxAuthorityField.AUTH_FIELD_AUTHORITY_TYPE ? '1' : ''));
+          update([...rows, row]);
+          setSel(rows.length);
+          setQuery('');
+        }}>{t('bib.new')}</button>
+        <button type="button" disabled={!cur} onClick={() => { update(rows.filter((_, i) => i !== sel)); setSel(Math.max(0, sel - 1)); }}>{t('bib.delete')}</button>
+        <button type="button" className="primary" onClick={() => c.setDialog(null)}>{t('common.close')}</button>
+      </footer>
     </Modal>
   );
 }
