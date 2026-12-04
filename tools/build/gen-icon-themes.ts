@@ -54,6 +54,7 @@ const LINE_MD: Record<string, string> = {
 
 /** The Keyline icon for each command. */
 const KEYLINE: Record<string, string> = {
+  '.uno:InsertDraw': 'pen', '.uno:BasicShapes': 'shapes',
   '.uno:AddDirect': 'file-plus', '.uno:NewDoc': 'file-plus', '.uno:Open': 'folder-open', '.uno:OpenFromWriter': 'folder-open', 'app:New': 'file',
   '.uno:Save': 'save', '.uno:SaveAs': 'save-plus', '.uno:SaveACopy': 'download', '.uno:Print': 'printer', '.uno:SetDocumentProperties': 'file-cog',
   '.uno:Cut': 'scissors', '.uno:Copy': 'copy', '.uno:Paste': 'clipboard-paste', '.uno:FormatPaintbrush': 'paintbrush', '.uno:ResetAttributes': 'eraser',
@@ -108,6 +109,7 @@ Object.assign(KEYLINE, {
 
 /** The Fluent icon (20px) for each command. */
 const FLUENT: Record<string, string> = {
+  '.uno:InsertDraw': 'draw-shape', '.uno:BasicShapes': 'shapes',
   '.uno:AddDirect': 'document-add', '.uno:NewDoc': 'document-add', 'app:New': 'document', '.uno:Open': 'folder-open', '.uno:OpenFromWriter': 'folder-open', '.uno:Save': 'save', '.uno:SaveAs': 'save-edit', '.uno:SaveACopy': 'arrow-download',
   '.uno:Print': 'print', '.uno:SetDocumentProperties': 'document-settings', '.uno:Cut': 'cut', '.uno:Copy': 'copy', '.uno:Paste': 'clipboard-paste', '.uno:FormatPaintbrush': 'paint-brush',
   '.uno:ResetAttributes': 'text-clear-formatting', '.uno:Undo': 'arrow-undo', '.uno:Redo': 'arrow-redo', '.uno:Navigator': 'compass-northwest', '.uno:SearchDialog': 'search', '.uno:SpellingAndGrammarDialog': 'text-proofing-tools',
@@ -203,6 +205,7 @@ const GREY = '#3c4048';
 const MATERIAL_BAR = new Set(['.uno:Color', '.uno:CharBackColor']);
 /** Material Symbols for the commands line-md has no icon for. */
 const MATERIAL: Record<string, string> = {
+  '.uno:InsertDraw': 'draw', '.uno:BasicShapes': 'shapes',
   '.uno:Print': 'print', '.uno:Cut': 'content-cut', '.uno:FormatPaintbrush': 'format-paint', '.uno:ResetAttributes': 'format-clear',
   '.uno:SpellOnline': 'spellcheck', '.uno:ControlCodes': 'format-paragraph', '.uno:InsertTable': 'table', '.uno:InsertObjectStarMath': 'function',
   '.uno:InsertPagebreak': 'insert-page-break', '.uno:CharmapControl': 'special-character', '.uno:InsertFootnote': 'notes', '.uno:InsertEndnote': 'article',

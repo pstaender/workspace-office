@@ -219,6 +219,8 @@ export class Controller extends AppController<SwDoc, Exclude<DialogId, null>, Vi
   rotateMode = false;
   /** Format > Image > Color: the colorbar is shown while an image is selected. */
   showColorBar = false;
+  /** .uno:InsertDraw: the Drawing toolbar (drawbar) is shown under the others. */
+  showDrawBar = false;
   /** Table > Insert Formula and AutoSum: the input window (SwInputWindow) and its text, or null. */
   formulaBar: { text: string } | null = null;
   /** Table > Number Recognition (FN_SET_MODOPT_TBLNUMFMT, a module option). */
@@ -710,7 +712,8 @@ export class Controller extends AppController<SwDoc, Exclude<DialogId, null>, Vi
    */
   setDrawShape(type: string | null): void {
     this.drawShape = type;
-    this.message = type ? t('shape.drag') : null;
+    // The point-by-point tools and the arcs say how they are drawn.
+    this.message = !type ? null : /^poly\/(Polygon|Bezier)/.test(type) ? t('shape.points') : type.startsWith('arc/') ? t('shape.arc') : t('shape.drag');
     this.notify();
   }
   protected installDocument(doc: SwDoc): void {

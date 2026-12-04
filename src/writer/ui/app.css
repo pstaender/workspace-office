@@ -292,3 +292,6 @@ table.docinfo-custom input[aria-invalid='true'] { outline: 1px solid #c00; }
 .docinfo-duration input[type='number'] { width: 56px !important; }
 .docinfo-query { border: 1px solid var(--border, #ccc); padding: 8px; margin: 8px 0; white-space: pre-line; }
 .docinfo-query button { margin-inline-end: 8px; }
+
+/* The Drawing toolbar (.uno:InsertDraw): a row of its own under the other bars. */
+.toolbar > .tool-break { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding-top: 4px; border-top: 1px solid var(--line); }

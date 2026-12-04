@@ -1,4 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { GetLineEnd } from '@lo/svx/source/xoutdev/xtablend.ts';
+import { LINE_END_NAMES } from '../commands.ts';
 import { ShareDialog } from '@shell/ui/Collab.tsx';
 import { ImportBitmap } from '@lo/vcl/source/graphic/Manager.ts';
 import { SmDocShell } from '@lo/starmath/source/document.ts';
@@ -686,6 +688,8 @@ function FlyProperties({ c }: { c: Controller }) {
         m_aFill: f.get('fill') ? String(f.get('fillcolor')) : null,
         m_aLine: f.get('line') ? { color: String(f.get('linecolor')), width: Math.max(0, Math.round(Number(f.get('linewidth')) * 20) || 0) } : null,
         m_nRotate: ((Number(f.get('rotate')) % 360) + 360) % 360 || undefined,
+        m_aLineStart: f.get('linestart') === '\u0000' ? shape.m_aLineStart : GetLineEnd(String(f.get('linestart') ?? ''), shape.m_aLineStart?.nWidth),
+        m_aLineEnd: f.get('lineend') === '\u0000' ? shape.m_aLineEnd : GetLineEnd(String(f.get('lineend') ?? ''), shape.m_aLineEnd?.nWidth),
       } } : {}),
     };
     if (change.m_aName !== fmt.m_aName && sh.m_pDoc.FindFlyByName(change.m_aName!)) { c.setMessage(`The name “${change.m_aName}” is already in use.`); return; }
@@ -747,6 +751,19 @@ function FlyProperties({ c }: { c: Controller }) {
           <label className="check"><input type="checkbox" name="line" defaultChecked={!!shape.m_aLine} /> {t('shape.line')}</label>
           <Field label={t('shape.lineColor')}><input type="color" name="linecolor" defaultValue={shape.m_aLine?.color ?? COL_DEFAULT_SHAPE_STROKE} /></Field>
           <Field label={t('shape.lineWidth')}><input type="number" name="linewidth" step="any" min="0" defaultValue={(shape.m_aLine?.width ?? 0) / 20} /></Field>
+          {/* SvxLineTabPage's arrow styles: the standard line ends, or the one the shape has. */}
+          {(['start', 'end'] as const).map((k) => {
+            const m = k === 'start' ? shape.m_aLineStart : shape.m_aLineEnd;
+            const own = m && !LINE_END_NAMES.includes(m.sName);
+            return (
+              <Field key={k} label={t(`lineend.${k}`)}>
+                <select name={`line${k}`} defaultValue={own ? '\u0000' : m?.sName ?? ''}>
+                  {own && <option value={'\u0000'}>{m.sName}</option>}
+                  {LINE_END_NAMES.map((n) => <option key={n} value={n}>{t(n ? `lineend.${n}` : 'lineend.none')}</option>)}
+                </select>
+              </Field>
+            );
+          })}
           <Field label={t('shape.rotate')}><input type="number" name="rotate" step="1" defaultValue={Math.round((shape.m_nRotate ?? 0) * 100) / 100} /></Field>
         </fieldset>}
         <fieldset><legend>Options</legend>

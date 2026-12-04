@@ -11,7 +11,8 @@ import type { GraphicDrawMode } from '@lo/drawinglayer/source/primitive2d/graphi
 import { DRAW_TEXT, DRAW_TEXT_VERTICAL, type Controller } from './controller.ts';
 import { printDocument } from './print.ts';
 import { fromColorInt, lastColor, rememberColor, type ColorKind } from './colors.ts';
-import { HoriOrientation, RndStdIds, VertOrientation, WrapTextMode } from '@lo/sw/inc/frmfmt.ts';
+import { COL_DEFAULT_SHAPE_FILLING, COL_DEFAULT_SHAPE_STROKE, HoriOrientation, RndStdIds, VertOrientation, WrapTextMode, type SdrShape } from '@lo/sw/inc/frmfmt.ts';
+import { GetLineEnd, LineSlot, RID_SVXSTR_ARROW, RID_SVXSTR_CIRCLE, RID_SVXSTR_SQUARE } from '@lo/svx/source/xoutdev/xtablend.ts';
 import { GetCustomShapeContent } from '@lo/svx/source/customshapes/EnhancedCustomShapeGeometry.ts';
 import { TransliterationFlags } from '@lo/i18npool/source/transliteration/transliteration_body.ts';
 import { MAXLEVEL } from '@lo/sw/inc/numrule.ts';
@@ -773,6 +774,72 @@ COMMANDS['.uno:DrawText'] = shapeCommand(DRAW_TEXT);
 COMMANDS['.uno:VerticalText'] = shapeCommand(DRAW_TEXT_VERTICAL);
 COMMANDS['.uno:Rect'] = shapeCommand('rectangle');
 COMMANDS['.uno:Ellipse'] = shapeCommand('ellipse');
+// The Lines and Arrows toolbox (arrowsbar: SID_LINE_*, SID_DRAW_XLINE), the Curves and Polygons
+// toolbox (linesbar: SID_DRAW_POLYGON*, SID_DRAW_BEZIER*, SID_DRAW_FREELINE*) and the circle parts
+// (SID_DRAW_ARC, SID_DRAW_PIE, SID_DRAW_CIRCLECUT). The draw function's name says how it is drawn:
+// line/<slot>, poly/<command>, arc/<command> (see EditWin).
+for (const slot of Object.values(LineSlot)) COMMANDS[`.uno:${slot}`] = shapeCommand(`line/${slot}`);
+COMMANDS['.uno:Line_Diagonal'] = shapeCommand('line/Line_Diagonal');
+for (const k of ['Polygon', 'Polygon_Unfilled', 'Polygon_Diagonal', 'Polygon_Diagonal_Unfilled', 'BezierFill', 'Bezier_Unfilled', 'Freeline', 'Freeline_Unfilled']) COMMANDS[`.uno:${k}`] = shapeCommand(`poly/${k}`);
+for (const k of ['Arc', 'Pie', 'CircleCut']) COMMANDS[`.uno:${k}`] = shapeCommand(`arc/${k}`);
+/** A toolbox of the drawing toolbar: its toolbar's tools that work, the one chosen by its index. */
+const toolbox = (bar: string, name: string): Command => {
+  const tools = () => (upstreamUi.toolbars as Record<string, { cmd?: string }[]>)[bar]!.map((x) => x.cmd).filter((x): x is string => !!x && !!COMMANDS[x]);
+  return {
+    exec: (c, args) => { const cmd = tools()[args?.[name] ?? 0]; if (cmd) dispatch(c, cmd); },
+    checked: (c) => tools().some((x) => COMMANDS[x]!.checked?.(c)),
+  };
+};
+COMMANDS['.uno:ArrowsToolbox'] = toolbox('arrowsbar', 'ArrowsToolbox');
+// The shape toolboxes (BasicShapes, SymbolShapes, …): the shapes of Insert > Shape's submenu of the same name.
+export const SHAPE_TOOLBOXES: Record<string, string[]> = {};
+const collectToolboxes = (items: readonly { cmd?: string; items?: readonly unknown[] }[]) => {
+  for (const it of items) {
+    if (it.cmd && /^\.uno:(BasicShapes|ArrowShapes|SymbolShapes|StarShapes|CalloutShapes|FlowChartShapes)$/.test(it.cmd) && it.items) SHAPE_TOOLBOXES[it.cmd] = (it.items as { cmd?: string }[]).map((x) => x.cmd).filter((x): x is string => !!x && !!COMMANDS[x]);
+    else if (it.items) collectToolboxes(it.items as { cmd?: string; items?: unknown[] }[]);
+  }
+};
+collectToolboxes(upstreamUi.menubar as { cmd?: string; items?: unknown[] }[]);
+for (const [cmd, tools] of Object.entries(SHAPE_TOOLBOXES)) {
+  COMMANDS[cmd] = { exec: (c, args) => { const t = tools[args?.[cmd.slice(5)] ?? 0]; if (t) dispatch(c, t); }, checked: (c) => tools.some((x) => COMMANDS[x]!.checked?.(c)) };
+}
+/** The tools of a toolbox command, for its popup. */
+export function ToolboxTools(cmd: string): string[] {
+  if (SHAPE_TOOLBOXES[cmd]) return SHAPE_TOOLBOXES[cmd]!;
+  const bar = cmd === '.uno:ArrowsToolbox' ? 'arrowsbar' : cmd === '.uno:LineToolbox' ? 'linesbar' : null;
+  return bar ? (upstreamUi.toolbars as Record<string, { cmd?: string }[]>)[bar]!.map((x) => x.cmd).filter((x): x is string => !!x && !!COMMANDS[x]) : [];
+}
+COMMANDS['.uno:LineToolbox'] = toolbox('linesbar', 'LineToolbox');
+// SID_OBJECT_SELECT: no draw function.
+COMMANDS['.uno:SelectObject'] = { exec: (c) => c.setDrawShape(null), checked: (c) => !c.drawShape };
+// SID_INSERT_DRAW: the Drawing toolbar on or off.
+COMMANDS['.uno:InsertDraw'] = { exec: (c) => { c.showDrawBar = !c.showDrawBar; c.notify(); }, checked: (c) => c.showDrawBar };
+
+// The Drawing Object Properties bar (drawingobjectbar; SwDrawBaseShell and SvxLineStyle/Width/
+// Color, LineEnd and FillStyle/Color controls) for the selected shape.
+const setShape = (c: Controller, change: (s: SdrShape) => Partial<SdrShape>) => {
+  const s = c.sh.GetFlyFrameFormat()?.m_pShape;
+  if (!s) return;
+  c.sh.SetFlyFrameAttr({ m_pShape: { ...s, ...change(s) } });
+  c.notify();
+};
+/** The line ends offered: none and the standard list (XLineEndList). */
+export const LINE_END_NAMES = ['', RID_SVXSTR_ARROW, RID_SVXSTR_SQUARE, RID_SVXSTR_CIRCLE];
+COMMANDS['.uno:XLineColor'] = { exec: (c, a) => setShape(c, (s) => ({ m_aLine: { width: s.m_aLine?.width ?? 0, color: fromColorInt(a?.XLineColor ?? 0x3465a4) } })), enabled: shapeSel };
+COMMANDS['.uno:LineWidth'] = { exec: (c, a) => setShape(c, (s) => ({ m_aLine: { color: s.m_aLine?.color ?? COL_DEFAULT_SHAPE_STROKE, width: a?.LineWidth === 1 ? 0 : a?.LineWidth ?? 0 } })), enabled: shapeSel };
+// XLineStyle, reduced to none and continuous (the dashes are not ported).
+COMMANDS['.uno:XLineStyle'] = { exec: (c, a) => setShape(c, (s) => ({ m_aLine: a?.XLineStyle ? s.m_aLine ?? { color: COL_DEFAULT_SHAPE_STROKE, width: 0 } : null })), enabled: shapeSel };
+COMMANDS['.uno:FillColor'] = { exec: (c, a) => setShape(c, () => ({ m_aFill: fromColorInt(a?.FillColor ?? 0x729fcf), m_aGradient: undefined })), enabled: shapeSel };
+// FillStyle, reduced to none and colour (and a gradient the shape has).
+COMMANDS['.uno:FillStyle'] = { exec: (c, a) => setShape(c, (s) => (a?.FillStyle ? { m_aFill: s.m_aFill ?? COL_DEFAULT_SHAPE_FILLING } : { m_aFill: null, m_aGradient: undefined })), enabled: shapeSel };
+// LineEndStyle: 0 … 3 the start, 10 … 13 the end, as LINE_END_NAMES.
+COMMANDS['.uno:LineEndStyle'] = {
+  exec: (c, a) => {
+    const v = a?.LineEndStyle ?? 0, bEnd = v >= 10, sName = LINE_END_NAMES[v % 10] ?? '';
+    setShape(c, () => ({ [bEnd ? 'm_aLineEnd' : 'm_aLineStart']: sName ? GetLineEnd(sName) : undefined }));
+  },
+  enabled: shapeSel,
+};
 
 /** Font colour or highlighting for the selection (or what is typed next); remembers the colour. */
 function setCharColor(c: Controller, kind: ColorKind, v: number | undefined): void {

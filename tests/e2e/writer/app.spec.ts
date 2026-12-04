@@ -1027,6 +1027,70 @@ test('Insert > Shape draws a shape by dragging on the page, and undo removes it'
   expect(errors).toEqual([]);
 });
 
+test('Drawing toolbar: lines with arrows, polygons, freehand lines and arcs; the drawing object bar changes them', async ({ page }) => {
+  const errors = await fresh(page);
+  await page.keyboard.type('Drawing');
+  const box = (await page.getByTestId('document-canvas').boundingBox())!;
+  const x0 = box.x + box.width / 2 - 150, y0 = box.y + 160;
+  const shapes = () => model<{ type: string; fill: string | null; start: string | null; end: string | null; flipH: boolean; adjust: number[] | null; points: number }[]>(page,
+    'sh.m_pDoc.GetFlyFormats().map((f) => f.fmt.m_pShape).filter(Boolean).map((s) => ({ type: s.m_sType, fill: s.m_aFill, start: s.m_aLineStart?.sName ?? null, end: s.m_aLineEnd?.sName ?? null, flipH: !!s.m_bFlipH, adjust: s.m_aAdjust ?? null, points: s.m_aGeometry ? s.m_aGeometry.coords.length : 0 }))');
+  // Show Draw Functions: the Drawing toolbar, its Lines and Arrows toolbox.
+  await page.getByRole('toolbar').getByRole('button', { name: 'Show Draw Functions' }).click();
+  const drawbar = page.getByRole('group', { name: 'Show Draw Functions' });
+  await expect(drawbar).toBeVisible();
+  await drawbar.getByRole('combobox', { name: 'Lines and Arrows' }).selectOption({ label: 'Line Ends with Arrow' });
+  // Drawn from right to left.
+  await page.mouse.move(x0 + 200, y0);
+  await page.mouse.down();
+  await page.mouse.move(x0 + 100, y0 + 30, { steps: 4 });
+  await page.mouse.move(x0, y0 + 60, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(shapes).toEqual([{ type: 'line', fill: null, start: null, end: 'Arrow', flipH: true, adjust: null, points: 0 }]);
+  await page.screenshot({ path: 'test-results/draw-arrow.png' });
+  // The Drawing Object Properties bar: an arrow at the start too, and another line colour.
+  await page.getByRole('toolbar').getByRole('combobox', { name: /arrowheads/ }).selectOption({ label: 'Start: Circle' });
+  await expect.poll(async () => (await shapes())[0]!.start).toBe('Circle');
+  await page.keyboard.press('Escape');
+
+  // A polygon point by point, ended by a double click.
+  await drawbar.getByRole('combobox', { name: 'Curves and Polygons' }).selectOption({ label: 'Polygon' });
+  await expect(page.getByRole('alert')).toContainText('double-click');
+  await page.mouse.click(x0, y0 + 120);
+  await page.mouse.click(x0 + 80, y0 + 180);
+  await page.mouse.click(x0 + 160, y0 + 120);
+  await page.mouse.dblclick(x0 + 240, y0 + 180);
+  await expect.poll(async () => (await shapes()).length).toBe(2);
+  expect((await shapes())[1]).toMatchObject({ type: 'non-primitive', fill: null, points: 4 });
+  await page.keyboard.press('Escape');
+
+  // A filled freehand line.
+  await drawbar.getByRole('combobox', { name: 'Curves and Polygons' }).selectOption({ label: 'Freeform Line, Filled' });
+  await page.mouse.move(x0, y0 + 260);
+  await page.mouse.down();
+  for (let k = 1; k <= 12; k++) await page.mouse.move(x0 + k * 15, y0 + 260 + Math.round(Math.sin(k / 2) * 30));
+  await page.mouse.up();
+  await expect.poll(async () => (await shapes()).length).toBe(3);
+  expect((await shapes())[2]!.fill).not.toBeNull();
+  await page.keyboard.press('Escape');
+
+  // An arc: the ellipse, then the start (right) and the end (top), counter-clockwise.
+  await page.getByRole('menuitem', { name: 'Insert', exact: true }).click();
+  await page.getByRole('menuitem', { name: /^Shape/ }).hover();
+  await page.getByRole('menuitem', { name: /^Basic Shapes/ }).hover();
+  await page.getByRole('menuitem', { name: /^Arc$/ }).click();
+  await page.mouse.move(x0 + 300, y0 + 100);
+  await page.mouse.down();
+  await page.mouse.move(x0 + 350, y0 + 150, { steps: 4 });
+  await page.mouse.move(x0 + 400, y0 + 200, { steps: 4 });
+  await page.mouse.up();
+  await page.mouse.click(x0 + 450, y0 + 150);
+  await page.mouse.click(x0 + 350, y0 + 60);
+  await expect.poll(async () => (await shapes()).length).toBe(4);
+  expect((await shapes())[3]).toMatchObject({ type: 'ooxml-arc', fill: null, adjust: [270 * 60000, 0] });
+  await page.screenshot({ path: 'test-results/draw-shapes.png' });
+  expect(errors).toEqual([]);
+});
+
 test('PDF export is switched off in favour of printing', async ({ page }) => {
   const errors = await fresh(page);
   // The toolbar leaves out commands that are not implemented: no Export Directly as PDF, while

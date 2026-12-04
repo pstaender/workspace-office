@@ -7,6 +7,7 @@
 // The styles spotlight's paragraph boxes are drawn over the frame's lines rather than its whole
 // frame area (which also covers the spacing above and below), and its character boxes over the
 // line height instead of the portion's own height.
+import { FlattenPolygon, SnippetAbsolute, createAreaGeometryForLineStartEnd, getLength } from '../../../../basegfx/source/polygon/b2dlinegeometry.ts';
 import { createGradientSteps } from '../../../../basegfx/source/tools/gradienttools.ts';
 import { cssFont, NO_LIGATURE_SPACING, NoLigatures, type FontDesc } from '../../../../vcl/source/outdev/text.ts';
 
@@ -584,7 +585,39 @@ export function PaintShape(ctx: CanvasRenderingContext2D, shape: SdrShape, left:
       // A hairline is one device pixel wide at any zoom.
       ctx.lineWidth = shape.m_aLine.width || 1 / Math.max(1e-6, Math.hypot(ctx.getTransform?.().a ?? 1, ctx.getTransform?.().b ?? 0));
       ctx.setLineDash([]);
+      if (!shape.m_aLineStart && !shape.m_aLineEnd) { ctx.stroke(); continue; }
+      // PolygonStrokeArrowPrimitive2D: open polygons get their line start and end, and the stroke
+      // leaves out what a mark not centred on the end covers.
+      const marks: [number, number][][] = [];
+      ctx.beginPath();
+      for (const poly of o.polys) {
+        if (poly.pts.length < 2) continue;
+        const pts = FlattenPolygon({ closed: poly.closed, pts: poly.pts.map((p) => ({ x: tf(p.x, p.y)[0], y: tf(p.x, p.y)[1], prev: p.prev && tf(...p.prev), next: p.next && tf(...p.next) })) });
+        let fFrom = 0, fTo = getLength(pts);
+        const fLength = fTo;
+        if (!poly.closed) {
+          for (const [rEnd, bStart] of [[shape.m_aLineStart, true], [shape.m_aLineEnd, false]] as const) {
+            if (!rEnd) continue;
+            const r = createAreaGeometryForLineStartEnd(pts, rEnd.aPolyPolygon, bStart, rEnd.nWidth, fLength, rEnd.bCenter ? 0.5 : 0);
+            marks.push(...r.aRetval);
+            if (bStart) fFrom = r.fConsumedLength; else fTo = fLength - r.fConsumedLength;
+          }
+        }
+        const line = poly.closed ? pts : fTo > fFrom ? SnippetAbsolute(pts, fFrom, fTo) : [];
+        if (!line.length) continue;
+        ctx.moveTo(...line[0]!);
+        for (let k = 1; k < line.length; k++) ctx.lineTo(...line[k]!);
+        if (poly.closed) ctx.closePath();
+      }
       ctx.stroke();
+      ctx.fillStyle = shape.m_aLine.color;
+      for (const m of marks) {
+        ctx.beginPath();
+        ctx.moveTo(...m[0]!);
+        for (let k = 1; k < m.length; k++) ctx.lineTo(...m[k]!);
+        ctx.closePath();
+        ctx.fill();
+      }
     }
   }
 }
@@ -694,7 +727,7 @@ export function FlyHandles(r: { Left(): number; Top(): number; Width(): number; 
 }
 
 export function PaintView(ctx: CanvasRenderingContext2D, sh: SwWrtShell, v: PaintView, c: PaintColors, caretOn: boolean, graphic?: PaintOptions['graphic'],
-  flyDrag?: { Left(): number; Top(): number; Width(): number; Height(): number } | null): void {
+  flyDrag?: { Left(): number; Top(): number; Width(): number; Height(): number } | null, createTrack?: [number, number][] | null): void {
   const s = pxScale(v);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = c.desk;
@@ -785,6 +818,18 @@ export function PaintView(ctx: CanvasRenderingContext2D, sh: SwWrtShell, v: Pain
     ctx.lineWidth = px;
     ctx.setLineDash([4 * px, 3 * px]);
     ctx.strokeRect(flyDrag.Left(), flyDrag.Top(), flyDrag.Width(), flyDrag.Height());
+    ctx.setLineDash([]);
+  }
+  if (createTrack && createTrack.length > 1) {
+    // SdrCreateView: the outline of a line, polygon, curve or arc being drawn.
+    const px = v.dpr / s;
+    ctx.strokeStyle = c.handle;
+    ctx.lineWidth = px;
+    ctx.setLineDash([4 * px, 3 * px]);
+    ctx.beginPath();
+    ctx.moveTo(...createTrack[0]!);
+    for (let k = 1; k < createTrack.length; k++) ctx.lineTo(...createTrack[k]!);
+    ctx.stroke();
     ctx.setLineDash([]);
   }
   // SdrDragMethod's DragStripes (View > Grid and Helplines > Helplines While Moving): the edges of

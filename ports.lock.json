@@ -8,6 +8,9 @@
     "src/lo/basegfx/source/color/bcolortools.ts": {
       "basegfx/source/color/bcolortools.cxx": "160b48328966d9f74c46213e468ea9a83ce1f154"
     },
+    "src/lo/basegfx/source/polygon/b2dlinegeometry.ts": {
+      "basegfx/source/polygon/b2dlinegeometry.cxx": "f8d14d7d8af04f655b5d9b8f8c10720290696e8a"
+    },
     "src/lo/basegfx/source/polygon/b2dsvgpolypolygon.ts": {
       "basegfx/source/polygon/b2dsvgpolypolygon.cxx": "c2c258ef222228348e10b75ddd60b6af593fbc37"
     },
@@ -142,6 +145,11 @@
     },
     "src/lo/oox/source/drawingml/fillproperties.ts": {
       "oox/source/drawingml/fillproperties.cxx": "c2f24160f3054b23c3251ba800abae2bbf096e43"
+    },
+    "src/lo/oox/source/drawingml/lineproperties.ts": {
+      "filter/source/msfilter/escherex.cxx": "53c7493d7bcd7895368bf4c842597be9746ff590",
+      "oox/source/drawingml/lineproperties.cxx": "d52bf07498eede73bbc12cadb3c989a094301a77",
+      "oox/source/export/drawingml.cxx": "67e73f0be67acfdd1fcefe34fd133b86ea261f87"
     },
     "src/lo/oox/source/helper/attributelist.ts": {
       "oox/source/helper/attributelist.cxx": "08ebf1722fec6717fcab092819bdfd4f1c06ab6c"
@@ -876,6 +884,10 @@
     },
     "src/lo/svx/source/dialog/svxruler.ts": {
       "svx/source/dialog/svxruler.cxx": "0da1b7246efff7bc6236c0f3913e904e5c6f3088"
+    },
+    "src/lo/svx/source/xoutdev/xtablend.ts": {
+      "svx/source/svdraw/constructhelper.cxx": "dfa170a717c5b21a2444445b58ce72b98d07672f",
+      "svx/source/xoutdev/xtablend.cxx": "58632f09b387b0e06e8035810967f5ce20f250a4"
     },
     "src/lo/sw/inc/authfld.ts": {
       "sw/inc/authfld.hxx": "cdb70a5a5a1e3b9ec1f11ea2aba1fa56353d8e3f",

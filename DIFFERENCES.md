@@ -131,6 +131,15 @@ both read each other's.
 | Left-to-Right and Right-to-Left Mark (Insert > Formatting Mark) appear with complex text layout enabled. | Always shown. | There is no complex text layout option. |
 | The page style dialog's Header and Footer tabs have a **More…** button that opens the Border / Background dialog on top of it; unchecking "Header on" asks before deleting the header. | The Header and Footer tabs show the **border and background fields in place** (the header/footer button's Border and Background… opens them on their own). Unchecking "Header on" there does not ask; Undo brings the header back. | The application shows one dialog at a time. |
 
+## Drawing shapes
+
+| LibreOffice | Here | Why |
+| --- | --- | --- |
+| The Drawing toolbar is a toolbar of its own, docked at the bottom by default; its toolboxes (Lines and Arrows, Curves and Polygons, Basic Shapes …) open palettes of buttons. | Show Draw Functions adds the Drawing toolbar as a row under the other bars; its toolboxes are lists. | The toolbars here are one area at the top. |
+| A curve is drawn by dragging out each point's control points; a freeform line is fitted with Bézier curves as it is drawn. | A curve's points are clicked and the curve runs smoothly through them (Catmull-Rom); a freeform line's points are smoothed the same way. | Simpler to draw; the curves are ordinary Bézier paths in the file. |
+| A line is a line object, an arc, pie or circle segment an ellipse object (`draw:line`, `draw:ellipse` with `draw:kind`). | Both are custom shapes (`draw:custom-shape`: OOXML's line, arc, pie and chord) in ODT; LibreOffice opens them as such. `draw:line` and `draw:ellipse` are read. | Every drawing shape is a custom shape in this port. |
+| The Line Style, Area Style and Arrow Style controls offer the dashes, hatches, bitmaps and all line ends of the document's lists. | Line Style offers none and continuous, Area Style none and colour, Arrow Style the standard ends (arrow, square, circle) for the start and the end. Line ends from files are kept and shown. | Dashes, hatches, bitmaps and line end lists are not ported. |
+
 ## Fields (Insert > Field > More Fields)
 
 | LibreOffice | Here | Why |

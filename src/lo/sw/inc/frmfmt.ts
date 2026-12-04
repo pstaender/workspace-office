@@ -13,7 +13,7 @@
 // are not ported.
 import type { BGradient } from '../../basegfx/source/tools/gradienttools.ts';
 import type { SvxParaBox, SwCropGrf, SwFlyCnt, SwGrfAttr, SwMathObj } from './hintids.ts';
-import type { CustomShapeGeometry } from '../../svx/source/customshapes/EnhancedCustomShape2d.ts';
+import type { B2DPolygon, CustomShapeGeometry } from '../../svx/source/customshapes/EnhancedCustomShape2d.ts';
 
 /** RndStdIds: the values of css::text::TextContentAnchorType. */
 export const RndStdIds = { FLY_AT_PARA: 0, FLY_AS_CHAR: 1, FLY_AT_PAGE: 2, FLY_AT_FLY: 3, FLY_AT_CHAR: 4 } as const;
@@ -160,6 +160,10 @@ export interface SdrShape {
   m_aGradient?: BGradient;
   /** XLineColorItem and XLineWidthItem (twips; 0 is a hairline), null for LineStyle_NONE. */
   m_aLine: { color: string; width: number } | null;
+  /** XLineStartItem with XLineStartWidthItem and XLineStartCenterItem: the mark at the start of open lines. */
+  m_aLineStart?: SdrLineEnd;
+  /** XLineEndItem with XLineEndWidthItem and XLineEndCenterItem: the mark at the end of open lines. */
+  m_aLineEnd?: SdrLineEnd;
   m_bFlipH?: boolean;
   m_bFlipV?: boolean;
   /** Rotation in degrees, clockwise on screen, around the shape's centre. */
@@ -181,6 +185,18 @@ export interface SdrShape {
   m_bTextPath?: boolean;
   m_sText?: string;
   m_sFontName?: string;
+}
+
+/**
+ * A line start or end (XLineStartItem/XLineEndItem): the named polygon of the mark (XLineEndEntry,
+ * its tip at the top centre of its range), the width it is drawn with and whether it is centred on
+ * the line's end (otherwise its tip is there and the line stops at its base).
+ */
+export interface SdrLineEnd {
+  sName: string;
+  aPolyPolygon: B2DPolygon[];
+  nWidth: number;
+  bCenter?: boolean;
 }
 
 /** XATTR_FILLCOLOR and XATTR_LINECOLOR of the default drawing style (COL_DEFAULT_SHAPE_FILLING/STROKE). */

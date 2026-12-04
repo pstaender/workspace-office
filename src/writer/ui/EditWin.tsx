@@ -1,5 +1,6 @@
 // The document surface: a viewport-sized canvas under a native scroller, plus the hidden textarea
 // that receives keyboard, IME and clipboard input. Mirrors the role of upstream's SwEditWin.
+import { LineSlot, SetLineEnds } from '@lo/svx/source/xoutdev/xtablend.ts';
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import type { SwTextNode } from '@lo/sw/inc/ndtxt.ts';
 import { IsGrammarArea, ProofreadingText, type SwWrongArea } from '@lo/sw/source/core/txtnode/txtedt.ts';
@@ -51,7 +52,42 @@ const HANDLE_CURSORS = ['nwse-resize', 'ns-resize', 'nesw-resize', 'ew-resize', 
 
 /** A fly being moved or resized with the mouse (SwEditWin's drag of a selected object). */
 /** Dragging a fly's handle or the fly itself, or (with `create`) drawing a new shape of that type. */
-interface FlyDrag { handle: number; start: Point; rect: SwRect; cur: SwRect; moved: boolean; keepRatio: boolean; create?: string; rotate?: number }
+interface FlyDrag { handle: number; start: Point; rect: SwRect; cur: SwRect; moved: boolean; keepRatio: boolean; create?: string; rotate?: number; end?: Point; free?: [number, number][] }
+/**
+ * A polygon or curve being drawn point by point (SdrCreateView with SdrObjKind::Polygon, PolyLine,
+ * PathLine, PathFill): the fixed points and the one following the pointer. A double click or Enter
+ * ends it, Escape drops it.
+ */
+interface PolyCreate { kind: string; pts: [number, number][]; live: [number, number]; pressed: boolean }
+/**
+ * An arc, pie or circle segment being drawn (SdrCircObj's creation): the ellipse's box first, then
+ * a click for the start angle and one for the end (screen angles in degrees, clockwise).
+ */
+interface ArcCreate { kind: string; rect: SwRect; start: number | null; live: number }
+
+/** The screen angle of a point seen from a box's centre, in degrees clockwise from the right. */
+const angleIn = (r: SwRect, x: number, y: number) => (Math.atan2(y - (r.Top() + r.Height() / 2), x - (r.Left() + r.Width() / 2)) * 180) / Math.PI;
+/** Points on the ellipse in the box from one screen angle counter-clockwise to another (SdrCircObj's arc). */
+function arcPoints(r: SwRect, from: number, to: number, withCentre: boolean): [number, number][] {
+  const a = r.Width() / 2, b = r.Height() / 2, cx = r.Left() + a, cy = r.Top() + b;
+  let span = (((from - to) % 360) + 360) % 360;
+  if (span === 0) span = 360;
+  const out: [number, number][] = [];
+  for (let k = 0; k <= 48; k++) {
+    const phi = ((from - (span * k) / 48) * Math.PI) / 180, c = Math.cos(phi), s = Math.sin(phi);
+    const rr = (a * b) / Math.max(1e-6, Math.hypot(b * c, a * s));
+    out.push([cx + rr * c, cy + rr * s]);
+  }
+  if (withCentre) out.push([cx, cy], out[0]!);
+  return out;
+}
+/** A point from another one at an angle that is a multiple of 45° (SdrCreateView's ortho / 45° mode). */
+const snap45 = (from: [number, number], x: number, y: number): [number, number] => {
+  const dx = x - from[0], dy = y - from[1], len = Math.hypot(dx, dy), a = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
+  // the distance along the snapped direction is the projection, as SdrView::OrthoDistance8 does
+  const d = Math.abs(Math.cos(a) * dx + Math.sin(a) * dy) || len;
+  return [Math.round(from[0] + d * Math.cos(a)), Math.round(from[1] + d * Math.sin(a))];
+};
 /**
  * A table column or row border dragged in the document (SwEditWin::MouseButtonDown with
  * WhichMouseTabCol, then the ruler's drag of that border, SvxRuler::DragBorders): `pt` finds the
@@ -80,6 +116,31 @@ export function EditWin({ c, version }: { c: Controller; version: number }) {
   const frame = useRef(0);
   const clicks = useRef({ at: 0, n: 0, x: 0, y: 0 });
   const flyDrag = useRef<FlyDrag | null>(null);
+  const polyCreate = useRef<PolyCreate | null>(null);
+  const arcCreate = useRef<ArcCreate | null>(null);
+  /** The outline of what is being drawn: a line, polygon, curve or arc (document coordinates). */
+  const createTrack = (): [number, number][] | null => {
+    const d = flyDrag.current;
+    if (d?.create && d.moved && d.free) return d.free;
+    if (d?.create && d.moved && d.end && d.create.startsWith('line')) return [[d.start.X(), d.start.Y()], [d.end.X(), d.end.Y()]];
+    const pc = polyCreate.current;
+    if (pc) return [...pc.pts, pc.live];
+    const ac = arcCreate.current;
+    if (ac) return ac.start === null ? arcPoints(ac.rect, 0, 0, false).concat([[ac.rect.Left() + ac.rect.Width() / 2, ac.rect.Top() + ac.rect.Height() / 2], [ac.rect.Left() + ac.rect.Width() / 2 + ac.rect.Width() / 2 * Math.cos(ac.live * Math.PI / 180), ac.rect.Top() + ac.rect.Height() / 2 + ac.rect.Height() / 2 * Math.sin(ac.live * Math.PI / 180)]])
+      : arcPoints(ac.rect, ac.start, ac.live, ac.kind !== 'arc/Arc');
+    return null;
+  };
+  /** Ends the polygon or curve being drawn: the shape is made from its points (SdrCreateView::EndCreateObj). */
+  const endPolyCreate = () => {
+    const pc = polyCreate.current;
+    polyCreate.current = null;
+    if (!pc) return;
+    const k = pc.kind.slice('poly/'.length);
+    const bClosed = !k.endsWith('_Unfilled'), bCurve = k.startsWith('Bezier');
+    c.setDrawShape(null);
+    if (pc.pts.length > 1) c.sh.InsertPolyShape(pc.pts, bClosed, bCurve);
+    moved();
+  };
   const tabDrag = useRef<TabDrag | null>(null);
   /** The Caps Lock state and key repetition of the last key (KeyEvent::GetRepeat, the window's indicator state). */
   const capsLock = useRef(false);
@@ -250,7 +311,7 @@ export function EditWin({ c, version }: { c: Controller; version: number }) {
     const w = Math.round(v.width * v.dpr), h = Math.round(v.height * v.dpr);
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
     const doc = c.sh.m_pDoc;
-    PaintView(canvas.getContext('2d', { alpha: false })!, c.sh, v, palette(matchMedia('(prefers-color-scheme: dark)').matches, c.showControlCodes, c.sh.m_pRoot.m_bShowComments), caretOn.current && focused.current, (k, a) => c.graphics.Get(doc, k, a), flyDrag.current?.moved ? flyDrag.current.cur : tabDrag.current?.moved ? tabDrag.current.line : rulers.handle.trackLine(v));
+    PaintView(canvas.getContext('2d', { alpha: false })!, c.sh, v, palette(matchMedia('(prefers-color-scheme: dark)').matches, c.showControlCodes, c.sh.m_pRoot.m_bShowComments), caretOn.current && focused.current, (k, a) => c.graphics.Get(doc, k, a), createTrack() ? null : flyDrag.current?.moved ? flyDrag.current.cur : tabDrag.current?.moved ? tabDrag.current.line : rulers.handle.trackLine(v), createTrack());
     rulers.handle.paint(v);
     placeInput(v);
     placeHover();
@@ -352,7 +413,9 @@ export function EditWin({ c, version }: { c: Controller; version: number }) {
     // Escape cancels dragging a table border (Ruler::CancelDrag).
     if (e.key === 'Escape' && tabDrag.current) { e.preventDefault(); tabDrag.current = null; schedule(); return; }
     // Escape leaves the draw function without drawing.
-    if (e.key === 'Escape' && c.drawShape) { e.preventDefault(); flyDrag.current = null; c.setDrawShape(null); return; }
+    // Enter ends a polygon or curve being drawn (SdrCreateView::EndCreateObj with SdrCreateCmd::ForceEnd).
+    if (e.key === 'Enter' && polyCreate.current) { e.preventDefault(); endPolyCreate(); return; }
+    if (e.key === 'Escape' && c.drawShape) { e.preventDefault(); flyDrag.current = null; polyCreate.current = null; arcCreate.current = null; c.setDrawShape(null); return; }
     // Escape ends cropping, keeping the image selected.
     if (e.key === 'Escape' && c.chainMode) { e.preventDefault(); c.setChainMode(false); return; }
     if (e.key === 'Escape' && c.cropMode) { e.preventDefault(); flyDrag.current = null; c.setCropMode(false); return; }
@@ -612,9 +675,35 @@ export function EditWin({ c, version }: { c: Controller; version: number }) {
       moved();
       return;
     }
+    // The angles of an arc, pie or circle segment: a click for the start, one for the end.
+    const ac = arcCreate.current;
+    if (ac && c.drawShape) {
+      const a = angleIn(ac.rect, p.X(), p.Y());
+      if (ac.start === null) { ac.start = a; ac.live = a; schedule(); return; }
+      arcCreate.current = null;
+      const kind = ac.kind;
+      c.setDrawShape(null);
+      // From the start counter-clockwise to the end: the OOXML shapes run clockwise from adj1 to adj2.
+      const a60k = (d: number) => Math.round(((((d % 360) + 360) % 360) * 60000));
+      const type = kind === 'arc/Arc' ? 'ooxml-arc' : kind === 'arc/Pie' ? 'ooxml-pie' : 'ooxml-chord';
+      c.sh.InsertShape(type, ac.rect, { m_aAdjust: [a60k(a), a60k(ac.start)], ...(kind === 'arc/Arc' ? { m_aFill: null } : {}) });
+      moved();
+      return;
+    }
+    // A polygon or curve: each click adds a point, a double click ends it.
+    if (c.drawShape?.startsWith('poly/') && !c.drawShape.startsWith('poly/Freeline')) {
+      const diag = c.drawShape.includes('Diagonal');
+      const pc = polyCreate.current;
+      const at: [number, number] = pc && (diag || e.shiftKey) ? snap45(pc.pts[pc.pts.length - 1]!, p.X(), p.Y()) : [p.X(), p.Y()];
+      if (!pc) polyCreate.current = { kind: c.drawShape, pts: [at], live: at, pressed: true };
+      else if (k.n >= 2) endPolyCreate();
+      else { pc.pts.push(at); pc.live = at; pc.pressed = true; }
+      schedule();
+      return;
+    }
     if (c.drawShape) {
       const r0 = new SwRect(p.X(), p.Y(), 0, 0);
-      flyDrag.current = { handle: -1, start: p, rect: r0, cur: r0, moved: false, keepRatio: false, create: c.drawShape };
+      flyDrag.current = { handle: -1, start: p, rect: r0, cur: r0, moved: false, keepRatio: false, create: c.drawShape, ...(c.drawShape.startsWith('poly/Freeline') ? { free: [[p.X(), p.Y()]] } : {}) };
       return;
     }
     // A selected object's handle resizes it; a click on an object selects it and may start a move.
@@ -709,6 +798,16 @@ export function EditWin({ c, version }: { c: Controller; version: number }) {
 
   useEffect(() => {
     const move = (e: MouseEvent) => {
+      const pc = polyCreate.current, ac = arcCreate.current;
+      if (pc || ac) {
+        const p = toDoc(e);
+        if (pc) {
+          const last = pc.pts[pc.pts.length - 1]!;
+          pc.live = pc.kind.includes('Diagonal') || e.shiftKey ? snap45(last, p.X(), p.Y()) : [p.X(), p.Y()];
+        } else if (ac) ac.live = angleIn(ac.rect, p.X(), p.Y());
+        schedule();
+        return;
+      }
       const td = tabDrag.current;
       if (td) {
         const p = toDoc(e);
@@ -769,7 +868,20 @@ export function EditWin({ c, version }: { c: Controller; version: number }) {
           c.setMessage(t('object.angle', { angle: a }));
           return;
         }
-        if (d.create) {
+        if (d.free) {
+          // A freehand line follows the pointer (SdrObjKind::FreehandLine).
+          const last = d.free[d.free.length - 1]!;
+          if (Math.hypot(p.X() - last[0], p.Y() - last[1]) >= tolerance() / 4) d.free.push([p.X(), p.Y()]);
+          schedule();
+          return;
+        }
+        if (d.create?.startsWith('line')) {
+          // A line from the press to the pointer; Shift and Line (45°) keep it at multiples of 45°.
+          const [ex, ey] = snapPos(p.X(), p.Y());
+          const [x, y] = e.shiftKey || d.create === 'line/Line_Diagonal' ? snap45([d.start.X(), d.start.Y()], ex, ey) : [ex, ey];
+          d.end = new Point(x, y);
+          d.cur = new SwRect(Math.min(d.start.X(), x), Math.min(d.start.Y(), y), Math.abs(x - d.start.X()), Math.abs(y - d.start.Y()));
+        } else if (d.create) {
           // Shift keeps the shape square (SdrCreateView with the ortho modifier).
           let w = dx, hh = dy;
           if (e.shiftKey) { const m = Math.max(Math.abs(w), Math.abs(hh)); w = Math.sign(w || 1) * m; hh = Math.sign(hh || 1) * m; }
@@ -854,7 +966,42 @@ export function EditWin({ c, version }: { c: Controller; version: number }) {
         moved();
         return;
       }
+      const pc = polyCreate.current;
+      if (pc) {
+        // The first segment can be dragged: releasing away from the press adds its end.
+        const last = pc.pts[pc.pts.length - 1]!;
+        if (pc.pressed && pc.pts.length === 1 && Math.hypot(pc.live[0] - last[0], pc.live[1] - last[1]) > tolerance()) pc.pts.push(pc.live);
+        pc.pressed = false;
+        return;
+      }
       const d = flyDrag.current;
+      if (d?.create?.startsWith('poly/Freeline')) {
+        flyDrag.current = null;
+        c.setDrawShape(null);
+        // A filled freehand line is closed.
+        if (d.free && d.free.length > 2) c.sh.InsertPolyShape(d.free, d.create === 'poly/Freeline', true);
+        moved();
+        return;
+      }
+      if (d?.create?.startsWith('line')) {
+        flyDrag.current = null;
+        c.setDrawShape(null);
+        // A click without a drag draws a line of the default length to the right.
+        const end = d.moved && d.end && Math.hypot(d.end.X() - d.start.X(), d.end.Y() - d.start.Y()) > 56 ? d.end : new Point(d.start.X() + DEFAULT_SHAPE_SIZE, d.start.Y());
+        const slot = d.create.slice('line/'.length);
+        c.sh.InsertLine(d.start, end, (Object.values(LineSlot) as string[]).includes(slot) ? SetLineEnds(slot as LineSlot) : {});
+        moved();
+        return;
+      }
+      if (d?.create?.startsWith('arc/')) {
+        // The ellipse is drawn; the angles follow.
+        flyDrag.current = null;
+        const dragged = d.moved && d.cur.Width() > 56 && d.cur.Height() > 56;
+        const rect = dragged ? d.cur : new SwRect(d.start.X(), d.start.Y(), DEFAULT_SHAPE_SIZE, DEFAULT_SHAPE_SIZE);
+        arcCreate.current = { kind: d.create, rect, start: null, live: 0 };
+        schedule();
+        return;
+      }
       if (d?.create) {
         flyDrag.current = null;
         const dragged = d.moved && d.cur.Width() > 56 && d.cur.Height() > 56;
