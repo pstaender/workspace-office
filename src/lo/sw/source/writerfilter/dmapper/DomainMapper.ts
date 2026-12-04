@@ -389,7 +389,8 @@ export async function ImportDOCX(bytes: Uint8Array, bRepairPackage = false): Pro
     // w:lang: the text language (Western script).
     const lang = W(child(rPr, 'w:lang'), 'val');
     if (lang) out.RES_CHRATR_LANGUAGE = lang;
-    if (onOff(child(rPr, 'w:vanish'))) lost.add('hidden text (shown)');
+    // NS_ooxml::LN_EG_RPrBase_vanish: PROP_CHAR_HIDDEN.
+    const vanish = onOff(child(rPr, 'w:vanish')); if (vanish !== undefined) out.RES_CHRATR_HIDDEN = vanish;
     return out;
   };
 
@@ -1645,7 +1646,33 @@ export async function ImportDOCX(bytes: Uint8Array, bRepairPackage = false): Pro
       switch (el.name) {
         case 'w:p': {
           const fp = child(child(el, 'w:pPr'), 'w:framePr');
-          // A drop cap frame (w:dropCap) is not ported: its paragraph stays in the text.
+          // DomainMapper_Impl::finishParagraph, cases (2) and (4): a drop cap frame's paragraph is
+          // not finished; its text starts the next paragraph, which gets the drop (SwFormatDrop) of
+          // as many characters, the frame's lines and its horizontal distance. The drop's own font
+          // height and position go back to the paragraph's.
+          const dropCap = fp && W(fp, 'dropCap');
+          if (dropCap && dropCap !== 'none' && els[i + 1]?.name === 'w:p') {
+            const next = els[++i]!;
+            const resetRun = (r: XmlElement): XmlElement => (r.name !== 'w:r' ? r : {
+              ...r, children: r.children.map((c) => (typeof c === 'string' || c.name !== 'w:rPr' ? c : { ...c, children: c.children.filter((x) => typeof x === 'string' || !['w:sz', 'w:szCs', 'w:position', 'w:vertAlign'].includes(x.name)) })),
+            });
+            const dropRuns = el.children.filter((c): c is XmlElement => typeof c !== 'string' && c.name !== 'w:pPr').map(resetRun);
+            const nextPPr = next.children.filter((c) => typeof c !== 'string' && c.name === 'w:pPr');
+            const nextRest = next.children.filter((c) => typeof c === 'string' || c.name !== 'w:pPr');
+            const nBefore = last?.GetIndex();
+            last = readPara({ ...next, children: [...nextPPr, ...dropRuns, ...nextRest] }, partRels);
+            const nCount = dropRuns.flatMap(function texts(e: XmlElement): XmlElement[] { return e.name === 'w:t' || e.name === 'w:tab' ? [e] : childElements(e).flatMap(texts); })
+              .reduce((n, t) => n + (t.name === 'w:tab' ? 1 : t.children.filter((c): c is string => typeof c === 'string').join('').length), 0);
+            const nLines = int(W(fp, 'lines')) ?? 0;
+            const nHSpace = int(W(fp, 'hSpace')) ?? 0;
+            if (last.GetIndex() !== nBefore) {
+              last.m_aSet.RES_PARATR_DROP = { nLines: nLines > 0 && nLines < 127 ? nLines : 2, nChars: nCount > 0 && nCount < 255 ? nCount : 1, nDistance: nHSpace > 0 && nHSpace < 32767 ? nHSpace : 0, bWholeWord: false, pCharFormat: null };
+              last.m_nVersion++;
+            }
+            for (const fmt of pendingFrames) last.m_aAnchoredFlys.push({ fmt, nContent: 0 });
+            pendingFrames = [];
+            break;
+          }
           if (fp && !W(fp, 'dropCap') || (fp && W(fp, 'dropCap') === 'none')) {
             const key = [...fp.attrs].map(([k, v]) => `${k}=${v}`).sort().join(' ');
             const group: XmlElement[] = [el];

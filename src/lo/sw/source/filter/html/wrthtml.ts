@@ -623,6 +623,8 @@ class SwHTMLWriter {
     if (a.RES_CHRATR_CASEMAP !== undefined && a.RES_CHRATR_CASEMAP !== base('RES_CHRATR_CASEMAP')) css.push(a.RES_CHRATR_CASEMAP === 'smallcaps' ? 'font-variant: small-caps' : `text-transform: ${a.RES_CHRATR_CASEMAP}`);
     if (a.RES_CHRATR_OVERLINE !== undefined && a.RES_CHRATR_OVERLINE !== 'none' && a.RES_CHRATR_OVERLINE !== base('RES_CHRATR_OVERLINE')) css.push('text-decoration: overline');
     if (a.RES_CHRATR_SHADOWED && !base('RES_CHRATR_SHADOWED')) css.push('text-shadow: 1px 1px 1px #666666');
+    // OutCSS1_SvxHidden
+    if (a.RES_CHRATR_HIDDEN && !base('RES_CHRATR_HIDDEN')) css.push('display: none');
     if (a.RES_CHRATR_BOX && !base('RES_CHRATR_BOX')) css.push(`border: ${pt(a.RES_CHRATR_BOX.width)} solid ${a.RES_CHRATR_BOX.color}`);
     if (css.length) add(`<span style="${ConvertStringToHTML(css.join('; '), true)}">`, '</span>', 11);
     if (a.RES_CHRATR_LANGUAGE !== undefined && a.RES_CHRATR_LANGUAGE !== base('RES_CHRATR_LANGUAGE')) add(`<span lang="${ConvertStringToHTML(a.RES_CHRATR_LANGUAGE, true)}">`, '</span>', 12);

@@ -27,7 +27,7 @@ import { SwPaM } from '../../../inc/pam.ts';
 import { SwReader_Read } from '../../filter/basflt/shellio.ts';
 import { SwDoc_CompareDoc, SwDoc_MergeDoc, type SwCompareOptions } from '../../core/doc/doccomp.ts';
 import { SwRootFrame, type SwCellFrame, type SwTabFrame } from '../../core/layout/pagechg.ts';
-import { FormatParagraph, LineRangeX, LineXAt } from '../../core/text/itrform2.ts';
+import { CalcHiddenRanges, FormatParagraph, HiddenCharsHidePara, LineRangeX, LineXAt } from '../../core/text/itrform2.ts';
 import { NumberingType } from '../../../../i18npool/source/defaultnumberingprovider/defaultnumberingprovider.ts';
 import { MAXLEVEL, SwNumRule, numfunc } from '../../../inc/numrule.ts';
 import { GetActualListLevel } from '../../core/doc/list.ts';
@@ -133,17 +133,43 @@ export class SwWrtShell {
   Left(extend = false): void {
     const c = this.m_pCursor;
     if (!extend && c.HasMark()) { const s = c.Start(); this.place(s.GetNode(), s.GetContentIndex(), false); return; }
-    const n = this.pt.GetNode(), i = this.pt.GetContentIndex();
+    const n = this.pt.GetNode();
+    let i = this.pt.GetContentIndex();
+    // SwCursor::LeftRight with bSkipHidden (GoInContentSkipHidden): hidden text is passed over.
+    const hidden = this.hiddenRanges(n);
+    const before = hidden.find(([a, b]) => a < i && i <= b);
+    if (before) i = before[0];
     if (i > 0) this.place(n, prevGrapheme(n.GetText(), i), extend);
-    else { const p = this.m_pDoc.GetNodes().GoPrevious(n.GetIndex()); if (p && this.sameArea(p, n)) this.place(p, p.Len(), extend); }
+    else {
+      let p = this.m_pDoc.GetNodes().GoPrevious(n.GetIndex());
+      while (p && this.sameArea(p, n) && this.isHiddenPara(p)) p = this.m_pDoc.GetNodes().GoPrevious(p.GetIndex());
+      if (p && this.sameArea(p, n)) this.place(p, p.Len(), extend);
+    }
+  }
+
+  /** The hidden text of a paragraph while the view hides it (SwScriptInfo::GetBoundsOfHiddenRange). */
+  private hiddenRanges(n: SwTextNode): [number, number][] {
+    return this.m_pRoot.m_pViewOpt.IsShowHiddenChar() ? [] : CalcHiddenRanges(n);
+  }
+  /** A paragraph that is all hidden text while the view hides it (SwTextFrame::IsHiddenNow). */
+  private isHiddenPara(n: SwTextNode): boolean {
+    return !this.m_pRoot.m_pViewOpt.IsShowHiddenChar() && HiddenCharsHidePara(n);
   }
 
   Right(extend = false): void {
     const c = this.m_pCursor;
     if (!extend && c.HasMark()) { const e = c.End(); this.place(e.GetNode(), e.GetContentIndex(), false); return; }
-    const n = this.pt.GetNode(), i = this.pt.GetContentIndex();
+    const n = this.pt.GetNode();
+    let i = this.pt.GetContentIndex();
+    const after = this.hiddenRanges(n).find(([a, b]) => a <= i && i < b);
+    if (after) i = after[1];
     if (i < n.Len()) this.place(n, nextGrapheme(n.GetText(), i), extend);
-    else { const p = this.m_pDoc.GetNodes().GoNext(n.GetIndex()); if (p && this.sameArea(p, n)) this.place(p, 0, extend); }
+    else if (after) this.place(n, i, extend);
+    else {
+      let p = this.m_pDoc.GetNodes().GoNext(n.GetIndex());
+      while (p && this.sameArea(p, n) && this.isHiddenPara(p)) p = this.m_pDoc.GetNodes().GoNext(p.GetIndex());
+      if (p && this.sameArea(p, n)) this.place(p, 0, extend);
+    }
   }
 
   /** Whether two nodes are in the same header, footer or the body. */

@@ -664,6 +664,57 @@ test('the font name list previews each font, finds by typing and lists the fonts
   await page.keyboard.press('Escape');
 });
 
+test('Hidden text takes no space and shows with formatting marks', async ({ page }) => {
+  const errors = await fresh(page);
+  await page.keyboard.type('Visible');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Secret paragraph');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('After');
+  // Hide the second paragraph with Format > Character > Hidden.
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('End');
+  await page.keyboard.press('Shift+Home');
+  await page.evaluate("globalThis.__writer.setDialog('character')");
+  const dlg = page.getByRole('dialog', { name: 'Character' });
+  await dlg.getByRole('checkbox', { name: 'Hidden' }).check();
+  await dlg.getByRole('button', { name: 'OK' }).click();
+  const shown = () => model<string[]>(page, 'sh.m_pRoot.pages.flatMap((p) => p.frames.map((f) => f.node.GetText()))');
+  expect(await shown()).toEqual(['Visible', 'After']);
+  await page.screenshot({ path: 'test-results/hidden-text-hidden.png' });
+  // View > Formatting Marks shows it, underlined dotted.
+  const marks = page.getByRole('toolbar').getByRole('button', { name: /Formatting Marks/ });
+  await marks.click();
+  await expect.poll(shown).toEqual(['Visible', 'Secret paragraph', 'After']);
+  await page.screenshot({ path: 'test-results/hidden-text-shown.png' });
+  await marks.click();
+  await expect.poll(shown).toEqual(['Visible', 'After']);
+  expect(errors).toEqual([]);
+});
+
+test('Format > Paragraph sets drop caps, painted three lines high', async ({ page }) => {
+  const errors = await fresh(page);
+  await page.keyboard.type('Once upon a time there was a paragraph long enough to run over several lines of the page, so that its first letter can drop three lines deep into the text beside it, as books do. '.repeat(3));
+  const plain = await page.getByTestId('document-canvas').screenshot();
+  await page.evaluate("globalThis.__writer.setDialog('paragraph')");
+  const dlg = page.getByRole('dialog', { name: 'Paragraph' });
+  await dlg.getByRole('checkbox', { name: 'Display drop caps' }).check();
+  await dlg.getByLabel('Lines:').fill('3');
+  await page.screenshot({ path: 'test-results/drop-caps-dialog.png' });
+  await dlg.getByRole('button', { name: 'OK' }).click();
+  expect(await model(page, 'paras()[0].GetAttr("RES_PARATR_DROP")')).toMatchObject({ nLines: 3, nChars: 1, bWholeWord: false });
+  const lines = await model<{ nX: number; drop: boolean }[]>(page, 'sh.m_pRoot.pages[0].frames[0].lines.map((l) => ({ nX: l.nX, drop: !!l.portions[0]?.pDrop }))');
+  expect(lines[0]!.drop).toBe(true);
+  expect(lines[1]!.nX).toBeGreaterThan(0);
+  expect(lines[2]!.nX).toBe(lines[1]!.nX);
+  expect(lines[3]?.nX ?? 0).toBe(0);
+  await page.waitForTimeout(100);
+  const dropped = await page.getByTestId('document-canvas').screenshot();
+  expect(dropped.equals(plain)).toBe(false);
+  await page.screenshot({ path: 'test-results/drop-caps.png' });
+  expect(errors).toEqual([]);
+});
+
 test('Format > Character has the font name and size boxes with their lists', async ({ page }) => {
   await fresh(page);
   await page.keyboard.type('Some text');

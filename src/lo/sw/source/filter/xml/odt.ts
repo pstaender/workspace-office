@@ -34,7 +34,7 @@ import { GetGeneratorString } from '../../../../unotools/source/config/docinfohe
 import { NormalizeGrfAttr, type SwGrfAttr, type SwMathObj } from '../../../inc/hintids.ts';
 import { ImportMathMLString } from '../../../../starmath/source/mathml/mathmlimport.ts';
 import { ExportMathML } from '../../../../starmath/source/mathml/mathmlexport.ts';
-import { CH_TXTATR_BREAKWORD, ODF_FORMCHECKBOX_RESULT, ODF_FORMDROPDOWN_LISTENTRY, ODF_FORMDROPDOWN_RESULT, ODF_FORMTEXT, POOL_DEFAULTS, type FontLineStyle, type SvxAdjust, type SvxBorderLine, type SvxParaBox, type SwAttrSet, type SwCharAttrSet, type SwAttrs, type SwCropGrf, type SwField, type SwFlyCnt, type SwPostItField, type SwRedlineData } from '../../../inc/hintids.ts';
+import { CH_TXTATR_BREAKWORD, ODF_FORMCHECKBOX_RESULT, ODF_FORMDROPDOWN_LISTENTRY, ODF_FORMDROPDOWN_RESULT, ODF_FORMTEXT, POOL_DEFAULTS, type FontLineStyle, type SvxAdjust, type SvxBorderLine, type SvxParaBox, type SwAttrSet, type SwCharAttrSet, type SwAttrs, type SwCropGrf, type SwField, type SwFlyCnt, type SwFormatDrop, type SwPostItField, type SwRedlineData } from '../../../inc/hintids.ts';
 import { GraphicDrawMode } from '../../../../drawinglayer/source/primitive2d/graphicprimitivehelper2d.ts';
 import { ExportNumberStyle, ImportNumberStyles, ValueTypeOf } from '../../../../xmloff/source/style/xmlnumfe.ts';
 import { BoxLanguage } from '../../core/fields/cellfml.ts';
@@ -164,6 +164,9 @@ function readBox(a: (k: string) => string | undefined): SvxParaBox | null | unde
   return box.top || box.bottom || box.left || box.right ? box : null;
 }
 
+/** The character styles of drops read before the character styles (XMLTextDropCapImportContext's style name). */
+const pendingDropStyles = new WeakMap<SwFormatDrop, string>();
+
 function readProps(styleEl: XmlElement, fonts: Map<string, string>, inherited?: <K extends keyof SwAttrs>(k: K) => SwAttrs[K]): SwAttrSet {
   const out: SwAttrSet = {};
   const tp = child(styleEl, 'style:text-properties');
@@ -214,6 +217,10 @@ function readProps(styleEl: XmlElement, fonts: Map<string, string>, inherited?: 
     if (sh) out.RES_CHRATR_SHADOWED = sh !== 'none';
     const outline = a('style:text-outline');
     if (outline) out.RES_CHRATR_CONTOUR = outline === 'true';
+    // XMLCharHiddenHdl: text:display "none" hides the text ("true" shows it; "condition" is not supported).
+    const display = a('text:display');
+    if (display === 'none') out.RES_CHRATR_HIDDEN = true;
+    else if (display === 'true') out.RES_CHRATR_HIDDEN = false;
     // SvxLanguageItem: fo:language and fo:country ("none" is no language).
     const lang = a('fo:language');
     if (lang) out.RES_CHRATR_LANGUAGE = lang === 'none' ? 'zxx' : [lang, a('fo:script'), a('fo:country')].filter((x) => x && x !== 'none').join('-');
@@ -262,6 +269,19 @@ function readProps(styleEl: XmlElement, fonts: Map<string, string>, inherited?: 
     if (box !== undefined) out.RES_BOX = box;
     const join = a('style:join-border');
     if (join) out.RES_PARATR_CONNECT_BORDER = join !== 'false';
+    // XMLTextDropCapImportContext: style:drop-cap, its character style resolved once the styles are read.
+    const dc = child(pp, 'style:drop-cap');
+    if (dc) {
+      const d = (k: string) => dc.attrs.get(k);
+      const nLines = parseInt(d('style:lines') ?? '1', 10) || 1;
+      const sLength = d('style:length') ?? '1';
+      if (nLines > 1) {
+        const drop: SwFormatDrop = { nLines: Math.min(nLines, 255), nChars: sLength === 'word' ? 1 : Math.max(1, Math.min(255, parseInt(sLength, 10) || 1)), bWholeWord: sLength === 'word', nDistance: toTwips(d('style:distance')) ?? 0, pCharFormat: null };
+        const sStyle = d('style:style-name');
+        if (sStyle) pendingDropStyles.set(drop, sStyle);
+        out.RES_PARATR_DROP = drop;
+      } else out.RES_PARATR_DROP = null;
+    }
     const ts = child(pp, 'style:tab-stops');
     if (ts) {
       out.RES_PARATR_TABSTOP = childElements(ts).filter((t) => t.name === 'style:tab-stop').map((t) => {
@@ -1703,6 +1723,13 @@ export async function ImportODT(bytes: Uint8Array, bRepairPackage = false): Prom
   // one that ends with a table gets an empty paragraph after it, so the cursor can go there.
   if (initialUsed && !initialIsPara && (nodes.node(nodes.BodyStart() + 1).IsTableNode() || nodes.node(nodes.BodyStart() + 1).IsSectionNode())) nodes.Remove(nodes.BodyStart());
   if (nodes.node(nodes.GetEndOfContent().GetIndex() - 1).IsEndNode()) nodes.MakeTextNode(nodes.GetEndOfContent().GetIndex(), standard);
+  // The drops' character styles, now that they are read (formats are replaced, not changed).
+  const resolveDrop = (set: SwAttrSet) => {
+    const drop = set.RES_PARATR_DROP, name = drop && pendingDropStyles.get(drop);
+    if (drop && name) set.RES_PARATR_DROP = { ...drop, pCharFormat: charFormats.get(name) ?? null };
+  };
+  for (const c of doc.m_aTextFormatColls.values()) resolveDrop(c.m_aSet);
+  for (const n of doc.allText()) resolveDrop(n.m_aSet);
   doc.SetUnmodified();
   const template = new TextDecoder().decode(files.get('mimetype') ?? new Uint8Array()).trim() === MIME_TEMPLATE;
   // SwGetExpField's late initialization (m_bLateInitialization): a field showing a variable shows
@@ -1745,7 +1772,11 @@ function paragraphProps(s: SwAttrSet, pageNumber?: number): string {
   if (s.RES_PARATR_CONNECT_BORDER === false) p.push('style:join-border="false"');
   // RES_PARATR_TOX_ID marks index paragraphs in the model only: text:table-of-content says it in ODF.
   const tabs = s.RES_PARATR_TABSTOP;
-  const tabXml = tabs ? `<style:tab-stops>${tabs.map((t) => `<style:tab-stop style:position="${twipsToCm(t.pos)}"${t.adjust === 'left' ? '' : ` style:type="${t.adjust === 'decimal' ? 'char' : t.adjust}"`}${t.adjust === 'decimal' ? ` style:char="${escapeXml(t.decimal)}"` : ''}${t.fill.trim() ? ` style:leader-style="dotted" style:leader-text="${escapeXml(t.fill)}"` : ''}/>`).join('')}</style:tab-stops>` : '';
+  // XMLTextDropCapExport, after the tab stops.
+  const d = s.RES_PARATR_DROP;
+  const dropXml = d === undefined ? '' : !d ? '<style:drop-cap/>'
+    : `<style:drop-cap style:length="${d.bWholeWord ? 'word' : d.nChars}" style:lines="${d.nLines}" style:distance="${twipsToCm(d.nDistance)}"${d.pCharFormat?.DerivedFrom() ? ` style:style-name="${styleId(d.pCharFormat.GetName())}"` : ''}/>`;
+  const tabXml = (tabs ? `<style:tab-stops>${tabs.map((t) => `<style:tab-stop style:position="${twipsToCm(t.pos)}"${t.adjust === 'left' ? '' : ` style:type="${t.adjust === 'decimal' ? 'char' : t.adjust}"`}${t.adjust === 'decimal' ? ` style:char="${escapeXml(t.decimal)}"` : ''}${t.fill.trim() ? ` style:leader-style="dotted" style:leader-text="${escapeXml(t.fill)}"` : ''}/>`).join('')}</style:tab-stops>` : '') + dropXml;
   if (tabXml) return `<style:paragraph-properties${p.length ? ` ${p.join(' ')}` : ''}>${tabXml}</style:paragraph-properties>`;
   return p.length ? `<style:paragraph-properties ${p.join(' ')}/>` : '';
 }
@@ -1778,6 +1809,7 @@ function textProps(s: SwAttrSet): string {
   }
   if (s.RES_CHRATR_SHADOWED !== undefined) p.push(`fo:text-shadow="${s.RES_CHRATR_SHADOWED ? '1pt 1pt' : 'none'}"`);
   if (s.RES_CHRATR_CONTOUR !== undefined) p.push(`style:text-outline="${s.RES_CHRATR_CONTOUR}"`);
+  if (s.RES_CHRATR_HIDDEN !== undefined) p.push(`text:display="${s.RES_CHRATR_HIDDEN ? 'none' : 'true'}"`);
   if (s.RES_CHRATR_LANGUAGE) {
     if (s.RES_CHRATR_LANGUAGE === 'zxx') p.push('fo:language="none" fo:country="none"');
     else { const [l, ...rest] = s.RES_CHRATR_LANGUAGE.split('-'); const country = rest.find((x) => /^[A-Z]{2}$|^\d{3}$/.test(x)); p.push(`fo:language="${l}"${country ? ` fo:country="${country}"` : ''}`); }

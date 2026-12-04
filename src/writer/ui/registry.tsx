@@ -49,10 +49,29 @@ const COMPARISON_PAGE: OptionsPage<Controller> = {
   },
 };
 
+/**
+ * Tools > Options > Writer > Formatting Aids (optformataidspage.ui, SwShdwCursorOptionsTabPage),
+ * reduced to its "Hidden characters": hidden text shown with View > Formatting Marks.
+ */
+const FORMATTING_AIDS_PAGE: OptionsPage<Controller> = {
+  id: 'formattingaids',
+  after: 'comparison',
+  label: () => t('options.formattingAids'),
+  render: (c) => <>
+    <h3>{t('options.displayFormatting')}</h3>
+    <label className="check"><input type="checkbox" name="hiddenchar" defaultChecked={c.viewOpt.m_nCoreOptions.bCharHidden} /> {t('options.hiddenChars')}</label>
+  </>,
+  apply: (c, f) => {
+    const bHidden = c.viewOpt.IsShowHiddenChar();
+    c.viewOpt.SetShowHiddenChar(f.get('hiddenchar') === 'on');
+    c.applyViewOptions(bHidden !== c.viewOpt.IsShowHiddenChar());
+  },
+};
+
 export const WRITER_REGISTRY: AppRegistry<Controller> = {
   commands: COMMANDS,
   ui: writerUi,
   popupControllers: POPUP_CONTROLLERS,
-  optionsPages: [WRITING_PAGE, COMPARISON_PAGE],
+  optionsPages: [WRITING_PAGE, COMPARISON_PAGE, FORMATTING_AIDS_PAGE],
   ribbon: WRITER_RIBBON,
 };

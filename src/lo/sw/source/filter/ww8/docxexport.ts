@@ -114,6 +114,8 @@ function rPrXml(s: SwCharAttrSet, charStyle?: string): string {
   if (s.RES_CHRATR_CROSSEDOUT !== undefined) o += s.RES_CHRATR_CROSSEDOUT ? '<w:strike/>' : '<w:strike w:val="false"/>';
   if (s.RES_CHRATR_CONTOUR !== undefined) o += s.RES_CHRATR_CONTOUR ? '<w:outline/>' : '<w:outline w:val="false"/>';
   if (s.RES_CHRATR_SHADOWED !== undefined) o += s.RES_CHRATR_SHADOWED ? '<w:shadow/>' : '<w:shadow w:val="false"/>';
+  // DocxAttributeOutput::CharHidden
+  if (s.RES_CHRATR_HIDDEN !== undefined) o += s.RES_CHRATR_HIDDEN ? '<w:vanish/>' : '<w:vanish w:val="false"/>';
   if (s.RES_CHRATR_COLOR !== undefined) o += `<w:color${attr('val', s.RES_CHRATR_COLOR ? color(s.RES_CHRATR_COLOR) : 'auto')}/>`;
   if (s.RES_CHRATR_FONTSIZE !== undefined) { const hp = Math.round(s.RES_CHRATR_FONTSIZE / 10); o += `<w:sz${attr('val', hp)}/><w:szCs${attr('val', hp)}/>`; }
   if (s.RES_CHRATR_UNDERLINE !== undefined) o += `<w:u${attr('val', { none: 'none', single: 'single', double: 'double', dotted: 'dotted', dash: 'dash', wave: 'wave' }[s.RES_CHRATR_UNDERLINE])}/>`;
