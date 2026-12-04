@@ -1088,6 +1088,10 @@
       "sw/source/core/text/txtfld.cxx": "a2e6b3deedbac281f7c3f76d7c18008c0fe2c8e7",
       "sw/source/core/text/txttab.cxx": "c7ae1bc27655355b2b0cca888e70425c01cf36f2"
     },
+    "src/lo/sw/source/core/text/txtdrop.ts": {
+      "sw/source/core/text/pordrop.hxx": "eb5a2aa0189296617b5bb197ee97f95c5aa342c3",
+      "sw/source/core/text/txtdrop.cxx": "681785bbbb0a589605bbf931f4478396f4c90def"
+    },
     "src/lo/sw/source/core/txtnode/txtedt.ts": {
       "sw/source/core/text/wrong.cxx": "5a0ac3da9d937b58fc3dccecac39fde51d753440",
       "sw/source/core/txtnode/txtedt.cxx": "ff5ddf3f68d04972cb0334e958f3e468b96fd47e"

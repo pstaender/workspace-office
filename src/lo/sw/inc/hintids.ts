@@ -233,6 +233,8 @@ export interface SwCharAttrs {
   RES_CHRATR_LANGUAGE: string;
   /** SvxBoxItem of characters (RES_CHRATR_BOX), reduced to one line around the text; null for none. */
   RES_CHRATR_BOX: SvxBorderLine | null;
+  /** SvxCharHiddenItem: hidden text, shown only with formatting marks and "Hidden characters" (RES_CHRATR_HIDDEN). */
+  RES_CHRATR_HIDDEN: boolean;
   /** SwFormatINetFormat: the hyperlink URL, or null (RES_TXTATR_INETFMT). */
   RES_TXTATR_INETFMT: string | null;
   /**
@@ -295,7 +297,16 @@ export interface SwParaAttrs {
   RES_PAGEDESC: SwFormatPageDesc | null;
   /** The tracked change of the paragraph's end mark: an inserted or deleted paragraph break. */
   RES_PARATR_REDLINE: SwRedlineData | null;
+  /** Drop caps (SwFormatDrop, RES_PARATR_DROP); null for none. */
+  RES_PARATR_DROP: SwFormatDrop | null;
 }
+
+/**
+ * SwFormatDrop: the first characters (`nChars`, or the first word with `bWholeWord`) of the
+ * paragraph as large as `nLines` lines, `nDistance` twips from the text, in the character style
+ * `pCharFormat` (null: the paragraph's own font).
+ */
+export interface SwFormatDrop { nLines: number; nChars: number; nDistance: number; bWholeWord: boolean; pCharFormat: SwCharFormat | null }
 
 export type SwAttrs = SwCharAttrs & SwParaAttrs;
 export type SwAttrSet = Partial<SwAttrs>;
@@ -317,6 +328,7 @@ export const POOL_DEFAULTS: SwAttrs = {
   RES_CHRATR_CONTOUR: false,
   RES_CHRATR_LANGUAGE: 'en-US',
   RES_CHRATR_BOX: null,
+  RES_CHRATR_HIDDEN: false,
   RES_TXTATR_INETFMT: null,
   RES_TXTATR_INETFMT_CHARFMT: null,
   RES_TXTATR_FIELD: null,
@@ -347,6 +359,7 @@ export const POOL_DEFAULTS: SwAttrs = {
   RES_PARATR_LIST_RESTARTVALUE: -1,
   RES_PARATR_LIST_ISCOUNTED: true,
   RES_PARATR_REDLINE: null,
+  RES_PARATR_DROP: null,
   RES_PAGEDESC: null,
   RES_FRAMEDIR: 'lr-tb',
 };

@@ -150,6 +150,16 @@ both read each other's.
 | The phonetic reading fields of Insert Index Entry appear with Asian language support. | They are not shown; marks keep phonetic readings from ODT files. | There is no Asian language support option. |
 | An index entry with its own text shows as a shaded space where it is, moving the text after it (with View > Field Shadings). | The shaded space is drawn over the text after it, which stays where it is. | Field shadings only paint; they do not change the layout. |
 
+## Hidden text and drop caps
+
+| LibreOffice | Here | Why |
+| --- | --- | --- |
+| Hidden characters show (dotted underline) when both View > Formatting Marks and Tools > Options > Writer > Formatting Aids > Hidden characters are on. | The same; the Formatting Aids page only has the Hidden characters box (the other formatting aids are not offered). | The other aids are not ported yet. |
+| Format > Paragraph has a Drop Caps tab with a preview and a Text box that replaces the paragraph's first characters. | Drop Caps is a section of the Paragraph and paragraph style dialogs, without the preview and the Text box. | The dialogs here are single pages; the preview needs the drop layout in a separate canvas. |
+| A drop of several characters is split where the font or script changes, each part in its own font. | The drop is one part, in the font of its first character with the drop's character style over it. | Simpler layout; mixed fonts within a drop cap are rare. |
+| Drop caps of documents made before 7.4 keep the punctuation's own height (DropCapPunctuation off). | Punctuation always keeps the baseline, as in new LibreOffice documents. | The compatibility option is not ported. |
+| DOCX export writes no drop caps (the export filter has no drop cap output). | The same; DOCX import turns Word's drop cap frame into a drop as LibreOffice does. | As LibreOffice. |
+
 ## Printing and PDF
 
 | LibreOffice | Here | Why |

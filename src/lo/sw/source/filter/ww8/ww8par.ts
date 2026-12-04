@@ -203,7 +203,7 @@ export async function ImportDOC(bytes: Uint8Array): Promise<ImportResult> {
   /** SwWW8ImplReader's character sprms (ww8par6.cxx Read_*), on top of `base`. */
   const applyChp = (g: Uint8Array | undefined, set: SwCharAttrSet, base: (k: keyof SwCharAttrSet) => unknown, extra?: { charStyle?: number; special?: boolean; rmark?: { ins: boolean; del: boolean; ibst: number; dttm: number; ibstDel?: number; dttmDel?: number } }) => {
     if (!g) return;
-    const tog = (op: Uint8Array, k: 'RES_CHRATR_WEIGHT' | 'RES_CHRATR_POSTURE' | 'RES_CHRATR_CROSSEDOUT' | 'RES_CHRATR_CONTOUR' | 'RES_CHRATR_SHADOWED') => { set[k] = toggle(op[0] ?? 0, !!(set[k] ?? base(k))); };
+    const tog = (op: Uint8Array, k: 'RES_CHRATR_WEIGHT' | 'RES_CHRATR_POSTURE' | 'RES_CHRATR_CROSSEDOUT' | 'RES_CHRATR_CONTOUR' | 'RES_CHRATR_SHADOWED' | 'RES_CHRATR_HIDDEN') => { set[k] = toggle(op[0] ?? 0, !!(set[k] ?? base(k))); };
     ForEachSprm(g, (id, op) => {
       switch (id) {
         case 0x0835: tog(op, 'RES_CHRATR_WEIGHT'); break; // sprmCFBold
@@ -211,6 +211,7 @@ export async function ImportDOC(bytes: Uint8Array): Promise<ImportResult> {
         case 0x0837: case 0x2a53: tog(op, 'RES_CHRATR_CROSSEDOUT'); break; // sprmCFStrike, sprmCFDStrike
         case 0x0838: tog(op, 'RES_CHRATR_CONTOUR'); break; // sprmCFOutline
         case 0x0839: tog(op, 'RES_CHRATR_SHADOWED'); break; // sprmCFShadow
+        case 0x083c: tog(op, 'RES_CHRATR_HIDDEN'); break; // sprmCFVanish (Read_BoldUsw's hidden)
         case 0x083a: if (toggle(op[0] ?? 0, set.RES_CHRATR_CASEMAP === 'smallcaps')) set.RES_CHRATR_CASEMAP = 'smallcaps'; else if (set.RES_CHRATR_CASEMAP === 'smallcaps') set.RES_CHRATR_CASEMAP = 'none'; break;
         case 0x083b: if (toggle(op[0] ?? 0, set.RES_CHRATR_CASEMAP === 'uppercase')) set.RES_CHRATR_CASEMAP = 'uppercase'; else if (set.RES_CHRATR_CASEMAP === 'uppercase') set.RES_CHRATR_CASEMAP = 'none'; break;
         case 0x2a3e: set.RES_CHRATR_UNDERLINE = Kul(op[0] ?? 0); break; // sprmCKul

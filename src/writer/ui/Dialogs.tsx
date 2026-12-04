@@ -6,6 +6,7 @@ import { CreateAutoContour } from '@lo/svx/source/dialog/_contdlg.ts';
 import { t } from '@shell/i18n.ts';
 import { languageName } from '@shell/spell.ts';
 import type { Controller } from '../controller.ts';
+import type { SwCharFormat } from '@lo/sw/inc/format.ts';
 import {
   About, Actions, ClearData, CreateCopy, Documents, Download, Field, MessageQuery, Modal, Options, Panel, QuerySave, RepairPackage, SaveVersion, Tabs, Versions, WorkspaceExport, WorkspaceImport,
 } from '@shell/ui/Dialogs.tsx';
@@ -77,6 +78,7 @@ function CharFields({ c, get }: { c: Controller; get: Get }) {
       <label className="check"><input name="strike" type="checkbox" defaultChecked={get('RES_CHRATR_CROSSEDOUT')} /> Strikethrough</label>
       <label className="check"><input name="outline" type="checkbox" defaultChecked={get('RES_CHRATR_CONTOUR')} /> Outline</label>
       <label className="check"><input name="shadow" type="checkbox" defaultChecked={get('RES_CHRATR_SHADOWED')} /> Shadow</label>
+      <label className="check"><input name="hidden" type="checkbox" defaultChecked={get('RES_CHRATR_HIDDEN')} /> {t('char.hidden')}</label>
     </>
   );
 }
@@ -90,8 +92,49 @@ const readCharFields = (f: FormData): SwCharAttrSet => ({
   RES_CHRATR_COLOR: f.get('auto') ? null : String(f.get('color')),
   RES_CHRATR_CASEMAP: String(f.get('casemap')) as SvxCaseMap,
   RES_CHRATR_OVERLINE: String(f.get('overline')) as FontLineStyle,
-  RES_CHRATR_CONTOUR: !!f.get('outline'), RES_CHRATR_SHADOWED: !!f.get('shadow'),
+  RES_CHRATR_CONTOUR: !!f.get('outline'), RES_CHRATR_SHADOWED: !!f.get('shadow'), RES_CHRATR_HIDDEN: !!f.get('hidden'),
 });
+
+/**
+ * Format > Paragraph > Drop Caps (SwDropCapsPage, dropcapspage.ui), without its preview and the
+ * Text box that replaces the paragraph's first characters.
+ */
+function DropCapsFields({ c, get }: { c: Controller; get: Get }) {
+  const d = get('RES_PARATR_DROP');
+  const [on, setOn] = useState(!!d);
+  const [whole, setWhole] = useState(!!d?.bWholeWord);
+  const styles = [...c.sh.m_pDoc.m_aCharFormats.values()].filter((f) => f.DerivedFrom());
+  return (
+    <fieldset className="dropcaps">
+      <legend>{t('drop.title')}</legend>
+      <label className="check"><input name="drop" type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} /> {t('drop.show')}</label>
+      <label className="check"><input name="dropword" type="checkbox" checked={whole} disabled={!on} onChange={(e) => setWhole(e.target.checked)} /> {t('drop.wholeWord')}</label>
+      <Field label={t('drop.chars')}><input name="dropchars" type="number" min={1} max={9} disabled={!on || whole} defaultValue={d?.nChars ?? 1} /></Field>
+      <Field label={t('drop.lines')}><input name="droplines" type="number" min={2} max={9} disabled={!on} defaultValue={d?.nLines ?? 3} /></Field>
+      <Field label={t('drop.distance')}><input name="dropdist" type="number" step="any" min={0} disabled={!on} defaultValue={toCm(d?.nDistance ?? 0)} /></Field>
+      <Field label={t('drop.style')}>
+        <select name="dropstyle" disabled={!on} defaultValue={d?.pCharFormat?.GetName() ?? ''}>
+          <option value="">{t('drop.noStyle')}</option>
+          {styles.map((f) => <option key={f.GetName()} value={f.GetName()}>{f.GetName()}</option>)}
+        </select>
+      </Field>
+    </fieldset>
+  );
+}
+
+/** SwDropCapsPage::FillSet: the drop, or none. */
+function readDropCapsFields(c: Controller, f: FormData): SwAttrSet {
+  if (!f.get('drop')) return { RES_PARATR_DROP: null };
+  const clamp = (v: unknown, lo: number, hi: number, dflt: number) => Math.max(lo, Math.min(hi, parseInt(String(v), 10) || dflt));
+  const style = String(f.get('dropstyle') ?? '');
+  return {
+    RES_PARATR_DROP: {
+      nLines: clamp(f.get('droplines'), 2, 9, 3), nChars: f.get('dropchars') === null ? 1 : clamp(f.get('dropchars'), 1, 9, 1),
+      bWholeWord: !!f.get('dropword'), nDistance: Math.max(0, fromCm(String(f.get('dropdist') ?? '0'))),
+      pCharFormat: style ? c.sh.m_pDoc.FindCharFormatByName(style) ?? null : null,
+    },
+  };
+}
 
 /** cui's paragraph tabs (Indents & Spacing, Alignment, Text Flow), reduced. */
 function ParaFields({ get }: { get: Get }) {
@@ -149,13 +192,15 @@ function Paragraph({ c }: { c: Controller }) {
   const n = c.sh.m_pCursor.GetPoint().GetNode();
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    c.sh.SetParaAttr(readParaFields(new FormData(e.currentTarget)));
+    const f = new FormData(e.currentTarget);
+    c.sh.SetParaAttr({ ...readParaFields(f), ...readDropCapsFields(c, f) });
     c.setDialog(null);
   };
   return (
     <Modal c={c} title="Paragraph">
       <form onSubmit={submit}>
         <ParaFields get={(k) => n.GetAttr(k)} />
+        <DropCapsFields c={c} get={(k) => n.GetAttr(k)} />
         <Actions c={c} />
       </form>
     </Modal>
@@ -175,12 +220,14 @@ function StyleDialog({ c }: { c: Controller }) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
     const parent = isStandard ? null : doc.FindTextFormatCollByName(String(f.get('parent'))) ?? null;
-    const wanted: SwAttrSet = { ...readParaFields(f), ...readCharFields(f) };
+    const wanted: SwAttrSet = { ...readParaFields(f), ...readDropCapsFields(c, f), ...readCharFields(f) };
     // Keep the style's own values, and add those that now differ from what it would inherit.
     const set: SwAttrSet = {};
     for (const [k, v] of Object.entries(wanted) as [keyof SwAttrs, unknown][]) {
       const inherited = parent ? parent.GetFormatAttr(k) : POOL_DEFAULTS[k];
-      if (k in coll.m_aSet || JSON.stringify(inherited) !== JSON.stringify(v)) (set as Record<string, unknown>)[k] = v;
+      // A drop refers to its character style, which is compared by name.
+      const json = (x: unknown) => JSON.stringify(x, (key, y: unknown) => (key === 'pCharFormat' ? (y as SwCharFormat | null)?.GetName() ?? null : y));
+      if (k in coll.m_aSet || json(inherited) !== json(v)) (set as Record<string, unknown>)[k] = v;
     }
     for (const [k, v] of Object.entries(coll.m_aSet)) if (!(k in set)) (set as Record<string, unknown>)[k] = v;
     doc.ChgFormatColl(c.sh.m_pCursor, coll, {
@@ -203,6 +250,7 @@ function StyleDialog({ c }: { c: Controller }) {
         <Field label="Next style"><select name="next" defaultValue={coll.GetNextTextFormatColl().GetName()}>{names.map((x) => <option key={x}>{x}</option>)}</select></Field>
         <h3>Indents, spacing and flow</h3>
         <ParaFields get={(k) => coll.GetFormatAttr(k)} />
+        <DropCapsFields c={c} get={(k) => coll.GetFormatAttr(k)} />
         <h3>Font</h3>
         <CharFields c={c} get={(k) => coll.GetFormatAttr(k)} />
         <Actions c={c} />

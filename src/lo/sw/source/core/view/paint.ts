@@ -77,6 +77,15 @@ function paintPortion(ctx: CanvasRenderingContext2D, node: SwTextNode, text: str
   const f = p.font;
   if (f.hidden) return;
   const slice = text.slice(p.nStart, p.nStart + p.nLen);
+  if (p.pDrop) {
+    // SwTextPainter::PaintDropPortion and SwDropPortion::PaintDrop: from the top of the first
+    // line down to the drop's baseline, the glyphs' descent above it; the background covers the drop.
+    const d = p.pDrop;
+    const dropBase = lineTop + d.nDropHeight;
+    if (f.background) { ctx.fillStyle = f.background; ctx.fillRect(x, lineTop, p.nWidth - d.nDistance, d.nDropHeight + d.nDropDescent); }
+    DrawText(ctx, f, slice, x, dropBase + d.nY, p.nWidth - d.nDistance, f.color ?? autoColor, 0, false);
+    return;
+  }
   let extra = 0;
   if (spaceAdd) for (const c of slice) if (c === ' ') extra += spaceAdd;
   if (f.background && p.kind === 'text') {

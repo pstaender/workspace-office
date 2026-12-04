@@ -23,6 +23,7 @@ import type { SwTextNode } from '../../../inc/ndtxt.ts';
 import type { SwNodeNum } from '../doc/list.ts';
 import { GetAuthorColor } from '../../uibase/app/swmodul1.ts';
 import { GetFormula } from '../../../../starmath/source/document.ts';
+import { CalcDropHeight, CalcFontSize, DropFont, DropTextWidth, GetDropLen, GuessDropHeight, type DropHeight, type SwDropPortion } from './txtdrop.ts';
 
 /** The measurer formulas were last arranged with: frames anchored outside the text draw with it. */
 let lastMeasurer: TextMeasurer | null = null;
@@ -87,8 +88,10 @@ export interface SwFont extends FontDesc {
   outline?: boolean;
   /** Text in a tracked change (SwRedlineItr): its type, for the change bar. */
   redline?: 'Insert' | 'Delete';
-  /** Deleted text while changes are not shown: it takes no space and is not painted. */
+  /** Deleted text while changes are not shown, or hidden text: it takes no space and is not painted. */
   hidden?: boolean;
+  /** Text with RES_CHRATR_HIDDEN (shown with a dotted underline when the view shows hidden characters). */
+  hiddenChar?: boolean;
   /** The character border (SwFont::m_aTopBorder and the other sides, one line here). */
   box?: SvxBorderLine | null;
   /** Text of an index entry (SwToxPortion), or the placeholder of one (SwIsoToxPortion): shaded with fields. */
@@ -136,6 +139,8 @@ export interface SwLinePortion {
   pFly?: SwFlyCnt;
   /** The bidi embedding level (SwScriptInfo's direction runs); odd runs right to left. */
   nLevel?: number;
+  /** The drop cap of the paragraph's first line (SwDropPortion): its text is painted lines high. */
+  pDrop?: SwDropPortion;
 }
 
 export interface SwLineLayout {
@@ -158,7 +163,9 @@ export interface SwLineLayout {
 export interface SwParaPortion { lines: SwLineLayout[]; nHeight: number }
 
 export function fontAt(node: SwTextNode, pos: number): SwFont {
-  const f = fontAtNoRedline(node, pos);
+  let f = fontAtNoRedline(node, pos);
+  // SwAttrHandler::FontChg for RES_CHRATR_HIDDEN: hidden text the view shows is underlined dotted.
+  if (node.GetCharAttrAt('RES_CHRATR_HIDDEN', pos)) f = { ...f, underline: 'dotted', hiddenChar: true };
   // SwRedlineItr::FillHints with SwModule::GetInsertAuthorAttr / GetDeletedAuthorAttr: insertions
   // underlined, deletions struck through, both in the author's colour.
   const r = node.GetCharAttrAt('RES_TXTATR_REDLINE', pos);
@@ -282,7 +289,33 @@ function graphemeFloor(t: string, i: number): number {
 
 interface Run { start: number; end: number; font: SwFont }
 
-function buildRuns(node: SwTextNode, hideDeleted = false): Run[] {
+/**
+ * SwScriptInfo::CalcHiddenRanges, reduced to the hidden character attribute: the ranges [start,
+ * end) of hidden text. An empty paragraph is hidden when its own attributes hide it.
+ */
+export function CalcHiddenRanges(node: SwTextNode): [number, number][] {
+  const text = node.GetText();
+  if (!text) return node.GetAttr('RES_CHRATR_HIDDEN') ? [[0, 0]] : [];
+  const out: [number, number][] = [];
+  const cuts = new Set<number>([0, text.length]);
+  for (const h of node.m_aHints) { cuts.add(h.nStart); cuts.add(h.nEnd); }
+  const sorted = [...cuts].filter((c) => c >= 0 && c <= text.length).sort((a, b) => a - b);
+  for (let i = 0; i + 1 < sorted.length; i++) {
+    const a = sorted[i]!, b = sorted[i + 1]!;
+    if (a === b || !node.GetCharAttrAt('RES_CHRATR_HIDDEN', a)) continue;
+    const last = out.at(-1);
+    if (last && last[1] === a) last[1] = b; else out.push([a, b]);
+  }
+  return out;
+}
+
+/** SwTextNode::HasHiddenCharAttribute(true) (bHiddenCharsHidePara): all of the paragraph's text is hidden. */
+export function HiddenCharsHidePara(node: SwTextNode): boolean {
+  const r = CalcHiddenRanges(node)[0];
+  return !!r && r[0] === 0 && r[1] >= node.GetText().length;
+}
+
+function buildRuns(node: SwTextNode, hideDeleted = false, hideHidden = false): Run[] {
   const text = node.GetText();
   const cuts = new Set<number>([0, text.length]);
   for (const h of node.m_aHints) { cuts.add(h.nStart); cuts.add(h.nEnd); }
@@ -290,7 +323,7 @@ function buildRuns(node: SwTextNode, hideDeleted = false): Run[] {
   const runs: Run[] = [];
   for (let i = 0; i + 1 < sorted.length; i++) {
     const font = fontAt(node, sorted[i]!);
-    runs.push({ start: sorted[i]!, end: sorted[i + 1]!, font: hideDeleted && font.redline === 'Delete' ? { ...font, hidden: true } : font });
+    runs.push({ start: sorted[i]!, end: sorted[i + 1]!, font: (hideDeleted && font.redline === 'Delete') || (hideHidden && font.hiddenChar) ? { ...font, hidden: true } : font });
   }
   return runs;
 }
@@ -409,14 +442,53 @@ const MIN_SEG = 283;
  * spans with an SwFlyPortion gap; justification and centring then apply to no span). `nStart`
  * formats a follow frame from that offset.
  */
+type FormatOptions = { lineArea?: LineAreaFn; nStart?: number; hideDeleted?: boolean; hideHidden?: boolean; propLineSpacingShrinksFirstLine?: boolean; tabAtLeftIndentForParaInList?: boolean };
+
+/** A drop cap as a paragraph's first line takes it: its length, scaled font, width and height. */
+interface DropLayout { nLen: number; font: SwFont; nWidth: number; nDistance: number; portion: SwDropPortion }
+
+/**
+ * SwTextFormatter::FormatImpl with the drop caps of SwTextFormatter::NewDropPortion: a paragraph
+ * with SwFormatDrop is formatted once with the drop height guessed from its font
+ * (GuessDropHeight), and again when the lines give another height (CalcDropHeight, IsOnceMore).
+ */
 export function FormatParagraph(node: SwTextNode, nAreaWidth: number, m: TextMeasurer, num?: SwNodeNum, expand: FieldExpander = DefaultExpand,
-  footnote: (id: string) => string = () => '1', opt: { lineArea?: LineAreaFn; nStart?: number; hideDeleted?: boolean; propLineSpacingShrinksFirstLine?: boolean; tabAtLeftIndentForParaInList?: boolean } = {}): SwParaPortion {
+  footnote: (id: string) => string = () => '1', opt: FormatOptions = {}): SwParaPortion {
+  const pDropFormat = (opt.nStart ?? 0) === 0 && node.GetAttr('RES_FRAMEDIR') !== 'rl-tb' ? node.GetAttr('RES_PARATR_DROP') : null;
+  // A drop of one line is formatted as normal text (SwDropPortion::Format with m_nLines 1).
+  const nPorLen = pDropFormat && pDropFormat.nLines > 1 ? GetDropLen(node, pDropFormat.bWholeWord ? 0 : pDropFormat.nChars) : 0;
+  if (!pDropFormat || !nPorLen || HiddenCharsHidePara(node)) return FormatParagraphImpl(node, nAreaWidth, m, num, expand, footnote, opt, null);
   const text = node.GetText();
+  const aStr = text.slice(0, nPorLen);
+  const rFnt = DropFont(node, pDropFormat);
+  const make = (h: DropHeight): DropLayout => {
+    const { font, nDescent } = CalcFontSize(m, rFnt, aStr, h.nDropHeight, !pDropFormat.bWholeWord);
+    return {
+      nLen: nPorLen, font, nWidth: DropTextWidth(m, font, aStr), nDistance: pDropFormat.nDistance,
+      portion: { nLines: h.nDropLines, nDropHeight: h.nDropHeight, nDropDescent: h.nDropDescent, nY: -nDescent, nDistance: pDropFormat.nDistance },
+    };
+  };
+  // first round: the height of a line of the text after the drop
+  const fm = m.GetFontMetric(fontAt(node, Math.min(nPorLen, Math.max(0, text.length - 1))));
+  const guess = GuessDropHeight(pDropFormat.nLines, fm.ascent, fm.ascent + fm.descent);
+  const para = FormatParagraphImpl(node, nAreaWidth, m, num, expand, footnote, opt, make(guess));
+  const calc = CalcDropHeight(para.lines, pDropFormat.nLines);
+  // A paragraph of one line has no drop.
+  if (calc.nDropLines < 2) return FormatParagraphImpl(node, nAreaWidth, m, num, expand, footnote, opt, null);
+  if (calc.nDropLines === guess.nDropLines && calc.nDropHeight === guess.nDropHeight) return para;
+  return FormatParagraphImpl(node, nAreaWidth, m, num, expand, footnote, opt, make(calc));
+}
+
+function FormatParagraphImpl(node: SwTextNode, nAreaWidth: number, m: TextMeasurer, num: SwNodeNum | undefined, expand: FieldExpander,
+  footnote: (id: string) => string, opt: FormatOptions, drop: DropLayout | null): SwParaPortion {
+  const text = node.GetText();
+  /** SwTextMargin's mnDropLeft: where the lines beside the drop start (the drop's start and width). */
+  let nDropLeft = 0;
   const lr = ListIndents(node, num);
   const tabStops = node.GetAttr('RES_PARATR_TABSTOP');
   const adjust = node.GetAttr('RES_PARATR_ADJUST');
   const spacing = node.GetAttr('RES_PARATR_LINESPACING');
-  const runs = buildRuns(node, opt.hideDeleted);
+  const runs = buildRuns(node, opt.hideDeleted, opt.hideHidden);
   // SvxFrameDirection: a right-to-left paragraph is formatted from its start (right) edge; its
   // indents are "before" and "after" text, while its alignment stays physical (SvxAdjust).
   const rtl = node.GetAttr('RES_FRAMEDIR') === 'rl-tb';
@@ -538,6 +610,17 @@ export function FormatParagraph(node: SwTextNode, nAreaWidth: number, m: TextMea
       x = width;
     }
 
+    if (isFirst && drop) {
+      // SwDropPortion::Format: the drop's text and the distance to the text, if that fits.
+      const nWidth = drop.nWidth + (drop.nWidth + drop.nDistance > avail - x ? 0 : drop.nDistance);
+      portions.push({ kind: 'text', nStart: pos, nLen: drop.nLen, nX: x, nWidth, font: drop.font, pDrop: { ...drop.portion, nDistance: nWidth - drop.nWidth } });
+      nDropLeft = x + nWidth;
+      x += nWidth;
+      pos += drop.nLen;
+      // The line does not break inside or before the drop.
+      minBreak = pos;
+    }
+
     const inLastSeg = () => segIdx === segs.length - 1;
     const hasContent = () => portions.some((p) => p.kind !== 'number' && p.nStart >= minBreak && !(p.kind === 'fly' && !p.pFly));
 
@@ -545,6 +628,12 @@ export function FormatParagraph(node: SwTextNode, nAreaWidth: number, m: TextMea
       while (runIdx < runs.length && !overflow && !hardBreak) {
         const run = runs[runIdx]!;
         if (pos >= run.end) { runIdx++; continue; }
+        if (run.font.hidden) {
+          // SwHiddenTextPortion: hidden text, with its tabs, fields and objects, takes no space.
+          portions.push({ kind: 'text', nStart: pos, nLen: run.end - pos, nX: x, nWidth: 0, font: run.font });
+          pos = run.end;
+          continue;
+        }
         const c = text[pos]!;
         if (c === CH_TAB) {
           postFormatTab();
@@ -670,11 +759,12 @@ export function FormatParagraph(node: SwTextNode, nAreaWidth: number, m: TextMea
     }
 
     // Empty lines take their height from the font at their position.
-    const font = portions.find((p) => p.kind !== 'fly' || p.pFly)?.font ?? fontAt(node, Math.min(pos, Math.max(0, text.length - 1)));
+    const font = portions.find((p) => (p.kind !== 'fly' || p.pFly) && !p.font.hidden && !p.pDrop)?.font ?? fontAt(node, Math.min(pos, Math.max(0, text.length - 1)));
     let ascent = 0, descent = 0;
     // SwLineLayout's text height: that of the text portions; as-character objects only raise the line.
     let textAscent = 0, textDescent = 0;
-    const measured = portions.filter((p) => p.kind !== 'fly' || p.pFly);
+    // The drop portion has the height of the text (SwDropPortion's Height( rInf.GetTextHeight() )).
+    const measured = portions.filter((p) => (p.kind !== 'fly' || p.pFly) && !p.font.hidden && !p.pDrop);
     for (const p of measured.length ? measured : [{ font } as SwLinePortion]) {
       if (p.pFly) {
         // SwAsCharAnchoredObjectPosition: on the baseline, or with its own baseline on it.
@@ -765,7 +855,9 @@ export function FormatParagraph(node: SwTextNode, nAreaWidth: number, m: TextMea
   /** The spans for a line, or null when an object blocks it entirely (then `skip` is set). */
   let skip = 0;
   const spansFor = (isFirst: boolean, height: number): [number, number][] | null => {
-    const leftIndent = lr.left + (isFirst ? lr.firstLine : 0);
+    // SwTextMargin::GetLeftMargin: the lines beside the drop start after it.
+    const nLineNr = lines.length + 1;
+    const leftIndent = drop && nLineNr !== 1 && nLineNr <= drop.portion.nLines ? lr.left + lr.firstLine + nDropLeft : lr.left + (isFirst ? lr.firstLine : 0);
     const own: [number, number] = [leftIndent, Math.max(leftIndent + 1, nAreaWidth - lr.right)];
     const area = opt.lineArea?.(lineTop, height);
     if (!area) return [own];

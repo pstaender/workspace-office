@@ -48,7 +48,7 @@ import { WriterCollab, type CollabHost, type WriterPresence } from './collab.ts'
 
 /** The view options kept in the user profile (SwMasterUsrPref): rulers and grid. */
 const LS_VIEW_OPTIONS = 'writer:viewoptions';
-interface StoredViewOptions { anyRuler: boolean; hRuler: boolean; vRuler: boolean; grid: boolean; snap: boolean; crossHair: boolean }
+interface StoredViewOptions { anyRuler: boolean; hRuler: boolean; vRuler: boolean; grid: boolean; snap: boolean; crossHair: boolean; hiddenChar?: boolean }
 
 /** SwView::ExecDraw's SID_DRAW_TEXT and SID_DRAW_TEXT_VERTICAL, armed as the shape to draw. */
 export const DRAW_TEXT = 'SID_DRAW_TEXT', DRAW_TEXT_VERTICAL = 'SID_DRAW_TEXT_VERTICAL';
@@ -166,6 +166,7 @@ export class Controller extends AppController<SwDoc, Exclude<DialogId, null>, Vi
       if (v) {
         o.SetViewAnyRuler(v.anyRuler); o.SetViewHRuler(v.hRuler); o.SetViewVRuler(v.vRuler);
         o.SetGridVisible(v.grid); o.SetSnap(v.snap); o.SetCrossHair(v.crossHair);
+        if (v.hiddenChar !== undefined) o.SetShowHiddenChar(v.hiddenChar);
       }
     } catch { /* defaults */ }
     return o;
@@ -173,13 +174,21 @@ export class Controller extends AppController<SwDoc, Exclude<DialogId, null>, Vi
   /** SwView::ExecViewOptions: applies a changed view option, laying out again for Screen View. */
   applyViewOptions(relayout = false): void {
     const o = this.viewOpt;
-    const v: StoredViewOptions = { anyRuler: o.IsViewAnyRuler(), hRuler: o.IsViewHRuler(true), vRuler: o.IsViewVRuler(true), grid: o.m_nCoreOptions.bGridVisible, snap: o.IsSnap(), crossHair: o.IsCrossHair() };
+    const v: StoredViewOptions = { anyRuler: o.IsViewAnyRuler(), hRuler: o.IsViewHRuler(true), vRuler: o.IsViewVRuler(true), grid: o.m_nCoreOptions.bGridVisible, snap: o.IsSnap(), crossHair: o.IsCrossHair(), hiddenChar: o.m_nCoreOptions.bCharHidden };
     try { localStorage.setItem(LS_VIEW_OPTIONS, JSON.stringify(v)); } catch { /* storage may be unavailable */ }
     if (relayout) this.sh.m_pRoot.Layout();
     this.notify();
   }
-  /** View > Formatting Marks (SwViewOption::IsViewMetaChars). */
-  showControlCodes = false;
+  /**
+   * View > Formatting Marks (SwViewOption::IsViewMetaChars). Hidden text shows with them when
+   * Tools > Options > Writer > Formatting Aids says so, so the layout follows.
+   */
+  get showControlCodes(): boolean { return this.viewOpt.IsViewMetaChars(); }
+  set showControlCodes(on: boolean) {
+    const bHidden = this.viewOpt.IsShowHiddenChar();
+    this.viewOpt.SetViewMetaChars(on);
+    if (bHidden !== this.viewOpt.IsShowHiddenChar()) this.sh.m_pRoot.Layout();
+  }
   /** View > Navigator (F5): the Navigator beside the document, kept for later sessions. */
   navigator = (() => { try { return readSetting('writer:navigator') === 'true'; } catch { return false; } })();
   toggleNavigator(on = !this.navigator): void {

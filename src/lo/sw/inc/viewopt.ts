@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 // @upstream sw/inc/viewopt.hxx partial
 // @upstream sw/source/uibase/config/viewopt.cxx partial
-// Only the options of View > Web, View > Rulers and View > Grid and Helplines. The snap size is
+// Only the options of View > Web, View > Rulers, View > Grid and Helplines, View > Formatting
+// Marks and the hidden characters of Tools > Options > Writer > Formatting Aids (on, as
+// Office.Writer/Content/NonprintingCharacter/HiddenCharacter loads it over the constructor's). The snap size is
 // the metric one (1 cm); upstream uses 1/2" where the locale measures in inches. The rulers'
 // defaults are those of Office.Writer/Layout/Window (HorizontalRuler on, VerticalRuler off),
 // which SwMasterUsrPref loads over the constructor's.
@@ -29,7 +31,7 @@ const COL_GRAY7 = '#666666';
 
 export class SwViewOption {
   /** ViewOptFlags1, the bits of SwViewShell used here. */
-  m_nCoreOptions = { bSnap: false, bGridVisible: false, bCrosshair: false };
+  m_nCoreOptions = { bSnap: false, bGridVisible: false, bCrosshair: false, bCharHidden: true, bViewMetachars: false };
   m_nUIOptions: number;
   /** Describes horizontal and vertical snap. */
   m_aSnapSize = new Size();
@@ -63,6 +65,14 @@ export class SwViewOption {
 
   IsGridVisible(): boolean { return !this.m_bReadonly && this.m_nCoreOptions.bGridVisible; }
   SetGridVisible(b: boolean): void { this.m_nCoreOptions.bGridVisible = b; }
+
+  IsViewMetaChars(): boolean { return !this.m_bReadonly && this.m_nCoreOptions.bViewMetachars; }
+  SetViewMetaChars(b: boolean): void { this.m_nCoreOptions.bViewMetachars = b; }
+
+  IsShowHiddenChar(bHard = false): boolean {
+    return !this.m_bReadonly && this.m_nCoreOptions.bCharHidden && (this.m_nCoreOptions.bViewMetachars || bHard);
+  }
+  SetShowHiddenChar(b: boolean): void { this.m_nCoreOptions.bCharHidden = b; }
 
   IsCrossHair(): boolean { return this.m_nCoreOptions.bCrosshair; }
   SetCrossHair(b: boolean): void { this.m_nCoreOptions.bCrosshair = b; }

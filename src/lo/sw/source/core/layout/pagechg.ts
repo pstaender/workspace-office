@@ -33,6 +33,7 @@
 // area and as high as their content, without headers and footers, page breaks or page style
 // changes. Upstream also widens them to the widest table or object (SwRootFrame::GetBrowseWidth);
 // here they keep the visible width.
+import { HiddenCharsHidePara } from '../text/itrform2.ts';
 import { DocInfoExpandImpl, SetContent, SwDocStatFieldType, SwDocStatSubType } from '../fields/docufld.ts';
 import { GetUpdatedDocStat, type SwDocStat } from '../doc/DocumentStatisticsManager.ts';
 import { GatherGetRefFields, GetExpand, SetExpand, UpdateField, type SwRefContext } from '../fields/reffld.ts';
@@ -500,18 +501,20 @@ export class SwRootFrame {
   private format(node: SwTextNode, width: number, opt?: { lineArea?: LineAreaFn; nStart?: number }): SwParaPortion {
     // Lines around objects depend on where the paragraph is: never cached.
     const hideDeleted = !this.doc.m_pDocumentRedlineManager.m_bShow;
+    // sw::IsShowHiddenChars: hidden text takes no space unless the view shows it.
+    const hideHidden = !this.m_pViewOpt.IsShowHiddenChar();
     if (opt?.lineArea || opt?.nStart) {
-      return FormatParagraph(node, width, this.m, this.m_aNums.get(node), this.expand, (id) => this.m_aFootnoteNums.get(id) ?? '', { ...opt, hideDeleted, propLineSpacingShrinksFirstLine: this.doc.m_bPropLineSpacingShrinksFirstLine, tabAtLeftIndentForParaInList: this.doc.m_bTabAtLeftIndentForParagraphsInList });
+      return FormatParagraph(node, width, this.m, this.m_aNums.get(node), this.expand, (id) => this.m_aFootnoteNums.get(id) ?? '', { ...opt, hideDeleted, hideHidden, propLineSpacingShrinksFirstLine: this.doc.m_bPropLineSpacingShrinksFirstLine, tabAtLeftIndentForParaInList: this.doc.m_bTabAtLeftIndentForParagraphsInList });
     }
     const hit = this.cache.get(node);
     const num = this.m_aNums.get(node);
     // Paragraphs with fields depend on the page context.
-    const fields = node.GetText().includes(CH_TXTATR_BREAKWORD)
+    const fields = (hideHidden ? 'h' : 's') + (node.GetText().includes(CH_TXTATR_BREAKWORD)
       ? `${this.m_nPage}/${this.m_nPageCount}/${this.m_nPageNumType}/${node.m_aHints.filter((h) => h.aAttrs.RES_TXTATR_FIELD?.type === 'DocInfo' || h.aAttrs.RES_TXTATR_FIELD?.type === 'DocStat' || h.aAttrs.RES_TXTATR_FIELD?.type === 'TableOfAuthorities' || IsVarField(h.aAttrs.RES_TXTATR_FIELD)).map((h) => this.expand(h.aAttrs.RES_TXTATR_FIELD!)).join(',')}/${new Date().toDateString()}/${node.m_aHints.filter((h) => h.aAttrs.RES_TXTATR_FTN).map((h) => this.m_aFootnoteNums.get(h.aAttrs.RES_TXTATR_FTN!.id)).join(',')}/${node.m_aHints.filter((h) => h.aAttrs.RES_TXTATR_FIELD?.type === 'Sequence').map((h) => this.m_aSeqNums.get(h.aAttrs.RES_TXTATR_FIELD!)).join(',')}/${node.m_aHints.filter((h) => h.aAttrs.RES_TXTATR_FIELD?.type === 'GetRef').map((h) => this.m_aRefTexts.get(h.aAttrs.RES_TXTATR_FIELD!)).join('\u0000')}`
-      : '';
+      : '');
     const format = this.doc.m_nFormatVersion;
     if (hit && hit.version === node.m_nVersion && hit.format === format && hit.width === width && sameNum(hit.num, num) && hit.fields === fields) return hit.para;
-    const para = FormatParagraph(node, width, this.m, num, this.expand, (id) => this.m_aFootnoteNums.get(id) ?? '', { hideDeleted, propLineSpacingShrinksFirstLine: this.doc.m_bPropLineSpacingShrinksFirstLine, tabAtLeftIndentForParaInList: this.doc.m_bTabAtLeftIndentForParagraphsInList });
+    const para = FormatParagraph(node, width, this.m, num, this.expand, (id) => this.m_aFootnoteNums.get(id) ?? '', { hideDeleted, hideHidden, propLineSpacingShrinksFirstLine: this.doc.m_bPropLineSpacingShrinksFirstLine, tabAtLeftIndentForParaInList: this.doc.m_bTabAtLeftIndentForParagraphsInList });
     this.cache.set(node, { version: node.m_nVersion, format, width, num, fields, para });
     return para;
   }
@@ -1499,16 +1502,20 @@ export class SwRootFrame {
     const blockSec: (SwSectionNode | null)[] = [];
     const endOfContent = nodes.GetEndOfContent().GetIndex();
     const secStack: SwSectionNode[] = [];
+    const bShowHidden = this.m_pViewOpt.IsShowHiddenChar();
     for (let i = nodes.BodyStart(); i < endOfContent;) {
       const n = nodes.node(i);
       while (secStack.length && i > secStack[secStack.length - 1]!.EndOfSectionNode().GetIndex()) secStack.pop();
       const hidden = secStack.some((x) => x.m_pSection.m_bHidden);
       const flow = [...secStack].reverse().find((x) => (x.m_pSection.m_aCol?.m_nCount ?? 1) > 1) ?? null;
       if (n.IsSectionNode()) { secStack.push(n as SwSectionNode); i++; }
-      else if (n.IsTextNode()) { if (!hidden) { blocks.push(n); blockSec.push(flow); } i++; }
+      // SwTextFrame::IsHiddenNow: a paragraph whose text is all hidden has no height unless hidden characters are shown.
+      else if (n.IsTextNode()) { if (!hidden && (bShowHidden || !HiddenCharsHidePara(n))) { blocks.push(n); blockSec.push(flow); } i++; }
       else if (n.IsTableNode()) { if (!hidden) { blocks.push(n as SwTableNode); blockSec.push(flow); } i = (n as SwTableNode).EndOfSectionNode().GetIndex() + 1; }
       else i++;
     }
+    // A document of hidden paragraphs keeps its first one, so that there is a page with a paragraph.
+    if (!blocks.length) { const n = nodes.FirstTextNode(); if (n) { blocks.push(n); blockSec.push(null); } }
     // The first page takes the page style of the first paragraph, if it sets one.
     const first = blocks[0];
     const firstDesc = first?.IsTextNode() ? first.GetAttr('RES_PAGEDESC') : first?.IsTableNode() ? (first as SwTableNode).m_pTable.GetFrameFormat().pageDesc ?? null : null;
