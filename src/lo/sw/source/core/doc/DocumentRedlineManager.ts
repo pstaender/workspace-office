@@ -5,8 +5,9 @@
 // Upstream keeps SwRangeRedline objects (a PaM each) in an SwRedlineTable. Here the change is
 // stored on the text it covers (RES_TXTATR_REDLINE) and on paragraph end marks
 // (RES_PARATR_REDLINE), so node snapshots carry it through undo; the table is built from them
-// on demand, joining neighbouring pieces whose data can combine. Insertions and deletions are
-// tracked; formatting changes, stacked changes and change comments are not.
+// on demand, joining neighbouring pieces whose data can combine. Insertions, deletions and changes
+// of character formatting are tracked; paragraph formatting changes (ParagraphFormat), stacked
+// changes and change comments are not.
 import type { SwDoc } from '../../../inc/doc.ts';
 import type { SwPaM } from '../../../inc/pam.ts';
 import type { SwRedlineData } from '../../../inc/hintids.ts';
@@ -110,6 +111,18 @@ export class DocumentRedlineManager {
       // Last to first, so that earlier pieces keep their offsets.
       pieces.sort((a, b) => b.p.node.GetIndex() - a.p.node.GetIndex() || (b.p.mark ? 1 : 0) - (a.p.mark ? 1 : 0) || b.p.start - a.p.start);
       for (const { p, data } of pieces) {
+        if (data.type === 'Format') {
+          // lcl_AcceptRedline drops the change; lcl_RejectRedline removes the direct formatting
+          // (tdf#52391) and restores the formatting before the change (SwRedlineExtraData_FormatColl::Reject).
+          if (bAccept) p.node.ResetAttr(p.start, p.end, ['RES_TXTATR_REDLINE']);
+          else {
+            p.node.ResetAttr(p.start, p.end);
+            p.node.ResetAttr(p.start, p.end, ['RES_TXTATR_CHARFMT', 'RES_TXTATR_REDLINE']);
+            if (data.pExtraData && Object.keys(data.pExtraData).length) p.node.SetAttr(p.start, p.end, data.pExtraData);
+          }
+          p.node.m_nVersion++;
+          continue;
+        }
         const remove = (data.type === 'Insert') !== bAccept;
         if (p.mark) {
           delete p.node.m_aSet.RES_PARATR_REDLINE;

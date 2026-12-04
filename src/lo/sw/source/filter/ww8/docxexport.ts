@@ -338,7 +338,9 @@ export async function ExportDOCX(doc: SwDoc): Promise<Uint8Array> {
       out += anchored(a);
       if (a === b) continue;
       const h = n.m_aHints.find((x) => x.nStart <= a && a < x.nEnd);
-      const rl = h?.aAttrs.RES_TXTATR_REDLINE ?? null;
+      // A format change is no w:ins or w:del but the run's w:rPrChange (DocxAttributeOutput::Redline).
+      const rlAny = h?.aAttrs.RES_TXTATR_REDLINE ?? null;
+      const rl = rlAny?.type === 'Format' ? null : rlAny;
       if (rl !== openRedline) { closeLink(); closeRedline(); if (rl) { out += `<w:${rl.type === 'Insert' ? 'ins' : 'del'}${redlineAttrs(rl)}>`; openRedline = rl; } }
       const url = h?.aAttrs.RES_TXTATR_INETFMT ?? null;
       if (url !== openLink) {
@@ -347,7 +349,13 @@ export async function ExportDOCX(doc: SwDoc): Promise<Uint8Array> {
       }
       const own: SwCharAttrSet = h ? (Object.fromEntries(Object.entries(h.aAttrs).filter(([k]) => k.startsWith('RES_CHRATR_'))) as SwCharAttrSet) : {};
       const cf = h?.aAttrs.RES_TXTATR_CHARFMT;
-      const rPr = rPrXml(own, cf ? sid(cf.GetName()) : undefined);
+      let rPr = rPrXml(own, cf ? sid(cf.GetName()) : undefined);
+      if (rlAny?.type === 'Format') {
+        const old = rlAny.pExtraData ?? {};
+        const oldCf = old.RES_TXTATR_CHARFMT;
+        const change = `<w:rPrChange${redlineAttrs(rlAny)}>${rPrXml(old, oldCf ? sid(oldCf.GetName()) : undefined) || '<w:rPr/>'}</w:rPrChange>`;
+        rPr = rPr ? rPr.replace(/<\/w:rPr>$/, `${change}</w:rPr>`) : `<w:rPr>${change}</w:rPr>`;
+      }
       const del = rl?.type === 'Delete';
       const fld = h?.aAttrs.RES_TXTATR_FIELD, fly = h?.aAttrs.RES_TXTATR_FLYCNT, ftn = h?.aAttrs.RES_TXTATR_FTN, ann = h?.aAttrs.RES_TXTATR_ANNOTATION;
       const mark = h?.aAttrs.RES_TXTATR_ANNOTMARK;

@@ -748,7 +748,15 @@ export async function ImportDOCX(bytes: Uint8Array, bRepairPackage = false): Pro
     const rPr = child(r, 'w:rPr');
     // DomainMapper::sprmWithProps (LN_EG_RPrBase_rStyle): no character style in an index, whose
     // links take "Index Link" (DomainMapper_Impl::PopFieldContext).
-    const attrs: SwCharAttrSet = { ...base, ...(tocId ? {} : charStyle(val(child(rPr, 'w:rStyle')))), ...runProps(rPr), ...(ctx.redline ? { RES_TXTATR_REDLINE: ctx.redline } : {}) };
+    // w:rPrChange: a tracked change of the run's formatting, its w:rPr the formatting before
+    // (the redline's RedlineRevertProperties).
+    const rPrChange = ctx.redline ? null : child(rPr, 'w:rPrChange');
+    let redline = ctx.redline;
+    if (rPrChange) {
+      const oldRPr = child(rPrChange, 'w:rPr');
+      redline = { ...redlineOf(rPrChange, 'Format'), pExtraData: { ...charStyle(val(child(oldRPr, 'w:rStyle'))), ...runProps(oldRPr) } };
+    }
+    const attrs: SwCharAttrSet = { ...base, ...(tocId ? {} : charStyle(val(child(rPr, 'w:rStyle')))), ...runProps(rPr), ...(redline ? { RES_TXTATR_REDLINE: redline } : {}) };
     for (const c of childElements(r)) {
       if (ctx.link) attrs.RES_TXTATR_INETFMT = ctx.link; else delete attrs.RES_TXTATR_INETFMT;
       if (ctx.link && tocId) attrs.RES_TXTATR_INETFMT_CHARFMT = doc.GetIndexLinkFormat(); else delete attrs.RES_TXTATR_INETFMT_CHARFMT;
@@ -1342,7 +1350,7 @@ export async function ImportDOCX(bytes: Uint8Array, bRepairPackage = false): Pro
     const markRPr = child(pPr, 'w:rPr');
     const markChange = child(markRPr, 'w:ins') ?? child(markRPr, 'w:moveTo') ?? child(markRPr, 'w:del') ?? child(markRPr, 'w:moveFrom');
     if (markChange) node.m_aSet.RES_PARATR_REDLINE = redlineOf(markChange, markChange.name === 'w:ins' || markChange.name === 'w:moveTo' ? 'Insert' : 'Delete');
-    if (child(pPr, 'w:pPrChange') || child(markRPr, 'w:rPrChange')) lost.add('tracked formatting changes (the current formatting is kept)');
+    if (child(pPr, 'w:pPrChange')) lost.add('tracked paragraph formatting changes (the current formatting is kept)');
     const walk = (parent: XmlElement) => {
       for (const c of childElements(parent)) {
         switch (c.name) {

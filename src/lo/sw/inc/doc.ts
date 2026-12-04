@@ -16,9 +16,9 @@ import { TransliterationFlags } from '../../i18npool/source/transliteration/tran
 import { SwTextFormatColl, SwCharFormat, type SwFormat } from './format.ts';
 import { DEFAULT_PAGE_DESC, MakePoolPageDesc, SwPageDesc } from './pagedesc.ts';
 import { SwPaM, SwPosition } from './pam.ts';
-import { CH_TXTATR_BREAKWORD, LIST_KEYS, PARA_HIDDEN_PROPERTIES, PARA_OWN_KEYS, type SwAttrSet, type SwCharAttrSet, type SwField, type SwFlyCnt, type SwPostItField } from './hintids.ts';
+import { CH_TXTATR_BREAKWORD, LIST_KEYS, PARA_HIDDEN_PROPERTIES, PARA_OWN_KEYS, type SwAttrSet, type SwCharAttrSet, type SwField, type SwFlyCnt, type SwPostItField, type SwRedlineData } from './hintids.ts';
 import { GetNumRuleFromPool, MAXLEVEL, POOL_NUMRULES, SwNumRule } from './numrule.ts';
-import { SwTextNode, type SwTextAttr } from './ndtxt.ts';
+import { SameRedline, SwTextNode, type SwTextAttr } from './ndtxt.ts';
 import { SwEndNode, SwSectionNode, SwStartNode, SwTableNode, type SwAreaKind, type SwNode, type SwSectionData } from './node.ts';
 import { SwNodeType, SwStartNodeType } from './ndtyp.ts';
 import { GetActualListLevel } from '../source/core/doc/list.ts';
@@ -1022,10 +1022,19 @@ export class SwDoc {
     }
   }
 
-  /** Applies character attributes over the selection. */
+  /**
+   * Applies character attributes over the selection (lcl_InsAttr). With changes recorded, a change
+   * of character formatting is tracked (lcl_SetRedlines, before the attributes are set).
+   */
   InsertAttr(pam: SwPaM, attrs: SwCharAttrSet): void {
     if (!pam.HasMark()) return;
-    this.overRange(pam, 'attr', (n, s, e) => n.SetAttr(s, e, attrs));
+    const rdl = this.m_pDocumentRedlineManager;
+    const bCharSet = Object.keys(attrs).some((k) => k.startsWith('RES_CHRATR_') || k === 'RES_TXTATR_CHARFMT');
+    this.overRange(pam, 'attr', (n, s, e) => {
+      const redlines = rdl.IsRedlineOn() && bCharSet ? lcl_SetRedlines(rdl, n, s, e) : [];
+      n.SetAttr(s, e, attrs);
+      for (const r of redlines) n.SetAttr(r.nStart, r.nEnd, { RES_TXTATR_REDLINE: r.data });
+    });
   }
 
   /** Removes character attributes on the selection: the given ones, or all. */
@@ -3103,6 +3112,39 @@ export class SwDoc {
       }
     });
   }
+}
+
+/** The direct character formatting of a run, as a format change keeps it (lcl_SetRedline's item set). */
+function DirectCharAttrs(a: SwCharAttrSet | undefined): SwCharAttrSet {
+  const out: SwCharAttrSet = {};
+  for (const [k, v] of Object.entries(a ?? {})) if (k.startsWith('RES_CHRATR_') || k === 'RES_TXTATR_CHARFMT') (out as Record<string, unknown>)[k] = v;
+  return out;
+}
+
+/**
+ * lcl_SetRedlines and lcl_SetRedline: the format changes of [nStart, nEnd) of a paragraph, one per
+ * part between the boundaries of its runs, each keeping the part's formatting before the change.
+ * A part already in a format change keeps that change's original formatting. Text inserted or
+ * deleted as a tracked change gets no format change (upstream stacks it on the other change).
+ */
+function lcl_SetRedlines(rdl: DocumentRedlineManager, pNode: SwTextNode, nStart: number, nEnd: number): { nStart: number; nEnd: number; data: SwRedlineData }[] {
+  const out: { nStart: number; nEnd: number; data: SwRedlineData }[] = [];
+  const cuts = new Set([nStart, nEnd]);
+  for (const h of pNode.m_aHints) { if (h.nStart > nStart && h.nStart < nEnd) cuts.add(h.nStart); if (h.nEnd > nStart && h.nEnd < nEnd) cuts.add(h.nEnd); }
+  const sorted = [...cuts].sort((a, b) => a - b);
+  for (let i = 0; i + 1 < sorted.length; i++) {
+    const a = sorted[i]!, b = sorted[i + 1]!;
+    const hint = pNode.m_aHints.find((h) => h.nStart <= a && a < h.nEnd);
+    const old = hint?.aAttrs.RES_TXTATR_REDLINE;
+    if (old && old.type !== 'Format') continue;
+    const data = rdl.NewData('Format');
+    data.pExtraData = old?.pExtraData ?? DirectCharAttrs(hint?.aAttrs);
+    const prev = out[out.length - 1];
+    // Neighbouring parts with the same original formatting are one change.
+    if (prev && prev.nEnd === a && SameRedline(prev.data, data)) prev.nEnd = b;
+    else out.push({ nStart: a, nEnd: b, data });
+  }
+  return out;
 }
 
 export { SwPosition };

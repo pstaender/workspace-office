@@ -88,7 +88,7 @@ export interface SwFont extends FontDesc {
   /** Outline font effect (SvxContourItem). */
   outline?: boolean;
   /** Text in a tracked change (SwRedlineItr): its type, for the change bar. */
-  redline?: 'Insert' | 'Delete';
+  redline?: 'Insert' | 'Delete' | 'Format';
   /** Deleted text while changes are not shown, or hidden text: it takes no space and is not painted. */
   hidden?: boolean;
   /** Text with RES_CHRATR_HIDDEN (shown with a dotted underline when the view shows hidden characters). */
@@ -169,11 +169,13 @@ export function fontAt(node: SwTextNode, pos: number): SwFont {
   let f = fontAtNoRedline(node, pos);
   // SwAttrHandler::FontChg for RES_CHRATR_HIDDEN: hidden text the view shows is underlined dotted.
   if (node.GetCharAttrAt('RES_CHRATR_HIDDEN', pos)) f = { ...f, underline: 'dotted', hiddenChar: true };
-  // SwRedlineItr::FillHints with SwModule::GetInsertAuthorAttr / GetDeletedAuthorAttr: insertions
-  // underlined, deletions struck through, both in the author's colour.
+  // SwRedlineItr::FillHints with SwModule::GetInsertAuthorAttr / GetDeletedAuthorAttr /
+  // GetFormatAuthorAttr: insertions underlined, deletions struck through, changed attributes bold,
+  // all in the author's colour.
   const r = node.GetCharAttrAt('RES_TXTATR_REDLINE', pos);
   if (!r) return f;
   const color = GetAuthorColor(r.author);
+  if (r.type === 'Format') return { ...f, bold: true, color, redline: 'Format' };
   return r.type === 'Insert' ? { ...f, underline: 'single', color, redline: 'Insert' } : { ...f, strike: true, color, redline: 'Delete' };
 }
 

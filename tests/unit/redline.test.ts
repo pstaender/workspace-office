@@ -119,3 +119,96 @@ describe('tracked changes in ODT', () => {
     expect(doc.m_pDocumentRedlineManager.m_bRecord).toBe(true);
   });
 });
+
+import { ExportDOCX } from '../../src/lo/sw/source/filter/ww8/docxexport.ts';
+import { ImportDOCX } from '../../src/lo/sw/source/writerfilter/dmapper/DomainMapper.ts';
+
+describe('tracked formatting changes', () => {
+  /** "one two three" with "two" made bold while changes are recorded, "three" italic before. */
+  function formatted() {
+    const sh = shell('one two three');
+    sh.SetRedlineOn(false);
+    sh.SelectRange(para(sh), 8, 13);
+    sh.SetCharAttr({ RES_CHRATR_POSTURE: true });
+    sh.SetRedlineOn(true);
+    sh.SelectRange(para(sh), 4, 13);
+    sh.SetCharAttr({ RES_CHRATR_WEIGHT: true, RES_CHRATR_FONTSIZE: 280 });
+    return sh;
+  }
+
+  it('records a format change per run, keeping the formatting before it', () => {
+    const sh = formatted();
+    const table = sh.GetRedlineTable();
+    expect(table.map((r) => [r.data.type, r.data.author, r.pieces.map((p) => p.node.GetText().slice(p.start, p.end)).join(''), r.data.pExtraData])).toEqual([
+      ['Format', 'Ada', 'two ', {}],
+      ['Format', 'Ada', 'three', { RES_CHRATR_POSTURE: true }],
+    ]);
+    // Shown bold in the author's colour, with a change bar.
+    const line = sh.m_pRoot.pages[0]!.frames[0]!.lines[0]!;
+    const changed = line.portions.find((p) => p.font.redline === 'Format')!;
+    expect(changed.font.bold).toBe(true);
+    // Formatting it again keeps the original formatting.
+    sh.SelectRange(para(sh), 8, 13);
+    sh.SetCharAttr({ RES_CHRATR_UNDERLINE: 'single' });
+    expect(sh.GetRedlineTable().map((r) => r.data.pExtraData)).toEqual([{}, { RES_CHRATR_POSTURE: true }]);
+  });
+
+  it('accepting keeps the new formatting, rejecting restores the old', () => {
+    const sh = formatted();
+    sh.AcceptRejectAll(true);
+    expect(sh.GetRedlineTable()).toEqual([]);
+    expect(para(sh).GetCharAttrAt('RES_CHRATR_WEIGHT', 9)).toBe(true);
+    sh.Undo();
+    expect(sh.GetRedlineTable().length).toBe(2);
+    sh.AcceptRejectAll(false);
+    expect(sh.GetRedlineTable()).toEqual([]);
+    const n = para(sh);
+    expect([n.GetCharAttrAt('RES_CHRATR_WEIGHT', 5), n.GetCharAttrAt('RES_CHRATR_FONTSIZE', 5)]).toEqual([false, 240]);
+    expect([n.GetCharAttrAt('RES_CHRATR_WEIGHT', 9), n.GetCharAttrAt('RES_CHRATR_POSTURE', 9)]).toEqual([false, true]);
+  });
+
+  it('are not recorded on tracked insertions, nor without recording', () => {
+    const sh = shell('one');
+    sh.EndDoc();
+    sh.Insert(' two');
+    sh.SelectRange(para(sh), 0, 7);
+    sh.SetCharAttr({ RES_CHRATR_WEIGHT: true });
+    expect(sh.GetRedlineTable().map((r) => [r.data.type, r.pieces.map((p) => p.node.GetText().slice(p.start, p.end)).join('')])).toEqual([['Format', 'one'], ['Insert', ' two']]);
+    sh.SetRedlineOn(false);
+    sh.SelectRange(para(sh), 0, 3);
+    sh.SetCharAttr({ RES_CHRATR_POSTURE: true });
+    expect(sh.GetRedlineTable()[0]!.data.pExtraData).toEqual({});
+  });
+
+  it('survive ODT as format-change regions', async () => {
+    const sh = formatted();
+    const bytes = await ExportODT(sh.m_pDoc);
+    const content = new TextDecoder().decode((await readZip(bytes)).get('content.xml'));
+    expect(content).toContain('<text:format-change><office:change-info><dc:creator>Ada</dc:creator>');
+    const { doc, lost } = await ImportODT(bytes);
+    expect(lost).toEqual([]);
+    const table = doc.m_pDocumentRedlineManager.GetRedlineTable();
+    // ODF keeps no formatting before the change, so the two changes have the same data and combine.
+    expect(table.map((r) => [r.data.type, r.pieces.map((p) => p.node.GetText().slice(p.start, p.end)).join(''), r.data.pExtraData])).toEqual([['Format', 'two three', undefined]]);
+    expect(doc.GetNodes().FirstTextNode().GetCharAttrAt('RES_CHRATR_WEIGHT', 5)).toBe(true);
+  });
+
+  it('survive DOCX as w:rPrChange with the formatting before', async () => {
+    const sh = formatted();
+    const bytes = await ExportDOCX(sh.m_pDoc);
+    const xml = new TextDecoder().decode((await readZip(bytes)).get('word/document.xml'));
+    expect(xml).toMatch(/<w:rPrChange w:id="\d+" w:author="Ada" w:date="[^"]+"><w:rPr><w:i\/><w:iCs\/><\/w:rPr><\/w:rPrChange>/);
+    const { doc, lost } = await ImportDOCX(bytes);
+    expect(lost).toEqual([]);
+    const table = doc.m_pDocumentRedlineManager.GetRedlineTable();
+    expect(table.map((r) => [r.data.type, r.data.author, r.pieces.map((p) => p.node.GetText().slice(p.start, p.end)).join(''), r.data.pExtraData])).toEqual([
+      ['Format', 'Ada', 'two ', {}],
+      ['Format', 'Ada', 'three', { RES_CHRATR_POSTURE: true }],
+    ]);
+    // Rejecting in the imported document restores the italic "three" in the default size.
+    const n = doc.GetNodes().FirstTextNode();
+    const sh2 = new SwWrtShell(doc, mono);
+    sh2.AcceptRejectAll(false);
+    expect([n.GetCharAttrAt('RES_CHRATR_WEIGHT', 9), n.GetCharAttrAt('RES_CHRATR_POSTURE', 9), n.GetCharAttrAt('RES_CHRATR_FONTSIZE', 9)]).toEqual([false, true, 240]);
+  });
+});
