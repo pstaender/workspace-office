@@ -17,7 +17,8 @@
 // (InsertPageBreak, DeletePageBreak, RemoveManualBreaks) and the print ranges (SetPrintRanges,
 // without the print named ranges and the LibreOfficeKit callback). The notes' functions of
 // viewfunc.cxx and viewfun6.cxx (SetNoteText, ReplaceNote, ShowNote); EditNote is the web shell's
-// note editor.
+// note editor. The named ranges of viewfunc.cxx: InsertName (the DefineName request with
+// arguments), CreateNames, GetCreateNameFlags and InsertNameList.
 import type { ScValidationData } from '../../core/data/validat.ts';
 import { ScAddress, ScAddressDetails, ScRange, ScRefFlags, type SCCOL, type SCROW, type SCTAB } from '../../../inc/address.ts';
 import { ScRangeList } from '../../../inc/rangelst.ts';
@@ -36,7 +37,13 @@ import { ScTabView } from './tabview.ts';
 import { ScMarkType, ScFollowMode } from './viewdata.ts';
 import { ScClipParam, ScDocument, ScDocumentMode } from '../../core/data/document.ts';
 import { ScUndoPaste } from '../undo/undoblk.ts';
-import { PaintPartFlags } from '../docshell/docsh.ts';
+import { PaintPartFlags, ScDocShellModificator } from '../docshell/docsh.ts';
+import { ScRangeData, ScRangeDataType } from '../../core/tool/rangenam.ts';
+import { CreateNameFlags } from '../inc/scui_def.ts';
+import { FormulaError } from '../../../../include/formula/errorcodes.ts';
+
+/** STR_CREATENAME_MARKERR */
+const STR_CREATENAME_MARKERR = 'Invalid selection for range names';
 
 export class ScViewFunc extends ScTabView {
   constructor(rDocSh: ScDocShell, fnInputOptions: () => ScInputOptions) {
@@ -691,6 +698,110 @@ export class ScViewFunc extends ScTabView {
     this.AlignToCursor(v.GetCurX(), v.GetCurY(), ScFollowMode.SC_FOLLOW_NONE);
     this.VisAreaChanged();
     this.SelectionChanged();
+  }
+
+  // --- named ranges ---------------------------------------------------------------------------
+
+  InsertName(rName: string, rSymbol: string, rType: string): boolean {
+    //  Type = P,R,C,F (and combinations)
+    //! undo...
+
+    let bOk = false;
+    const pDocSh = this.aViewData.GetDocShell();
+    const rDoc = pDocSh.GetDocument();
+    const nTab = this.aViewData.CurrentTabForData();
+    const pList = rDoc.GetRangeName()!;
+
+    let nType: number = ScRangeDataType.Name;
+    const pNewEntry = new ScRangeData(rDoc, rName, rSymbol, new ScAddress(this.aViewData.GetCurX(), this.aViewData.GetCurY(), nTab), nType);
+    const aUpType = rType.toUpperCase();
+    if (aUpType.indexOf('P') !== -1) nType |= ScRangeDataType.PrintArea;
+    if (aUpType.indexOf('R') !== -1) nType |= ScRangeDataType.RowHeader;
+    if (aUpType.indexOf('C') !== -1) nType |= ScRangeDataType.ColHeader;
+    if (aUpType.indexOf('F') !== -1) nType |= ScRangeDataType.Criteria;
+    pNewEntry.AddType(nType);
+
+    if (pNewEntry.GetErrCode() === FormulaError.NONE) { //  text valid?
+      const aModificator = new ScDocShellModificator(pDocSh);
+
+      rDoc.PreprocessRangeNameUpdate();
+
+      // input available yet? Then remove beforehand (=change)
+      const pData = pList.findByUpperName(rName.toUpperCase());
+      if (pData) { // take old Index
+        pNewEntry.SetIndex(pData.GetIndex());
+        pList.erase(pData);
+      }
+
+      // don't delete, insert took ownership, even on failure!
+      if (pList.insert(pNewEntry)) bOk = true;
+
+      rDoc.CompileHybridFormula();
+
+      aModificator.SetDocumentModified();
+      pDocSh.PostDataChanged();
+    }
+
+    return bOk;
+  }
+
+  /** CreateNames; fnQueryReplace asks whether to replace an existing name. */
+  async CreateNames(nFlags: CreateNameFlags, fnQueryReplace?: (aMessage: string) => Promise<boolean | null>): Promise<void> {
+    let bDone = false;
+    const { eMarkType, rRange: aRange } = this.aViewData.GetSimpleArea();
+    if (eMarkType === ScMarkType.SC_MARK_SIMPLE) bDone = await this.aViewData.GetDocFunc().CreateNames(aRange, nFlags, false, -1, fnQueryReplace);
+
+    if (!bDone) this.aViewData.GetDocShell().ErrorMessage(STR_CREATENAME_MARKERR);
+  }
+
+  GetCreateNameFlags(): CreateNameFlags {
+    let nFlags: number = CreateNameFlags.NONE;
+
+    const { eMarkType, rRange } = this.aViewData.GetSimpleArea();
+    const nStartCol = rRange.aStart.Col(), nStartRow = rRange.aStart.Row();
+    const nEndCol = rRange.aEnd.Col(), nEndRow = rRange.aEnd.Row();
+    if (eMarkType === ScMarkType.SC_MARK_SIMPLE) {
+      const rDoc = this.aViewData.GetDocument();
+      const nTab = this.aViewData.CurrentTabForData();
+      let bOk: boolean;
+      let i: SCCOL;
+      let j: SCROW;
+
+      bOk = true;
+      let nFirstCol = nStartCol;
+      let nLastCol = nEndCol;
+      if (nStartCol + 1 < nEndCol) { ++nFirstCol; --nLastCol; }
+      for (i = nFirstCol; i <= nLastCol && bOk; i++) if (!rDoc.HasStringData(i, nStartRow, nTab)) bOk = false;
+      if (bOk) nFlags |= CreateNameFlags.Top;
+      else { // Bottom only if not Top
+        bOk = true;
+        for (i = nFirstCol; i <= nLastCol && bOk; i++) if (!rDoc.HasStringData(i, nEndRow, nTab)) bOk = false;
+        if (bOk) nFlags |= CreateNameFlags.Bottom;
+      }
+
+      bOk = true;
+      let nFirstRow = nStartRow;
+      let nLastRow = nEndRow;
+      if (nStartRow + 1 < nEndRow) { ++nFirstRow; --nLastRow; }
+      for (j = nFirstRow; j <= nLastRow && bOk; j++) if (!rDoc.HasStringData(nStartCol, j, nTab)) bOk = false;
+      if (bOk) nFlags |= CreateNameFlags.Left;
+      else { // Right only if not Left
+        bOk = true;
+        for (j = nFirstRow; j <= nLastRow && bOk; j++) if (!rDoc.HasStringData(nEndCol, j, nTab)) bOk = false;
+        if (bOk) nFlags |= CreateNameFlags.Right;
+      }
+    }
+
+    if (nStartCol === nEndCol) nFlags &= ~(CreateNameFlags.Left | CreateNameFlags.Right);
+    if (nStartRow === nEndRow) nFlags &= ~(CreateNameFlags.Top | CreateNameFlags.Bottom);
+
+    return nFlags;
+  }
+
+  InsertNameList(): void {
+    const aPos = new ScAddress(this.aViewData.GetCurX(), this.aViewData.GetCurY(), this.aViewData.CurrentTabForData());
+    const pDocSh = this.aViewData.GetDocShell();
+    pDocSh.GetDocFunc().InsertNameList(aPos, false);
   }
 }
 

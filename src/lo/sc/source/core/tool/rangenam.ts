@@ -4,7 +4,9 @@
 // ScRangeData (a named expression: a name, its token array and base position) and ScRangeName
 // (the names of the document or of one sheet, by upper case name and by index). Kept: compiling
 // the symbol, GetSymbol in a grammar, the reference updates on cell shifts and sheet changes,
-// IsReference/IsValidReference, name validation. Left out: CompileUnresolvedXML, transpose and
+// IsReference/IsValidReference, name validation and MakeValidName (the character classes of all
+// conventions are those of IsNameValid's expressions), UpdateSymbol, ScRangeData_QsortNameCompare
+// (comparing case-insensitively instead of with the collator). Left out: CompileUnresolvedXML, transpose and
 // grow updates, CopyUsedNames, the UNO type and the "possible address conflict" check of jumbo
 // sheets.
 import { FormulaError } from '../../../../include/formula/errorcodes.ts';
@@ -193,9 +195,7 @@ export class ScRangeData {
     /* XXX If changed, sc/source/filter/ftools/ftools.cxx
      * ScfTools::ConvertToScDefinedName needs to be changed too. */
     const a = '.';
-    if (rName.indexOf(a) !== -1) {
-      // ok
-    }
+    if (rName.indexOf(a) !== -1) return IsNameValidType.NAME_INVALID_BAD_STRING;
     let nPos = 0;
     const nLen = rName.length;
     if (!nLen || !(/[\p{L}_\\]/u.test(rName[nPos++]!))) return IsNameValidType.NAME_INVALID_BAD_STRING;
@@ -214,6 +214,50 @@ export class ScRangeData {
     return IsNameValidType.NAME_VALID;
   }
 
+  /** MakeValidName: a name made of a label (Create Names): invalid characters become '_', and a
+      name that is a reference gets a leading '_'. */
+  static MakeValidName(rDoc: ScCompilerDocument, rName: string): string {
+    // strip leading invalid characters
+    let nPos = 0;
+    let nLen = rName.length;
+    while (nPos < nLen && !lcl_IsName(rName[nPos]!)) ++nPos;
+    if (nPos > 0) rName = rName.slice(nPos);
+
+    // if the first character is an invalid start character, precede with '_'
+    if (rName && !lcl_IsCharName(rName[0]!)) rName = '_' + rName;
+
+    // replace invalid with '_'
+    nLen = rName.length;
+    let aOut = '';
+    for (nPos = 0; nPos < nLen; nPos++) aOut += lcl_IsName(rName[nPos]!) ? rName[nPos]! : '_';
+    rName = aOut;
+
+    // Ensure that the proposed name is not a reference under any convention,
+    // same as in IsNameValid()
+    const aAddr = new ScAddress();
+    const aRange = new ScRange();
+    for (const eConv of [FormulaGrammar.CONV_OOO, FormulaGrammar.CONV_XL_A1, FormulaGrammar.CONV_XL_R1C1]) {
+      const details = { eConv, nRow: 0, nCol: 0 };
+      // Don't check Parse on VALID, any partial only VALID may result in
+      // #REF! during compile later!
+      while (aRange.Parse(rName, rDoc, details) !== ScRefFlags.ZERO || aAddr.Parse(rName, rDoc, details) !== ScRefFlags.ZERO) {
+        // Range Parse is partially valid also with invalid sheet name,
+        // Address Parse ditto, during compile name would generate a #REF!
+        if (rName.indexOf('.') !== -1) rName = rName.replace('.', '_');
+        else rName = '_' + rName;
+      }
+    }
+    return rName;
+  }
+
+  /** UpdateSymbol: the expression for another position, relative references wrapped into the sheet. */
+  UpdateSymbol(rPos: ScAddress): string {
+    const aTemp = this.pCode.Clone();
+    const aComp = new ScCompiler(this.rDoc, rPos, aTemp, FormulaGrammar.GRAM_DEFAULT);
+    aComp.MoveRelWrap();
+    return aComp.CreateStringFromTokenArray();
+  }
+
   /** The references of the expression, absolute for the name's position. */
   GetReferences(): ScRange[] {
     const out: ScRange[] = [];
@@ -225,6 +269,15 @@ export class ScRangeData {
     return out;
   }
 }
+
+/** ScRangeData_QsortNameCompare */
+export function ScRangeData_QsortNameCompare(p1: ScRangeData, p2: ScRangeData): number {
+  return p1.GetName().localeCompare(p2.GetName(), undefined, { sensitivity: 'accent' });
+}
+
+/** ScCharFlags::Name and ScCharFlags::CharName in all conventions (IsCharFlagAllConventions). */
+const lcl_IsName = (c: string) => /[\p{L}\p{N}_.\\?]/u.test(c);
+const lcl_IsCharName = (c: string) => /[\p{L}_\\]/u.test(c);
 
 export class ScRangeName {
   private m_Data = new Map<string, ScRangeData>();

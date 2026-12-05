@@ -611,6 +611,7 @@ export class ScFormulaCell {
   SetHybridDouble(n: number): void { this.aResult.SetHybridDouble(n); }
   SetHybridString(r: string): void { this.aResult.SetHybridString(r); }
   SetHybridFormula(r: string): void { this.aResult.SetHybridFormula(r); }
+  GetHybridFormula(): string { return this.aResult.GetHybridFormula(); }
 
   /** Whether the cell's result is a coded double error (for compatibility). */
   static IsErrorDouble(f: number): boolean { return GetDoubleErrorValue(f) !== FormulaError.NONE; }

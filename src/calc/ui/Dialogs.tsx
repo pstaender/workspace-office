@@ -17,6 +17,7 @@ import type { ScSearchItem } from '@lo/sc/source/ui/view/viewfunc.ts';
 import { IsDark } from '@lo/sc/source/ui/view/output.ts';
 import { ExportPDFDialog, HeaderFooterDialog, PageStyleDialog, PrintDialog, PrintRangesDialog } from './PrintDialogs.tsx';
 import { DataDialogs } from './DataDialogs.tsx';
+import { NameDialogs } from './NameDialogs.tsx';
 
 /** Twips as centimetres for the dialogs' fields (Calc's metric default), and back. */
 const toCm = (twips: number) => Math.round((twips / 1440) * 2.54 * 100) / 100;
@@ -574,6 +575,7 @@ export function Dialogs({ c }: { c: Controller }) {
     case 'headerfooter': return <HeaderFooterDialog c={c} />;
     case 'printranges': return <PrintRangesDialog c={c} />;
     case 'standardfilter': case 'definedb': case 'selectdb': case 'subtotals': case 'validation': case 'condformat': case 'condformatmanager': case 'validityerror': case 'group': case 'ungroup': return <DataDialogs c={c} />;
+    case 'managenames': case 'definename': case 'insertname': case 'createnames': return <NameDialogs c={c} />;
     default: return <ShellDialogs c={c} />;
   }
 }

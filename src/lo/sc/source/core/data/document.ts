@@ -7,6 +7,7 @@
 // @upstream sc/source/core/data/documen7.cxx reduced
 // @upstream sc/source/core/data/documen8.cxx reduced
 // @upstream sc/source/core/data/documen9.cxx partial
+// @upstream sc/source/core/data/document10.cxx partial
 // ScDocument: a spreadsheet: sheets (ScTable), named expressions, cell styles, options, and the
 // recalculation machinery (the formula track, listeners and broadcasts, AutoCalc, hard recalc).
 // A document can be a clipboard or undo document (SCDOCMODE_CLIP / SCDOCMODE_UNDO) holding
@@ -20,7 +21,7 @@
 import { EditTextObject } from '../../../../editeng/source/editeng/editobj.ts';
 import { FormulaError } from '../../../../include/formula/errorcodes.ts';
 import { FormulaGrammar } from '../../../../include/formula/grammar.ts';
-import { ocMatRef } from '../../../../include/formula/opcode.ts';
+import { ocBad, ocColRowName, ocMatRef, ocName } from '../../../../include/formula/opcode.ts';
 import { GetStandardFormat as NFGetStandardFormat, type SvNumFormatType } from '../../../../svl/source/numbers/zforlist.ts';
 import { MAXTAB, SC_TABSTART_NONE, ScAddress, ScRange, ValidTab, type SCCOL, type SCROW, type SCSIZE, type SCTAB } from '../../../inc/address.ts';
 import { CELLTYPE_NONE, ScRefCellValue, type CellType, type ScCellData } from '../../../inc/cellvalue.ts';
@@ -88,6 +89,9 @@ function sortAndRemoveDuplicates(rStrings: ScTypedStrData[], bCaseSens: boolean)
   rStrings.length = w;
   if (rStrings.some((rString) => rString.IsHiddenByFilter())) rStrings.sort(ScTypedStrData.CompareHidden);
 }
+
+/** STR_GLOBAL_RANGE_NAME: the key of the global names in a range name map. */
+export const STR_GLOBAL_RANGE_NAME = '__Global_Range_Name__';
 
 export class ScDocument {
   private mxSheetLimits: ScSheetLimits;
@@ -549,6 +553,102 @@ export class ScDocument {
   SetRangeName(pNew: ScRangeName | null, nTab = -1): void {
     if (nTab < 0) this.pRangeName = pNew;
     else this.FetchTable(nTab)?.SetRangeName(pNew);
+  }
+
+  /** SetAllRangeNames: the global names (STR_GLOBAL_RANGE_NAME) and those of each sheet by its name. */
+  SetAllRangeNames(rRangeMap: Map<string, ScRangeName>): void {
+    for (const [rName, rRangeName] of rRangeMap) {
+      if (rName === STR_GLOBAL_RANGE_NAME) {
+        this.pRangeName = null;
+        if (!rRangeName.empty()) this.pRangeName = rRangeName.clone(this);
+      } else {
+        const nTab = this.GetTable(rName);
+        if (nTab < 0) continue; // fouled up?
+        if (rRangeName.empty()) this.SetRangeName(null, nTab);
+        else this.SetRangeName(rRangeName.clone(this), nTab);
+      }
+    }
+  }
+
+  /** GetRangeNameMap: the name lists of every sheet and the global one, created when missing. */
+  GetRangeNameMap(): Map<string, ScRangeName> {
+    const aRangeNameMap = new Map<string, ScRangeName>();
+    for (let i = 0; i < this.GetTableCount(); ++i) {
+      const t = this.maTabs[i];
+      if (!t) continue;
+      const p = t.GetRangeName();
+      aRangeNameMap.set(t.GetName(), p);
+    }
+    if (!this.pRangeName) this.pRangeName = new ScRangeName();
+    aRangeNameMap.set(STR_GLOBAL_RANGE_NAME, this.pRangeName);
+    return aRangeNameMap;
+  }
+
+  // document10.cxx
+
+  PreprocessAllRangeNamesUpdate(rRangeMap: Map<string, ScRangeName>): void {
+    // Update all existing names with new names.
+    // The prerequisites are that the name dialog preserves ScRangeData index
+    // for changes and does not reuse free index slots for new names.
+    // ScDocument::SetAllRangeNames() hereafter then will replace the
+    // ScRangeName containers of ScRangeData instances with empty
+    // ScRangeData::maNewName.
+    const aRangeNameMap = this.GetRangeNameMap();
+    for (const [rTabName, pOldRangeNames] of aRangeNameMap) {
+      const rNewRangeNames = rRangeMap.get(rTabName);
+      if (!rNewRangeNames) continue;
+
+      for (const pOldData of pOldRangeNames) {
+        const pNewData = rNewRangeNames.findByIndex(pOldData.GetIndex());
+        if (pNewData) pOldData.SetNewName(pNewData.GetName());
+      }
+    }
+
+    this.PreprocessRangeNameUpdate();
+  }
+
+  /** PreprocessRangeNameUpdate (ScColumn's, column4.cxx): the formulas with names keep their text
+      and lose their tokens, to be compiled again by CompileHybridFormula. */
+  PreprocessRangeNameUpdate(): void {
+    for (const t of this.maTabs) {
+      if (!t) continue;
+      for (const pTop of t.FormulaCells()) {
+        // RecompileByOpcodeHandler
+        const pCode = pTop.GetCode();
+        const bRecompile = pCode.HasOpCode(ocBad) || pCode.HasOpCode(ocColRowName) || pCode.HasOpCode(ocName);
+        if (!bRecompile) continue;
+
+        // Get the formula string.
+        let aFormula = pTop.GetFormula(this.GetGrammar());
+        const n = aFormula.length;
+        if (pTop.GetMatrixFlag() !== ScMatrixMode.NONE && n > 0) {
+          if (aFormula[0] === '{' && aFormula[n - 1] === '}') aFormula = aFormula.slice(1, n - 1);
+        }
+
+        pTop.EndListeningTo(this);
+        this.RemoveFromFormulaTree(pTop);
+
+        pCode.Clear();
+        pTop.SetHybridFormula(aFormula);
+      }
+    }
+  }
+
+  /** CompileHybridFormula (CompileHybridFormulaHandler): the formulas kept as text are compiled
+      again. The text is cleared afterwards (upstream's hybrid token is replaced by the next result). */
+  CompileHybridFormula(): void {
+    for (const t of this.maTabs) {
+      if (!t) continue;
+      for (const pCell of t.FormulaCells()) {
+        const aFormula = pCell.GetHybridFormula();
+        if (aFormula) {
+          pCell.Compile(aFormula, true, this.GetGrammar());
+          pCell.SetHybridFormula('');
+          pCell.StartListeningTo(this);
+          pCell.SetDirty();
+        }
+      }
+    }
   }
 
   // --- cells --------------------------------------------------------------------------------------

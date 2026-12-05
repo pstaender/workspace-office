@@ -41,3 +41,12 @@
 .calc-cond-list { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
 .calc-cond-list th, .calc-cond-list td { text-align: start; padding: 3px 6px; border-bottom: 1px solid var(--border, #ccc); }
 .calc-cond-list tr[aria-selected="true"] td { background: var(--selection, #cde); }
+
+/* the name dialogs */
+.calc-names-list { max-height: 14em; overflow: auto; border: 1px solid var(--border, #ccc); margin-bottom: 8px; }
+.calc-names-list .calc-cond-list { margin-bottom: 0; }
+.calc-names-list tbody tr { cursor: default; }
+.calc-names-info { margin: 4px 0 8px; min-height: 1.2em; white-space: pre-line; }
+.calc-names-info.error { color: var(--error, #c00); }
+.calc-dialog footer .spacer { flex: 1; }
+.calc-dialog input[aria-invalid="true"] { outline: 1px solid var(--error, #c00); }
