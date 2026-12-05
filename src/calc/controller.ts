@@ -210,21 +210,21 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
     const base = file.name.replace(/\.[^.]+$/, '');
     if (/\.ods$/i.test(file.name)) {
       const data = new Uint8Array(await file.arrayBuffer());
-      const r = await this.importPackage(file.name, (repair) => this.readPackage(data, repair));
+      const r = await this.importPackage(file.name, (repair) => this.readOwnPackage(data, file.name, repair));
       if (!r) return false;
-      const { doc, lost, storage, template } = r.result;
+      const { doc, lost, storage, template, encryptionData } = r.result;
       // A repaired document is a new one: saving must not overwrite the broken file.
       const keep = !r.repaired && !lost.length;
-      this.install(doc, base, newId(), keep ? handle : null, storage ?? null, file.lastModified, template);
+      this.install(doc, base, newId(), keep ? handle : null, storage ?? null, file.lastModified, template, encryptionData ?? null);
       if (lost.length) this.openedAsCopy(lost);
     } else if (/\.ots$/i.test(file.name)) {
       // A template opens as a new, untitled document made from it (SfxObjectShell's AsTemplate).
       const data = new Uint8Array(await file.arrayBuffer());
-      const r = await this.importPackage(file.name, (repair) => this.readPackage(data, repair));
+      const r = await this.importPackage(file.name, (repair) => this.readOwnPackage(data, file.name, repair));
       if (!r) return false;
-      const { doc, lost } = r.result;
+      const { doc, lost, encryptionData } = r.result;
       ResetFromTemplate(doc, doc.m_xDocProps.getTitle() || base, file.name);
-      this.install(doc, base, newId(), null);
+      this.install(doc, base, newId(), null, null, undefined, false, encryptionData ?? null);
       if (lost.length) this.openedAsCopy(lost);
     } else if (/\.fods$/i.test(file.name)) {
       const r = ImportFODS(await file.text());
@@ -234,12 +234,13 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
     } else if (/\.xl[st][xm]$/i.test(file.name)) {
       // Excel files are never written back (as Writer's Word files): they are kept in the browser
       // as ODS, and Download As writes Excel again. A template (.xltx) opens as a new document.
-      const data = new Uint8Array(await file.arrayBuffer());
+      // An encrypted workbook is an OLE storage: its password is asked for first.
+      const { bytes: data, encryptionData } = await this.decryptOOXML(new Uint8Array(await file.arrayBuffer()), file.name);
       const r = await this.importPackage(file.name, (repair) => ImportXLSX(data, repair));
       if (!r) return false;
       const { doc, lost, viewSettings } = r.result as Awaited<ReturnType<typeof ImportXLSX>>;
       if (viewSettings) this.fileViewSettings.set(doc, viewSettings);
-      this.install(doc, base, newId(), null);
+      this.install(doc, base, newId(), null, null, undefined, false, encryptionData);
       this.openedAsCopy(lost);
     } else if (/\.(csv|tsv|txt)$/i.test(file.name) || file.type === 'text/csv') {
       // Text CSV with the separators detected (SfxObjectShell::DetectCsvSeparators); kept in the

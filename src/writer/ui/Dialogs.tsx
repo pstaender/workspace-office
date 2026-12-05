@@ -11,6 +11,7 @@ import type { Controller } from '../controller.ts';
 import type { SwCharFormat } from '@lo/sw/inc/format.ts';
 import {
   About, Actions, ClearData, CreateCopy, Documents, Download, Field, MessageQuery, Modal, Options, Panel, QuerySave, RepairPackage, SaveVersion, Tabs, Versions, WorkspaceExport, WorkspaceImport,
+  SetPasswordDialog, ShellDialogs,
 } from '@shell/ui/Dialogs.tsx';
 import { SwStartNodeType } from '@lo/sw/inc/ndtyp.ts';
 import { DEF_GUTTER_WIDTH, type SwFormatCol } from '@lo/sw/inc/fmtclds.ts';
@@ -2039,8 +2040,9 @@ function DocStatPage({ c }: { c: Controller }) {
 
 /**
  * File > Properties (SfxDocumentInfoDialog), reduced to its General, Description, Custom
- * Properties and Statistics pages. Not ported: the location, template, signature and password
- * parts of General, the thumbnail option, and the CMIS, Security and Font pages.
+ * Properties and Statistics pages, with General's Change Password (ChangePassHdl, over the dialog).
+ * Not ported: the location, template and signature parts of General, the thumbnail option, and
+ * the CMIS, Security and Font pages.
  */
 function DocumentProperties({ c }: { c: Controller }) {
   const doc = c.sh.m_pDoc, p = doc.m_xDocProps, lang = navigator.language || 'en';
@@ -2105,7 +2107,8 @@ function DocumentProperties({ c }: { c: Controller }) {
             <dt>{t('docinfo.revision')}</dt><dd>{useUserData ? shown.getEditingCycles() : ''}</dd>
           </dl>
           <label className="check"><input type="checkbox" checked={useUserData} onChange={(e) => setUseUserData(e.target.checked)} />{t('docinfo.useUserData')}</label>
-          <p><button type="button" onClick={() => setReset(true)}>{t('docinfo.reset')}</button></p>
+          <p><button type="button" onClick={() => setReset(true)}>{t('docinfo.reset')}</button> <button type="button" onClick={() => void c.changePassword()}>{t('docinfo.changePassword')}</button></p>
+          {c.hasPassword && <p className="muted">{t('docinfo.passwordSet')}</p>}
           <div className="docinfo-dpi">
             <label className="check"><input type="checkbox" checked={dpiOn} onChange={(e) => setDpiOn(e.target.checked)} />{t('docinfo.dpi')}</label>
             <input name="dpi" type="number" min="1" list="docinfo-dpi" disabled={!dpiOn} defaultValue={doc.m_nImagePreferredDPI || ''} aria-label={t('docinfo.ppi')} /> {t('docinfo.ppi')}
@@ -2124,6 +2127,7 @@ function DocumentProperties({ c }: { c: Controller }) {
         </section>
         <Actions c={c} />
       </form>
+      {c.setPasswordQuery && c.dialog !== 'setpassword' && <SetPasswordDialog c={c} nested />}
     </Modal>
   );
 }
@@ -3277,7 +3281,7 @@ export function Dialogs({ c }: { c: Controller }) {
     case 'authentry-edit': return <CitationDialog c={c} bNewEntry={false} />;
     case 'signatureline': return <SignatureLine c={c} edit={false} />;
     case 'signatureline-edit': return <SignatureLine c={c} edit />;
-    default: return null;
+    default: return <ShellDialogs c={c} />;
   }
 }
 

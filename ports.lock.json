@@ -19,9 +19,21 @@
       "basegfx/source/tools/gradienttools.cxx": "bf5060708eaff648c9b95d0f0059024fb4063743",
       "drawinglayer/source/texture/texture.cxx": "48f60738677c627cb8faa75a0b82abf16f7e7d86"
     },
+    "src/lo/comphelper/source/crypto/Crypto.ts": {
+      "comphelper/source/crypto/Crypto.cxx": "711f2c8453daa5765789f00de37000bb60d406b9"
+    },
     "src/lo/comphelper/source/misc/date.ts": {
       "comphelper/source/misc/date.cxx": "6cb53dd3064702f8b7366dd33ada8496ed1fa681",
       "include/comphelper/date.hxx": "22247f71fe5dd7327469a9bec7e9ba3a563490e5"
+    },
+    "src/lo/comphelper/source/misc/docpasswordhelper.ts": {
+      "comphelper/source/misc/docpasswordhelper.cxx": "bc17e01bf7968b4b8c7c7f3dae9a2075caa7ea8a"
+    },
+    "src/lo/comphelper/source/misc/hash.ts": {
+      "comphelper/source/misc/hash.cxx": "513372bf8b0112b2460ce3316c0b7e96bcdcbd1d"
+    },
+    "src/lo/comphelper/source/misc/storagehelper.ts": {
+      "comphelper/source/misc/storagehelper.cxx": "f19d699893a51e791babcf4018191841dbe7cb66"
     },
     "src/lo/cui/source/dialogs/SignatureLineDialog.ts": {
       "cui/source/dialogs/SignatureLineDialog.cxx": "84d5adf1065c4aac4b535afaa3bdc96fcef10c5a",
@@ -61,6 +73,9 @@
     },
     "src/lo/emfio/source/reader/wmfreader.ts": {
       "emfio/source/reader/wmfreader.cxx": "16cec420b8e48ccedb820e39f431f77577bd7089"
+    },
+    "src/lo/external/argon2/argon2.ts": {
+      "external/argon2/README": "e3198017e375da569298a4a1e00f6be4053b6d40"
     },
     "src/lo/filter/source/msfilter/msdffimp.ts": {
       "filter/source/msfilter/msdffimp.cxx": "231462dbdb1c82b0d500ee4897fbddcd9611fce8"
@@ -134,6 +149,23 @@
     "src/lo/oox/source/core/xmlfilterbase.ts": {
       "oox/source/core/xmlfilterbase.cxx": "e4a1bd000b32ed2e621397141af0d5c264129d17"
     },
+    "src/lo/oox/source/crypto/AgileEngine.ts": {
+      "oox/source/crypto/AgileEngine.cxx": "c173ca287a513bb76d41069236215da8f8547a7e"
+    },
+    "src/lo/oox/source/crypto/DocumentDecryption.ts": {
+      "oox/source/core/filterdetect.cxx": "cc75b51ee088394c75daace7f9ce4668d7b4031c",
+      "oox/source/crypto/DocumentDecryption.cxx": "b6963f22c75ed660a620a2cdfd579376d190b38b"
+    },
+    "src/lo/oox/source/crypto/DocumentEncryption.ts": {
+      "oox/source/crypto/DocumentEncryption.cxx": "dd0b4a3e42fb8082482add2265f15bbc8360138d"
+    },
+    "src/lo/oox/source/crypto/Standard2007Engine.ts": {
+      "include/filter/msfilter/mscodec.hxx": "b642ec39caf1d0e6f30af21bb34091bbf3b263b3",
+      "oox/source/crypto/Standard2007Engine.cxx": "e9d8064c5808ac3ce2268f7c240d6d3febc22ca2"
+    },
+    "src/lo/oox/source/crypto/StrongEncryptionDataSpace.ts": {
+      "oox/source/crypto/StrongEncryptionDataSpace.cxx": "976b407fb7e929f5f0123e747cb1d5809d319bc6"
+    },
     "src/lo/oox/source/docprop/docprophandler.ts": {
       "oox/source/docprop/docprophandler.cxx": "f53484e3a06b6d302cc38edeb9d0e375dbf5e72a"
     },
@@ -158,9 +190,31 @@
       "include/oox/mathml/importutils.hxx": "8aae6fe318b7794b6a99b64ce9229f16caf263b6",
       "oox/source/mathml/importutils.cxx": "4f6c243b9970267a2748a98701e6636f4cfa6cd6"
     },
+    "src/lo/package/source/manifest/ManifestExport.ts": {
+      "package/source/manifest/ManifestExport.cxx": "57fccbd31c1cf4e11e8e9a2760ff2c57b7efaaca"
+    },
+    "src/lo/package/source/manifest/ManifestImport.ts": {
+      "package/source/manifest/ManifestDefines.hxx": "c2f5e2778a30cbabf60a0c107a9c00f45d502174",
+      "package/source/manifest/ManifestImport.cxx": "4e22aec41df2e81dbacef5ba9e3f4306da2dc3c8"
+    },
     "src/lo/package/source/zipapi/zip.ts": {
       "package/source/zipapi/ZipFile.cxx": "62c1efb7a7a32c89d7970a644a860d98e2e64cf9",
       "package/source/zipapi/ZipOutputStream.cxx": "2217ce518aa8b6f173d4991fbce0948cf1bb3060"
+    },
+    "src/lo/package/source/zippackage/ZipPackage.ts": {
+      "package/source/zipapi/blowfishcontext.cxx": "f848f717c54fe6e4ce9d30dae15471924f992bae",
+      "package/source/zipapi/sha1context.cxx": "bbe5386bb893de94bfc2caa915162d8c8ba37294",
+      "package/source/zipapi/ZipFile.cxx": "62c1efb7a7a32c89d7970a644a860d98e2e64cf9",
+      "package/source/zipapi/ZipOutputEntry.cxx": "d2180ef0d4966b33666e673c1e4cef016a8afc2e",
+      "package/source/zippackage/ZipPackage.cxx": "085f5dbd0ad01bf7f9c248c5ad4367ec6ee9a64b",
+      "package/source/zippackage/ZipPackageStream.cxx": "78366a82a6fa10647b405b058b8c631271500263",
+      "xmlsecurity/source/xmlsec/nss/ciphercontext.cxx": "19e4e3ab991f96c1b55de71a413ec9f2151e5088"
+    },
+    "src/lo/sal/rtl/cipher.ts": {
+      "sal/rtl/cipher.cxx": "36c5c64701adf32fab75ea5da8518540c45e2760"
+    },
+    "src/lo/sal/rtl/digest.ts": {
+      "sal/rtl/digest.cxx": "a87570b32b86bd00c4368192e24935fe973ec0fe"
     },
     "src/lo/sal/rtl/math.ts": {
       "include/rtl/math.hxx": "604cefcb6b2cf37b6e45cbdd8bed7331ac2b1034",
@@ -759,6 +813,9 @@
     "src/lo/sfx2/source/dialog/dinfdlg.ts": {
       "sfx2/inc/dinfdlg.hrc": "ef47615e7e22208cd6928773c4e258fa753e0a13",
       "sfx2/source/dialog/dinfdlg.cxx": "e1dd1bc3b6eb22a5c9c193ba7fc3bc7ab5f6cc95"
+    },
+    "src/lo/sfx2/source/dialog/filedlghelper.ts": {
+      "sfx2/source/dialog/filedlghelper.cxx": "b0eb114e0bfe57c0a2c79c2998c1dc51df3c7781"
     },
     "src/lo/sfx2/source/dialog/StyleList.ts": {
       "sal/rtl/strtmpl.hxx": "1384c891d41d62c3ad43bf6b5ed0757774da64f8",

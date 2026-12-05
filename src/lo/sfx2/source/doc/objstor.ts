@@ -4,13 +4,16 @@
 // and CreateTempCopyOfStorage_Impl: the document is written, the versions of the medium are copied
 // into the new package and, given a version comment (SID_DOCINFO_COMMENTS), the saved state is
 // added as a new version. Temporary files are byte arrays; the medium saved to is the document's
-// own (a plain save), so the version list need not be transferred. Left out: alien formats,
-// thumbnails, encryption and CMIS check-in. Also SfxObjectShell::DetectCsvSeparators (for the CSV
+// own (a plain save), so the version list need not be transferred. A medium with encryption data
+// (SID_ENCRYPTIONDATA) has its package encrypted with it, as the storage SetupStorage prepares
+// does; the package is written plain first, then encrypted. Left out: alien formats, thumbnails
+// and CMIS check-in. Also SfxObjectShell::DetectCsvSeparators (for the CSV
 // filter), on a text stream.
 import { DateTimeNow, type DateTime } from './SfxDocumentMetaData.ts';
 import type { SfxMedium } from './docfile.ts';
 import type { RevisionTag, Storage } from '../../../xmloff/source/meta/xmlversion.ts';
 import type { ZipEntry } from '../../../package/source/zipapi/zip.ts';
+import { PACKAGE_ENCRYPTIONDATA_SHA256UTF8, type EncryptionData } from '../../../comphelper/source/misc/storagehelper.ts';
 
 export interface SaveToArgs {
   /** SID_DOCINFO_COMMENTS: store a version also, with this comment. */
@@ -24,6 +27,8 @@ export interface SaveToArgs {
    */
   aVersionStream?: Uint8Array;
   aVersionTime?: DateTime;
+  /** SID_ENCRYPTIONDATA of the arguments: the keys to save with instead of the medium's (null: none). */
+  pEncryptionDataItem?: EncryptionData | null;
 }
 
 /** SfxObjectShell::SaveTo_Impl: the package of the document, with the medium's versions. */
@@ -75,7 +80,15 @@ export async function SaveTo_Impl(
   const list = xMedStorage.get('VersionList.xml');
   if (list) extra.push({ name: 'VersionList.xml', data: list });
   for (const [name, data] of xMedStorage) if (name.startsWith('Versions/')) extra.push({ name, data, store: true });
-  return SaveAsOwnFormat(extra);
+  const aEncryptionData = args.pEncryptionDataItem !== undefined ? args.pEncryptionDataItem : rMedium.GetEncryptionData();
+  const xPackage = await SaveAsOwnFormat(extra);
+  // the storage is encrypted when the encryption data has the key of the package's encryption
+  if (aEncryptionData && aEncryptionData[PACKAGE_ENCRYPTIONDATA_SHA256UTF8]) {
+    // loaded with the first package saved with a password
+    const { EncryptZipPackage } = await import('../../../package/source/zippackage/ZipPackage.ts');
+    return EncryptZipPackage(xPackage, aEncryptionData);
+  }
+  return xPackage;
 }
 
 /** SfxObjectShell::CreateTempCopyOfStorage_Impl: a copy of the package written so far. */

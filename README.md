@@ -30,7 +30,7 @@ This is a working editor, but **not yet feature-equivalent to desktop Writer**. 
 | Sections and columns (balanced), page styles with follow styles and renumbering, Insert > Content from Document (ODT, DOCX, Word 97-2003, HTML, Markdown and text files, with their footnotes, comments, bookmarks, objects and missing styles); hidden text (Format > Character, shown with formatting marks; also in ODT, DOCX, Word 97-2003 and HTML); drop caps (Format > Paragraph and paragraph styles; also in ODT and from DOCX) | Hidden paragraphs (fields and conditions), drop caps in DOCX and Word 97-2003 export, the Drop Caps preview and its replacement text |
 | Track changes: record, show, accept, reject, manage, also of character formatting (rejecting restores the formatting before, also from DOCX); Compare Document, Merge Document | RTF export |
 | Spell checking in 152 languages, dictionaries downloaded on demand; spelling and grammar checking with LanguageTool (Tools > Options > LanguageTool) in the browser for English and German, or on a LanguageTool server for its languages | Vertical text, Asian layout |
-| Right-to-left and mixed-direction text | Encrypted documents |
+| Right-to-left and mixed-direction text | Encrypted Word 97-2003 (.doc) files; the password to modify (open read-only) |
 | Line breaking, justification, line spacing, pagination with widows, orphans, keep-with-next | |
 | Find and replace, word count, zoom (also by pinching), page setup, context menus, Help > Search Commands (Ctrl+/ or Shift+Esc) | |
 | The Navigator (F5): headings, tables, frames, images, objects, bookmarks, sections, hyperlinks, indexes, comments, fields, footnotes and endnotes; Navigate By with Previous and Next; Go to Page; promoting, demoting and moving headings with their text | Dragging headings, the Navigator's context menu and its buttons for content other than headings, headings in frames, headers and footers, the global document view |
@@ -39,6 +39,7 @@ This is a working editor, but **not yet feature-equivalent to desktop Writer**. 
 | A ribbon (Writer's tabbed notebookbar with contextual tabs, the default) or the classic menus and toolbars, chosen under Menu | The other notebookbar variants, customising toolbars |
 | Document properties (title, subject, keywords, dates, revision, editing time, custom properties of every type, statistics) in ODT and DOCX, Graphic Size Check | The CMIS, Security and Font pages of File > Properties |
 | ODT, DOCX, HTML, Markdown and TXT open and save, printing (and PDF through the print dialog), autosave (File > Autosave), offline PWA | |
+| Documents with a password: ODT (every encryption LibreOffice and OpenOffice.org wrote, including LibreOffice 24.2's AES-GCM with Argon2id) and DOCX (Office 2007's Standard and Office 2010 and later's Agile encryption) open after asking for the password; a password is set in File > Properties (Change Password) or with Download As's Save with password, and the copy stored in the browser is encrypted too (also ODS and XLSX in Calc) | |
 | File > Versions: versions stored in the ODT as LibreOffice does (save with a comment, show, open, delete, save on closing); with autosave, Save makes a version (see DIFFERENCES.md) | Comparing versions |
 | Templates: the template manager (categories, search, thumbnails, open, edit, default template for new documents, rename, move, import, export), Save as Template, Edit Template, Load Styles from Template, and LibreOffice's own Writer templates | Frame styles; Load Styles does not bring the content of page styles' headers and footers; the query to update a document's styles from its changed template |
 | Word 6.0, 95 and 97-2003 (.doc, .dot) open: text, styles, character and paragraph formatting, tables (nested too), lists, headers and footers, page size and margins, pictures, floating objects and text boxes, footnotes and endnotes, comments, tracked changes, hyperlinks, tables of contents and form fields (text, check boxes, drop-downs; a click toggles a check box) | In .doc files: editing a text form field's text in place or choosing a drop-down entry; fields other than page numbers, page counts, sequences, links, tables of contents and form fields (their last result is kept as text), arcs and freeforms, OLE objects, Word 6 drawn objects; Word 2.0 and older |
@@ -95,7 +96,7 @@ Download instead of Save a Copy, the ribbon by default, printing, fonts) are lis
 
 **Robustness:** the filters are exercised against the 1483 DOCX and 189 ODT test documents in
 LibreOffice's own test data (import, layout, and round trips through ODT and DOCX). All open except
-encrypted and deliberately malformed files, and the DOCX round trip keeps their text.
+deliberately malformed files (encrypted ones after their password), and the DOCX round trip keeps their text.
 
 ## Run it
 

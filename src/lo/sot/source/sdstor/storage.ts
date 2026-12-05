@@ -7,7 +7,9 @@
 // Reduced to reading: StgHeader and StgEntry load as upstream does; the FAT, the master FAT and the
 // small-block FAT are read whole into tables instead of StgCache's paged access, and the directory
 // is a flat list searched by name (StgDirStrm's red-black tree is not needed to find a stream).
-// Writing, transacted storages and UCB storages are not ported.
+// Writing is reduced to WriteStorage, which writes a new file of streams in the root storage at
+// once (as the encrypted OOXML package needs it), with a balanced directory tree; transacted
+// storages and UCB storages are not ported.
 
 const cStgSignature = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 
@@ -191,20 +193,39 @@ export class Storage {
     return concat(parts, Math.min(size, total));
   }
 
-  /** The entries directly in the root storage (the root's child tree, flattened). */
+  /** The entries directly in a storage (its child tree, flattened). */
   private children(of: number): StgEntry[] {
-    const out: StgEntry[] = [];
+    return this.childIndices(of).map((i) => this.aEntries[i]!);
+  }
+
+  private childIndices(of: number): number[] {
+    const out: number[] = [];
     const seen = new Set<number>();
     const walk = (i: number) => {
       if (i < 0 || i >= this.aEntries.length || seen.has(i)) return;
       seen.add(i);
       const e = this.aEntries[i]!;
       walk(e.m_nLeft);
-      out.push(e);
+      out.push(i);
       walk(e.m_nRight);
     };
     walk(this.aEntries[of]?.m_nChild ?? -1);
     return out;
+  }
+
+  /** The stream at a path of storages ("\x06DataSpaces/DataSpaceMap"), or undefined. */
+  OpenStreamPath(path: string): Uint8Array | undefined {
+    const parts = path.split('/');
+    let at = 0;
+    for (let k = 0; k < parts.length; k++) {
+      const n = parts[k]!.toUpperCase();
+      const want = k === parts.length - 1 ? StgEntryType.STG_STREAM : StgEntryType.STG_STORAGE;
+      const i = this.childIndices(at).find((j) => this.aEntries[j]!.GetType() === want && this.aEntries[j]!.m_aName.toUpperCase() === n);
+      if (i === undefined) return undefined;
+      at = i;
+    }
+    const e = this.aEntries[at]!;
+    return e.m_nSize < this.aHdr.m_nThreshold ? this.readSmall(e.m_nPage1, e.m_nSize) : this.readChain(e.m_nPage1, e.m_nSize);
   }
 
   /** SotStorage::IsStream: whether the root holds a stream of this name (case-insensitive, as upstream). */
@@ -240,3 +261,125 @@ function concat(parts: Uint8Array[], size: number): Uint8Array {
 
 /** Whether bytes start with the compound document signature (a .doc, .xls, .ppt …). */
 export const IsStorageFile = (b: Uint8Array): boolean => b.length >= 8 && cStgSignature.every((c, i) => b[i] === c);
+
+const STG_NOSTREAM = -1;
+const STG_DIFAT = -4;
+const nWritePage = 512;
+const nWriteDataPage = 64;
+const nWriteThreshold = 4096;
+
+/** StgDirEntry's ordering of names in a directory tree: by length, then by their capitals. */
+function compareNames(a: string, b: string): number {
+  if (a.length !== b.length) return a.length - b.length;
+  const A = a.toUpperCase(), B = b.toUpperCase();
+  return A < B ? -1 : A > B ? 1 : 0;
+}
+
+/**
+ * A new compound document (version 3, 512-byte pages) with the streams in its root storage:
+ * streams below the threshold in the small-block stream, the others in pages of their own.
+ */
+export function WriteStorage(streams: readonly (readonly [string, Uint8Array])[]): Uint8Array {
+  const big = streams.filter(([, d]) => d.length >= nWriteThreshold);
+  const small = streams.filter(([, d]) => d.length < nWriteThreshold);
+  const pages = (n: number, size = nWritePage) => Math.ceil(n / size);
+  // the small-block stream and its FAT
+  const miniStart = new Map<string, number>();
+  let nMini = 0;
+  for (const [name, d] of small) { miniStart.set(name, d.length ? nMini : STG_EOF); nMini += pages(d.length, nWriteDataPage); }
+  const nMiniPages = pages(nMini * nWriteDataPage);
+  const nMiniFATPages = pages(nMini * 4);
+  const nDirPages = pages((streams.length + 1) * 128);
+  let nData = nDirPages + nMiniFATPages + nMiniPages + big.reduce((n, [, d]) => n + pages(d.length), 0);
+  // the FAT must also cover its own pages and the master FAT's
+  let nFAT = 1, nMaster = 0;
+  for (;;) {
+    nMaster = nFAT > 109 ? Math.ceil((nFAT - 109) / 127) : 0;
+    if ((nData + nFAT + nMaster) <= nFAT * 128) break;
+    nFAT++;
+  }
+  const nPages = nData + nFAT + nMaster;
+  const out = new Uint8Array(nWritePage * (1 + nPages));
+  const v = new DataView(out.buffer);
+  const fat = new Int32Array(nFAT * 128).fill(STG_FREE);
+  const chain = (start: number, n: number) => { for (let i = 0; i < n; i++) fat[start + i] = i === n - 1 ? STG_EOF : start + i + 1; };
+  const pageOffset = (p: number) => (p + 1) * nWritePage;
+  let p = 0;
+  const dirStart = p; chain(p, nDirPages); p += nDirPages;
+  const miniFATStart = nMiniFATPages ? p : STG_EOF; chain(p, nMiniFATPages); p += nMiniFATPages;
+  const miniStreamStart = nMiniPages ? p : STG_EOF; chain(p, nMiniPages); p += nMiniPages;
+  // the small-block FAT and stream
+  for (const [name, d] of small) {
+    const s0 = miniStart.get(name)!;
+    const n = pages(d.length, nWriteDataPage);
+    for (let i = 0; i < n; i++) v.setInt32(pageOffset(miniFATStart) + 4 * (s0 + i), i === n - 1 ? STG_EOF : s0 + i + 1, true);
+    if (n) out.set(d, pageOffset(miniStreamStart) + s0 * nWriteDataPage);
+  }
+  for (let i = nMini; i < nMiniFATPages * 128; i++) v.setInt32(pageOffset(miniFATStart) + 4 * i, STG_FREE, true);
+  const bigStart = new Map<string, number>();
+  for (const [name, d] of big) {
+    const n = pages(d.length);
+    bigStart.set(name, p);
+    chain(p, n);
+    out.set(d, pageOffset(p));
+    p += n;
+  }
+  const fatStart = p;
+  for (let i = 0; i < nFAT; i++) fat[p++] = STG_FAT;
+  const masterStart = p;
+  for (let i = 0; i < nMaster; i++) fat[p++] = STG_DIFAT;
+  // the FAT, and the master FAT beyond the header's 109 entries
+  for (let i = 0; i < nFAT; i++) for (let k = 0; k < 128; k++) v.setInt32(pageOffset(fatStart + i) + 4 * k, fat[128 * i + k]!, true);
+  for (let m = 0; m < nMaster; m++) {
+    const off = pageOffset(masterStart + m);
+    for (let k = 0; k < 127; k++) { const f = 109 + 127 * m + k; v.setInt32(off + 4 * k, f < nFAT ? fatStart + f : STG_FREE, true); }
+    v.setInt32(off + 4 * 127, m === nMaster - 1 ? STG_EOF : masterStart + m + 1, true);
+  }
+  // the directory: the root, then the streams as a balanced tree of their order
+  const order = streams.map(([name], i) => ({ name, i: i + 1 })).sort((a, b) => compareNames(a.name, b.name));
+  const left = new Map<number, number>(), right = new Map<number, number>();
+  const build = (lo: number, hi: number): number => {
+    if (lo > hi) return STG_NOSTREAM;
+    const mid = (lo + hi) >> 1;
+    const id = order[mid]!.i;
+    left.set(id, build(lo, mid - 1));
+    right.set(id, build(mid + 1, hi));
+    return id;
+  };
+  const rootChild = build(0, order.length - 1);
+  const writeEntry = (id: number, name: string, type: number, child: number, start: number, size: number) => {
+    const off = pageOffset(dirStart) + 128 * id;
+    for (let i = 0; i < name.length; i++) v.setUint16(off + 2 * i, name.charCodeAt(i), true);
+    v.setUint16(off + 0x40, (name.length + 1) * 2, true);
+    out[off + 0x42] = type;
+    out[off + 0x43] = 1; // black
+    v.setInt32(off + 0x44, left.get(id) ?? STG_NOSTREAM, true);
+    v.setInt32(off + 0x48, right.get(id) ?? STG_NOSTREAM, true);
+    v.setInt32(off + 0x4c, child, true);
+    v.setInt32(off + 0x74, start, true);
+    v.setUint32(off + 0x78, size, true);
+  };
+  writeEntry(0, 'Root Entry', StgEntryType.STG_ROOT, rootChild, miniStreamStart, nMini * nWriteDataPage);
+  streams.forEach(([name, d], k) => writeEntry(k + 1, name, StgEntryType.STG_STREAM, STG_NOSTREAM,
+    d.length >= nWriteThreshold ? bigStart.get(name)! : miniStart.get(name)!, d.length));
+  for (let id = streams.length + 1; id < nDirPages * 4; id++) {
+    const off = pageOffset(dirStart) + 128 * id;
+    v.setInt32(off + 0x44, STG_NOSTREAM, true); v.setInt32(off + 0x48, STG_NOSTREAM, true); v.setInt32(off + 0x4c, STG_NOSTREAM, true);
+  }
+  // the header
+  out.set(cStgSignature, 0);
+  v.setUint16(0x18, 0x3e, true);
+  v.setUint16(0x1a, 3, true);
+  v.setUint16(0x1c, 0xfffe, true);
+  v.setUint16(0x1e, 9, true);
+  v.setUint16(0x20, 6, true);
+  v.setInt32(0x2c, nFAT, true);
+  v.setInt32(0x30, dirStart, true);
+  v.setInt32(0x38, nWriteThreshold, true);
+  v.setInt32(0x3c, miniFATStart, true);
+  v.setInt32(0x40, nMiniFATPages, true);
+  v.setInt32(0x44, nMaster ? masterStart : STG_EOF, true);
+  v.setInt32(0x48, nMaster, true);
+  for (let i = 0; i < 109; i++) v.setInt32(0x4c + 4 * i, i < nFAT ? fatStart + i : STG_FREE, true);
+  return out;
+}

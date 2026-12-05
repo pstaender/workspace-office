@@ -114,6 +114,16 @@ const STORED = 0, DEFLATED = 8;
 /** A local header found by recover(): ZipEntry's fields that recovery uses. */
 interface RecoveredEntry { sPath: string; nFlag: number; nMethod: number; nCrc: number; nCompressedSize: number; nSize: number; nOffset: number }
 
+/** A raw deflate stream, compressed (Deflater, as ZipOutputEntry writes it). */
+export function deflateRaw(data: Uint8Array): Promise<Uint8Array> {
+  return pipe(data, new CompressionStream('deflate-raw'));
+}
+
+/** A raw deflate stream, decompressed (Inflater). */
+export function inflateRaw(data: Uint8Array): Promise<Uint8Array> {
+  return pipe(data, new DecompressionStream('deflate-raw'));
+}
+
 async function inflate(data: Uint8Array): Promise<Uint8Array> {
   return pipe(data, new DecompressionStream('deflate-raw'));
 }

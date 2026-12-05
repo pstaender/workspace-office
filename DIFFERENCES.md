@@ -195,6 +195,16 @@ both read each other's.
 | Paragraph formatting changes from DOCX (w:pPrChange) are tracked changes ("Paragraph formatting changed"). | They are dropped on import (the current formatting is kept), and the document opens as a copy. | ParagraphFormat changes are not ported. |
 | Tools > Options > Writer > Changes sets how changed attributes are shown. | Always bold in the author's colour, LibreOffice's default. | The Changes options page is not ported. |
 
+## Documents with a password
+
+| LibreOffice | Here | Why |
+| --- | --- | --- |
+| Since 24.2, a document saved with a password in the default ODF format (1.3 extended) is encrypted as a whole ("wholesome" encryption: AES-256-GCM, the key derived with Argon2id). | Such documents open, but a password **saves the ODF 1.2 and 1.3 way**: each stream encrypted with AES-256-CBC, the key derived with PBKDF2 (100000 iterations) from the SHA-256 of the password, as LibreOffice writes ODF 1.3 when "extended" is not chosen. | The application writes ODF 1.3 (not extended); this encryption opens in every LibreOffice since 3.4 and in other ODF programs. Argon2id with LibreOffice's parameters takes seconds in a browser. |
+| The password is set in the Save As dialog (Save with password), or in File > Properties > General > Change Password, which takes effect with the next save. | **File > Properties > Change Password** (an empty password removes it) applies at once: autosave stores the document encrypted in the browser from then on. **Download As** has **Save with password** (for ODT, OTT and DOCX; checked when the document has a password), which keeps the document's password or, for a document without one, asks for a password for the download alone. | Documents are stored in the browser, and their copy there should be protected as the file is. |
+| Saving a document opened from ODT with a password to Word asks for the password again (the Save As dialog with Save with password). | The password given when the document was opened, or set, serves every format: a DOCX download is encrypted with it without asking again. | The browser keeps the document's password while it is open, as LibreOffice keeps a Word document's. |
+| A document with a password opened from LibreOffice's autorecovery is encrypted with the keys it was opened with, without asking. | The stored copy is encrypted: after a reload, the document (and any stored document opened from File > Open) asks for its password again. Cancelling leaves the empty document. | The browser does not keep the password between sessions. |
+| — | File > Share uploads a document with a password unencrypted (the collaboration server has its own password). | Shared editing exchanges the document's content with the server. |
+
 ## Printing and PDF
 
 | LibreOffice | Here | Why |

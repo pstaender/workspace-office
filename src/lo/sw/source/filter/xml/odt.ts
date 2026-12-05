@@ -488,7 +488,7 @@ export function WriteViewSettings(d: SwViewData | null): string {
 export async function ImportODT(bytes: Uint8Array, bRepairPackage = false): Promise<ImportResult> {
   const files = await readZip(bytes, bRepairPackage);
   if (files.has('META-INF/manifest.xml') && new TextDecoder().decode(files.get('META-INF/manifest.xml')).includes('encryption-data')) {
-    throw new Error('This document is password-protected. Encrypted documents cannot be opened yet.');
+    throw new Error('This document is password-protected: open it in the app, which asks for its password.');
   }
   // SwXMLImport reads the streams a package has: a package of styles only (as LibreOffice's
   // styles templates) has an empty body.

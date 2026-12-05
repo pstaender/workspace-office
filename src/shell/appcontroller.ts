@@ -18,6 +18,10 @@ import { SaveTo_Impl, type SaveToArgs } from '@lo/sfx2/source/doc/objstor.ts';
 import type { RevisionTag } from '@lo/xmloff/source/meta/xmlversion.ts';
 import type { ZipEntry } from '@lo/package/source/zipapi/zip.ts';
 import { BrokenPackageError } from '@lo/package/source/zipapi/zip.ts';
+import { PasswordAbortedException, type PasswordInteractionHandler } from '@lo/comphelper/source/misc/docpasswordhelper.ts';
+import type { EncryptionData } from '@lo/comphelper/source/misc/storagehelper.ts';
+import { CreateEncryptionData, SetPassword } from '@lo/sfx2/source/dialog/filedlghelper.ts';
+import { IsStorageFile } from '@lo/sot/source/sdstor/storage.ts';
 import type { LanguageToolCfg } from '@lo/lingucomponent/source/spellcheck/languagetool/languagetoolimp.ts';
 import { inviteLink, SHARED_URL_PARAM, shareDocument, type CollabAccess, type CollabSession } from './collab.ts';
 
@@ -31,13 +35,16 @@ export const LOCAL_LANGUAGETOOL_URL = 'languagetool:browser/v2';
 export type LanguageToolSettings = LanguageToolCfg & { ServerURL: string };
 
 /** The dialogs every app has; an app's own dialog ids are added to them (AppController's `D`). */
-export type ShellDialogId = 'share' | 'documents' | 'about' | 'options' | 'query' | 'querysave' | 'repairpackage' | 'cleardata' | 'workspaceexport' | 'workspaceimport' | 'createcopy' | 'saveversion' | 'versions' | 'download' | 'commandpopup';
+export type ShellDialogId = 'share' | 'documents' | 'about' | 'options' | 'query' | 'querysave' | 'repairpackage' | 'cleardata' | 'workspaceexport' | 'workspaceimport' | 'createcopy' | 'saveversion' | 'versions' | 'download' | 'commandpopup' | 'password' | 'setpassword';
 
 /** What the base controller needs of a document model: sfx2's SfxObjectShell, and SetUnmodified. */
 export type ShellDocument = SfxObjectShell & { SetUnmodified(): void };
 
 /** An app's import of its own package format (ImportODT's result). */
-export interface PackageImport<TDoc> { doc: TDoc; lost: string[]; storage?: Map<string, Uint8Array>; template?: boolean }
+export interface PackageImport<TDoc> { doc: TDoc; lost: string[]; storage?: Map<string, Uint8Array>; template?: boolean; encryptionData?: EncryptionData | null }
+
+/** Whether a file name is of an OOXML format, which Standard encryption protects (DocumentEncryption). */
+export const isOOXMLName = (filename: string) => /\.(docx|docm|dotx|xlsx|xlsm|xltx|pptx|potx)$/i.test(filename);
 
 /**
  * A file type an app reads or writes: its id (`odt`), the Download As list's label, the save
@@ -169,6 +176,10 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
   repairQuery: { name: string; resolve: (repair: boolean) => void } | null = null;
   /** A yes/no message dialog (weld::MessageDialogController) and its awaited answer. */
   messageQuery: { title: string; text: string; resolve: (yes: boolean) => void } | null = null;
+  /** The password request of a file being opened (uui's PasswordDialog) and its awaited answer, null when cancelled. */
+  passwordQuery: { name: string; reenter: boolean; resolve: (password: string | null) => void } | null = null;
+  /** The Set Password dialog (cui's PasswordToOpenModifyDialog) and its awaited answer; `allowEmpty` removes the password. */
+  setPasswordQuery: { allowEmpty: boolean; resolve: (password: string | null) => void } | null = null;
   /** Set by the edit window: returns keyboard focus to the document. */
   focusEditor: () => void = () => {};
 
@@ -289,6 +300,8 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
     if (this.dialog === 'querysave' && d !== 'querysave' && this.querySave) void this.answerQuerySave(false);
     if (this.dialog === 'repairpackage' && d !== 'repairpackage' && this.repairQuery) this.answerRepair(false);
     if (this.dialog === 'query' && d !== 'query' && this.messageQuery) this.answerQuery(false);
+    if (this.dialog === 'password' && d !== 'password' && this.passwordQuery) this.answerPassword(null);
+    if (this.dialog === 'setpassword' && d !== 'setpassword' && this.setPasswordQuery) this.answerSetPassword(null);
     this.dialog = d;
     this.notify();
     // A dialog unmounted by state skips its close event: return focus once it has gone.
@@ -322,7 +335,7 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
   /** The format of the document being opened, for install to take (null: a document made here). */
   private nextFormat: string | null = null;
 
-  protected install(doc: TDoc, name: string, id: string, handle: FileHandle | null, storage: Map<string, Uint8Array> | null = null, savedAt?: number, template = false): void {
+  protected install(doc: TDoc, name: string, id: string, handle: FileHandle | null, storage: Map<string, Uint8Array> | null = null, savedAt?: number, template = false, encryptionData: EncryptionData | null = null): void {
     this.installDocument(doc);
     this.opening = null;
     this.name = name;
@@ -332,6 +345,7 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
     this.handle = handle;
     this.template = template;
     this.medium = new SfxMedium(storage);
+    this.medium.SetEncryptionData(encryptionData);
     this.edits = this.savedEdits = 0;
     // Save makes a version only of changes: the document as opened has none.
     this.versionEdits = 0;
@@ -449,6 +463,108 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
     q?.resolve(yes);
   }
 
+  /** The password request's answer: the password, or null when the user cancels. */
+  answerPassword(password: string | null): void {
+    const q = this.passwordQuery;
+    this.passwordQuery = null;
+    if (this.dialog === 'password') { this.dialog = null; this.notify(); }
+    q?.resolve(password);
+  }
+
+  /** The Set Password dialog's answer: the password ('' removes it), or null when the user cancels. */
+  answerSetPassword(password: string | null): void {
+    const q = this.setPasswordQuery;
+    this.setPasswordQuery = null;
+    if (this.dialog === 'setpassword') { this.dialog = null; setTimeout(() => this.focusEditor(), 0); }
+    this.notify();
+    q?.resolve(password);
+  }
+
+  /** Asks for a new password (sfx2::RequestPassword's PASSWORD_CREATE); with `allowEmpty`, '' removes it. */
+  queryNewPassword(allowEmpty = false, nested = false): Promise<string | null> {
+    this.setPasswordQuery?.resolve(null);
+    return new Promise((resolve) => {
+      this.setPasswordQuery = { allowEmpty, resolve };
+      // Over another dialog (Properties), the dialog that asks renders it.
+      if (nested) this.notify(); else this.setDialog('setpassword');
+    });
+  }
+
+  /** Whether the open document is saved with a password (its medium has encryption data). */
+  get hasPassword(): boolean { return this.medium.GetEncryptionData() !== null; }
+
+  /**
+   * Properties > General > Change Password (SfxDocumentPage::ChangePassHdl): a new password for the
+   * document, or none, from the next save on. The encryption data serves the own format and OOXML.
+   */
+  async changePassword(): Promise<void> {
+    const password = await this.queryNewPassword(true, true);
+    if (password === null) return;
+    SetPassword(true, this.medium, password, true);
+    this.edits++;
+    this.scheduleSave();
+    this.notify();
+  }
+
+  /**
+   * The interaction handler of the password request of a file being opened: the dialog, with the
+   * opening indicator hidden while it shows. `given` keeps the last password given, which the
+   * shell adds to the encryption data as OOXPassword (so the document can also be saved as OOXML).
+   */
+  private passwordHandler(name: string, given: { password: string }): PasswordInteractionHandler {
+    return async (_eType, bReenter) => {
+      const opening = this.opening;
+      this.opening = null;
+      const password = await new Promise<string | null>((resolve) => { this.passwordQuery = { name, reenter: bReenter, resolve }; this.setDialog('password'); });
+      if (password !== null) given.password = password;
+      if (opening && password !== null) { this.opening = opening; this.notify(); }
+      return password;
+    };
+  }
+
+  /**
+   * The package of the app's own format decrypted, after asking for its password (SfxObjectShell's
+   * load with CheckPasswd_Impl), with the encryption data the document keeps; the bytes unchanged
+   * and null for a package without encryption. `rMediaEncData` is tried first (a version of the
+   * open document). Throws PasswordAbortedException when the user cancels.
+   */
+  protected async decryptOwnPackage(bytes: Uint8Array, name: string, bRepairPackage = false, rMediaEncData: EncryptionData | null = null): Promise<{ bytes: Uint8Array; encryptionData: EncryptionData | null }> {
+    // The package's decryption is loaded with the first package opened, after the app has started.
+    const { DecryptZipPackage } = await import('@lo/package/source/zippackage/ZipPackage.ts');
+    const given = { password: '' };
+    const r = await DecryptZipPackage(bytes, rMediaEncData, this.passwordHandler(name, given), bRepairPackage);
+    let enc = r.aEncryptionData;
+    if (enc && given.password) enc = { ...CreateEncryptionData(given.password, true), ...enc };
+    else if (enc && rMediaEncData?.['OOXPassword']) enc = { ...rMediaEncData, ...enc };
+    return { bytes: r.bytes, encryptionData: enc };
+  }
+
+  /**
+   * FilterDetect::extractUnencryptedPackage for the shell: an OOXML package in an encrypted OLE
+   * storage decrypted after asking for its password; other files unchanged.
+   */
+  protected async decryptOOXML(bytes: Uint8Array, name: string): Promise<{ bytes: Uint8Array; encryptionData: EncryptionData | null }> {
+    if (!IsStorageFile(bytes)) return { bytes, encryptionData: null };
+    const { extractUnencryptedPackage, IsEncryptedOOXML } = await import('@lo/oox/source/crypto/DocumentDecryption.ts');
+    if (!IsEncryptedOOXML(bytes)) return { bytes, encryptionData: null };
+    const given = { password: '' };
+    const r = await extractUnencryptedPackage(bytes, '', this.passwordHandler(name, given));
+    return { bytes: r.bytes, encryptionData: r.aEncryptionData };
+  }
+
+  /** Whether a file is an OOXML package in an encrypted OLE storage (whatever its extension says). */
+  protected async isEncryptedOOXML(bytes: Uint8Array): Promise<boolean> {
+    if (!IsStorageFile(bytes)) return false;
+    return (await import('@lo/oox/source/crypto/DocumentDecryption.ts')).IsEncryptedOOXML(bytes);
+  }
+
+  /** readPackage of a package that may be encrypted: asks for its password (decryptOwnPackage). */
+  protected async readOwnPackage(bytes: Uint8Array, name: string, bRepairPackage = false, rMediaEncData: EncryptionData | null = null): Promise<PackageImport<TDoc>> {
+    const d = await this.decryptOwnPackage(bytes, name, bRepairPackage, rMediaEncData);
+    const r = await this.readPackage(d.bytes, bRepairPackage);
+    return { ...r, encryptionData: d.encryptionData };
+  }
+
   /** The repair query's answer. */
   answerRepair(repair: boolean): void {
     const q = this.repairQuery;
@@ -492,6 +608,8 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
       const stored = await this.storage.getDoc(id);
       if (stored) { this.nextFormat = stored.format ?? null; await this.loadBytes(stored.bytes, stored.name, stored.id, null, stored.updated); }
     } catch (e) {
+      // The password request cancelled: the empty document stays.
+      if (e instanceof PasswordAbortedException) return;
       this.setMessage(`The last document could not be restored: ${(e as Error).message}`);
     }
   }
@@ -500,15 +618,15 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
     await this.showOpening(name, bytes.length);
     let r: PackageImport<TDoc>;
     try {
-      r = await this.readPackage(bytes);
+      r = await this.readOwnPackage(bytes, name);
       await this.prepareDocument(r.doc);
     } catch (e) {
       if (this.opening) { this.opening = null; this.notify(); }
       throw e;
     }
-    const { doc, lost, storage, template } = r;
+    const { doc, lost, storage, template, encryptionData } = r;
     // A file with unsupported content opens detached: saving must never overwrite the richer original.
-    this.install(doc, name, id, lost.length ? null : handle, storage ?? null, savedAt, template);
+    this.install(doc, name, id, lost.length ? null : handle, storage ?? null, savedAt, template, encryptionData ?? null);
     if (lost.length) this.openedAsCopy(lost);
   }
 
@@ -516,7 +634,13 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
     if (!(await this.confirmClose())) return;
     this.flush();
     const stored = await this.storage.getDoc(id);
-    if (stored) { this.nextFormat = stored.format ?? null; await this.loadBytes(stored.bytes, stored.name, stored.id, null, stored.updated); }
+    try {
+      if (stored) { this.nextFormat = stored.format ?? null; await this.loadBytes(stored.bytes, stored.name, stored.id, null, stored.updated); }
+    } catch (e) {
+      this.nextFormat = null;
+      if (!(e instanceof PasswordAbortedException)) this.setMessage(`${stored?.name ?? ''} could not be opened: ${(e as Error).message}`);
+      return;
+    }
     this.setDialog(null);
   }
 
@@ -529,7 +653,7 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
       if (!(await this.importFile(file, handle))) return;
       this.setDialog(null);
     } catch (e) {
-      this.setMessage(`${file.name} could not be opened: ${(e as Error).message}`);
+      if (!(e instanceof PasswordAbortedException)) this.setMessage(`${file.name} could not be opened: ${(e as Error).message}`);
     } finally {
       this.nextFormat = null;
       if (this.opening) { this.opening = null; this.notify(); }
@@ -647,18 +771,40 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
     return SaveTo_Impl((extra) => this.exportPackage(doc, [...extra, ...more], template), medium, args);
   }
 
+  /** Whether a file type can be saved with a password: the own formats and OOXML (Download As's "Save with password"). */
+  canEncrypt(format: string): boolean {
+    const type = this.app.saveTypes.find((f) => f.id === format);
+    const ext = type?.exts[0] ?? format;
+    return this.isOwnFormat(`x.${ext}`) || isOOXMLName(`x.${ext}`);
+  }
+
+  /** The encryption data of a password given for Download As (CreateEncryptionData for the own formats and OOXML). */
+  encryptionDataFor(password: string): EncryptionData { return CreateEncryptionData(password, true); }
+
   /** Whether a file name is of the app's own formats (ODT, OTT), which carry the versions. */
   protected isOwnFormat(filename: string): boolean {
     return new RegExp(`\\.(${extsOf([this.app.docType, this.app.templateType])})$`, 'i').test(filename);
   }
 
-  private async serialise(filename: string): Promise<Blob> {
+  /**
+   * The document as a file of the type its name says, encrypted with `aEncryptionData` (the
+   * medium's when not given, none with null) when the type is the own format or OOXML.
+   */
+  private async serialise(filename: string, aEncryptionData: EncryptionData | null = this.medium.GetEncryptionData()): Promise<Blob> {
     this.beforeSerialise();
     const other = await this.exportFile(filename);
-    if (other) return other;
+    if (other) {
+      // DocumentEncryption: an OOXML package in an OLE storage, when the encryption data has its password
+      if (aEncryptionData?.['OOXPassword'] && isOOXMLName(filename)) {
+        const { DocumentEncryption } = await import('@lo/oox/source/crypto/DocumentEncryption.ts');
+        const encrypted = DocumentEncryption(new Uint8Array(await other.arrayBuffer()), aEncryptionData);
+        if (encrypted) return new Blob([encrypted as BlobPart], { type: 'application/octet-stream' });
+      }
+      return other;
+    }
     // The OpenDocument formats differ only in their media type: a template downloads as a document too.
     const template = new RegExp(`\\.(${extsOf([this.app.templateType])})$`, 'i').test(filename);
-    return new Blob([(await this.package(undefined, undefined, undefined, template)) as BlobPart], { type: template ? this.app.templateType.mime : this.app.docType.mime });
+    return new Blob([(await this.package(undefined, undefined, { pEncryptionDataItem: aEncryptionData }, template)) as BlobPart], { type: template ? this.app.templateType.mime : this.app.docType.mime });
   }
 
   private async writeHandle(h: FileHandle): Promise<void> {
@@ -775,10 +921,11 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
     this.flush();
     const { name, docId } = this;
     try {
-      const { doc, storage } = await this.readPackage(bytes);
+      const { doc, storage, encryptionData } = await this.readOwnPackage(bytes, name, false, this.medium.GetEncryptionData());
       const when = dateOf(tag.TimeStamp).toLocaleString();
       this.nextFormat = this.format;
-      this.install(doc, `${name} (${when})`, newId(), null, storage ?? null);
+      // A version of a document with a password keeps it (the version is in the encrypted package).
+      this.install(doc, `${name} (${when})`, newId(), null, storage ?? null, undefined, false, encryptionData ?? this.medium.GetEncryptionData());
       this.setDialog(null);
       this.setMessage(t('versions.opened', { doc: name, date: when }), [
         { label: t('versions.back'), run: () => { this.setMessage(null); void this.openStored(docId); } },
@@ -820,11 +967,11 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
    * in the browser's downloads. Like Save a Copy and Export, it leaves the document as it is: its name, file on disk and modified state.
    * Without `withVersions`, an ODT or OTT leaves out the versions (File > Versions); the document keeps them.
    */
-  async download(name: string, format: string, withVersions = true): Promise<void> {
+  async download(name: string, format: string, withVersions = true, aEncryptionData: EncryptionData | null = this.medium.GetEncryptionData()): Promise<void> {
     try {
       const { docType, templateType } = this.app;
-      if (withVersions || (format !== docType.id && format !== templateType.id)) { await this.downloadFile(`${name}.${format}`); return; }
-      const bytes = await this.package(this.document, new SfxMedium(), undefined, format === templateType.id);
+      if (withVersions || (format !== docType.id && format !== templateType.id)) { await this.downloadFile(`${name}.${format}`, aEncryptionData); return; }
+      const bytes = await this.package(this.document, new SfxMedium(), { pEncryptionDataItem: aEncryptionData }, format === templateType.id);
       this.saveBlob(new Blob([bytes as BlobPart], { type: format === templateType.id ? templateType.mime : docType.mime }), `${name}.${format}`);
     } catch (e) { this.setMessage(`Download failed: ${(e as Error).message}`); }
   }
@@ -836,7 +983,8 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
    */
   async createCopy(name: string): Promise<void> {
     try {
-      const bytes = await this.package(this.document, new SfxMedium(), undefined, this.template);
+      // The copy keeps the document's password.
+      const bytes = await this.package(this.document, new SfxMedium(), { pEncryptionDataItem: this.medium.GetEncryptionData() }, this.template);
       const id = newId();
       await this.storage.putDoc({ id, name, updated: Date.now(), bytes, format: this.format });
       this.setMessage(t('createcopy.done', { name }), [
@@ -957,8 +1105,8 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
     return type?.id ?? (this.template ? this.app.templateType.id : this.app.docType.id);
   }
 
-  private async downloadFile(filename: string): Promise<void> {
-    this.saveBlob(await this.serialise(filename), filename);
+  private async downloadFile(filename: string, aEncryptionData?: EncryptionData | null): Promise<void> {
+    this.saveBlob(await this.serialise(filename, aEncryptionData), filename);
   }
 
   protected saveBlob(blob: Blob, filename: string): void {

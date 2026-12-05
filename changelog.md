@@ -89,6 +89,13 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
   ends it for everyone. The server logs with `-v`, `-vv` and `-vvv`. See COLLAB.md
 - Comment replies (Reply Comment, and Resolve and Delete Comment Thread): a comment card shows the
   thread with a reply field; `loext:parent-name` in ODT
+- Documents with a password: encrypted ODT, OTT and ODS (per-stream AES-CBC and Blowfish with the
+  StarOffice SHA-1 fallbacks, and LibreOffice 24.2's wholesome AES-GCM with Argon2id) and DOCX and
+  XLSX (Standard and Agile encryption) open after the Enter Password dialog; File > Properties >
+  Change Password and Download As's Save with password set one (ODF 1.3's AES-256-CBC with PBKDF2,
+  and Standard encryption for OOXML, as LibreOffice writes them); the copy stored in the browser is
+  encrypted too. Ports of package's encryption (ZipPackage, the manifest), oox/crypto, comphelper's
+  hashes, AES and HMAC, sal's Blowfish and StarOffice SHA-1, Argon2id and a compound file writer
 
 ### Fixed
 
