@@ -22,13 +22,19 @@
     }
   }
   .cell-editor.editing { width: auto; height: auto; }
-  .func-list {
-    position: absolute; z-index: 20; margin: 0; padding: 3px; list-style: none; min-width: 160px; max-height: 240px; overflow-y: auto;
+  /* The function list and the selected function's syntax and description, side by side. */
+  .func-assist {
+    position: fixed; z-index: 30; display: flex; align-items: flex-start; max-width: min(560px, calc(100vw - 16px));
     background: var(--bg-raised); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 6px 20px oklch(0% 0 0 / 0.2); font-size: 12px;
+    & .func-desc { flex: 1 1 260px; min-width: 0; padding: 6px 10px; border-inline-start: 1px solid var(--line); line-height: 1.4; }
+    & .func-sig { font-weight: 600; margin-block-end: 4px; overflow-wrap: anywhere; }
+  }
+  .func-list {
+    flex: none; margin: 0; padding: 3px; list-style: none; min-width: 160px; max-height: 240px; overflow-y: auto;
     & li { padding: 2px 8px; border-radius: 4px; cursor: default; &.on { background: var(--accent-soft); } &:hover { background: var(--hover); } }
   }
   .func-tip {
-    position: absolute; z-index: 20; padding: 3px 8px; font-size: 12px; white-space: nowrap; pointer-events: none;
+    position: fixed; z-index: 30; padding: 3px 8px; font-size: 12px; white-space: nowrap; pointer-events: none;
     background: light-dark(#ffffe1, oklch(32% 0.02 90)); border: 1px solid light-dark(#c8c8a0, oklch(45% 0.02 90)); border-radius: 4px;
   }
 

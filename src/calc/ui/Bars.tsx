@@ -14,6 +14,7 @@ import { SfxStyleFamily } from '@lo/sc/inc/stlsheet.ts';
 import { ScAddress, ScRange, ScRefFlags } from '@lo/sc/inc/address.ts';
 import { ScFollowMode } from '@lo/sc/source/ui/view/viewdata.ts';
 import { IsFormulaText } from '@lo/sc/source/ui/app/inputhdl.ts';
+import { useFormulaAssist } from './FormulaAssist.tsx';
 import { GetStatusFunctionValues, STATUS_FUNCS } from '../status.ts';
 
 export { ContextMenu, DocTitle, MenuBar, MenuItems, ToolButton, VisibleEntries, isEnabled, isImplemented } from '@shell/ui/Bars.tsx';
@@ -168,6 +169,7 @@ export function FormulaBar({ c }: { c: Controller }) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const [expanded, setExpanded] = useState(false);
   const [sumOpen, setSumOpen] = useState(false);
+  const assist = useFormulaAssist(c, 'bar');
   const e = c.edit;
   const shown = e ? e.text : c.inputLineText();
   useEffect(() => { c.focusInputLine = () => inputRef.current?.focus(); }, [c]);
@@ -209,9 +211,15 @@ export function FormulaBar({ c }: { c: Controller }) {
       </div>
       <textarea ref={inputRef} className={`input-line${expanded ? ' expanded' : ''}`} data-testid="input-line" aria-label={t('calc.inputLine')} spellCheck={false} rows={1}
         onFocus={(ev) => { if (!c.edit) { c.startEdit(undefined, 'bar', ev.currentTarget.selectionStart); } else if (c.edit.where !== 'bar') { c.edit.where = 'bar'; c.notify(); } }}
-        onInput={(ev) => { const el = ev.currentTarget; if (!c.edit) c.startEdit(el.value, 'bar', el.selectionStart); else c.setEditText(el.value, el.selectionStart, el.selectionEnd, (ev.nativeEvent as InputEvent).inputType === 'insertText'); }}
+        onInput={(ev) => {
+          const el = ev.currentTarget;
+          if (!c.edit) c.startEdit(el.value, 'bar', el.selectionStart); else c.setEditText(el.value, el.selectionStart, el.selectionEnd, (ev.nativeEvent as InputEvent).inputType === 'insertText');
+          if (IsFormulaText(el.value)) assist.update(el.value, el.selectionStart); else assist.close();
+        }}
+        onBlur={() => assist.close()}
         onSelect={(ev) => { const el = ev.currentTarget; if (c.edit && c.edit.where === 'bar' && el.value === c.edit.text) { c.edit.selStart = el.selectionStart; c.edit.selEnd = el.selectionEnd; c.edit.refSel = null; } }}
         onKeyDown={(ev) => {
+          if (assist.onKeyDown(ev)) return;
           if (ev.key === 'Enter' && !ev.altKey && !ev.ctrlKey) { ev.preventDefault(); c.commitEdit(ev.shiftKey ? 'shift-enter' : 'enter'); }
           else if (ev.key === 'Enter') {
             ev.preventDefault();
@@ -222,6 +230,7 @@ export function FormulaBar({ c }: { c: Controller }) {
           else if (ev.key === 'Escape') { ev.preventDefault(); c.cancelEdit(); }
           else if (ev.key === 'F4' && c.edit && IsFormulaText(c.edit.text)) { ev.preventDefault(); dispatch(c, '.uno:ToggleRelative'); }
         }} />
+      {assist.popup(inputRef.current)}
       <button className="tool expand" title={t('calc.expandInputLine')} aria-label={t('calc.expandInputLine')} aria-expanded={expanded} onMouseDown={(ev) => ev.preventDefault()} onClick={() => setExpanded(!expanded)}>{expanded ? '▴' : '▾'}</button>
     </div>
   );

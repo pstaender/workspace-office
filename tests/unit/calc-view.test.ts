@@ -272,6 +272,19 @@ describe('the input handler', () => {
     expect(f.pDesc.getFunctionName()).toBe('ROUND');
     expect(f.nArg).toBe(1);
     expect(GetArgumentsTip(f.pDesc, f.nArg).aSig).toMatch(/^ROUND\(/);
+    // the current argument in the signature, and its description
+    const tip = GetArgumentsTip(f.pDesc, f.nArg);
+    expect(tip.aSig.slice(tip.nStart, tip.nEnd)).toBe(f.pDesc.getParameterName(1));
+    expect(tip.aDesc).toBe(f.pDesc.getParameterDescription(1));
+    // repeated arguments: the second of SUM is "Number 2", the third the "...", with Number's description
+    const sum = GetFunctionAtCaret('=SUM(1; 2; ', 11)!;
+    const st = GetArgumentsTip(sum.pDesc, sum.nArg);
+    expect(st.aSig.slice(st.nStart, st.nEnd)).toBe('...');
+    expect(st.aDesc).toBe(sum.pDesc.getParameterDescription(0));
+    const s2 = GetArgumentsTip(sum.pDesc, 1);
+    expect(s2.aSig.slice(s2.nStart, s2.nEnd)).toBe(`${sum.pDesc.getParameterName(0)}2`);
+    const s1 = GetArgumentsTip(sum.pDesc, 0);
+    expect(s1.aSig.slice(s1.nStart, s1.nEnd)).toBe(`${sum.pDesc.getParameterName(0)}1`);
   });
 
   it('offers AutoInput from the column and the AutoSum range above or left', () => {
