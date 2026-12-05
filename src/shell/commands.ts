@@ -10,6 +10,12 @@ export interface Command<C = AnyController> {
   /** Toggle state for toolbar buttons and menu checkmarks. */
   checked?(c: C): boolean;
   enabled?(c: C): boolean;
+  /**
+   * Not upstream: shows what the command would do while the pointer (or the keyboard focus) is on
+   * its menu entry, as the style list's preview does, outside undo and without modifying the
+   * document; the app's `endCommandPreview` takes it back.
+   */
+  preview?(c: C): void;
 }
 
 export type CommandTable<C = AnyController> = Record<string, Command<C>>;

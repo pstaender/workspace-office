@@ -73,6 +73,8 @@ const adjust = (value: 'left' | 'right' | 'center' | 'block'): Command => ({
 const heading = (style: string): Command => ({
   exec: (c) => c.sh.SetTextFormatColl(style),
   checked: (c) => c.sh.GetCurTextFormatColl() === style,
+  // the Styles menu's entry previews its style on the selected paragraphs, as the style list does
+  preview: (c) => c.previewParaStyle(style),
 });
 
 const para = (c: Controller) => c.sh.m_pCursor.GetPoint().GetNode();

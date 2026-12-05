@@ -191,6 +191,8 @@ function quickSort(c: Controller, bAscending: boolean): void {
 const cellStyle = (name: string): Command => ({
   exec: (c) => c.view.SetStyleSheetToMarked(name),
   checked: (c) => c.view.GetSelectionPattern().GetStyleName() === name,
+  // the menu entry under the pointer shows its style in the selected cells
+  preview: (c) => c.previewCellStyle(name),
 });
 
 const curTab = (c: Controller) => c.view.GetViewData().CurrentTabForData();
