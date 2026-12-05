@@ -81,6 +81,10 @@ describe('key names', () => {
     expect(keyText('DIVIDE_MOD1', true)).toBe('⌘/');
     expect(menuKeys(DEFAULT_KEYMAP, false).get('.uno:Bold')).toBe('B_MOD1');
     expect(menuKeys(DEFAULT_KEYMAP, false).get('.uno:Ruler')).toBeUndefined();
+    // Cmd+` is macOS's next window: a Mac's menus show Calc's Show Formula as Ctrl+`, elsewhere Ctrl+`.
+    const calc = { QUOTELEFT_MOD1: '.uno:ToggleFormula', QUOTELEFT_MOD3: '.uno:ToggleFormula' };
+    expect(menuKeys(calc, true).get('.uno:ToggleFormula')).toBe('QUOTELEFT_MOD3');
+    expect(menuKeys(calc, false).get('.uno:ToggleFormula')).toBe('QUOTELEFT_MOD1');
   });
 });
 

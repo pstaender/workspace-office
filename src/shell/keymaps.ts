@@ -133,10 +133,17 @@ export function menuKeys(m: Keymap, mac: boolean): Map<string, string> {
     if (DEDICATED_KEYS.has(k.split('_')[0]!)) continue;
     // A Mac's Control key cannot be pressed elsewhere.
     if (!mac && k.endsWith('_MOD3')) continue;
+    // Nor a key that every browser here keeps (Cmd+` on a Mac): the menu shows another one.
+    if (keptByAllBrowsers(k, mac)) continue;
     const cur = reverse.get(c);
     if (!cur || k.length < cur.length) reverse.set(c, k);
   }
   return reverse;
+}
+
+/** Whether every browser keeps a key for itself on this platform, so that no page receives it. */
+function keptByAllBrowsers(k: string, mac: boolean): boolean {
+  return (BROWSER_KEYS[k] ?? []).some((u) => u.blocked && !u.browsers && (u.mac === undefined || u.mac === mac));
 }
 
 /** The keys bound to a command, in the map's order. */
@@ -182,6 +189,8 @@ const BROWSER_KEYS: Record<string, BrowserKey[]> = {
   Q_SHIFT_MOD1: [{ action: 'quit', mac: false, browsers: CHROMIUM, blocked: true }],
   H_MOD1: [{ action: 'hide', mac: true, blocked: true }, { action: 'history', mac: false, browsers: [...CHROMIUM, 'firefox'] }],
   M_MOD1: [{ action: 'minimize', mac: true, blocked: true }],
+  // macOS's own: the next window of the browser (Cmd+`), which no page receives.
+  QUOTELEFT_MOD1: [{ action: 'switchWindow', mac: true, blocked: true }],
   COMMA_MOD1: [{ action: 'preferences', mac: true }],
   TAB_MOD1: [{ action: 'switchTab', blocked: true }],
   TAB_SHIFT_MOD1: [{ action: 'switchTab', blocked: true }],
