@@ -15,12 +15,17 @@
 // GetPrintAreaHor/Ver, ExtendPrintArea, which measures the text with a TextMeasurer instead
 // of an output device). The outline table (table2.cxx's SetOutlineTable, StartOutlineTable,
 // UpdateOutlineCol/Row, DoAutoOutline, and table5.cxx's LastHiddenColRow) follows inserted and
-// deleted rows and columns. Protection details, scenarios and draw objects are left out.
+// deleted rows and columns. Sheet protection (table5.cxx's, table2.cxx's IsBlockEditable,
+// table7.cxx's IsEditActionAllowed) without scenarios and the lock count; matrix fragments are
+// found from the array formulas' ranges. Scenarios and draw objects are left out.
 import { EditTextObject } from '../../../../editeng/source/editeng/editobj.ts';
 import { FormulaGrammar } from '../../../../include/formula/grammar.ts';
 import { ScAddress, ScRange, type SCCOL, type SCROW, type SCTAB } from '../../../inc/address.ts';
 import { CELLTYPE_FORMULA, CELLTYPE_NONE, ScRefCellValue, type CellType, type ScCellData } from '../../../inc/cellvalue.ts';
-import { CRFlags, HasAttrFlags, InsertDeleteFlags, STD_COL_WIDTH, ScMoveDirection } from '../../../inc/global.ts';
+import { CRFlags, EditAction, HasAttrFlags, InsertDeleteFlags, STD_COL_WIDTH, ScMoveDirection } from '../../../inc/global.ts';
+import { ScTableProtection, ScTableProtectionOption } from '../../../inc/tabprotection.ts';
+import { ScAttrArray } from './attarray.ts';
+import { ScRangeList } from '../../../inc/rangelst.ts';
 import { SC_TABSTART_NONE, SCCOL_REPEAT_NONE, SCROW_REPEAT_NONE } from '../../../inc/address.ts';
 import { GetPrintOptions } from '../../../inc/printopt.ts';
 import type { ScPrintSaverTab } from '../../../inc/prnsave.ts';
@@ -55,7 +60,7 @@ export class ScTable {
   private aTabBgColor: string | null = null;
   private bVisible = true;
   private bLayoutRTL = false;
-  private bProtected = false;
+  private pTabProtection: ScTableProtection | null = null;
   private mpRangeName: ScRangeName | null = null;
   private mpColWidth: ScFlatSegments<number>;
   private mpRowHeights: ScFlatSegments<number>;
@@ -167,8 +172,154 @@ export class ScTable {
     this.UpdatePageBreaks(null);
   }
 
-  IsProtected(): boolean { return this.bProtected; }
-  SetProtection(b: boolean): void { this.bProtected = b; }
+  // table5.cxx
+  IsProtected(): boolean { return !!this.pTabProtection && this.pTabProtection.isProtected(); }
+
+  SetProtection(pProtect: ScTableProtection | null): void {
+    if (pProtect) this.pTabProtection = new ScTableProtection(pProtect);
+    else this.pTabProtection = null;
+  }
+
+  GetProtection(): ScTableProtection | null { return this.pTabProtection; }
+
+  // table2.cxx
+  GetUnprotectedCells(rRangeList: ScRangeList): void {
+    for (const pCol of this.aCol) pCol.GetUnprotectedCells(0, this.rDocument.MaxRow(), rRangeList);
+  }
+
+  /**
+   * HasBlockMatrixFragment, reduced: whether an array formula lies partly inside the block (with
+   * bNoMatrixAtAll, whether there is any array formula in it), from the matrix ranges of the
+   * formula cells instead of the columns' matrix edges.
+   */
+  HasBlockMatrixFragment(nCol1: SCCOL, nRow1: SCROW, nCol2: SCCOL, nRow2: SCROW, bNoMatrixAtAll = false): boolean {
+    if (!this.ValidCol(nCol1) || nCol1 >= this.aCol.length) return false;
+    const nMaxCol2 = Math.min(nCol2, this.aCol.length - 1);
+    const aBlock = new ScRange(nCol1, nRow1, this.nTab, nCol2, nRow2, this.nTab);
+    const aMatrices: ScRange[] = [];
+    for (let i = nCol1; i <= nMaxCol2; i++) this.aCol[i]!.GetMatrixRanges(nRow1, nRow2, aMatrices);
+    return aMatrices.some((r) => bNoMatrixAtAll || !aBlock.Contains(r));
+  }
+
+  IsBlockEditable(nCol1: SCCOL, nRow1: SCROW, nCol2: SCCOL, nRow2: SCROW, pOnlyNotBecauseOfMatrix?: { v: boolean } | null, bNoMatrixAtAll = false): boolean {
+    if (!this.ValidCol(nCol2) || !this.ValidRow(nRow2)) {
+      if (pOnlyNotBecauseOfMatrix) pOnlyNotBecauseOfMatrix.v = false;
+      return false;
+    }
+
+    let bIsEditable = true;
+    if (this.IsProtected()) {
+      bIsEditable = !this.HasAttrib(nCol1, nRow1, nCol2, nRow2, HasAttrFlags.Protected);
+      if (!bIsEditable) {
+        // An enhanced protection permission may override the attribute.
+        bIsEditable = this.pTabProtection!.isBlockEditable(new ScRange(nCol1, nRow1, this.nTab, nCol2, nRow2, this.nTab));
+      }
+    }
+    if (bIsEditable) {
+      if (this.HasBlockMatrixFragment(nCol1, nRow1, nCol2, nRow2, bNoMatrixAtAll)) {
+        bIsEditable = false;
+        if (pOnlyNotBecauseOfMatrix) pOnlyNotBecauseOfMatrix.v = true;
+      } else if (pOnlyNotBecauseOfMatrix) pOnlyNotBecauseOfMatrix.v = false;
+    } else if (pOnlyNotBecauseOfMatrix) pOnlyNotBecauseOfMatrix.v = false;
+    return bIsEditable;
+  }
+
+  IsSelectionEditable(rMark: ScMarkData, pOnlyNotBecauseOfMatrix?: { v: boolean } | null): boolean {
+    let bIsEditable = true;
+    if (this.IsProtected()) {
+      const aRanges = new ScRangeList();
+      rMark.FillRangeListWithMarks(aRanges, false);
+      bIsEditable = !this.HasAttribSelection(rMark, HasAttrFlags.Protected);
+      if (!bIsEditable) {
+        // An enhanced protection permission may override the attribute.
+        if (this.pTabProtection) bIsEditable = this.pTabProtection.isSelectionEditable(aRanges);
+      }
+    }
+    if (bIsEditable) {
+      if (this.HasSelectionMatrixFragment(rMark)) {
+        bIsEditable = false;
+        if (pOnlyNotBecauseOfMatrix) pOnlyNotBecauseOfMatrix.v = true;
+      } else if (pOnlyNotBecauseOfMatrix) pOnlyNotBecauseOfMatrix.v = false;
+    } else if (pOnlyNotBecauseOfMatrix) pOnlyNotBecauseOfMatrix.v = false;
+    return bIsEditable;
+  }
+
+  /** HasAttribSelection: whether a marked range of this sheet has the attribute. */
+  HasAttribSelection(rMark: ScMarkData, nMask: HasAttrFlags): boolean {
+    for (const r of rMark.GetMarkedRangesForTab(this.nTab)) if (this.HasAttrib(r.aStart.Col(), r.aStart.Row(), r.aEnd.Col(), r.aEnd.Row(), nMask)) return true;
+    return false;
+  }
+
+  /** HasSelectionMatrixFragment: a marked range of this sheet holds part of an array formula. */
+  HasSelectionMatrixFragment(rMark: ScMarkData): boolean {
+    for (const r of rMark.GetMarkedRangesForTab(this.nTab)) if (this.HasBlockMatrixFragment(r.aStart.Col(), r.aStart.Row(), r.aEnd.Col(), r.aEnd.Row())) return true;
+    return false;
+  }
+
+  // table7.cxx
+  IsEditActionAllowed(eAction: EditAction, nStartCol: SCCOL, nStartRow: SCROW, nEndCol: SCCOL, nEndRow: SCROW): boolean {
+    if (!this.IsProtected()) {
+      let nCol1 = 0, nCol2 = this.aCol.length - 1;
+      let nRow1 = 0, nRow2 = this.rDocument.MaxRow();
+
+      switch (eAction) {
+        case EditAction.InsertColumnsBefore:
+        case EditAction.InsertColumnsAfter:
+        case EditAction.DeleteColumns: {
+          nCol1 = nStartCol;
+          nCol2 = nEndCol;
+          break;
+        }
+        case EditAction.InsertRowsBefore:
+        case EditAction.InsertRowsAfter:
+        case EditAction.DeleteRows: {
+          nRow1 = nStartRow;
+          nRow2 = nEndRow;
+          break;
+        }
+        default:
+      }
+
+      return this.IsBlockEditable(nCol1, nRow1, Math.max(nCol1, nCol2), nRow2, null);
+    }
+
+    const pTabProtection = this.pTabProtection!;
+
+    switch (eAction) {
+      case EditAction.InsertColumnsBefore:
+      case EditAction.InsertColumnsAfter: {
+        // TODO: improve the matrix range handling for the insert-before action.
+        if (this.HasBlockMatrixFragment(nStartCol, nStartRow, nEndCol, nEndRow)) return false;
+
+        return pTabProtection.isOptionEnabled(ScTableProtectionOption.INSERT_COLUMNS);
+      }
+      case EditAction.InsertRowsBefore:
+      case EditAction.InsertRowsAfter: {
+        // TODO: improve the matrix range handling for the insert-before action.
+        if (this.HasBlockMatrixFragment(nStartCol, nStartRow, nEndCol, nEndRow)) return false;
+
+        return pTabProtection.isOptionEnabled(ScTableProtectionOption.INSERT_ROWS);
+      }
+      case EditAction.DeleteColumns: {
+        if (!pTabProtection.isOptionEnabled(ScTableProtectionOption.DELETE_COLUMNS)) return false;
+
+        return !this.HasAttrib(nStartCol, nStartRow, nEndCol, nEndRow, HasAttrFlags.Protected);
+      }
+      case EditAction.DeleteRows: {
+        if (!pTabProtection.isOptionEnabled(ScTableProtectionOption.DELETE_ROWS)) return false;
+
+        return !this.HasAttrib(nStartCol, nStartRow, nEndCol, nEndRow, HasAttrFlags.Protected);
+      }
+      case EditAction.UpdatePivotTable: {
+        if (pTabProtection.isOptionEnabled(ScTableProtectionOption.PIVOT_TABLES)) return true;
+
+        return !this.HasAttrib(nStartCol, nStartRow, nEndCol, nEndRow, HasAttrFlags.Protected);
+      }
+      default:
+    }
+
+    return false;
+  }
 
   GetRangeName(): ScRangeName {
     if (!this.mpRangeName) this.mpRangeName = new ScRangeName();
@@ -1386,8 +1537,17 @@ export class ScTable {
   }
 
   HasAttrib(nCol1: SCCOL, nRow1: SCROW, nCol2: SCCOL, nRow2: SCROW, nMask: HasAttrFlags): boolean {
+    if (nCol1 >= this.aCol.length) return this.GetDefaultColAttrArray().HasAttrib(nRow1, nRow2, nMask);
     for (let i = nCol1; i <= this.ClampToAllocatedColumns(nCol2); i++) if (this.aCol[i]!.HasAttrib(nRow1, nRow2, nMask)) return true;
+    if (nCol2 >= this.aCol.length) return this.GetDefaultColAttrArray().HasAttrib(nRow1, nRow2, nMask);
     return false;
+  }
+
+  /** aDefaultColData's attributes: those of the columns not allocated yet. */
+  private mpDefaultColAttrArray: ScAttrArray | null = null;
+  private GetDefaultColAttrArray(): ScAttrArray {
+    if (!this.mpDefaultColAttrArray) this.mpDefaultColAttrArray = new ScAttrArray(this.rDocument.MaxRow(), this.rDocument.getCellAttributeHelper());
+    return this.mpDefaultColAttrArray;
   }
 
   ApplyFlags(nStartCol: SCCOL, nStartRow: SCROW, nEndCol: SCCOL, nEndRow: SCROW, nFlags: number): boolean {

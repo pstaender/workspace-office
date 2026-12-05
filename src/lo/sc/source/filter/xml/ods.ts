@@ -13,7 +13,8 @@
 // @upstream sc/source/ui/view/viewdata.cxx partial
 // OpenDocument spreadsheets (ODS, OTS templates, flat FODS): ScXMLImportWrapper's streams
 // (content.xml, styles.xml, meta.xml, settings.xml) read into an ScDocShell and written from one.
-// Read and written: sheets (name, visibility, tab colour, page style, protection flag, print
+// Read and written: sheets (name, visibility, tab colour, page style, protection with its
+// password hash and options, print
 // ranges, header rows and columns as repeat ranges), cells (numbers, percentages, currencies,
 // dates, times, booleans, strings, rich text with spans, links and header fields, formulas in
 // ODFF (and the old oooc: and Excel msoxl: grammars on import) with their cached results, array
@@ -25,10 +26,11 @@
 // (meta.xml), the view settings (settings.xml, ScViewData's names) and the database ranges with
 // their AutoFilter and filter (xmldrani.ts), validity (xmlcvali.ts), conditional formats of cell
 // value and formula conditions (xmlcondformat.ts), and the outline groups of rows and columns
-// (table:table-row-group, table:table-column-group). Not supported and reported
+// (table:table-row-group, table:table-column-group), and document (structure) protection. Not
+// supported and reported
 // in `lost`: charts, images, drawing objects, form controls, colour scales, data bars and icon sets,
 // pivot tables, scenarios, tracked
-// changes, linked sheets and DDE links, label ranges, sparklines, macros and document protection.
+// changes, linked sheets and DDE links, label ranges, sparklines and macros.
 // The column default cell styles are applied to the cells, the export writes each cell's style
 // (no column default styles); the configuration settings beyond the view are not read.
 import { child, childElements, escapeXml, parseXml, type XmlElement } from '../../../../xmloff/source/core/xmlparse.ts';
@@ -59,6 +61,9 @@ import { ScMatrixMode, type ScFormulaCell } from '../../core/data/formulacell.ts
 import { ScRangeData, ScRangeDataType, ScRangeName } from '../../core/tool/rangenam.ts';
 import { ScRangeStringConverter } from '../../core/tool/rangeutl.ts';
 import { ScDocShell } from '../../ui/docshell/docsh.ts';
+import { ScDocProtection, ScPassHashHelper, ScPasswordHash, ScTableProtection, ScTableProtectionOption, type ScPassHashProtectable } from '../../../inc/tabprotection.ts';
+import { Base64Decode } from '../../../../package/source/manifest/ManifestImport.ts';
+import { Base64Encode } from '../../../../package/source/manifest/ManifestExport.ts';
 import { ExportCellProperties, ExportHeaderFooter, ExportPageLayout, ExportTextProperties, ImportCellProperties, ImportFontDecls, ImportHeaderFooter, ImportPageLayout, ImportParagraphs, ImportTextProperties, ExportParagraphs, ScXMLFontCollector } from './xmlstyle.ts';
 
 /** ScSplitMode */
@@ -530,7 +535,6 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
       default: break;
     }
   }
-  if (spreadsheet?.attrs.get('table:structure-protected') === 'true') lost.add('Document protection');
 
   // Patterns of the automatic and named styles, with the number format of a cell type.
   const patterns = new Map<string, ScPatternAttr>();
@@ -576,9 +580,27 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
       if (ts.master) doc.SetPageStyle(nTab, masterStyles.get(ts.master) ?? ts.master.replace(/_20_/g, ' '));
       if (ts.rtl) doc.SetLayoutRTL(nTab, true);
     }
+    // ScXMLTableContext's protection attributes and ScXMLTableProtectionContext's options, set by
+    // ScMyTables::SetTableStyle (xmlsubti.cxx)
     if (t.attrs.get('table:protected') === 'true') {
-      doc.SetTabProtection(nTab, true);
-      if (t.attrs.get('table:protection-key')) lost.add('Sheet protection passwords');
+      const aProtect = new ScTableProtection();
+      aProtect.setProtected(true);
+      const aKey = t.attrs.get('table:protection-key') ?? '';
+      const eHash1 = t.attrs.has('table:protection-key-digest-algorithm') ? ScPassHashHelper.getHashTypeFromURI(t.attrs.get('table:protection-key-digest-algorithm')!) : ScPasswordHash.PASSHASH_SHA1;
+      const aHash2 = t.attrs.get('table:protection-key-digest-algorithm-2') ?? t.attrs.get('loext:protection-key-digest-algorithm-2');
+      const eHash2 = aHash2 ? ScPassHashHelper.getHashTypeFromURI(aHash2) : ScPasswordHash.PASSHASH_UNSPECIFIED;
+      aProtect.setPasswordHash(aKey ? Base64Decode(aKey) : new Uint8Array(0), eHash1, eHash2);
+      const pOpts = childElements(t).find((c) => /^(table|loext|officeooo):table-protection$/.test(c.name));
+      const opt = (name: string) => !!pOpts && [`table:${name}`, `loext:${name}`, `officeooo:${name}`].some((k) => pOpts.attrs.get(k) === 'true');
+      aProtect.setOption(ScTableProtectionOption.SELECT_LOCKED_CELLS, pOpts ? opt('select-protected-cells') : true);
+      aProtect.setOption(ScTableProtectionOption.SELECT_UNLOCKED_CELLS, pOpts ? opt('select-unprotected-cells') : true);
+      aProtect.setOption(ScTableProtectionOption.INSERT_COLUMNS, opt('insert-columns'));
+      aProtect.setOption(ScTableProtectionOption.INSERT_ROWS, opt('insert-rows'));
+      aProtect.setOption(ScTableProtectionOption.DELETE_COLUMNS, opt('delete-columns'));
+      aProtect.setOption(ScTableProtectionOption.DELETE_ROWS, opt('delete-rows'));
+      aProtect.setOption(ScTableProtectionOption.AUTOFILTER, opt('use-autofilter'));
+      aProtect.setOption(ScTableProtectionOption.PIVOT_TABLES, opt('use-pivot'));
+      doc.SetTabProtection(nTab, aProtect);
     }
     if (t.attrs.get('table:print') === 'false') doc.ClearPrintRanges(nTab);
     const pr = t.attrs.get('table:print-ranges');
@@ -849,6 +871,8 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
     if (pCell && p.err !== undefined) { pCell.SetResultError(p.err); pCell.ResetDirty(); }
   }
   for (const r of merges) doc.DoMerge(r.aStart.Col(), r.aStart.Row(), r.aEnd.Col(), r.aEnd.Row(), r.aStart.Tab());
+  // #i37959# handle document protection after the sheet settings
+  ImportDocProtection(doc, spreadsheet);
   // The loaded results are kept: "Recalculation on File Load" defaults to "Never recalculate".
   imp.finalize(false);
   doc.EnableUndo(true);
@@ -1072,7 +1096,7 @@ function ExportDocument(sh: ScDocShell, bTemplate: boolean, viewSettings: ScView
   const fontDecls = fonts.Export();
   const head = '<?xml version="1.0" encoding="UTF-8"?>';
   const mime = bTemplate ? MIME_TEMPLATE : MIME;
-  const bodyXml = `<office:body><office:spreadsheet>${calcSettings}${ExportValidations(doc)}${body}${namesXml}${ExportDatabaseRanges(doc)}</office:spreadsheet></office:body>`;
+  const bodyXml = `<office:body><office:spreadsheet${DocProtectionXml(doc)}>${calcSettings}${ExportValidations(doc)}${body}${namesXml}${ExportDatabaseRanges(doc)}</office:spreadsheet></office:body>`;
   const content = `${head}<office:document-content ${NS}>${fontDecls}<office:automatic-styles>${contentAutoAll}</office:automatic-styles>${bodyXml}</office:document-content>`;
   const styles = `${head}<office:document-styles ${NS}>${fontDecls}<office:styles>${stylesBody}</office:styles><office:automatic-styles>${stylesAuto}</office:automatic-styles><office:master-styles>${masterPages}</office:master-styles></office:document-styles>`;
   sh.m_xDocProps.setGenerator(GetGeneratorString());
@@ -1137,13 +1161,15 @@ function ExportDocument(sh: ScDocShell, bTemplate: boolean, viewSettings: ScView
       }
     }
     let s = `<table:table table:name="${escapeXml(doc.GetName(nTab) ?? '')}" table:style-name="${tableStyle(nTab)}"`;
-    if (doc.IsTabProtected(nTab)) s += ' table:protected="true"';
+    const pProtect = doc.IsTabProtected(nTab) ? doc.GetTabProtection(nTab) : null;
+    if (pProtect) s += ' table:protected="true"' + ProtectionKeyXml(pProtect);
     if (!doc.IsPrintEntireSheet(nTab)) {
       const ranges: ScRange[] = [];
       for (let i = 0; i < doc.GetPrintRangeCount(nTab); i++) ranges.push(doc.GetPrintRange(nTab, i)!);
       s += ranges.length ? ` table:print-ranges="${escapeXml(ScRangeStringConverter.GetStringFromRangeList(ranges, doc))}"` : ' table:print="false"';
     }
     s += '>';
+    if (pProtect) s += TableProtectionXml(pProtect);
     // Columns (ScXMLExport::ExportColumns): runs of equal width and visibility.
     const repCols = doc.GetRepeatColRange(nTab);
     const colXml = (c1: SCCOL, c2: SCCOL): string => {
@@ -1367,4 +1393,61 @@ export function ExportFODS(sh: ScDocShell, viewSettings?: ScViewSettings): strin
   const p = ExportDocument(sh, false, viewSettings);
   const meta = sh.m_xDocProps.Write();
   return `<?xml version="1.0" encoding="UTF-8"?><office:document ${NS} office:mimetype="${p.mime}">${meta}${p.settingsBody}${p.fontDecls}<office:styles>${p.stylesBody}</office:styles><office:automatic-styles>${p.autoStylesStyles}${p.contentAuto}</office:automatic-styles><office:master-styles>${p.masterStyles}</office:master-styles>${p.body}</office:document>`;
+}
+
+/**
+ * The protection key of a sheet or the document and its digest algorithms (ScXMLExport::WriteTable
+ * and ScXMLExport::SetBodyAttributes): SHA-1, SHA-256 or Excel's hash hashed again with SHA-1.
+ */
+function ProtectionKeyXml(p: ScPassHashProtectable): string {
+  const { PASSHASH_SHA1, PASSHASH_SHA256, PASSHASH_XL } = ScPasswordHash;
+  let aPassHash: Uint8Array = new Uint8Array(0);
+  let eHashUsed: ScPasswordHash = ScPasswordHash.PASSHASH_UNSPECIFIED;
+  if (p.hasPasswordHash(PASSHASH_SHA1)) {
+    aPassHash = p.getPasswordHash(PASSHASH_SHA1);
+    eHashUsed = PASSHASH_SHA1;
+  } else if (p.hasPasswordHash(PASSHASH_SHA256)) {
+    aPassHash = p.getPasswordHash(PASSHASH_SHA256);
+    eHashUsed = PASSHASH_SHA256;
+  } else if (p.hasPasswordHash(PASSHASH_XL, PASSHASH_SHA1)) {
+    // Double-hash this by SHA1 on top of the legacy xls hash.
+    aPassHash = p.getPasswordHash(PASSHASH_XL, PASSHASH_SHA1);
+    eHashUsed = PASSHASH_XL;
+  }
+  if (!aPassHash.length) return '';
+  let s = ` table:protection-key="${Base64Encode(aPassHash)}"`;
+  if (eHashUsed === PASSHASH_XL) {
+    s += ` table:protection-key-digest-algorithm="${ScPassHashHelper.getHashURI(PASSHASH_XL)}"`;
+    s += ` loext:protection-key-digest-algorithm-2="${ScPassHashHelper.getHashURI(PASSHASH_SHA1)}"`;
+  } else s += ` table:protection-key-digest-algorithm="${ScPassHashHelper.getHashURI(eHashUsed)}"`;
+  return s;
+}
+
+/** loext:table-protection: the options of a protected sheet. */
+function TableProtectionXml(p: ScTableProtection): string {
+  const O = ScTableProtectionOption;
+  const opts: [number, string][] = [[O.SELECT_LOCKED_CELLS, 'select-protected-cells'], [O.SELECT_UNLOCKED_CELLS, 'select-unprotected-cells'],
+    [O.INSERT_COLUMNS, 'insert-columns'], [O.INSERT_ROWS, 'insert-rows'], [O.DELETE_COLUMNS, 'delete-columns'], [O.DELETE_ROWS, 'delete-rows'],
+    [O.AUTOFILTER, 'use-autofilter'], [O.PIVOT_TABLES, 'use-pivot']];
+  return `<loext:table-protection${opts.filter(([o]) => p.isOptionEnabled(o as ScTableProtectionOption)).map(([, n]) => ` loext:${n}="true"`).join('')}/>`;
+}
+
+/** table:structure-protected and the document's protection key on office:spreadsheet. */
+function DocProtectionXml(doc: ScDocument): string {
+  if (!doc.IsDocProtected()) return '';
+  return ' table:structure-protected="true"' + ProtectionKeyXml(doc.GetDocProtection()!);
+}
+
+/** ScXMLBodyContext's document protection, set after the sheets (#i37959#). */
+function ImportDocProtection(doc: ScDocument, spreadsheet: XmlElement | undefined): void {
+  if (spreadsheet?.attrs.get('table:structure-protected') !== 'true') return;
+  const aProtection = new ScDocProtection();
+  aProtection.setProtected(true);
+  const sPassword = spreadsheet.attrs.get('table:protection-key') ?? '';
+  if (sPassword) {
+    const eHash1 = spreadsheet.attrs.has('table:protection-key-digest-algorithm') ? ScPassHashHelper.getHashTypeFromURI(spreadsheet.attrs.get('table:protection-key-digest-algorithm')!) : ScPasswordHash.PASSHASH_SHA1;
+    const aHash2 = spreadsheet.attrs.get('table:protection-key-digest-algorithm-2') ?? spreadsheet.attrs.get('loext:protection-key-digest-algorithm-2');
+    aProtection.setPasswordHash(Base64Decode(sPassword), eHash1, aHash2 ? ScPassHashHelper.getHashTypeFromURI(aHash2) : ScPasswordHash.PASSHASH_UNSPECIFIED);
+  }
+  doc.SetDocProtection(aProtection);
 }

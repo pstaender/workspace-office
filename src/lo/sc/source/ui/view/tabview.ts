@@ -11,12 +11,14 @@
 // freezing panes (FreezeSplitters). The windows (grid windows, headers, tab bar, scroll bars,
 // overlays) are the web shell's: ScTabView tells them through its listeners that the cursor, the
 // selection or the visible area changed (CursorPosChanged, SelectionChanged, the paint calls).
-// Left out: sheet protection's locked/unlocked cell options when moving, split windows that are
+// Sheet protection's options to select locked or unlocked cells apply when moving the cursor; left
+// out: the same for extending the selection (moveCursorByProtRule), split windows that are
 // not frozen (SC_SPLIT_NORMAL), the LibreOfficeKit paths, drawing objects, the hint windows of
 // validation and the auto-fill mark's position caches. The page break preview keeps its page break
 // data (UpdatePageBreakData); the grid window paints it.
 import { ScRange, type SCCOL, type SCROW, type SCTAB } from '../../../inc/address.ts';
-import { ScDirection, ScMoveDirection } from '../../../inc/global.ts';
+import { HasAttrFlags, ScDirection, ScMoveDirection } from '../../../inc/global.ts';
+import { ScTableProtectionOption } from '../../../inc/tabprotection.ts';
 import type { ScInputOptions } from '../../../inc/inputopt.ts';
 import { ScRangeList } from '../../../inc/rangelst.ts';
 import type { ScDocument } from '../../core/data/document.ts';
@@ -478,9 +480,41 @@ export class ScTabView {
     return { rAreaX, rAreaY, rMode: eMode };
   }
 
+  /** ScViewFunctionSet::SetCursorAtCell's protection check (select.cxx): whether a protected
+      sheet's options allow the cursor on the cell. */
+  CanSetCursorAtCell(nPosX: SCCOL, nPosY: SCROW): boolean {
+    const nTab = this.aViewData.CurrentTabForData();
+    const rDoc = this.aViewData.GetDocument();
+
+    if (rDoc.IsTabProtected(nTab)) {
+      if (nPosX < 0 || nPosY < 0) return false;
+
+      const pProtect = rDoc.GetTabProtection(nTab);
+      if (!pProtect) return false;
+
+      const bSkipProtected = !pProtect.isOptionEnabled(ScTableProtectionOption.SELECT_LOCKED_CELLS);
+      const bSkipUnprotected = !pProtect.isOptionEnabled(ScTableProtectionOption.SELECT_UNLOCKED_CELLS);
+
+      if (bSkipProtected && bSkipUnprotected) return false;
+
+      const bCellProtected = rDoc.HasAttrib(nPosX, nPosY, nTab, nPosX, nPosY, nTab, HasAttrFlags.Protected);
+      if ((bCellProtected && bSkipProtected) || (!bCellProtected && bSkipUnprotected))
+        // Don't select this cell!
+        return false;
+    }
+    return true;
+  }
+
   SkipCursorHorizontal(rCurX: SCCOL, rCurY: SCROW, nOldX: SCCOL, nMovX: SCCOL): { rCurX: SCCOL; rCurY: SCROW } {
     const rDoc = this.aViewData.GetDocument();
     const nTab = this.aViewData.CurrentTabForData();
+
+    let bSkipProtected = false, bSkipUnprotected = false;
+    const pProtect = rDoc.GetTabProtection(nTab);
+    if (pProtect && pProtect.isProtected()) {
+      bSkipProtected = !pProtect.isOptionEnabled(ScTableProtectionOption.SELECT_LOCKED_CELLS);
+      bSkipUnprotected = !pProtect.isOptionEnabled(ScTableProtectionOption.SELECT_UNLOCKED_CELLS);
+    }
 
     let bSkipCell = false;
     let bHFlip = false;
@@ -493,6 +527,8 @@ export class ScTabView {
     nMaxCol = Math.max(nMaxCol, Math.min(rDoc.GetAllocatedColumnsCount(nTab) + 1, rDoc.MaxCol()));
     do {
       bSkipCell = rDoc.ColHidden(rCurX, nTab) || rDoc.IsHorOverlapped(rCurX, rCurY, nTab);
+      if (bSkipProtected && !bSkipCell) bSkipCell = rDoc.HasAttrib(rCurX, rCurY, nTab, rCurX, rCurY, nTab, HasAttrFlags.Protected);
+      if (bSkipUnprotected && !bSkipCell) bSkipCell = !rDoc.HasAttrib(rCurX, rCurY, nTab, rCurX, rCurY, nTab, HasAttrFlags.Protected);
 
       if (bSkipCell) {
         if (rCurX <= 0 || rCurX >= nMaxCol) {
@@ -521,10 +557,19 @@ export class ScTabView {
     const rDoc = this.aViewData.GetDocument();
     const nTab = this.aViewData.CurrentTabForData();
 
+    let bSkipProtected = false, bSkipUnprotected = false;
+    const pProtect = rDoc.GetTabProtection(nTab);
+    if (pProtect && pProtect.isProtected()) {
+      bSkipProtected = !pProtect.isOptionEnabled(ScTableProtectionOption.SELECT_LOCKED_CELLS);
+      bSkipUnprotected = !pProtect.isOptionEnabled(ScTableProtectionOption.SELECT_UNLOCKED_CELLS);
+    }
+
     let bSkipCell = false;
     let bVFlip = false;
     do {
       bSkipCell = rDoc.RowHidden(rCurY, nTab) || rDoc.IsVerOverlapped(rCurX, rCurY, nTab);
+      if (bSkipProtected && !bSkipCell) bSkipCell = rDoc.HasAttrib(rCurX, rCurY, nTab, rCurX, rCurY, nTab, HasAttrFlags.Protected);
+      if (bSkipUnprotected && !bSkipCell) bSkipCell = !rDoc.HasAttrib(rCurX, rCurY, nTab, rCurX, rCurY, nTab, HasAttrFlags.Protected);
 
       if (bSkipCell) {
         if (rCurY <= 0 || rCurY >= rDoc.MaxRow()) {
@@ -992,6 +1037,20 @@ export class ScTabView {
   }
 
   MoveCursorRel(nMovX: SCCOL, nMovY: SCROW, eMode: ScFollowMode, bShift: boolean, bKeepSel = false): void {
+    {
+      const rDoc = this.aViewData.GetDocument();
+      const nTab = this.aViewData.CurrentTabForData();
+
+      let bSkipProtected = false, bSkipUnprotected = false;
+      const pProtect = rDoc.GetTabProtection(nTab);
+      if (pProtect && pProtect.isProtected()) {
+        bSkipProtected = !pProtect.isOptionEnabled(ScTableProtectionOption.SELECT_LOCKED_CELLS);
+        bSkipUnprotected = !pProtect.isOptionEnabled(ScTableProtectionOption.SELECT_UNLOCKED_CELLS);
+      }
+
+      if (bSkipProtected && bSkipUnprotected) return;
+    }
+
     let nOldX: SCCOL;
     let nOldY: SCROW;
     let nCurX: SCCOL;

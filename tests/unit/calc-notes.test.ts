@@ -3,6 +3,7 @@
 // testNoteContainsNotesInRange), ScDocFunc's ReplaceNote and ShowNote with undo, the caption's
 // placement (ScCaptionCreator), the note marks and ODS.
 import { describe, expect, it } from 'vitest';
+import { ScTableProtection } from '../../src/lo/sc/inc/tabprotection.ts';
 import { ScAddress, ScRange } from '../../src/lo/sc/inc/address.ts';
 import { DelCellCmd, InsertDeleteFlags } from '../../src/lo/sc/inc/global.ts';
 import { ScMarkData } from '../../src/lo/sc/inc/markdata.ts';
@@ -195,7 +196,9 @@ describe('ScDocFunc: notes with undo', () => {
     expect(doc.GetNote(A(0, 0))!.IsCaptionShown()).toBe(true);
     expect(f.ShowNote(A(3, 3), true)).toBe(false);
 
-    doc.SetTabProtection(0, true);
+    const aProt = new ScTableProtection();
+    aProt.setProtected(true);
+    doc.SetTabProtection(0, aProt);
     f.ReplaceNote(A(1, 1), 'no', null, null, false);
     expect(doc.GetNote(A(1, 1))).toBeNull();
   });

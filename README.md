@@ -75,10 +75,15 @@ labels, global and sheet-local names, with undo, in ODS and XLSX); conditional f
 with the pages as SVG) and PDF export, with Format > Page Style (paper, margins, centring, scaling and
 fitting to pages, page order, headers and footers with their fields, grid and headers), print ranges and
 repeated rows and columns, manual page breaks and View > Page Break; View > Value Highlighting,
-Data > Calculate > Formula to Value, Edit > Select > Select Visible Rows and Columns, Tools > Goal Seek.
+Data > Calculate > Formula to Value, Edit > Select > Select Visible Rows and Columns, Tools > Goal Seek;
+sheet and document protection (Tools > Protect Sheet with its password and options, Protect
+Spreadsheet Structure, Format Cells > Cell Protection and the Cell Protection toggle, Edit > Select >
+Select Unprotected Cells; protected cells refuse editing, the cursor skips cells the options do not
+allow selecting, hidden formulas stay out of the formula bar; in ODS and XLSX).
 
 | Calc: not ported yet | |
 | --- | --- |
+| Protection | the Retype Password dialog: a sheet protected in Excel with a SHA-512 password keeps its password in XLSX, but is saved to ODS (also the copy kept in the browser) protected without a password; Excel's protected ranges with their own passwords do not move when rows or columns are inserted |
 | Files | the Text Import dialog; printing notes pages, the PDF export's options and embedded fonts; in XLSX, content the model lacks (charts, images, conditional formatting, validation, AutoFilter, pivot tables, tables, macros) is reported and left out |
 | Cells | Rich text within a cell, rotated and stacked text, shrink to fit, hyperlinks; moving, resizing and formatting comment captions; in validity, macros on errors; in conditional formatting, colour scales, data bars, icon sets and date conditions (reported as lost when a file has them) and the easy-condition submenu |
 | Data | Pivot tables (and their grouping through Group and Show Details), Data > More Filters > Advanced Filter, filtering by colour and the date tree in the AutoFilter, Refresh Range (RepeatDB), the output of a filter elsewhere keeping the formats and sizing the range, sort and import settings of database ranges in ODS |

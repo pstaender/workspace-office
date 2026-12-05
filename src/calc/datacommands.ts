@@ -4,6 +4,7 @@
 // and ScTabViewShell::Execute's SID_AUTO_OUTLINE and SID_OUTLINE_DELETEALL). Kept apart from commands.ts so the Data features stay together.
 import type { CommandTable } from '@shell/commands.ts';
 import { t } from '@shell/i18n.ts';
+import { ScTableProtectionOption } from '@lo/sc/inc/tabprotection.ts';
 import type { Controller } from './controller.ts';
 import { ScGetDBMode, ScGetDBSelection } from '@lo/sc/inc/global.ts';
 import { ScDBDataPortion } from '@lo/sc/source/core/tool/dbdata.ts';
@@ -26,6 +27,12 @@ function done(c: Controller): void {
 /** The key of the first conditional format of the cursor cell, 0 for none. */
 const condFormatAtCursor = (c: Controller): number => { const { nCol, nRow, nTab } = cur(c); return c.sh.GetDocument().GetAttr(nCol, nRow, nTab, 'ATTR_CONDITIONAL')[0] ?? 0; };
 
+/** A protected sheet without its AutoFilter option disables the filters (cellsh2.cxx's GetDBState). */
+const filterAllowed = (c: Controller): boolean => {
+  const pTabProt = c.sh.GetDocument().GetTabProtection(c.view.GetViewData().CurrentTabForData());
+  return !(pTabProt && pTabProt.isProtected() && !pTabProt.isOptionEnabled(ScTableProtectionOption.AUTOFILTER));
+};
+
 export const DATA_COMMANDS: CommandTable<Controller> = {
   // SID_AUTO_FILTER
   '.uno:DataFilterAutoFilter': {
@@ -36,12 +43,12 @@ export const DATA_COMMANDS: CommandTable<Controller> = {
       done(c);
     },
     checked: (c) => { const { nCol, nRow, nTab } = cur(c); return c.sh.GetDocument().HasAutoFilter(nCol, nRow, nTab); },
-    enabled: notEditing,
+    enabled: (c) => notEditing(c) && filterAllowed(c),
   },
   // SID_FILTER: the standard filter on the database range of the selection
   '.uno:DataFilterStandardFilter': {
     exec: (c) => { if (c.view.GetDBData(true, ScGetDBMode.SC_DB_MAKE, ScGetDBSelection.RowDown)) c.setDialog('standardfilter'); },
-    enabled: notEditing,
+    enabled: (c) => notEditing(c) && filterAllowed(c),
   },
   // SID_UNFILTER: all conditions of the database range at the cursor off
   '.uno:DataFilterRemoveFilter': {
@@ -60,7 +67,7 @@ export const DATA_COMMANDS: CommandTable<Controller> = {
   // SID_AUTOFILTER_HIDE: the buttons go, the filter stays
   '.uno:DataFilterHideAutoFilter': {
     exec: (c) => { c.view.HideAutoFilter(); done(c); },
-    enabled: (c) => notEditing(c) && !!dbAtCursor(c)?.HasAutoFilter(),
+    enabled: (c) => notEditing(c) && filterAllowed(c) && !!dbAtCursor(c)?.HasAutoFilter(),
   },
   // SID_CLEAR_AUTO_FILTER: the filter of the cursor's column
   '.uno:ClearAutoFilter': {

@@ -2,7 +2,8 @@
 // @upstream sc/inc/rangelst.hxx reduced
 // @upstream sc/source/core/tool/rangelst.cxx reduced
 // ScRangeList: a list of ranges (a multi-selection, a reference list) with Join to merge
-// adjacent or overlapping ranges, Parse and Format in a convention, and Intersects/Contains.
+// adjacent or overlapping ranges, Parse and Format in a convention, Intersects/Contains and
+// GetIntersectedRange.
 import { FormulaGrammar } from '../../include/formula/grammar.ts';
 import { ScAddress, ScRange, ScRefFlags, type ScAddressDetails, type ScAddressDocument, type SCTAB } from './address.ts';
 
@@ -120,6 +121,20 @@ export class ScRangeList {
     const r = this.maRanges[0]!.clone();
     for (const x of this.maRanges) r.ExtendTo(x);
     return r;
+  }
+
+  /** The parts of the ranges inside rRange, joined. */
+  GetIntersectedRange(rRange: ScRange): ScRangeList {
+    const aReturn = new ScRangeList();
+    for (const rR of this.maRanges) {
+      if (rR.Intersects(rRange)) {
+        const aNewRange = new ScRange(Math.max(rR.aStart.Col(), rRange.aStart.Col()), Math.max(rR.aStart.Row(), rRange.aStart.Row()),
+          Math.max(rR.aStart.Tab(), rRange.aStart.Tab()), Math.min(rR.aEnd.Col(), rRange.aEnd.Col()),
+          Math.min(rR.aEnd.Row(), rRange.aEnd.Row()), Math.min(rR.aEnd.Tab(), rRange.aEnd.Tab()));
+        aReturn.Join(aNewRange);
+      }
+    }
+    return aReturn;
   }
 
   RemoveAll(): void { this.maRanges = []; }

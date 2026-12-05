@@ -6,8 +6,9 @@
 // through the view shell (DeleteTable, InsertTable, AppendTable); here they call the document
 // or ScDocFunc without recording. ScUndoPrintRange restores the print ranges of all sheets.
 // Change tracking, the drawing layer, links, scenarios, sheet events, VBA modules and the LOK
-// notifications are left out, as are the other actions of undotab.cxx (tab colour, protection,
-// show/hide, ...). ScUndoLayoutRTL flips a sheet's layout direction; ScUndoImportTab removes and
+// notifications are left out, as are the other actions of undotab.cxx (tab colour, show/hide,
+// ...). ScUndoDocProtect and ScUndoTabProtect switch the document's or a sheet's protection on or
+// off (the web shell updates the input and the sheet tabs on its next paint). ScUndoLayoutRTL flips a sheet's layout direction; ScUndoImportTab removes and
 // inserts again sheets inserted from a file.
 import { ScRange, type SCTAB } from '../../../inc/address.ts';
 import { InsertDeleteFlags } from '../../../inc/global.ts';
@@ -17,6 +18,7 @@ import type { ScRefUndoData } from './refundo.ts';
 import { ScMoveUndo, ScSimpleUndo } from './undobase.ts';
 import type { ScPrintRangeSaver } from '../../../inc/prnsave.ts';
 import { ScPrintFunc } from '../view/printfun.ts';
+import { ScDocProtection, ScTableProtection } from '../../../inc/tabprotection.ts';
 
 const STR_UNDO_APPEND_TAB = 'Append sheet';
 const STR_UNDO_INSERT_TAB = 'Insert Sheet';
@@ -82,7 +84,7 @@ export class ScUndoDeleteTab extends ScMoveUndo {
         rDoc.SetTabBgColor(nTab, pRefUndoDoc.GetTabBgColor(nTab));
         rDoc.SetLayoutRTL(nTab, pRefUndoDoc.IsLayoutRTL(nTab));
 
-        if (pRefUndoDoc.IsTabProtected(nTab)) rDoc.SetTabProtection(nTab, true);
+        if (pRefUndoDoc.IsTabProtected(nTab)) rDoc.SetTabProtection(nTab, pRefUndoDoc.GetTabProtection(nTab));
       }
     }
 
@@ -221,7 +223,7 @@ export class ScUndoCopyTab extends ScSimpleUndo {
       let nAdjSource = nOldTab;
       if (nNewTab <= nOldTab) ++nAdjSource; // new position of source table after CopyTab
 
-      if (rDoc.IsTabProtected(nAdjSource)) rDoc.SetTabProtection(nNewTab, true);
+      if (rDoc.IsTabProtected(nAdjSource)) rDoc.CopyTabProtection(nAdjSource, nNewTab);
 
       if (this.mpNewNames) rDoc.RenameTab(nNewTab, this.mpNewNames[i]!);
     }
@@ -270,6 +272,95 @@ export class ScUndoPrintRange extends ScSimpleUndo {
 }
 
 export const STR_UNDO_TAB_RTL = 'Flip sheet';
+
+const STR_UNDO_PROTECT_TAB = 'Protect sheet';
+const STR_UNDO_UNPROTECT_TAB = 'Unprotect sheet';
+const STR_UNDO_PROTECT_DOC = 'Protect document';
+const STR_UNDO_UNPROTECT_DOC = 'Unprotect document';
+
+export class ScUndoDocProtect extends ScSimpleUndo {
+  private mpProtectSettings: ScDocProtection;
+
+  constructor(rShell: ScDocShell, pProtectSettings: ScDocProtection) {
+    super(rShell);
+    this.mpProtectSettings = pProtectSettings;
+  }
+
+  private DoProtect(bProtect: boolean): void {
+    const rDoc = this.rDocShell.GetDocument();
+
+    if (bProtect) {
+      // set protection.
+      const pCopy = new ScDocProtection(this.mpProtectSettings);
+      pCopy.setProtected(true);
+      rDoc.SetDocProtection(pCopy);
+    } else {
+      // remove protection.
+      rDoc.SetDocProtection(null);
+    }
+
+    this.rDocShell.PostPaintGridAll();
+  }
+
+  override Undo(): void {
+    this.BeginUndo();
+    this.DoProtect(!this.mpProtectSettings.isProtected());
+    this.EndUndo();
+  }
+
+  override Redo(): void {
+    this.BeginRedo();
+    this.DoProtect(this.mpProtectSettings.isProtected());
+    this.EndRedo();
+  }
+
+  override GetComment(): string {
+    return this.mpProtectSettings.isProtected() ? STR_UNDO_PROTECT_DOC : STR_UNDO_UNPROTECT_DOC;
+  }
+}
+
+export class ScUndoTabProtect extends ScSimpleUndo {
+  private mnTab: SCTAB;
+  private mpProtectSettings: ScTableProtection;
+
+  constructor(rShell: ScDocShell, nTab: SCTAB, pProtectSettings: ScTableProtection) {
+    super(rShell);
+    this.mnTab = nTab;
+    this.mpProtectSettings = pProtectSettings;
+  }
+
+  private DoProtect(bProtect: boolean): void {
+    const rDoc = this.rDocShell.GetDocument();
+
+    if (bProtect) {
+      // set protection.
+      const pCopy = new ScTableProtection(this.mpProtectSettings);
+      pCopy.setProtected(true);
+      rDoc.SetTabProtection(this.mnTab, pCopy);
+    } else {
+      // remove protection.
+      rDoc.SetTabProtection(this.mnTab, null);
+    }
+
+    this.rDocShell.PostPaintGridAll();
+  }
+
+  override Undo(): void {
+    this.BeginUndo();
+    this.DoProtect(!this.mpProtectSettings.isProtected());
+    this.EndUndo();
+  }
+
+  override Redo(): void {
+    this.BeginRedo();
+    this.DoProtect(this.mpProtectSettings.isProtected());
+    this.EndRedo();
+  }
+
+  override GetComment(): string {
+    return this.mpProtectSettings.isProtected() ? STR_UNDO_PROTECT_TAB : STR_UNDO_UNPROTECT_TAB;
+  }
+}
 
 export class ScUndoLayoutRTL extends ScSimpleUndo {
   private nTab: SCTAB;

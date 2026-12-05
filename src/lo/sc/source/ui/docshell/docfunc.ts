@@ -11,8 +11,8 @@
 // SetNoteText, ReplaceNote: notes have no caption drawing objects), and the named ranges
 // (ModifyRangeNames, SetNewRangeNames, ModifyAllRangeNames, CreateNames with the question whether
 // to replace a name asked through an asynchronous callback answering yes or no, InsertNameList).
-// Left out: the editable test is reduced to sheet protection (cell protection, matrix
-// fragments, sheet views and pivot tables are not checked), change tracking, the drawing layer
+// Sheet and document protection (ProtectSheet, ProtectDocument, Protect, Unprotect); the editable
+// tests are ScEditableTester's. Left out: sheet views, change tracking, the drawing layer
 // and note captions' drawing undo, detective, validation circles, the formula AutoCorrection and its query
 // dialog, the list of recent functions, EnterData's automatic formats (TestFormatArea /
 // DoAutoAttributes) and matrix expansion, the input handler notifications, paint extension
@@ -24,10 +24,12 @@ import { EditTextObject } from '../../../../editeng/source/editeng/editobj.ts';
 import { FormulaError } from '../../../../include/formula/errorcodes.ts';
 import { FormulaGrammar } from '../../../../include/formula/grammar.ts';
 import { GetType as NFGetType, IsNumberFormat, GetStandardFormat, SvNumFormatType } from '../../../../svl/source/numbers/zforlist.ts';
-import { MAXTAB, ScAddress, ScRange, ScRefFlags, type SCCOL, type SCCOLROW, type SCROW, type SCTAB } from '../../../inc/address.ts';
+import { MAXTAB, TABLEID_DOC, ScAddress, ScRange, ScRefFlags, type SCCOL, type SCCOLROW, type SCROW, type SCTAB } from '../../../inc/address.ts';
 import { CELLTYPE_EDIT, ScCellValue, type ScCellData } from '../../../inc/cellvalue.ts';
-import { DelCellCmd, FillCmd, FillDateCmd, FillDir, HasAttrFlags, InsCellCmd, InsertDeleteFlags, ScBreakType, ScDirection, ScSizeMode } from '../../../inc/global.ts';
+import { DelCellCmd, EditAction, FillCmd, FillDateCmd, FillDir, HasAttrFlags, InsCellCmd, InsertDeleteFlags, ScBreakType, ScDirection, ScSizeMode } from '../../../inc/global.ts';
 import { ScMarkData } from '../../../inc/markdata.ts';
+import { ScDocProtection, ScTableProtection } from '../../../inc/tabprotection.ts';
+import { ScEditableTester, STR_PROTECTIONERR } from './editable.ts';
 import type { ScRangeList } from '../../../inc/rangelst.ts';
 import type { ScConditionalFormat } from '../../core/data/conditio.ts';
 import { ScPatternAttr } from '../../../inc/patattr.ts';
@@ -50,7 +52,7 @@ import { ScUndoListNames } from '../undo/undoblk.ts';
 import { ScRangeData, ScRangeData_QsortNameCompare, ScRangeDataType, type ScRangeName } from '../../core/tool/rangenam.ts';
 import { CreateNameFlags } from '../inc/scui_def.ts';
 import { ScNoteUtil } from '../../core/data/postit.ts';
-import { ScUndoDeleteTab, ScUndoInsertTab, ScUndoLayoutRTL, ScUndoRenameTab } from '../undo/undotab.ts';
+import { ScUndoDeleteTab, ScUndoDocProtect, ScUndoInsertTab, ScUndoLayoutRTL, ScUndoRenameTab, ScUndoTabProtect } from '../undo/undotab.ts';
 import { ScCellMergeOption } from '../view/cellmergeoption.ts';
 import { UndoFormulaToValue } from '../undo/undoconvert.ts';
 import { TableValues } from '../../../inc/cellvalues.ts';
@@ -63,7 +65,7 @@ export interface ColRowSpan {
 }
 
 // The message ids of ErrorMessage (globstr.hrc).
-const STR_PROTECTIONERR = 'Protected cells can not be modified.';
+export const SCSTR_WRONGPASSWORD = 'Incorrect Password';
 const STR_MSSG_INSERTCELLS_0 = 'Inserting into merged ranges not possible';
 const STR_MSSG_DELETECELLS_0 = 'Deleting in merged ranges not possible';
 const STR_MSSG_MERGECELLS_0 = 'Cell merge not possible if cells already merged';
@@ -73,13 +75,6 @@ const STR_UNDO_INSERTCELLS = 'Insert';
 const STR_UNDO_DELETECELLS = 'Delete';
 const STR_UNDO_ENTERDATA = 'Input';
 const STR_CREATENAME_REPLACE = 'Replace existing definition of #?';
-
-/** ScEditableTester, reduced to sheet protection. */
-function lcl_TestEditable(rDoc: ScDocument, rMark: ScMarkData | null, nTab?: SCTAB): boolean {
-  if (nTab !== undefined) return !rDoc.IsTabProtected(nTab);
-  if (rMark) for (const t of rMark) if (rDoc.IsTabProtected(t)) return false;
-  return true;
-}
 
 /** The format type and language of a cell's number format. */
 function lcl_FormatType(rDoc: ScDocument, nCol: SCCOL, nRow: SCROW, nTab: SCTAB): { eType: SvNumFormatType; aLang: string; aFormat: string } {
@@ -262,8 +257,9 @@ export class ScDocFunc {
 
     if (bRecord && !rDoc.IsUndoEnabled()) bRecord = false;
 
-    if (!lcl_TestEditable(rDoc, rMark)) {
-      if (!bApi) this.rDocShell.ErrorMessage(STR_PROTECTIONERR);
+    const aTester = ScEditableTester.CreateAndTestSelection(rDoc, rMark);
+    if (!aTester.IsEditable()) {
+      if (!bApi) this.rDocShell.ErrorMessage(aTester.GetMessageId());
       return false;
     }
 
@@ -313,8 +309,9 @@ export class ScDocFunc {
 
     if (bRecord && !rDoc.IsUndoEnabled()) bRecord = false;
 
-    if (!lcl_TestEditable(rDoc, rMark)) {
-      this.rDocShell.ErrorMessage(STR_PROTECTIONERR);
+    const aTester = ScEditableTester.CreateAndTestSelectedBlock(rDoc, rPos.Col(), rPos.Row(), rPos.Col(), rPos.Row(), rMark);
+    if (!aTester.IsEditable()) {
+      this.rDocShell.ErrorMessage(aTester.GetMessageId());
       return false;
     }
 
@@ -354,8 +351,9 @@ export class ScDocFunc {
 
     const bUndo = rDoc.IsUndoEnabled();
 
-    if (!lcl_TestEditable(rDoc, null, rPos.Tab())) {
-      if (!bApi) this.rDocShell.ErrorMessage(STR_PROTECTIONERR);
+    const aTester = ScEditableTester.CreateAndTestBlock(rDoc, rPos.Tab(), rPos.Col(), rPos.Row(), rPos.Col(), rPos.Row());
+    if (!aTester.IsEditable()) {
+      if (!bApi) this.rDocShell.ErrorMessage(aTester.GetMessageId());
       return { bSuccess: false, o_rbNumFmtSet: false };
     }
 
@@ -575,8 +573,9 @@ export class ScDocFunc {
     const bRecord = rDoc.IsUndoEnabled();
     const aModificator = new ScDocShellModificator(this.rDocShell);
 
-    if (!lcl_TestEditable(rDoc, aMark)) {
-      this.rDocShell.ErrorMessage(STR_PROTECTIONERR);
+    const aTester = ScEditableTester.CreateAndTestSelectedBlock(rDoc, nCol, nRow, nCol, nRow, aMark);
+    if (!aTester.IsEditable()) {
+      this.rDocShell.ErrorMessage(aTester.GetMessageId());
       this.rDocShell.PostPaint(nCol, nRow, nTab, nCol, nRow, nTab, PaintPartFlags.Grid); // possibly the edit-engine is still painted there
       return false;
     }
@@ -680,8 +679,9 @@ export class ScDocFunc {
 
     const rDoc = this.rDocShell.GetDocument();
 
-    if (!lcl_TestEditable(rDoc, null, rPos.Tab())) {
-      if (!bApi) this.rDocShell.ErrorMessage(STR_PROTECTIONERR);
+    const aTester = ScEditableTester.CreateAndTestBlock(rDoc, rPos.Tab(), rPos.Col(), rPos.Row(), rPos.Col(), rPos.Row());
+    if (!aTester.IsEditable()) {
+      if (!bApi) this.rDocShell.ErrorMessage(aTester.GetMessageId());
       return;
     }
 
@@ -702,7 +702,8 @@ export class ScDocFunc {
     const aModificator = new ScDocShellModificator(this.rDocShell);
     const rDoc = this.rDocShell.GetDocument();
 
-    if (lcl_TestEditable(rDoc, null, rPos.Tab())) {
+    const aTester = ScEditableTester.CreateAndTestBlock(rDoc, rPos.Tab(), rPos.Col(), rPos.Row(), rPos.Col(), rPos.Row());
+    if (aTester.IsEditable()) {
       const bUndo = rDoc.IsUndoEnabled();
 
       let aOldData = null;
@@ -735,7 +736,7 @@ export class ScDocFunc {
 
       aModificator.SetDocumentModified();
     } else if (!bApi) {
-      this.rDocShell.ErrorMessage(STR_PROTECTIONERR);
+      this.rDocShell.ErrorMessage(aTester.GetMessageId());
     }
   }
 
@@ -749,7 +750,8 @@ export class ScDocFunc {
     const bImportingXML = rDoc.IsImportingXML();
     // Cell formats can still be set if the range isn't editable only because of matrix formulas.
     // #i62483# When loading XML, the check can be skipped altogether.
-    if (!bImportingXML && !lcl_TestEditable(rDoc, rMark)) {
+    const bOnlyNotBecauseOfMatrix = { v: false };
+    if (!bImportingXML && !rDoc.IsSelectionEditable(rMark, bOnlyNotBecauseOfMatrix) && !bOnlyNotBecauseOfMatrix.v) {
       if (!bApi) this.rDocShell.ErrorMessage(STR_PROTECTIONERR);
       return false;
     }
@@ -785,7 +787,8 @@ export class ScDocFunc {
     if (!rDoc.IsUndoEnabled()) bRecord = false;
 
     const bImportingXML = rDoc.IsImportingXML();
-    if (!bImportingXML && !lcl_TestEditable(rDoc, rMark)) {
+    const bOnlyNotBecauseOfMatrix = { v: false };
+    if (!bImportingXML && !rDoc.IsSelectionEditable(rMark, bOnlyNotBecauseOfMatrix) && !bOnlyNotBecauseOfMatrix.v) {
       if (!bApi) this.rDocShell.ErrorMessage(STR_PROTECTIONERR);
       return false;
     }
@@ -938,8 +941,30 @@ export class ScDocFunc {
     if (eCmd === InsCellCmd.INS_CELLSDOWN) nMergeTestEndRow = rDoc.MaxRow();
     if (eCmd === InsCellCmd.INS_CELLSRIGHT) nMergeTestEndCol = rDoc.MaxCol();
 
-    if (!lcl_TestEditable(rDoc, aMark)) {
-      if (!bApi) this.rDocShell.ErrorMessage(STR_PROTECTIONERR);
+    const nEditTestEndCol = eCmd === InsCellCmd.INS_INSCOLS_BEFORE || eCmd === InsCellCmd.INS_INSCOLS_AFTER ? rDoc.MaxCol() : nMergeTestEndCol;
+    const nEditTestEndRow = eCmd === InsCellCmd.INS_INSROWS_BEFORE || eCmd === InsCellCmd.INS_INSROWS_AFTER ? rDoc.MaxRow() : nMergeTestEndRow;
+
+    let aTester: ScEditableTester;
+    switch (eCmd) {
+      case InsCellCmd.INS_INSCOLS_BEFORE:
+        aTester = ScEditableTester.CreateAndTestBlockForAction(rDoc, EditAction.InsertColumnsBefore, nMergeTestStartCol, 0, nMergeTestEndCol, rDoc.MaxRow(), aMark);
+        break;
+      case InsCellCmd.INS_INSCOLS_AFTER:
+        aTester = ScEditableTester.CreateAndTestBlockForAction(rDoc, EditAction.InsertColumnsAfter, nMergeTestStartCol, 0, nMergeTestEndCol, rDoc.MaxRow(), aMark);
+        break;
+      case InsCellCmd.INS_INSROWS_BEFORE:
+        aTester = ScEditableTester.CreateAndTestBlockForAction(rDoc, EditAction.InsertRowsBefore, 0, nMergeTestStartRow, rDoc.MaxCol(), nMergeTestEndRow, aMark);
+        break;
+      case InsCellCmd.INS_INSROWS_AFTER:
+        aTester = ScEditableTester.CreateAndTestBlockForAction(rDoc, EditAction.InsertRowsAfter, 0, nMergeTestStartRow, rDoc.MaxCol(), nMergeTestEndRow, aMark);
+        break;
+      default:
+        aTester = ScEditableTester.CreateAndTestSelectedBlock(rDoc, nMergeTestStartCol, nMergeTestStartRow, nEditTestEndCol, nEditTestEndRow, aMark);
+        break;
+    }
+
+    if (!aTester.IsEditable()) {
+      if (!bApi) this.rDocShell.ErrorMessage(aTester.GetMessageId());
       return false;
     }
 
@@ -1183,8 +1208,23 @@ export class ScDocFunc {
     }
     // Test for cell protection
 
-    if (!lcl_TestEditable(rDoc, aMark)) {
-      if (!bApi) this.rDocShell.ErrorMessage(STR_PROTECTIONERR);
+    const nEditTestEndX = eCmd === DelCellCmd.Cols || eCmd === DelCellCmd.CellsLeft ? rDoc.MaxCol() : nUndoEndCol;
+    const nEditTestEndY = eCmd === DelCellCmd.Rows || eCmd === DelCellCmd.CellsUp ? rDoc.MaxRow() : nUndoEndRow;
+
+    let aTester: ScEditableTester;
+    switch (eCmd) {
+      case DelCellCmd.Cols:
+        aTester = ScEditableTester.CreateAndTestBlockForAction(rDoc, EditAction.DeleteColumns, nUndoStartCol, 0, nUndoEndCol, rDoc.MaxRow(), aMark);
+        break;
+      case DelCellCmd.Rows:
+        aTester = ScEditableTester.CreateAndTestBlockForAction(rDoc, EditAction.DeleteRows, 0, nUndoStartRow, rDoc.MaxCol(), nUndoEndRow, aMark);
+        break;
+      default:
+        aTester = ScEditableTester.CreateAndTestSelectedBlock(rDoc, nUndoStartCol, nUndoStartRow, nEditTestEndX, nEditTestEndY, aMark);
+    }
+
+    if (!aTester.IsEditable()) {
+      if (!bApi) this.rDocShell.ErrorMessage(aTester.GetMessageId());
       return false;
     }
     // Test for merged cells
@@ -1475,7 +1515,7 @@ export class ScDocFunc {
       pUndoDoc.SetVisible(nTab, rDoc.IsVisible(nTab));
       pUndoDoc.SetTabBgColor(nTab, rDoc.GetTabBgColor(nTab));
       pUndoDoc.SetLayoutRTL(nTab, rDoc.IsLayoutRTL(nTab));
-      pUndoDoc.SetTabProtection(nTab, rDoc.IsTabProtected(nTab));
+      pUndoDoc.SetTabProtection(nTab, rDoc.GetTabProtection(nTab));
 
       pUndoData = new ScRefUndoData(rDoc);
     }
@@ -1494,7 +1534,10 @@ export class ScDocFunc {
   RenameTable(nTab: SCTAB, rName: string, bRecord = true, bApi = false): boolean {
     const rDoc = this.rDocShell.GetDocument();
     if (bRecord && !rDoc.IsUndoEnabled()) bRecord = false;
-    void bApi;
+    if (!rDoc.IsDocEditable()) {
+      if (!bApi) this.rDocShell.ErrorMessage(STR_PROTECTIONERR);
+      return false;
+    }
 
     const aModificator = new ScDocShellModificator(this.rDocShell);
 
@@ -1661,7 +1704,8 @@ export class ScDocFunc {
       for (let nTab = nStartTab; nTab <= nEndTab; nTab++) aMark.SelectTable(nTab, true);
     }
 
-    if (lcl_TestEditable(rDoc, aMark)) {
+    const aTester = ScEditableTester.CreateAndTestSelectedBlock(rDoc, nStartCol, nStartRow, nEndCol, nEndRow, aMark);
+    if (aTester.IsEditable()) {
       let pUndoDoc: ScDocument | null = null;
 
       const bUndo = rDoc.IsUndoEnabled();
@@ -1690,7 +1734,7 @@ export class ScDocFunc {
       aModificator.SetDocumentModified();
 
       bSuccess = true;
-    } else if (!bApi) this.rDocShell.ErrorMessage(STR_PROTECTIONERR);
+    } else if (!bApi) this.rDocShell.ErrorMessage(aTester.GetMessageId());
 
     return bSuccess;
   }
@@ -1737,7 +1781,8 @@ export class ScDocFunc {
       for (let nTab = nStartTab; nTab <= nEndTab; nTab++) aMark.SelectTable(nTab, true);
     }
 
-    if (lcl_TestEditable(rDoc, aMark)) {
+    const aTester = ScEditableTester.CreateAndTestSelectedBlock(rDoc, aRange.aStart.Col(), aRange.aStart.Row(), aRange.aEnd.Col(), aRange.aEnd.Row(), aMark);
+    if (aTester.IsEditable()) {
       const aSourceArea = aRange.clone();
       const aDestArea = aRange.clone();
 
@@ -1792,7 +1837,7 @@ export class ScDocFunc {
       aModificator.SetDocumentModified();
 
       bSuccess = true;
-    } else if (!bApi) this.rDocShell.ErrorMessage(STR_PROTECTIONERR);
+    } else if (!bApi) this.rDocShell.ErrorMessage(aTester.GetMessageId());
 
     return bSuccess;
   }
@@ -1816,7 +1861,8 @@ export class ScDocFunc {
       for (let nTab = nStartTab; nTab <= nEndTab; nTab++) aMark.SelectTable(nTab, true);
     }
 
-    if (lcl_TestEditable(rDoc, aMark)) {
+    const aTester = ScEditableTester.CreateAndTestSelectedBlock(rDoc, rRange.aStart.Col(), rRange.aStart.Row(), rRange.aEnd.Col(), rRange.aEnd.Row(), aMark);
+    if (aTester.IsEditable()) {
       const aSourceArea = rRange.clone();
       const aDestArea = rRange.clone();
 
@@ -1865,7 +1911,7 @@ export class ScDocFunc {
       }
 
       bSuccess = true;
-    } else if (!bApi) this.rDocShell.ErrorMessage(STR_PROTECTIONERR);
+    } else if (!bApi) this.rDocShell.ErrorMessage(aTester.GetMessageId());
 
     return bSuccess;
   }
@@ -1926,8 +1972,9 @@ export class ScDocFunc {
     //!     Source range can be protected !!!
     //!     but can't contain matrix fragments !!!
 
-    if (!lcl_TestEditable(rDoc, aMark)) {
-      if (!bApi) this.rDocShell.ErrorMessage(STR_PROTECTIONERR);
+    const aTester = ScEditableTester.CreateAndTestRange(rDoc, aDestArea, EditAction.Unknown);
+    if (!aTester.IsEditable()) {
+      if (!bApi) this.rDocShell.ErrorMessage(aTester.GetMessageId());
       return false;
     }
 
@@ -1972,8 +2019,9 @@ export class ScDocFunc {
     if (bRecord && !rDoc.IsUndoEnabled()) bRecord = false;
 
     for (const rTab of aTabs) {
-      if (!lcl_TestEditable(rDoc, null, rTab)) {
-        if (!bApi) this.rDocShell.ErrorMessage(STR_PROTECTIONERR);
+      const aTester = ScEditableTester.CreateAndTestBlock(rDoc, rTab, nStartCol, nStartRow, nEndCol, nEndRow);
+      if (!aTester.IsEditable()) {
+        if (!bApi) this.rDocShell.ErrorMessage(aTester.GetMessageId());
         return false;
       }
 
@@ -2368,7 +2416,8 @@ export class ScDocFunc {
       const nEndCol = nStartCol + 1;
       const nEndRow = nStartRow + nValidCount - 1;
 
-      if (lcl_TestEditable(rDoc, null, nTab)) {
+      const aTester = ScEditableTester.CreateAndTestBlock(rDoc, nTab, nStartCol, nStartRow, nEndCol, nEndRow);
+      if (aTester.IsEditable()) {
         let pUndoDoc: ScDocument | null = null;
 
         if (bRecord) {
@@ -2412,9 +2461,113 @@ export class ScDocFunc {
 
         aModificator.SetDocumentModified();
         bDone = true;
-      } else if (!bApi) this.rDocShell.ErrorMessage(STR_PROTECTIONERR);
+      } else if (!bApi) this.rDocShell.ErrorMessage(aTester.GetMessageId());
     }
     return bDone;
+  }
+
+  ProtectSheet(nTab: SCTAB, rProtect: ScTableProtection): void {
+    const rDoc = this.rDocShell.GetDocument();
+
+    let p: ScTableProtection | null = null;
+    if (!rProtect.isProtected() && rDoc.IsUndoEnabled()) {
+      // In case of unprotecting, use a copy of passed ScTableProtection object for undo
+      p = new ScTableProtection(rProtect);
+    }
+    rDoc.SetTabProtection(nTab, rProtect);
+    if (rDoc.IsUndoEnabled()) {
+      if (!p) {
+        // For protection case, use a copy of resulting ScTableProtection for undo
+        const pProtect = rDoc.GetTabProtection(nTab)!;
+        p = new ScTableProtection(pProtect);
+      }
+      this.rDocShell.GetUndoManager().AddUndoAction(new ScUndoTabProtect(this.rDocShell, nTab, p));
+    }
+    this.rDocShell.PostPaintGridAll();
+    const aModificator = new ScDocShellModificator(this.rDocShell);
+    aModificator.SetDocumentModified();
+  }
+
+  ProtectDocument(rProtect: ScDocProtection): void {
+    const rDoc = this.rDocShell.GetDocument();
+
+    let p: ScDocProtection | null = null;
+    if (!rProtect.isProtected() && rDoc.IsUndoEnabled()) {
+      // In case of unprotecting, use a copy of passed ScTableProtection object for undo
+      p = new ScDocProtection(rProtect);
+    }
+    rDoc.SetDocProtection(rProtect);
+    if (rDoc.IsUndoEnabled()) {
+      if (!p) {
+        // For protection case, use a copy of resulting ScTableProtection for undo
+        const pProtect = rDoc.GetDocProtection()!;
+        p = new ScDocProtection(pProtect);
+      }
+      this.rDocShell.GetUndoManager().AddUndoAction(new ScUndoDocProtect(this.rDocShell, p));
+    }
+
+    this.rDocShell.PostPaintGridAll();
+    const aModificator = new ScDocShellModificator(this.rDocShell);
+    aModificator.SetDocumentModified();
+  }
+
+  Protect(nTab: SCTAB, rPassword: string): boolean {
+    if (nTab === TABLEID_DOC) {
+      // document protection
+      const aProtection = new ScDocProtection();
+      aProtection.setProtected(true);
+      aProtection.setPassword(rPassword);
+      this.ProtectDocument(aProtection);
+    } else {
+      // sheet protection
+
+      const pOldProtection = this.rDocShell.GetDocument().GetTabProtection(nTab);
+      const pNewProtection = pOldProtection ? new ScTableProtection(pOldProtection) : new ScTableProtection();
+      pNewProtection.setProtected(true);
+      pNewProtection.setPassword(rPassword);
+      this.ProtectSheet(nTab, pNewProtection);
+    }
+    return true;
+  }
+
+  /** Unprotect: false (and the message SCSTR_WRONGPASSWORD unless bApi) for a wrong password. */
+  Unprotect(nTab: SCTAB, rPassword: string, bApi: boolean): boolean {
+    const rDoc = this.rDocShell.GetDocument();
+
+    if (nTab === TABLEID_DOC) {
+      // document protection
+
+      const pDocProtect = rDoc.GetDocProtection();
+      if (!pDocProtect || !pDocProtect.isProtected())
+        // already unprotected (should not happen)!
+        return true;
+
+      if (!pDocProtect.verifyPassword(rPassword)) {
+        if (!bApi) this.rDocShell.ErrorMessage(SCSTR_WRONGPASSWORD);
+        return false;
+      }
+
+      const aNewProtection = new ScDocProtection(pDocProtect);
+      aNewProtection.setProtected(false);
+      this.ProtectDocument(aNewProtection);
+    } else {
+      // sheet protection
+
+      const pTabProtect = rDoc.GetTabProtection(nTab);
+      if (!pTabProtect || !pTabProtect.isProtected())
+        // already unprotected (should not happen)!
+        return true;
+      if (!pTabProtect.verifyPassword(rPassword)) {
+        if (!bApi) this.rDocShell.ErrorMessage(SCSTR_WRONGPASSWORD);
+        return false;
+      }
+
+      const aNewProtection = new ScTableProtection(pTabProtect);
+      aNewProtection.setProtected(false);
+      this.ProtectSheet(nTab, aNewProtection);
+    }
+
+    return true;
   }
 
   ConvertFormulaToValue(rRange: ScRange, bInteraction: boolean): void {
@@ -2423,10 +2576,9 @@ export class ScDocFunc {
     let bRecord = true;
     if (!rDoc.IsUndoEnabled()) bRecord = false;
 
-    let bEditable = true;
-    for (let nTab = rRange.aStart.Tab(); nTab <= rRange.aEnd.Tab(); ++nTab) if (!lcl_TestEditable(rDoc, null, nTab)) bEditable = false;
-    if (!bEditable) {
-      if (bInteraction) this.rDocShell.ErrorMessage(STR_PROTECTIONERR);
+    const aTester = ScEditableTester.CreateAndTestRange(rDoc, rRange, EditAction.Unknown);
+    if (!aTester.IsEditable()) {
+      if (bInteraction) this.rDocShell.ErrorMessage(aTester.GetMessageId());
       return;
     }
 

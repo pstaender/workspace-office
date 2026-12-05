@@ -20,6 +20,7 @@ import { DataDialogs } from './DataDialogs.tsx';
 import { NameDialogs } from './NameDialogs.tsx';
 import { SheetDialogs } from './SheetDialogs.tsx';
 import { GoalSeekDialog } from './GoalSeekDialog.tsx';
+import { ProtectPasswordDialog, ProtectSheetDialog } from './ProtectionDialogs.tsx';
 
 /** Twips as centimetres for the dialogs' fields (Calc's metric default), and back. */
 const toCm = (twips: number) => Math.round((twips / 1440) * 2.54 * 100) / 100;
@@ -36,8 +37,8 @@ const fromCm = (s: string): number | null => {
 const Radio = ({ name, value, label, checked }: { name: string; value: string; label: string; checked?: boolean }) => (
   <label className="check"><input type="radio" name={name} value={value} defaultChecked={checked} /> {label}</label>
 );
-const Check = ({ name, label, checked }: { name: string; label: string; checked?: boolean }) => (
-  <label className="check"><input type="checkbox" name={name} defaultChecked={checked} /> {label}</label>
+const Check = ({ name, label, checked, disabled }: { name: string; label: string; checked?: boolean; disabled?: boolean }) => (
+  <label className="check"><input type="checkbox" name={name} defaultChecked={checked} disabled={disabled} /> {label}</label>
 );
 
 /** A dialog with a form; submit returns whether to close. */
@@ -380,7 +381,10 @@ function FormatCells({ c }: { c: Controller }) {
   const [fontAuto, setFontAuto] = useState(!p.GetItem('ATTR_FONT_COLOR'));
   const b = p.GetItem('ATTR_BORDER');
   const anyLine = b.top ?? b.bottom ?? b.left ?? b.right;
-  const tabs = ['numbers', 'font', 'effects', 'alignment', 'borders', 'background'];
+  const tabs = ['numbers', 'font', 'effects', 'alignment', 'borders', 'background', 'protection'];
+  // ScTabPageProtection: Hide all disables Protected and Hide formula (UpdateButtons)
+  const rProt = p.GetItem('ATTR_PROTECTION');
+  const [hideCell, setHideCell] = useState(rProt.bHideCell);
   const labels = Object.fromEntries(tabs.map((k) => [k, t(`calc.fmt.${k}`)]));
   const choose = (k: string) => { setTab(k); try { sessionStorage.setItem('calc:formatcells', k); } catch { /* storage unavailable */ } };
   return (
@@ -422,6 +426,9 @@ function FormatCells({ c }: { c: Controller }) {
       // Background
       const bg = bgNone ? null : String(f.get('bg'));
       if (bg !== p.GetItem('ATTR_BACKGROUND')) items.ATTR_BACKGROUND = bg;
+      // Cell Protection
+      const prot = { bProtection: f.get('protected') === 'on', bHideFormula: f.get('hideformula') === 'on', bHideCell: hideCell, bHidePrint: f.get('hideprint') === 'on' };
+      if (prot.bProtection !== rProt.bProtection || prot.bHideFormula !== rProt.bHideFormula || prot.bHideCell !== rProt.bHideCell || prot.bHidePrint !== rProt.bHidePrint) items.ATTR_PROTECTION = prot;
       const rDocFunc = c.view.GetViewData().GetDocFunc();
       rDocFunc.EnterListAction(t('calc.formatCells'));
       if (Object.keys(items).length) c.view.ApplyAttributes(items);
@@ -483,6 +490,21 @@ function FormatCells({ c }: { c: Controller }) {
         <Panel id="background" current={tab}>
           <label className="check"><input type="checkbox" checked={bgNone} onChange={(e) => setBgNone(e.target.checked)} /> {t('calc.noBackground')}</label>
           <Field label={t('calc.backgroundColor')}><input type="color" name="bg" defaultValue={p.GetItem('ATTR_BACKGROUND') ?? '#ffff00'} disabled={bgNone} /></Field>
+        </Panel>
+        <Panel id="protection" current={tab}>
+          <fieldset><legend>{t('calc.cellprot.protection')}</legend>
+            {/* disabled controls are not submitted: hidden fields keep their values */}
+            {hideCell && rProt.bProtection && <input type="hidden" name="protected" value="on" />}
+            {hideCell && rProt.bHideFormula && <input type="hidden" name="hideformula" value="on" />}
+            <Check name="protected" label={t('calc.cellprot.protected')} checked={rProt.bProtection} disabled={hideCell} />
+            <Check name="hideformula" label={t('calc.cellprot.hideFormula')} checked={rProt.bHideFormula} disabled={hideCell} />
+            <label className="check"><input type="checkbox" checked={hideCell} onChange={(e) => setHideCell(e.target.checked)} /> {t('calc.cellprot.hideAll')}</label>
+            <p className="muted">{t('calc.cellprot.note')}</p>
+          </fieldset>
+          <fieldset><legend>{t('calc.cellprot.print')}</legend>
+            <Check name="hideprint" label={t('calc.cellprot.hidePrint')} checked={rProt.bHidePrint} />
+            <p className="muted">{t('calc.cellprot.printNote')}</p>
+          </fieldset>
         </Panel>
       </div>
     </FormDialog>
@@ -554,6 +576,8 @@ export function Dialogs({ c }: { c: Controller }) {
     case 'standardfilter': case 'definedb': case 'selectdb': case 'subtotals': case 'validation': case 'condformat': case 'condformatmanager': case 'validityerror': case 'group': case 'ungroup': return <DataDialogs c={c} />;
     case 'managenames': case 'definename': case 'insertname': case 'createnames': return <NameDialogs c={c} />;
     case 'goalseek': return <GoalSeekDialog c={c} />;
+    case 'protectsheet': return <ProtectSheetDialog c={c} />;
+    case 'protectpassword': return <ProtectPasswordDialog c={c} />;
     default: return <ShellDialogs c={c} />;
   }
 }

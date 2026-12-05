@@ -21,7 +21,7 @@
 // insert the result is asked by the web shell). The named ranges of viewfunc.cxx: InsertName (the
 // DefineName request with arguments), CreateNames, GetCreateNameFlags and InsertNameList.
 import type { ScValidationData } from '../../core/data/validat.ts';
-import { SC_TAB_APPEND, ScAddress, ScAddressDetails, ScRange, ScRefFlags, type SCCOL, type SCROW, type SCTAB } from '../../../inc/address.ts';
+import { SC_TAB_APPEND, TABLEID_DOC, ScAddress, ScAddressDetails, ScRange, ScRefFlags, type SCCOL, type SCROW, type SCTAB } from '../../../inc/address.ts';
 import { ScRangeList } from '../../../inc/rangelst.ts';
 import { ScUndoRemoveBreaks } from '../undo/undoblk.ts';
 import { ScUndoImportTab, ScUndoInsertTab, ScUndoPrintRange } from '../undo/undotab.ts';
@@ -32,6 +32,7 @@ import { ScMarkData } from '../../../inc/markdata.ts';
 import type { ScItemSet, SvxBorderLine, SvxBoxItem } from '../../../inc/scitems.ts';
 import { GenerateFormat, GetFormatSpecialInfo, GetOutputString, GetStandardFormat, GetType, SvNumFormatType } from '../../../../svl/source/numbers/zforlist.ts';
 import { ScCellMergeOption } from './cellmergeoption.ts';
+import type { ScTableProtection } from '../../../inc/tabprotection.ts';
 import type { ColRowSpan } from '../docshell/docfunc.ts';
 import type { ScDocShell } from '../docshell/docsh.ts';
 import { ScTabView } from './tabview.ts';
@@ -613,6 +614,65 @@ export class ScViewFunc extends ScTabView {
     else this.aViewData.MoveTab(nSrcTab, nNewTab);
     this.SetTabNo(nNewTab, true);
     return true;
+  }
+
+  /** ProtectSheet: protects the selected sheets, one undo list action. */
+  ProtectSheet(nTab: SCTAB, rProtect: ScTableProtection): void {
+    if (nTab === TABLEID_DOC) return;
+
+    const rMark = this.aViewData.GetMarkData();
+    const pDocSh = this.aViewData.GetDocShell();
+    const rDoc = pDocSh.GetDocument();
+    const rFunc = pDocSh.GetDocFunc();
+    const bUndo = rDoc.IsUndoEnabled();
+
+    //  modifying several tabs is handled here
+
+    if (bUndo) {
+      const aUndo = 'Protect sheet'; // STR_UNDO_PROTECT_TAB
+      pDocSh.GetUndoManager().EnterListAction(aUndo, aUndo, 0);
+    }
+
+    for (const rTab of rMark) rFunc.ProtectSheet(rTab, rProtect);
+
+    if (bUndo) pDocSh.GetUndoManager().LeaveListAction();
+  }
+
+  /** ProtectDoc: protects the document's structure. */
+  ProtectDoc(rPassword: string): void {
+    const pDocSh = this.aViewData.GetDocShell();
+    const rFunc = pDocSh.GetDocFunc();
+
+    rFunc.Protect(TABLEID_DOC, rPassword);
+  }
+
+  /** Unprotect: the document (TABLEID_DOC) or the selected sheets; whether anything changed. */
+  Unprotect(nTab: SCTAB, rPassword: string): boolean {
+    const rMark = this.aViewData.GetMarkData();
+    const pDocSh = this.aViewData.GetDocShell();
+    const rDoc = pDocSh.GetDocument();
+    const rFunc = pDocSh.GetDocFunc();
+    let bChanged = false;
+    const bUndo = rDoc.IsUndoEnabled();
+
+    if (nTab === TABLEID_DOC || rMark.GetSelectCount() <= 1) {
+      bChanged = rFunc.Unprotect(nTab, rPassword, false);
+    } else {
+      //  modifying several tabs is handled here
+
+      if (bUndo) {
+        const aUndo = 'Unprotect sheet'; // STR_UNDO_UNPROTECT_TAB
+        pDocSh.GetUndoManager().EnterListAction(aUndo, aUndo, 0);
+      }
+
+      for (const rTab of rMark) {
+        if (rFunc.Unprotect(rTab, rPassword, false)) bChanged = true;
+      }
+
+      if (bUndo) pDocSh.GetUndoManager().LeaveListAction();
+    }
+
+    return bChanged;
   }
 
   /** SetTabBgColor: the sheet tab's colour (null: automatic). */

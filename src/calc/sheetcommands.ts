@@ -21,9 +21,9 @@ function fillSeriesEnabled(c: Controller): boolean {
 
 export const SHEET_COMMANDS: CommandTable<Controller> = {
   // FID_TAB_APPEND: Insert Sheet at End
-  '.uno:Add': { exec: (c) => c.setDialog('appendsheet'), enabled: notEditing },
+  '.uno:Add': { exec: (c) => c.setDialog('appendsheet'), enabled: (c) => notEditing(c) && c.sh.GetDocument().IsDocEditable() },
   // FID_INS_TABLE_EXT: Insert Sheet from File (the Insert Sheet dialog with From file chosen)
-  '.uno:InsertSheetFromFile': { exec: (c) => c.setDialog('insertsheetfile'), enabled: notEditing },
+  '.uno:InsertSheetFromFile': { exec: (c) => c.setDialog('insertsheetfile'), enabled: (c) => notEditing(c) && c.sh.GetDocument().IsDocEditable() },
   // SID_CURRENTTAB: Go to Sheet
   '.uno:JumpToTable': { exec: (c) => { c.cancelEdit(); c.setDialog('gototab'); } },
   // FID_TAB_RTL: the selected sheets' direction, one undo list action
