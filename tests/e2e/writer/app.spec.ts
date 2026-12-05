@@ -197,9 +197,11 @@ test('the document survives a reload through IndexedDB', async ({ page }) => {
   await page.keyboard.type('line two');
   await page.keyboard.press(`${mod}+a`);
   await page.keyboard.press(`${mod}+i`);
-  // Autosave stores each change at once.
-  await page.waitForTimeout(300);
+  // Autosave stores each change at once: the reload comes after the browser has it.
+  await expect.poll(() => model<boolean>(page, '!c.unsaved && !c.savePending')).toBe(true);
   await page.reload();
+  await expect(page.getByTestId('document-canvas')).toBeVisible();
+  await expect(page.locator('#splash')).toBeHidden();
   await expect.poll(() => texts(page)).toEqual(['Persist me', 'line two']);
   expect(await model(page, 'paras()[0].GetCharAttrAt("RES_CHRATR_POSTURE", 1)')).toBe(true);
 });
