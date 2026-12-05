@@ -25,7 +25,7 @@ import { GetStandardFormat as NFGetStandardFormat, type SvNumFormatType } from '
 import { MAXTAB, SC_TABSTART_NONE, ScAddress, ScRange, ValidTab, type SCCOL, type SCROW, type SCSIZE, type SCTAB } from '../../../inc/address.ts';
 import { CELLTYPE_NONE, ScRefCellValue, type CellType, type ScCellData } from '../../../inc/cellvalue.ts';
 import { ScDocOptions } from '../../../inc/docoptio.ts';
-import { FillCmd, FillDateCmd, FillDir, HasAttrFlags, InsertDeleteFlags, ScBreakType, ScGlobal, ScQueryConnect, type ScDirection } from '../../../inc/global.ts';
+import { FillCmd, FillDateCmd, FillDir, HasAttrFlags, InsertDeleteFlags, ScBreakType, ScGlobal, ScPasteFunc, ScQueryConnect, type ScDirection } from '../../../inc/global.ts';
 import type { TextMeasurer } from '../../../../vcl/source/outdev/text.ts';
 import { ScPrintRangeSaver } from '../../../inc/prnsave.ts';
 import { ScDBCollection, ScDBData, ScDBDataPortion, STR_DB_LOCAL_NONAME } from '../tool/dbdata.ts';
@@ -383,6 +383,94 @@ export class ScDocument {
     }
     if (this.GetAutoCalc()) this.CalcFormulaTree();
     return true;
+  }
+
+  /**
+   * TransferTab (documen2.cxx): a sheet of another document into this one, inserted (bInsertNew)
+   * or replacing the sheet at nDestPos. Reduced: the source's names are not copied (CopyUsedNames),
+   * and in place of UpdateReference/TestTabRefAbs the formulas are compiled again from their text
+   * in this document, so references to other sheets of the source go to the sheets of the same
+   * name here (upstream makes them external references to the source file); drawing objects and
+   * scenarios are left out.
+   */
+  TransferTab(rSrcDoc: ScDocument, nSrcPos: SCTAB, nDestPos: SCTAB, bInsertNew = true, bResultsOnly = false): boolean {
+    const bRetVal = true;
+
+    let bValid = true;
+    if (bInsertNew) {
+      // re-insert
+      const aName = this.CreateValidTabName(rSrcDoc.GetName(nSrcPos) ?? '');
+      bValid = this.InsertTab(nDestPos, aName);
+
+      // Copy the RTL settings
+      if (bValid) this.maTabs[nDestPos]!.SetLayoutRTL(rSrcDoc.maTabs[nSrcPos]!.IsLayoutRTL());
+    } else {
+      // replace existing tables
+      const pTable = this.FetchTable(nDestPos);
+      if (pTable) pTable.DeleteArea(0, 0, this.MaxCol(), this.MaxRow(), InsertDeleteFlags.ALL);
+      else bValid = false;
+    }
+
+    if (bValid) {
+      const bOldAutoCalc = this.GetAutoCalc();
+      this.SetAutoCalc(false); // avoid repeated calculations
+      this.SetNoListening(true);
+
+      nDestPos = Math.min(nDestPos, this.GetTableCount() - 1);
+      const pSrcTab = rSrcDoc.maTabs[nSrcPos]!;
+      const pDestTab = this.maTabs[nDestPos]!;
+      pSrcTab.CopyToTable(0, 0, this.MaxCol(), this.MaxRow(), bResultsOnly ? InsertDeleteFlags.ALL & ~InsertDeleteFlags.FORMULA : InsertDeleteFlags.ALL, pDestTab, /*bColRowFlags*/ true);
+      pDestTab.SetTabBgColor(pSrcTab.GetTabBgColor());
+
+      // tdf#66613 - copy existing print ranges and col/row repetitions
+      const aRepeatColRange = pSrcTab.GetRepeatColRange();
+      if (aRepeatColRange) {
+        const r = aRepeatColRange.clone();
+        r.aStart.SetTab(nDestPos);
+        r.aEnd.SetTab(nDestPos);
+        pDestTab.SetRepeatColRange(r);
+      }
+      const aRepeatRowRange = pSrcTab.GetRepeatRowRange();
+      if (aRepeatRowRange) {
+        const r = aRepeatRowRange.clone();
+        r.aStart.SetTab(nDestPos);
+        r.aEnd.SetTab(nDestPos);
+        pDestTab.SetRepeatRowRange(r);
+      }
+
+      if (pSrcTab.IsPrintEntireSheet()) pDestTab.SetPrintEntireSheet();
+      else {
+        // tdf#157897 - clear print ranges before adding additional ones
+        pDestTab.ClearPrintRanges();
+        const nPrintRangeCount = pSrcTab.GetPrintRangeCount();
+        for (let nPos = 0; nPos < nPrintRangeCount; nPos++) {
+          // Adjust the tab for the print range at the new position
+          const aSrcPrintRange = pSrcTab.GetPrintRange(nPos)!.clone();
+          aSrcPrintRange.aStart.SetTab(nDestPos);
+          aSrcPrintRange.aEnd.SetTab(nDestPos);
+          pDestTab.AddPrintRange(aSrcPrintRange);
+        }
+      }
+
+      if (!bResultsOnly) {
+        // (UpdateReference with URM_COPY, TestTabRefAbs and CompileAll): compile the formulas
+        // again from the source's text
+        for (const f of pDestTab.FormulaCells()) {
+          const aText = rSrcDoc.GetFormula(f.aPos.Col(), f.aPos.Row(), nSrcPos);
+          f.Compile(aText, true);
+        }
+      }
+
+      this.SetNoListening(false);
+      if (!bResultsOnly) {
+        for (const f of pDestTab.FormulaCells()) f.StartListeningTo(this);
+      }
+      this.SetDirty(new ScRange(0, 0, nDestPos, this.MaxCol(), this.MaxRow(), nDestPos), false);
+
+      this.SetAutoCalc(bOldAutoCalc);
+    } else return false;
+
+    return bRetVal;
   }
 
   IsVisible(nTab: SCTAB): boolean { return this.FetchTable(nTab)?.IsVisible() ?? false; }
@@ -1837,6 +1925,39 @@ export class ScDocument {
   }
 
   /** Copy a block by flags into another document at the same position (CopyToDocument). */
+  /** Sheet > Fill Cells > Fill Sheets: the source area into the other selected sheets. Reduced:
+      the operations and Skip empty cells (the mix document) are left out, as is linking. */
+  FillTab(rSrcArea: ScRange, rMark: ScMarkData, nFlags: InsertDeleteFlags, nFunction: ScPasteFunc = ScPasteFunc.NONE, bSkipEmpty = false, bAsLink = false): void {
+    void nFunction; void bSkipEmpty; void bAsLink;
+    let nDelFlags = nFlags;
+    if (nDelFlags & InsertDeleteFlags.CONTENTS) nDelFlags |= InsertDeleteFlags.CONTENTS; // Either all contents or delete nothing!
+
+    const nSrcTab = rSrcArea.aStart.Tab();
+
+    const pSourceTable = this.FetchTable(nSrcTab);
+    if (pSourceTable) {
+      const nStartCol = rSrcArea.aStart.Col();
+      const nStartRow = rSrcArea.aStart.Row();
+      const nEndCol = rSrcArea.aEnd.Col();
+      const nEndRow = rSrcArea.aEnd.Row();
+
+      const bOldAutoCalc = this.GetAutoCalc();
+      this.SetAutoCalc(false); // avoid multiple calculations
+
+      const nCount = this.GetTableCount();
+      for (const i of rMark.GetSelectedTabs()) {
+        if (i >= nCount) break;
+        const pTab = this.maTabs[i];
+        if (i !== nSrcTab && pTab) {
+          pTab.DeleteArea(nStartCol, nStartRow, nEndCol, nEndRow, nDelFlags);
+          pSourceTable.CopyToTable(nStartCol, nStartRow, nEndCol, nEndRow, nFlags, pTab, /*bColRowFlags*/ true);
+        }
+      }
+
+      this.SetAutoCalc(bOldAutoCalc);
+    }
+  }
+
   CopyToDocument(rRange: ScRange, nFlags: InsertDeleteFlags, bOnlyMarked: boolean, rDestDoc: ScDocument, pMarks?: ScMarkData | null, bColRowFlags = true): void {
     void bOnlyMarked;
     for (let t = rRange.aStart.Tab(); t <= rRange.aEnd.Tab(); t++) {

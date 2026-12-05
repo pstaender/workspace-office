@@ -81,6 +81,9 @@
     & .hf-areas { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; @media (width < 560px) { grid-template-columns: 1fr; } }
     & .hf-area { display: flex; flex-direction: column; gap: 2px; font-size: 12px; & textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; font-size: 13px; } }
     & .hf-fields { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; & button { padding: 3px 8px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); } }
+    & fieldset.calc-indent { border: 0; padding: 0 0 0 22px; margin: 0; }
+    & .calc-fill-series { display: grid; grid-template-columns: repeat(3, auto); gap: 8px; @media (width < 560px) { grid-template-columns: 1fr; } }
+    & footer .spacer { flex: 1; }
   }
   .tab-colors { display: grid; grid-template-columns: repeat(10, 28px); gap: 4px; margin-block: 8px; & .color-swatch { width: 28px; height: 28px; border-radius: 4px; border: 1px solid var(--line); &.on { outline: 2px solid var(--accent); } } }
 }

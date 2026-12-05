@@ -17,6 +17,7 @@ import type { ScSearchItem } from '@lo/sc/source/ui/view/viewfunc.ts';
 import { IsDark } from '@lo/sc/source/ui/view/output.ts';
 import { ExportPDFDialog, HeaderFooterDialog, PageStyleDialog, PrintDialog, PrintRangesDialog } from './PrintDialogs.tsx';
 import { DataDialogs } from './DataDialogs.tsx';
+import { SheetDialogs } from './SheetDialogs.tsx';
 
 /** Twips as centimetres for the dialogs' fields (Calc's metric default), and back. */
 const toCm = (twips: number) => Math.round((twips / 1440) * 2.54 * 100) / 100;
@@ -148,31 +149,6 @@ function OptimalSizeDialog({ c, bWidth }: { c: Controller; bWidth: boolean }) {
       c.view.SetMarkedWidthOrHeight(bWidth, ScSizeMode.SC_SIZE_OPTIMAL, tw);
     }}>
       <Field label={t('calc.add')}><input name="add" defaultValue={`${toCm(bWidth ? 113 : 0)} cm`} autoFocus /></Field>
-    </FormDialog>
-  );
-}
-
-/** insertsheet.ui: position, number of sheets, name. */
-function InsertSheet({ c }: { c: Controller }) {
-  const rDoc = c.sh.GetDocument();
-  const nTab = c.view.GetViewData().GetTabNo();
-  return (
-    <FormDialog c={c} title={t('calc.insertSheet')} onSubmit={(f) => {
-      const n = Math.max(1, Math.min(256, parseInt(String(f.get('count')), 10) || 1));
-      let pos = f.get('pos') === 'after' ? nTab + 1 : nTab;
-      const name = String(f.get('name') ?? '').trim();
-      if (n === 1 && name && !rDoc.ValidNewTabName(name)) { c.setMessage(t('calc.invalidSheetName')); return false; }
-      for (let i = 0; i < n; i++) {
-        const nm = n === 1 && name ? name : rDoc.CreateValidTabName(`Sheet${rDoc.GetTableCount() + 1}`);
-        c.view.InsertTable(nm, pos++);
-      }
-    }}>
-      <fieldset><legend>{t('calc.position')}</legend>
-        <Radio name="pos" value="before" label={t('calc.beforeCurrent')} checked />
-        <Radio name="pos" value="after" label={t('calc.afterCurrent')} />
-      </fieldset>
-      <Field label={t('calc.noOfSheets')}><input type="number" name="count" min={1} max={256} defaultValue={1} /></Field>
-      <Field label={t('calc.name')}><input name="name" defaultValue={rDoc.CreateValidTabName(`Sheet${rDoc.GetTableCount() + 1}`)} autoFocus onFocus={(e) => e.currentTarget.select()} /></Field>
     </FormDialog>
   );
 }
@@ -560,7 +536,7 @@ export function Dialogs({ c }: { c: Controller }) {
     case 'colwidth': return <SizeDialog c={c} bWidth />;
     case 'optimalrowheight': return <OptimalSizeDialog c={c} bWidth={false} />;
     case 'optimalcolwidth': return <OptimalSizeDialog c={c} bWidth />;
-    case 'insertsheet': return <InsertSheet c={c} />;
+    case 'appendsheet': case 'gototab': case 'filltable': case 'fillseries': case 'randomnumber': case 'insertsheet': case 'insertsheetfile': return <SheetDialogs c={c} />;
     case 'renamesheet': return <RenameSheet c={c} />;
     case 'movesheet': return <MoveSheet c={c} />;
     case 'tabcolor': return <TabColor c={c} />;

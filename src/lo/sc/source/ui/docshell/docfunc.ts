@@ -42,9 +42,9 @@ import { ScRefUndoData } from '../undo/refundo.ts';
 import { ScUndoConditionalFormat, ScUndoDeleteCells, ScUndoEnterMatrix, ScUndoInsertCells, ScUndoRemoveMerge, ScUndoSelectionStyle } from '../undo/undoblk.ts';
 import { ScUndoWidthOrHeight } from '../undo/undoblk2.ts';
 import { ScUndoAutoFill, ScUndoDeleteContents, ScUndoMerge, ScUndoSelectionAttr } from '../undo/undoblk3.ts';
-import { ScUndoEnterData, ScUndoEnterDataValue, ScUndoPageBreak, ScUndoReplaceNote, ScUndoSetCell, ScUndoShowHideNote } from '../undo/undocell.ts';
+import { ScUndoEnterData, ScUndoEnterDataValue, ScUndoPageBreak, ScUndoReplaceNote, ScUndoSetCell, ScUndoShowHideNote, UndoSetCells } from '../undo/undocell.ts';
 import { ScNoteUtil } from '../../core/data/postit.ts';
-import { ScUndoDeleteTab, ScUndoInsertTab, ScUndoRenameTab } from '../undo/undotab.ts';
+import { ScUndoDeleteTab, ScUndoInsertTab, ScUndoLayoutRTL, ScUndoRenameTab } from '../undo/undotab.ts';
 import { ScCellMergeOption } from '../view/cellmergeoption.ts';
 import { PaintPartFlags, SC_PF_LINES, ScDocShellModificator, type ScDocShell } from './docsh.ts';
 
@@ -382,6 +382,39 @@ export class ScDocFunc {
     aModificator.SetDocumentModified();
 
     return { bSuccess: true, o_rbNumFmtSet };
+  }
+
+  SetValueCells(rPos: ScAddress, aVals: number[], bInteraction: boolean): void {
+    const rDoc = this.rDocShell.GetDocument();
+
+    // Check for invalid range.
+    const nLastRow = rPos.Row() + aVals.length - 1;
+    if (nLastRow > rDoc.MaxRow())
+      // out of bound.
+      return;
+
+    const aRange = new ScRange(rPos);
+    aRange.aEnd.SetRow(nLastRow);
+
+    const aModificator = new ScDocShellModificator(this.rDocShell);
+
+    if (rDoc.IsUndoEnabled()) {
+      const pUndoObj = new UndoSetCells(this.rDocShell, rPos);
+      // TransferCellValuesTo
+      for (let i = 0; i < aVals.length; i++) pUndoObj.maOldValues.push(new ScCellValue(rDoc.GetRefCellValue(new ScAddress(rPos.Col(), rPos.Row() + i, rPos.Tab()))));
+      pUndoObj.SetNewValues(aVals);
+      const pUndoMgr = this.rDocShell.GetUndoManager();
+      pUndoMgr.AddUndoAction(pUndoObj);
+    }
+
+    // SetValues
+    aVals.forEach((f, i) => rDoc.SetValue(new ScAddress(rPos.Col(), rPos.Row() + i, rPos.Tab()), f));
+
+    this.rDocShell.PostPaint(aRange, PaintPartFlags.Grid);
+    aModificator.SetDocumentModified();
+
+    // #103934#; notify editline and cell in edit mode
+    void bInteraction;
   }
 
   SetValueCell(rPos: ScAddress, fVal: number, bInteraction = true): boolean {
@@ -1466,6 +1499,27 @@ export class ScDocFunc {
       bSuccess = true;
     }
     return bSuccess;
+  }
+
+  SetLayoutRTL(nTab: SCTAB, bRTL: boolean): boolean {
+    const rDoc = this.rDocShell.GetDocument();
+    const bUndo = rDoc.IsUndoEnabled();
+    if (rDoc.IsLayoutRTL(nTab) === bRTL) return true; // nothing to do - ok
+
+    //! protection (sheet or document?)
+
+    const aModificator = new ScDocShellModificator(this.rDocShell);
+
+    rDoc.SetLayoutRTL(nTab, bRTL);
+
+    if (bUndo) {
+      this.rDocShell.GetUndoManager().AddUndoAction(new ScUndoLayoutRTL(this.rDocShell, nTab, bRTL));
+    }
+
+    this.rDocShell.PostPaint(new ScRange(0, 0, nTab, rDoc.MaxCol(), rDoc.MaxRow(), nTab), PaintPartFlags.All);
+    aModificator.SetDocumentModified();
+
+    return true;
   }
 
   // --- column widths and row heights -----------------------------------------------------------

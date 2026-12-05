@@ -52,7 +52,8 @@ and the document functions with undo). Working: the grid painted on a canvas fro
 overflow into empty neighbours and clipping, wrapped and multi-line text, number format colours,
 `###` for numbers that do not fit, merged cells), column and row headers with resizing by dragging
 and double-click for the optimal size, sheet tabs (insert, delete, rename, move/copy by dragging or
-dialog, tab colour, hide/show), frozen panes, zoom; selection and navigation (Shift and Ctrl
+dialog, tab colour, hide/show, insert at end, from a file, go to sheet, right-to-left), Fill Sheets, Fill
+Series, random numbers, frozen panes, zoom; selection and navigation (Shift and Ctrl
 selections, whole rows and columns, Ctrl+arrows to data edges, Home/End, Page Up/Down, Ctrl+Page
 Up/Down, Enter and Tab as the input options say, the Name Box); ODS (with its view settings), OTS, flat FODS and CSV open and save, autosave and versions as in Writer;
 cell input in the cell and the formula
@@ -78,6 +79,7 @@ repeated rows and columns, manual page breaks and View > Page Break.
 | Files | the Text Import dialog; printing notes pages, the PDF export's options and embedded fonts; in XLSX, content the model lacks (charts, images, conditional formatting, validation, AutoFilter, pivot tables, tables, macros) is reported and left out |
 | Cells | Rich text within a cell, rotated and stacked text, shrink to fit, hyperlinks; moving, resizing and formatting comment captions; in validity, macros on errors; in conditional formatting, colour scales, data bars, icon sets and date conditions (reported as lost when a file has them) and the easy-condition submenu |
 | Data | Pivot tables (and their grouping through Group and Show Details), Data > More Filters > Advanced Filter, filtering by colour and the date tree in the AutoFilter, Refresh Range (RepeatDB), the output of a filter elsewhere keeping the formats and sizing the range, sort and import settings of database ranges in ODS, named range management (named ranges can be used in the Name Box) |
+| Sheet | Define Label Range (and labels in formulas), Insert External Data, Sheet Events (macros); Insert Sheet from File cannot link the sheets to the file; Fill Sheets without its operations and Skip empty cells |
 | View | Split windows that are not frozen, dragging page breaks in the page break view, page break lines in the normal view, print preview, charts and drawing objects, value highlighting, the Navigator and the sidebar, the Function Wizard |
 | Formula options | Other separators than Calc's own (the formula syntax can be chosen) |
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // @upstream sc/source/ui/inc/undocell.hxx partial
 // @upstream sc/source/ui/undo/undocell.cxx partial
+// @upstream sc/source/ui/undo/undocell2.cxx reduced
 // The undo actions of single-cell input: ScUndoEnterData (typed input on the selected sheets),
 // ScUndoEnterValue (a value from the API), ScUndoSetCell (any cell content), ScUndoPageBreak
 // (a manual page break inserted or deleted), and of cell notes: ScUndoReplaceNote (a note
@@ -15,6 +16,7 @@ import { ScSetStringParam, TextFormatPolicy } from '../../../inc/stringutil.ts';
 import { ScFormulaCell } from '../../core/data/formulacell.ts';
 import { ScPostIt, type ScNoteData } from '../../core/data/postit.ts';
 import type { ScDocShell } from '../docshell/docsh.ts';
+import type { ScDocument } from '../../core/data/document.ts';
 import { ScSimpleUndo } from './undobase.ts';
 
 /** STR_UNDO_ENTERDATA */
@@ -174,32 +176,80 @@ export class ScUndoSetCell extends ScSimpleUndo {
   }
 
   private SetValue(rVal: ScCellValue): void {
-    const rDoc = this.rDocShell.GetDocument();
+    ScUndoSetCell.SetValueAt(this.rDocShell.GetDocument(), this.maPos, rVal);
+  }
 
+  /** SetValue on any position (also used by sc::UndoSetCells for its column of cells). */
+  static SetValueAt(rDoc: ScDocument, maPos: ScAddress, rVal: ScCellValue): void {
     switch (rVal.getType()) {
       case CELLTYPE_NONE:
         // empty cell
-        rDoc.SetEmptyCell(this.maPos);
+        rDoc.SetEmptyCell(maPos);
         break;
       case CELLTYPE_VALUE:
-        rDoc.SetValue(this.maPos, rVal.getDouble());
+        rDoc.SetValue(maPos, rVal.getDouble());
         break;
       case CELLTYPE_STRING: {
         const aParam = new ScSetStringParam();
         aParam.setTextInput();
         // Undo only cell content, without setting any number format.
         aParam.meSetTextNumFormat = TextFormatPolicy.Keep;
-        rDoc.SetString(this.maPos, rVal.getString(), aParam);
+        rDoc.SetString(maPos, rVal.getString(), aParam);
         break;
       }
       case CELLTYPE_EDIT:
-        rDoc.SetEditText(this.maPos, rVal.getEditText()!.Clone());
+        rDoc.SetEditText(maPos, rVal.getEditText()!.Clone());
         break;
       case CELLTYPE_FORMULA:
-        rDoc.SetFormulaCell(this.maPos, rVal.getFormula()!.Clone(this.maPos.clone(), rDoc));
+        rDoc.SetFormulaCell(maPos, rVal.getFormula()!.Clone(maPos.clone(), rDoc));
         break;
       default:
     }
+  }
+}
+
+/** sc::UndoSetCells (undocell2.cxx): a column of cells set at once (ScDocFunc::SetValueCells).
+    Reduced: the old cells are kept as ScCellValue, one per row, in place of sc::CellValues. */
+export class UndoSetCells extends ScSimpleUndo {
+  private readonly maTopPos: ScAddress;
+  readonly maOldValues: ScCellValue[] = [];
+  private maNewValues: ScCellValue[] = [];
+
+  constructor(rDocSh: ScDocShell, rTopPos: ScAddress) {
+    super(rDocSh);
+    this.maTopPos = rTopPos.clone();
+  }
+
+  private DoChange(rValues: ScCellValue[]): void {
+    const rDoc = this.rDocShell.GetDocument();
+    // CopyCellValuesFrom
+    rValues.forEach((v, i) => ScUndoSetCell.SetValueAt(rDoc, new ScAddress(this.maTopPos.Col(), this.maTopPos.Row() + i, this.maTopPos.Tab()), v));
+
+    const aRange = new ScRange(this.maTopPos);
+    aRange.aEnd.IncRow(rValues.length);
+    this.BroadcastChanges(aRange);
+    this.rDocShell.PostPaintGridAll();
+  }
+
+  override Undo(): void {
+    this.BeginUndo();
+    this.DoChange(this.maOldValues);
+    this.EndUndo();
+  }
+
+  override Redo(): void {
+    this.BeginRedo();
+    this.DoChange(this.maNewValues);
+    this.EndRedo();
+  }
+
+  override GetComment(): string {
+    // "Input"
+    return STR_UNDO_ENTERDATA;
+  }
+
+  SetNewValues(rVals: number[]): void {
+    this.maNewValues = rVals.map((f) => new ScCellValue(f));
   }
 }
 

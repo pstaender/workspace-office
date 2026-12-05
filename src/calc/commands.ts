@@ -14,6 +14,7 @@ import { ScSortParam, ScColorSortMode } from '@lo/sc/inc/sortparam.ts';
 import { GetAutoSumArea, GetRefString, IsFormulaText } from '@lo/sc/source/ui/app/inputhdl.ts';
 import { DateTimeNow } from '@lo/sfx2/source/doc/SfxDocumentMetaData.ts';
 import { ToggleRelative } from './refs.ts';
+import { SHEET_COMMANDS } from './sheetcommands.ts';
 import { copyCommand, getLastClip, pasteCommand, pasteOnly } from './clipboard.ts';
 import { t } from '@shell/i18n.ts';
 import { ExportPDF, PrintDocument } from './print.ts';
@@ -291,6 +292,7 @@ export const COMMANDS: CommandTable<Controller> = {
   '.uno:Move': { exec: (c) => c.setDialog('movesheet'), enabled: notEditing },
   '.uno:DuplicateSheet': { exec: (c) => { const n = c.view.GetViewData().GetTabNo(); c.view.MoveTable(n + 1, true, n); }, enabled: notEditing },
   '.uno:SetTabBgColor': { exec: (c) => c.setDialog('tabcolor') },
+  ...SHEET_COMMANDS,
   // Printing and PDF (SfxViewShell's print, ScTabViewShell::Execute's page style and print ranges)
   '.uno:Print': { exec: (c) => { if (c.edit) c.commitEdit('none'); c.setDialog('print'); } },
   '.uno:PrintDefault': { exec: (c) => PrintDocument(c, { content: GetPrintOptions().GetAllSheets() ? 0 : 1, suppressEmpty: GetPrintOptions().GetSkipEmpty() }) },

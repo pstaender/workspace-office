@@ -7,10 +7,11 @@
 // or ScDocFunc without recording. ScUndoPrintRange restores the print ranges of all sheets.
 // Change tracking, the drawing layer, links, scenarios, sheet events, VBA modules and the LOK
 // notifications are left out, as are the other actions of undotab.cxx (tab colour, protection,
-// show/hide, layout direction, ...).
+// show/hide, ...). ScUndoLayoutRTL flips a sheet's layout direction; ScUndoImportTab removes and
+// inserts again sheets inserted from a file.
 import { ScRange, type SCTAB } from '../../../inc/address.ts';
 import { InsertDeleteFlags } from '../../../inc/global.ts';
-import type { ScDocument } from '../../core/data/document.ts';
+import { ScDocument, ScDocumentMode } from '../../core/data/document.ts';
 import { PaintPartFlags, type ScDocShell } from '../docshell/docsh.ts';
 import type { ScRefUndoData } from './refundo.ts';
 import { ScMoveUndo, ScSimpleUndo } from './undobase.ts';
@@ -265,5 +266,102 @@ export class ScUndoPrintRange extends ScSimpleUndo {
     this.BeginRedo();
     this.DoChange(false);
     this.EndRedo();
+  }
+}
+
+export const STR_UNDO_TAB_RTL = 'Flip sheet';
+
+export class ScUndoLayoutRTL extends ScSimpleUndo {
+  private nTab: SCTAB;
+  private bRTL: boolean;
+
+  constructor(rShell: ScDocShell, nNewTab: SCTAB, bNewRTL: boolean) {
+    super(rShell);
+    this.nTab = nNewTab;
+    this.bRTL = bNewRTL;
+  }
+
+  private DoChange(bNew: boolean): void {
+    this.rDocShell.SetInUndo(true);
+
+    const rDoc = this.rDocShell.GetDocument();
+    rDoc.SetLayoutRTL(this.nTab, bNew);
+
+    // (the active view shell's SetTabNo: the web shell shows the sheet again on the next paint)
+
+    this.rDocShell.SetDocumentModified();
+
+    this.rDocShell.SetInUndo(false);
+  }
+
+  override Undo(): void { this.DoChange(!this.bRTL); }
+  override Redo(): void { this.DoChange(this.bRTL); }
+  override GetComment(): string { return STR_UNDO_TAB_RTL; }
+}
+
+export class ScUndoImportTab extends ScSimpleUndo {
+  private nTab: SCTAB;
+  private nCount: SCTAB;
+  private xRedoDoc: ScDocument | null = null;
+
+  constructor(rShell: ScDocShell, nNewTab: SCTAB, nNewCount: SCTAB) {
+    super(rShell);
+    this.nTab = nNewTab;
+    this.nCount = nNewCount;
+  }
+
+  override GetComment(): string { return STR_UNDO_INSERT_TAB; }
+
+  private DoChange(): void {
+    // (the active view shell's SetTabNo: the web shell keeps its sheet in range)
+    const rDoc = this.rDocShell.GetDocument();
+    this.rDocShell.PostPaint(new ScRange(0, 0, 0, rDoc.MaxCol(), rDoc.MaxRow(), MAXTAB), PaintPartFlags.Grid | PaintPartFlags.Top | PaintPartFlags.Left | PaintPartFlags.Extras);
+  }
+
+  override Undo(): void {
+    // Inserted range names, etc.
+    let i: SCTAB;
+    const rDoc = this.rDocShell.GetDocument();
+    const bMakeRedo = !this.xRedoDoc;
+    if (bMakeRedo) {
+      const xRedoDoc = new ScDocument(ScDocumentMode.SCDOCMODE_UNDO);
+      this.xRedoDoc = xRedoDoc;
+      xRedoDoc.InitUndo(rDoc, this.nTab, this.nTab + this.nCount - 1, true, true);
+      for (i = 0; i < this.nCount; i++) {
+        const nTabPos = this.nTab + i;
+        rDoc.CopyToDocument(new ScRange(0, 0, nTabPos, rDoc.MaxCol(), rDoc.MaxRow(), nTabPos), InsertDeleteFlags.ALL, false, xRedoDoc);
+        const aOldName = rDoc.GetName(nTabPos) ?? '';
+        xRedoDoc.RenameTab(nTabPos, aOldName);
+        xRedoDoc.SetTabBgColor(nTabPos, rDoc.GetTabBgColor(nTabPos));
+        xRedoDoc.SetLayoutRTL(nTabPos, rDoc.IsLayoutRTL(nTabPos));
+      }
+    }
+
+    for (i = 0; i < this.nCount; i++) rDoc.DeleteTab(this.nTab);
+
+    this.DoChange();
+  }
+
+  override Redo(): void {
+    const xRedoDoc = this.xRedoDoc;
+    if (!xRedoDoc) return; // Where is my Redo Document?
+
+    const rDoc = this.rDocShell.GetDocument();
+    let i: SCTAB;
+    for (i = 0; i < this.nCount; i++) {
+      // first insert all sheets (#63304#)
+      const nTabPos = this.nTab + i;
+      const aName = xRedoDoc.GetName(nTabPos) ?? '';
+      rDoc.InsertTab(nTabPos, aName);
+    }
+    for (i = 0; i < this.nCount; i++) {
+      // then copy into inserted sheets
+      const nTabPos = this.nTab + i;
+      xRedoDoc.CopyToDocument(new ScRange(0, 0, nTabPos, rDoc.MaxCol(), rDoc.MaxRow(), nTabPos), InsertDeleteFlags.ALL, false, rDoc);
+      rDoc.SetTabBgColor(nTabPos, xRedoDoc.GetTabBgColor(nTabPos));
+      rDoc.SetLayoutRTL(nTabPos, xRedoDoc.IsLayoutRTL(nTabPos));
+    }
+
+    this.DoChange();
   }
 }

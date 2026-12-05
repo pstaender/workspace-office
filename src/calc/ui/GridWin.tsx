@@ -5,7 +5,7 @@
 // textarea is the keyboard's target and becomes the cell editor when typing starts.
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { Controller } from '../controller.ts';
-import { DrawPane, SC_AUTOFILL_HANDLE, GetListValButtonRect, GetNoteCaption, GetRangePixelRect, NOTE_COLORS } from '@lo/sc/source/ui/view/gridwin4.ts';
+import { DrawPane, SC_AUTOFILL_HANDLE, GetCellPixelRect, GetListValButtonRect, GetNoteCaption, GetRangePixelRect, NOTE_COLORS } from '@lo/sc/source/ui/view/gridwin4.ts';
 import { ScHeaderControl, DEFAULT_HEADER_COLORS, type ScHeaderColors } from '@lo/sc/source/ui/view/hdrcont.ts';
 import { ScOutlineWindow, ScOutlineMode } from '@lo/sc/source/ui/view/olinewin.ts';
 import {
@@ -291,7 +291,8 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     const nCol = e?.nCol ?? vd.GetCurX(), nRow = e?.nRow ?? vd.GetCurY();
     const ePos = vd.GetActivePart();
     const r = paneRect(ePos);
-    const p = vd.GetScrPos(nCol, nRow, ePos, true);
+    const q = GetCellPixelRect(vd, nCol, nRow, ePos);
+    const p = { X: q.x, Y: q.y };
     const sz = vd.GetMergeSizePixel(nCol, nRow);
     const x = r.x + p.X, y = r.y + p.Y;
     el.style.left = `${Math.max(r.x, x)}px`;
@@ -396,7 +397,8 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     const d = LaunchDataSelectMenu(v(), nCol, nRow);
     if (!d) return;
     const r = paneRect(ePos);
-    const p = v().GetScrPos(nCol, nRow, ePos, true);
+    const q = GetCellPixelRect(v(), nCol, nRow, ePos);
+    const p = { X: q.x, Y: q.y };
     const { rSizeXPix, rSizeYPix } = v().GetMergeSizePixel(nCol, nRow);
     setValList({ nCol, nRow, x: r.x + p.X, y: r.y + p.Y + rSizeYPix, w: rSizeXPix, items: d.aStrings, sel: Math.max(0, d.nSelPos) });
   };
@@ -415,7 +417,8 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     const data = LaunchAutoFilterMenu(v(), nCol, nRow);
     if (!data) return;
     const r = paneRect(ePos);
-    const p = v().GetScrPos(nCol, nRow, ePos, true);
+    const q = GetCellPixelRect(v(), nCol, nRow, ePos);
+    const p = { X: q.x, Y: q.y };
     const { rSizeXPix, rSizeYPix } = v().GetMergeSizePixel(nCol, nRow);
     c.autoFilter = { data, x: r.x + p.X, y: r.y + p.Y + rSizeYPix, w: rSizeXPix };
     c.notify();
@@ -573,7 +576,7 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     if (py < g.gy && py >= g.olH && px >= g.gx) {
       const right = g.bH && px - g.gx >= g.splitX;
       const r = paneRect(right ? SC_SPLIT_BOTTOMRIGHT : SC_SPLIT_BOTTOMLEFT);
-      return new ScHeaderControl(vd, false, right ? SC_SPLIT_RIGHT : SC_SPLIT_LEFT).GetMousePos(px - r.x);
+      return new ScHeaderControl(vd, false, right ? SC_SPLIT_RIGHT : SC_SPLIT_LEFT).GetMousePos(px - r.x, r.w);
     }
     if (px < g.gx && px >= g.olW && py >= g.gy) {
       const top = g.bV && py - g.gy < g.splitY;
@@ -1006,7 +1009,8 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
         if (!inp || !inp.bShow || (!inp.aTitle && !inp.aMsg) || valList || c.autoFilter || !rootRef.current) return null;
         const ePos = vd.GetActivePart();
         const r = paneRect(ePos);
-        const p = vd.GetScrPos(vd.GetCurX(), vd.GetCurY(), ePos, true);
+        const q = GetCellPixelRect(vd, vd.GetCurX(), vd.GetCurY(), ePos);
+        const p = { X: q.x, Y: q.y };
         const { rSizeXPix, rSizeYPix } = vd.GetMergeSizePixel(vd.GetCurX(), vd.GetCurY());
         return (
           <div className="validity-help" role="tooltip" data-testid="validity-help" style={{ left: r.x + p.X + rSizeXPix + 4, top: r.y + p.Y + rSizeYPix + 4 }}>

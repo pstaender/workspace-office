@@ -677,6 +677,14 @@
       "sc/source/ui/docshell/pagedata.cxx": "4ab70ed9fea721d3dbba6f122a5028fe64db7f0b",
       "sc/source/ui/inc/pagedata.hxx": "265a8574321933953084cdcec3d8602a032cc547"
     },
+    "src/lo/sc/source/ui/miscdlgs/filldlg.ts": {
+      "sc/source/ui/inc/filldlg.hxx": "8c8203746526d9cedf99f2ebbc78f058e6ba1d43",
+      "sc/source/ui/miscdlgs/filldlg.cxx": "38cfb3782b32a190ef6b433e10988413c6e59aa6"
+    },
+    "src/lo/sc/source/ui/StatisticsDialogs/RandomNumberGeneratorDialog.ts": {
+      "sc/source/ui/inc/RandomNumberGeneratorDialog.hxx": "770620bed3a80f74fa088e61c36d7b663ce44e56",
+      "sc/source/ui/StatisticsDialogs/RandomNumberGeneratorDialog.cxx": "8ab3a384a098b915d7a56d0e52ac3de5cca15d3a"
+    },
     "src/lo/sc/source/ui/undo/refundo.ts": {
       "sc/source/ui/inc/refundo.hxx": "9b6787222768f56f8d2897856a2abfb340155a4f",
       "sc/source/ui/undo/refundo.cxx": "356d69167a84259f94f3615319b1a516f8055956"
@@ -698,7 +706,8 @@
     },
     "src/lo/sc/source/ui/undo/undocell.ts": {
       "sc/source/ui/inc/undocell.hxx": "a2ef46402aac0302459637125349b20235259e3c",
-      "sc/source/ui/undo/undocell.cxx": "a17110edcdcb687a86236c3d83956f2bdd3739ea"
+      "sc/source/ui/undo/undocell.cxx": "a17110edcdcb687a86236c3d83956f2bdd3739ea",
+      "sc/source/ui/undo/undocell2.cxx": "a217bfb8d570881b533956fbc6043b5536295f3a"
     },
     "src/lo/sc/source/ui/undo/undodat.ts": {
       "sc/source/ui/inc/undodat.hxx": "170cdea79a2603bb5ac9b8dfb221a550d0bdbedc",
@@ -722,6 +731,9 @@
     "src/lo/sc/source/ui/view/cellmergeoption.ts": {
       "sc/source/ui/inc/cellmergeoption.hxx": "600a5e03dd8a5579145ef8b2a634307eaaaed903",
       "sc/source/ui/view/cellmergeoption.cxx": "524117080f7a7149586d6002d1b1698909128989"
+    },
+    "src/lo/sc/source/ui/view/cellsh1.ts": {
+      "sc/source/ui/view/cellsh1.cxx": "7874a18b8e05fa9c8a7234ae9e2cca54e55fcdf9"
     },
     "src/lo/sc/source/ui/view/dbfunc.ts": {
       "sc/source/ui/inc/dbfunc.hxx": "0a9463e87e151e973f728eadbde2e8cfca9b931f",
