@@ -34,7 +34,7 @@ export type DialogId = ShellDialogId | 'formatcells' | 'insertcells' | 'deletece
   | 'optimalrowheight' | 'optimalcolwidth' | 'insertsheet' | 'renamesheet' | 'movesheet' | 'tabcolor' | 'sort' | 'find' | 'pastespecial'
   | 'fillseries' | 'definename' | 'managenames' | 'insertname' | 'createnames' | 'gotocell' | 'print' | 'exportpdf' | 'pagestyle' | 'headerfooter' | 'printranges'
   | 'standardfilter' | 'definedb' | 'selectdb' | 'subtotals' | 'validation' | 'condformat' | 'condformatmanager' | 'validityerror'
-  | 'group' | 'ungroup';
+  | 'group' | 'ungroup' | 'appendsheet' | 'gototab' | 'filltable' | 'randomnumber' | 'insertsheetfile';
 
 /** Where a spreadsheet was left: the shown sheet, and per sheet the cursor, scroll position, zoom and frozen panes. */
 export interface ViewPosition {

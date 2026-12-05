@@ -681,6 +681,10 @@
     "src/lo/sc/source/ui/inc/scui_def.ts": {
       "sc/source/ui/inc/scui_def.hxx": "af4252ba4abe8b9b53aebe3e3a9ad7c7572e98c6"
     },
+    "src/lo/sc/source/ui/miscdlgs/filldlg.ts": {
+      "sc/source/ui/inc/filldlg.hxx": "8c8203746526d9cedf99f2ebbc78f058e6ba1d43",
+      "sc/source/ui/miscdlgs/filldlg.cxx": "38cfb3782b32a190ef6b433e10988413c6e59aa6"
+    },
     "src/lo/sc/source/ui/namedlg/namedefdlg.ts": {
       "sc/source/ui/inc/namedefdlg.hxx": "63afb02645e33ea119d3d45c5037f3fd96be1482",
       "sc/source/ui/namedlg/namedefdlg.cxx": "09ed2ebf53045b68b85cda3f82c0edecd5fa41f7"
@@ -696,6 +700,10 @@
     "src/lo/sc/source/ui/namedlg/namepast.ts": {
       "sc/source/ui/inc/namepast.hxx": "b155dfacc627abbdd2cd9fb8cc8568b2e993c237",
       "sc/source/ui/namedlg/namepast.cxx": "165eb6b946af33f4794795f5fda134a3d269ac8b"
+    },
+    "src/lo/sc/source/ui/StatisticsDialogs/RandomNumberGeneratorDialog.ts": {
+      "sc/source/ui/inc/RandomNumberGeneratorDialog.hxx": "770620bed3a80f74fa088e61c36d7b663ce44e56",
+      "sc/source/ui/StatisticsDialogs/RandomNumberGeneratorDialog.cxx": "8ab3a384a098b915d7a56d0e52ac3de5cca15d3a"
     },
     "src/lo/sc/source/ui/undo/refundo.ts": {
       "sc/source/ui/inc/refundo.hxx": "9b6787222768f56f8d2897856a2abfb340155a4f",
@@ -718,7 +726,8 @@
     },
     "src/lo/sc/source/ui/undo/undocell.ts": {
       "sc/source/ui/inc/undocell.hxx": "a2ef46402aac0302459637125349b20235259e3c",
-      "sc/source/ui/undo/undocell.cxx": "a17110edcdcb687a86236c3d83956f2bdd3739ea"
+      "sc/source/ui/undo/undocell.cxx": "a17110edcdcb687a86236c3d83956f2bdd3739ea",
+      "sc/source/ui/undo/undocell2.cxx": "a217bfb8d570881b533956fbc6043b5536295f3a"
     },
     "src/lo/sc/source/ui/undo/undodat.ts": {
       "sc/source/ui/inc/undodat.hxx": "170cdea79a2603bb5ac9b8dfb221a550d0bdbedc",
@@ -746,6 +755,9 @@
     "src/lo/sc/source/ui/view/cellmergeoption.ts": {
       "sc/source/ui/inc/cellmergeoption.hxx": "600a5e03dd8a5579145ef8b2a634307eaaaed903",
       "sc/source/ui/view/cellmergeoption.cxx": "524117080f7a7149586d6002d1b1698909128989"
+    },
+    "src/lo/sc/source/ui/view/cellsh1.ts": {
+      "sc/source/ui/view/cellsh1.cxx": "7874a18b8e05fa9c8a7234ae9e2cca54e55fcdf9"
     },
     "src/lo/sc/source/ui/view/dbfunc.ts": {
       "sc/source/ui/inc/dbfunc.hxx": "0a9463e87e151e973f728eadbde2e8cfca9b931f",

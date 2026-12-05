@@ -7,7 +7,8 @@
 // CanvasRenderingContext2D-shaped context in pixels. The mouse handling (selecting, dragging the
 // edge with its help text, the context menu) is the web shell's; outline symbols and the
 // automatic width of the row header for long numbers are left out (the row header's width
-// follows the largest visible row number).
+// follows the largest visible row number). On a right-to-left sheet the column header is mirrored
+// (IsLayoutRTL); the row header stays where the shell puts it.
 import { ScColToAlpha, type SCCOLROW, type SCTAB } from '../../../inc/address.ts';
 import type { ScRenderContext } from './output.ts';
 import type { ScViewData, ScHSplitPos, ScVSplitPos } from './viewdata.ts';
@@ -56,6 +57,8 @@ export class ScHeaderControl {
       ? ScViewDataClass.ToPixel(rDoc.GetRowHeight(nEntryNo, nTab), this.pViewData.GetPPTY())
       : ScViewDataClass.ToPixel(rDoc.GetColWidth(nEntryNo, nTab), this.pViewData.GetPPTX());
   }
+  /** A right-to-left sheet mirrors the column header (the row header is not mirrored). */
+  IsLayoutRTL(): boolean { return !this.bVertical && this.pViewData.GetDocument().IsLayoutRTL(this.pViewData.CurrentTabForData()); }
   GetEntryText(nEntryNo: SCCOLROW): string { return this.bVertical ? String(nEntryNo + 1) : ScColToAlpha(nEntryNo); }
   /** The last column or row. */
   private GetMax(): SCCOLROW { const d = this.pViewData.GetDocument(); return this.bVertical ? d.MaxRow() : d.MaxCol(); }
@@ -94,12 +97,13 @@ export class ScHeaderControl {
     ctx.font = `${nFontPx}px system-ui, sans-serif`;
     let nPos = 0;
     const nMax = this.GetMax();
+    const bLayoutRTL = this.IsLayoutRTL();
     for (let nEntry = this.GetPos(); nEntry <= nMax && nPos < nSize; nEntry++) {
       const nEntrySize = this.GetEntrySize(nEntry);
       if (!nEntrySize) continue;
       // ScInputOptions::GetMarkHeader: the selection highlighted in the headers
       const { bSel, bFull } = bMarkHeader ? this.GetMarkState(nEntry) : { bSel: false, bFull: false };
-      const x = this.bVertical ? nX : nX + nPos, y = this.bVertical ? nY + nPos : nY;
+      const x = this.bVertical ? nX : bLayoutRTL ? nX + nSize - nPos - nEntrySize : nX + nPos, y = this.bVertical ? nY + nPos : nY;
       const w = this.bVertical ? nBreadth : nEntrySize, h = this.bVertical ? nEntrySize : nBreadth;
       if (bSel) {
         ctx.fillStyle = bFull ? c.fullFace : c.selFace;
@@ -108,7 +112,7 @@ export class ScHeaderControl {
       // the separating line at the end of the entry
       ctx.fillStyle = c.line;
       if (this.bVertical) ctx.fillRect(x, y + h - 1, w, 1);
-      else ctx.fillRect(x + w - 1, y, 1, h);
+      else ctx.fillRect(bLayoutRTL ? x : x + w - 1, y, 1, h);
       if (bSel) {
         ctx.fillStyle = c.selLine;
         if (this.bVertical) ctx.fillRect(x + w - 2, y, 2, h);
@@ -135,9 +139,11 @@ export class ScHeaderControl {
 
   /**
    * GetMousePos: the entry at a pixel position along the header (0 = the pane's start), and
-   * whether it is on the entry's end edge (within 2 pixels, bBorder) to resize it.
+   * whether it is on the entry's end edge (within 2 pixels, bBorder) to resize it. A mirrored
+   * header (IsLayoutRTL) needs its size, nSize, to mirror the position.
    */
-  GetMousePos(nMouse: number): { nEntry: SCCOLROW; bBorder: boolean } {
+  GetMousePos(nMouse: number, nSize = 0): { nEntry: SCCOLROW; bBorder: boolean } {
+    if (this.IsLayoutRTL()) nMouse = nSize - 1 - nMouse;
     let nPos = 0;
     const nMax = this.GetMax();
     let nHitNo = this.GetPos();

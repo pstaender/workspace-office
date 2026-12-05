@@ -818,6 +818,24 @@ export class ScViewData {
   }
 
   /** The selection as one range: a simple mark, else the cursor's cell (or its merged area). */
+  SelectionForbidsCellFill(): boolean {
+    const { eMarkType, rRange: aSelRange } = this.GetSimpleArea();
+    return eMarkType !== ScMarkType.SC_MARK_MULTI && ScViewData.SelectionFillDOOM(aSelRange);
+  }
+
+  static SelectionFillDOOM(rRange: ScRange): boolean {
+    // Assume that more than 23 full columns (23M cells) will not be
+    // successful... Even with only 10 bytes per cell that would already be
+    // 230MB, formula cells would be 100 bytes and more per cell.
+    // rows * columns > 23m => rows > 23m / columns
+    // to not overflow in case number of available columns or rows would be
+    // arbitrarily increased.
+    // We could refine this and take some actual cell size into account,
+    // evaluate available memory and what not, but...
+    const kMax = 23 * 1024 * 1024; // current MAXROWCOUNT1 is 1024*1024=1048576
+    return (rRange.aEnd.Row() - rRange.aStart.Row() + 1) > Math.trunc(kMax / (rRange.aEnd.Col() - rRange.aStart.Col() + 1));
+  }
+
   GetSimpleArea(): { eMarkType: ScMarkType; rRange: ScRange } {
     const rNewMark = this.maMarkData.clone(); // use a local copy for MarkToSimple
     let eMarkType: ScMarkType = ScMarkType.SC_MARK_NONE;

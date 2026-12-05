@@ -3,13 +3,13 @@
 // @upstream sc/source/ui/undo/undoblk3.cxx partial
 // The undo actions of deleting contents (ScUndoDeleteContents), applying attributes
 // (ScUndoSelectionAttr), filling (ScUndoAutoFill, also for Fill Down/Right and Fill Series) and
-// merging cells (ScUndoMerge). Change tracking, the drawing layer, the edit data array of
+// merging cells (ScUndoMerge) and filling sheets (ScUndoFillTable). Change tracking, the drawing layer, the edit data array of
 // ScUndoSelectionAttr (rich text attributes in edit cells), borders and Repeat are left out; the
-// other actions of undoblk3.cxx (fill sheets, AutoFormat, replace, table of operations,
+// other actions of undoblk3.cxx (AutoFormat, replace, table of operations,
 // conversions, area links) are not ported.
-import { ScRange } from '../../../inc/address.ts';
-import { FillCmd, FillDateCmd, FillDir, HasAttrFlags, InsertDeleteFlags } from '../../../inc/global.ts';
-import type { ScMarkData } from '../../../inc/markdata.ts';
+import { MAXTAB, ScRange, type SCCOL, type SCROW, type SCTAB } from '../../../inc/address.ts';
+import { FillCmd, FillDateCmd, FillDir, HasAttrFlags, InsertDeleteFlags, ScPasteFunc } from '../../../inc/global.ts';
+import { ScMarkData } from '../../../inc/markdata.ts';
 import type { ScPatternAttr } from '../../../inc/patattr.ts';
 import type { ScDocument } from '../../core/data/document.ts';
 import { MAXDOUBLE } from '../../core/data/table4.ts';
@@ -302,6 +302,78 @@ export class ScUndoMerge extends ScSimpleUndo {
 
       this.BroadcastChanges(aRange);
     }
+  }
+
+  override Undo(): void {
+    this.BeginUndo();
+    this.DoChange(true);
+    this.EndUndo();
+  }
+
+  override Redo(): void {
+    this.BeginRedo();
+    this.DoChange(false);
+    this.EndRedo();
+  }
+}
+
+export const STR_FILL_TAB = 'Fill Sheets';
+
+export class ScUndoFillTable extends ScSimpleUndo {
+  private aRange: ScRange;
+  private aMarkData: ScMarkData;
+  private pUndoDoc: ScDocument;
+  private nFlags: InsertDeleteFlags;
+  private nFunction: ScPasteFunc;
+  private nSrcTab: SCTAB;
+  private bMulti: boolean; ///< Multi-Selection
+  private bSkipEmpty: boolean;
+  private bAsLink: boolean;
+
+  constructor(rNewDocShell: ScDocShell, rMark: ScMarkData, nStartX: SCCOL, nStartY: SCROW, nStartZ: SCTAB, nEndX: SCCOL, nEndY: SCROW, nEndZ: SCTAB,
+    pNewUndoDoc: ScDocument, bNewMulti: boolean, nSrc: SCTAB, nFlg: InsertDeleteFlags, nFunc: ScPasteFunc, bSkip: boolean, bLink: boolean) {
+    super(rNewDocShell);
+    this.aRange = new ScRange(nStartX, nStartY, nStartZ, nEndX, nEndY, nEndZ);
+    this.aMarkData = rMark.clone();
+    this.pUndoDoc = pNewUndoDoc;
+    this.nFlags = nFlg;
+    this.nFunction = nFunc;
+    this.nSrcTab = nSrc;
+    this.bMulti = bNewMulti;
+    this.bSkipEmpty = bSkip;
+    this.bAsLink = bLink;
+  }
+
+  override GetComment(): string { return STR_FILL_TAB; }
+
+  private DoChange(bUndo: boolean): void {
+    const rDoc = this.rDocShell.GetDocument();
+
+    this.SetViewMarkData(this.aMarkData);
+
+    if (bUndo) {
+      // only Undo
+      const nTabCount = rDoc.GetTableCount();
+      const aWorkRange = this.aRange.clone();
+      for (const rTab of this.aMarkData) {
+        if (rTab >= nTabCount) break;
+        if (rTab !== this.nSrcTab) {
+          aWorkRange.aStart.SetTab(rTab);
+          aWorkRange.aEnd.SetTab(rTab);
+          rDoc.DeleteAreaTab(aWorkRange, InsertDeleteFlags.ALL);
+          this.pUndoDoc.CopyToDocument(aWorkRange, InsertDeleteFlags.ALL, this.bMulti, rDoc, this.aMarkData);
+        }
+      }
+    } else {
+      // only Redo (FillTabMarked of the simple area)
+      const aSrc = this.aRange.clone();
+      aSrc.aStart.SetTab(this.nSrcTab);
+      aSrc.aEnd.SetTab(this.nSrcTab);
+      rDoc.FillTab(aSrc, this.aMarkData, this.nFlags, this.nFunction, this.bSkipEmpty, this.bAsLink);
+    }
+
+    this.rDocShell.PostPaint(new ScRange(0, 0, 0, rDoc.MaxCol(), rDoc.MaxRow(), MAXTAB), PaintPartFlags.Grid | PaintPartFlags.Extras);
+    this.rDocShell.PostDataChanged();
   }
 
   override Undo(): void {

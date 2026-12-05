@@ -68,7 +68,17 @@ export const SC_AUTOFILL_HANDLE = 6;
 export function GetRangePixelRect(rViewData: ScViewData, rRange: ScRange, eWhich: ScSplitPos): { x: number; y: number; w: number; h: number } {
   const a = rViewData.GetScrPos(rRange.aStart.Col(), rRange.aStart.Row(), eWhich, true);
   const b = rViewData.GetScrPos(rRange.aEnd.Col() + 1, rRange.aEnd.Row() + 1, eWhich, true);
+  // a right-to-left sheet: the range's end is left of its start
+  if (b.X < a.X) return { x: b.X + 1, y: a.Y, w: a.X - b.X, h: b.Y - a.Y };
   return { x: a.X, y: a.Y, w: b.X - a.X, h: b.Y - a.Y };
+}
+
+/** A cell's rectangle (the merged area if the cell is merged), its left edge left of GetScrPos on a right-to-left sheet. */
+export function GetCellPixelRect(rViewData: ScViewData, nX: SCCOL, nY: SCROW, eWhich: ScSplitPos): { x: number; y: number; w: number; h: number } {
+  const p = rViewData.GetScrPos(nX, nY, eWhich, true);
+  const s = rViewData.GetMergeSizePixel(nX, nY);
+  if (rViewData.GetDocument().IsLayoutRTL(rViewData.CurrentTabForData())) return { x: p.X - s.rSizeXPix + 1, y: p.Y, w: s.rSizeXPix, h: s.rSizeYPix };
+  return { x: p.X, y: p.Y, w: s.rSizeXPix, h: s.rSizeYPix };
 }
 
 /** The cell cursor's rectangle (the merged area if the cell is merged). */
@@ -76,6 +86,7 @@ export function GetCursorPixelRect(rViewData: ScViewData, eWhich: ScSplitPos): {
   const nX = rViewData.GetCurX(), nY = rViewData.GetCurY();
   const p = rViewData.GetScrPos(nX, nY, eWhich, true);
   const s = rViewData.GetMergeSizePixel(nX, nY);
+  if (rViewData.GetDocument().IsLayoutRTL(rViewData.CurrentTabForData())) return { x: p.X - s.rSizeXPix + 1, y: p.Y, w: s.rSizeXPix, h: s.rSizeYPix };
   return { x: p.X, y: p.Y, w: s.rSizeXPix, h: s.rSizeYPix };
 }
 
@@ -108,7 +119,10 @@ export function DrawPane(ctx: ScRenderContext, rViewData: ScViewData, eWhich: Sc
   const aTabInfo = new ScTableInfo(nY1, nY2, true);
   FillInfo(rDoc, aTabInfo, nX1, nY1, nX2, nY2, nTab, rViewData.GetPPTX(), rViewData.GetPPTY(), false, bFormulaMode, rViewData.GetMarkData());
 
-  const aOutputData = new ScOutputData(ctx, ScOutputType.OUTTYPE_WINDOW, aTabInfo, rDoc, nTab, nPaneX, nPaneY, nX1, nY1, nX2, nY2, rViewData.GetPPTX(), rViewData.GetPPTY(), pMeasurer);
+  // a right-to-left sheet is painted from the last visible column's left edge (aScrPos at nEndPixel + 1)
+  let nScrX = nPaneX;
+  if (rDoc.IsLayoutRTL(nTab)) nScrX = nPaneX + rViewData.GetScrPos(nX2 + 1, nY1, eWhich, true).X + 1;
+  const aOutputData = new ScOutputData(ctx, ScOutputType.OUTTYPE_WINDOW, aTabInfo, rDoc, nTab, nScrX, nPaneY, nX1, nY1, nX2, nY2, rViewData.GetPPTX(), rViewData.GetPPTY(), pMeasurer);
   aOutputData.maDocColor = colors.doc;
   aOutputData.SetGridColor(rOpts.GetGridColor() || colors.grid);
   aOutputData.SetShowNullValues(rOpts.GetOption(ViewOption.NULLVALS));
@@ -126,7 +140,7 @@ export function DrawPane(ctx: ScRenderContext, rViewData: ScViewData, eWhich: Sc
   // is drawn: upstream's LayoutStrings runs before DrawGrid for the same reason.
   // Lay out the strings first on a context that draws nothing, to set bHideGrid.
   const nullCtx = NullContext();
-  const aLayout = new ScOutputData(nullCtx, ScOutputType.OUTTYPE_WINDOW, aTabInfo, rDoc, nTab, nPaneX, nPaneY, nX1, nY1, nX2, nY2, rViewData.GetPPTX(), rViewData.GetPPTY(), pMeasurer);
+  const aLayout = new ScOutputData(nullCtx, ScOutputType.OUTTYPE_WINDOW, aTabInfo, rDoc, nTab, nScrX, nPaneY, nX1, nY1, nX2, nY2, rViewData.GetPPTX(), rViewData.GetPPTY(), pMeasurer);
   aLayout.SetShowNullValues(rOpts.GetOption(ViewOption.NULLVALS));
   aLayout.SetShowFormulas(bFormulaMode);
   if (o.editCell) aLayout.SetEditCell(o.editCell.nCol, o.editCell.nRow);

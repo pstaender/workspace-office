@@ -20,12 +20,12 @@
 // note editor. The named ranges of viewfunc.cxx: InsertName (the DefineName request with
 // arguments), CreateNames, GetCreateNameFlags and InsertNameList.
 import type { ScValidationData } from '../../core/data/validat.ts';
-import { ScAddress, ScAddressDetails, ScRange, ScRefFlags, type SCCOL, type SCROW, type SCTAB } from '../../../inc/address.ts';
+import { SC_TAB_APPEND, ScAddress, ScAddressDetails, ScRange, ScRefFlags, type SCCOL, type SCROW, type SCTAB } from '../../../inc/address.ts';
 import { ScRangeList } from '../../../inc/rangelst.ts';
 import { ScUndoRemoveBreaks } from '../undo/undoblk.ts';
-import { ScUndoPrintRange } from '../undo/undotab.ts';
+import { ScUndoImportTab, ScUndoInsertTab, ScUndoPrintRange } from '../undo/undotab.ts';
 import { ScPrintFunc } from './printfun.ts';
-import { DelCellCmd, InsCellCmd, InsertDeleteFlags, ScSizeMode, type FillDir } from '../../../inc/global.ts';
+import { DelCellCmd, InsCellCmd, InsertDeleteFlags, ScPasteFunc, ScSizeMode, type FillCmd, type FillDateCmd, type FillDir } from '../../../inc/global.ts';
 import type { ScInputOptions } from '../../../inc/inputopt.ts';
 import { ScMarkData } from '../../../inc/markdata.ts';
 import type { ScItemSet, SvxBorderLine, SvxBoxItem } from '../../../inc/scitems.ts';
@@ -37,6 +37,7 @@ import { ScTabView } from './tabview.ts';
 import { ScMarkType, ScFollowMode } from './viewdata.ts';
 import { ScClipParam, ScDocument, ScDocumentMode } from '../../core/data/document.ts';
 import { ScUndoPaste } from '../undo/undoblk.ts';
+import { ScUndoFillTable } from '../undo/undoblk3.ts';
 import { PaintPartFlags, ScDocShellModificator } from '../docshell/docsh.ts';
 import { ScRangeData, ScRangeDataType } from '../../core/tool/rangenam.ts';
 import { CreateNameFlags } from '../inc/scui_def.ts';
@@ -355,6 +356,64 @@ export class ScViewFunc extends ScTabView {
     if (this.aViewData.GetDocFunc().FillSimple(rRange, aMark, eDir, false)) this.CellContentChanged();
   }
 
+  FillSeries(eDir: FillDir, eCmd: FillCmd, eDateCmd: FillDateCmd, fStart: number, fStep: number, fMax: number): void {
+    const { eMarkType, rRange: aRange } = this.aViewData.GetSimpleArea();
+    if (eMarkType === ScMarkType.SC_MARK_SIMPLE) {
+      const pDocSh = this.aViewData.GetDocShell();
+      const rMark = this.aViewData.GetMarkData();
+      const bSuccess = pDocSh.GetDocFunc().FillSeries(aRange, rMark, eDir, eCmd, eDateCmd, fStart, fStep, fMax, false);
+      if (bSuccess) {
+        this.CellContentChanged();
+      }
+    } else this.aViewData.GetDocShell().ErrorMessage('This function cannot be used with multiple selections.');
+  }
+
+  /** Fill Sheets. Reduced: a multiple selection is refused (FillTabMarked is not ported), and
+      the sheets are not checked for protection (ScEditableTester). */
+  FillTab(nFlags: InsertDeleteFlags, nFunction: ScPasteFunc = ScPasteFunc.NONE, bSkipEmpty = false, bAsLink = false): void {
+    const pDocSh = this.aViewData.GetDocShell();
+    const rDoc = pDocSh.GetDocument();
+    const rMark = this.aViewData.GetMarkData();
+    const nTab = this.aViewData.GetTabNo();
+    const bUndo = rDoc.IsUndoEnabled();
+
+    let aMarkRange: ScRange;
+    rMark.MarkToSimple();
+    const bMulti = rMark.IsMultiMarked();
+    if (bMulti) {
+      pDocSh.ErrorMessage('This function cannot be used with multiple selections.');
+      return;
+    } else if (rMark.IsMarked()) aMarkRange = rMark.GetMarkArea().clone();
+    else aMarkRange = new ScRange(this.aViewData.GetCurX(), this.aViewData.GetCurY(), nTab);
+
+    let pUndoDoc: ScDocument | null = null;
+
+    if (bUndo) {
+      pUndoDoc = new ScDocument(ScDocumentMode.SCDOCMODE_UNDO);
+      pUndoDoc.InitUndo(rDoc, nTab, nTab);
+
+      for (const i of rMark)
+        if (i !== nTab) {
+          pUndoDoc.AddUndoTab(i, i);
+          aMarkRange.aStart.SetTab(i);
+          aMarkRange.aEnd.SetTab(i);
+          rDoc.CopyToDocument(aMarkRange, InsertDeleteFlags.ALL, bMulti, pUndoDoc);
+        }
+    }
+
+    aMarkRange.aStart.SetTab(nTab);
+    aMarkRange.aEnd.SetTab(nTab);
+    rDoc.FillTab(aMarkRange, rMark, nFlags, nFunction, bSkipEmpty, bAsLink);
+
+    if (bUndo) {
+      //! for ChangeTrack not until the end
+      pDocSh.GetUndoManager().AddUndoAction(new ScUndoFillTable(pDocSh, rMark, aMarkRange.aStart.Col(), aMarkRange.aStart.Row(), nTab, aMarkRange.aEnd.Col(), aMarkRange.aEnd.Row(), nTab, pUndoDoc!, bMulti, nTab, nFlags, nFunction, bSkipEmpty, bAsLink));
+    }
+
+    pDocSh.PostPaintGridAll();
+    pDocSh.PostDataChanged();
+  }
+
   /** FillAuto: the AutoFill handle dragged from the source range by nCount cells. */
   FillAuto(eDir: FillDir, nStartCol: SCCOL, nStartRow: SCROW, nEndCol: SCCOL, nEndRow: SCROW, nCount: number): void {
     const nTab = this.aViewData.GetTabNo();
@@ -384,6 +443,69 @@ export class ScViewFunc extends ScTabView {
       this.SetTabNo(nTab, true);
     }
     return bSuccess;
+  }
+
+  AppendTable(rName: string, bRecord = true): boolean {
+    const pDocSh = this.aViewData.GetDocShell();
+    const rDoc = pDocSh.GetDocument();
+    if (bRecord && !rDoc.IsUndoEnabled()) bRecord = false;
+
+    if (rDoc.InsertTab(SC_TAB_APPEND, rName)) {
+      const nTab = rDoc.GetTableCount() - 1;
+      if (bRecord) pDocSh.GetUndoManager().AddUndoAction(new ScUndoInsertTab(pDocSh, nTab, true, rName));
+      this.aViewData.InsertTab(nTab);
+      this.SetTabNo(nTab, true);
+      pDocSh.PostPaintExtras();
+      pDocSh.SetDocumentModified();
+      return true;
+    } else {
+      return false;
+    }
+  }
+
+  /** Insert Sheet from File: the sheets nSrcTabs of another document before nTab. Linking (bLink)
+      and the drawing layer are not ported. */
+  ImportTables(pSrcShell: ScDocShell, nSrcTabs: SCTAB[], bLink: boolean, nTab: SCTAB): void {
+    void bLink;
+    const rSrcDoc = pSrcShell.GetDocument();
+    const nCount = nSrcTabs.length;
+
+    const pDocSh = this.aViewData.GetDocShell();
+    const rDoc = pDocSh.GetDocument();
+    const bUndo = rDoc.IsUndoEnabled();
+
+    let bError = false;
+
+    let nInsCount = 0;
+    let i: SCTAB;
+    for (i = 0; i < nCount; i++) {
+      // insert sheets first and update all references
+      const aName = rDoc.CreateValidTabName(rSrcDoc.GetName(nSrcTabs[i]!) ?? '');
+      if (!rDoc.InsertTab(nTab + i, aName)) {
+        bError = true; // total error
+        break; // for
+      }
+      ++nInsCount;
+    }
+    for (i = 0; i < nCount && !bError; i++) {
+      const nSrcTab = nSrcTabs[i]!;
+      const nDestTab1 = nTab + i;
+      const bValid = rDoc.TransferTab(rSrcDoc, nSrcTab, nDestTab1, false, false); // no insert
+
+      if (!bValid) {
+        bError = true;
+      }
+    }
+
+    if (bUndo) {
+      pDocSh.GetUndoManager().AddUndoAction(new ScUndoImportTab(pDocSh, nTab, nCount));
+    }
+
+    for (i = 0; i < nInsCount; i++) this.aViewData.InsertTab(nTab);
+    this.SetTabNo(nTab, true);
+    pDocSh.PostPaintExtras();
+    pDocSh.PostPaintGridAll();
+    pDocSh.SetDocumentModified();
   }
 
   DeleteTable(nTab: SCTAB, bRecord = true): boolean {
