@@ -236,6 +236,10 @@
       "sc/inc/cellvalue.hxx": "b618efa31a4d9cc9a9b6520761d43642bcb8c192",
       "sc/source/core/data/cellvalue.cxx": "b637158f39da991abc5ca10a4cfd795b1a805d91"
     },
+    "src/lo/sc/inc/cellvalues.ts": {
+      "sc/inc/cellvalues.hxx": "352a152ec8919942c14a8133c502327735f24438",
+      "sc/source/core/data/cellvalues.cxx": "d23d7a9eccca8b64a9dbb9de12c6c3208e599680"
+    },
     "src/lo/sc/inc/docoptio.ts": {
       "sc/inc/docoptio.hxx": "020c7c742ee8af9a46c6abffbce528fdfeb9de74",
       "sc/source/core/tool/docoptio.cxx": "98c8bd7124d690bb503505c2597983740e4c6eb3"
@@ -266,6 +270,9 @@
     },
     "src/lo/sc/inc/math.ts": {
       "sc/inc/math.hxx": "492e5d91448e57bc272fdd0082399d4e4e4b9c72"
+    },
+    "src/lo/sc/inc/paramisc.ts": {
+      "sc/inc/paramisc.hxx": "59608cae15e582fa4db46904e0ac79a0c739011b"
     },
     "src/lo/sc/inc/patattr.ts": {
       "sc/inc/patattr.hxx": "f08c297102677a9f2d40b59c4476976ed034298e",
@@ -368,7 +375,8 @@
       "sc/source/core/data/documen7.cxx": "6d9f29d83beed43ae02e12e1e7e64987ca3386a5",
       "sc/source/core/data/documen8.cxx": "7738f1f00013624e663171ef39a6ee82ee852455",
       "sc/source/core/data/documen9.cxx": "c0e8a57d444c1cc67d144b16847a691a33a4f98a",
-      "sc/source/core/data/document.cxx": "eeadfc52f19eb845c6633a72b24356006173a54a"
+      "sc/source/core/data/document.cxx": "eeadfc52f19eb845c6633a72b24356006173a54a",
+      "sc/source/core/data/document10.cxx": "f1d5b084f31b7fa98892832d8b34dc5b1a6f54c5"
     },
     "src/lo/sc/source/core/data/documentimport.ts": {
       "sc/inc/documentimport.hxx": "2ffc75d67b82c0e1571aff3cb2ce61964d1c0c1f",
@@ -677,6 +685,10 @@
       "sc/source/ui/docshell/pagedata.cxx": "4ab70ed9fea721d3dbba6f122a5028fe64db7f0b",
       "sc/source/ui/inc/pagedata.hxx": "265a8574321933953084cdcec3d8602a032cc547"
     },
+    "src/lo/sc/source/ui/miscdlgs/solvrdlg.ts": {
+      "sc/source/ui/inc/solvrdlg.hxx": "8b5026ba2c5b2add0cbb8e14e1296c8500dee671",
+      "sc/source/ui/miscdlgs/solvrdlg.cxx": "b05b243965cbd4b03df25895a8fff972ff5bf3a1"
+    },
     "src/lo/sc/source/ui/undo/refundo.ts": {
       "sc/source/ui/inc/refundo.hxx": "9b6787222768f56f8d2897856a2abfb340155a4f",
       "sc/source/ui/undo/refundo.cxx": "356d69167a84259f94f3615319b1a516f8055956"
@@ -699,6 +711,10 @@
     "src/lo/sc/source/ui/undo/undocell.ts": {
       "sc/source/ui/inc/undocell.hxx": "a2ef46402aac0302459637125349b20235259e3c",
       "sc/source/ui/undo/undocell.cxx": "a17110edcdcb687a86236c3d83956f2bdd3739ea"
+    },
+    "src/lo/sc/source/ui/undo/undoconvert.ts": {
+      "sc/source/ui/inc/undoconvert.hxx": "2c72f3b5dcf2e10f0ea364ab686aae9c73ab822a",
+      "sc/source/ui/undo/undoconvert.cxx": "f93c5a5bf344df834ccc15e813d0ce05e4e2f2cd"
     },
     "src/lo/sc/source/ui/undo/undodat.ts": {
       "sc/source/ui/inc/undodat.hxx": "170cdea79a2603bb5ac9b8dfb221a550d0bdbedc",

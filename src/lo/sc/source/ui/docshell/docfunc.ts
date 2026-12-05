@@ -46,6 +46,8 @@ import { ScUndoEnterData, ScUndoEnterDataValue, ScUndoPageBreak, ScUndoReplaceNo
 import { ScNoteUtil } from '../../core/data/postit.ts';
 import { ScUndoDeleteTab, ScUndoInsertTab, ScUndoRenameTab } from '../undo/undotab.ts';
 import { ScCellMergeOption } from '../view/cellmergeoption.ts';
+import { UndoFormulaToValue } from '../undo/undoconvert.ts';
+import { TableValues } from '../../../inc/cellvalues.ts';
 import { PaintPartFlags, SC_PF_LINES, ScDocShellModificator, type ScDocShell } from './docsh.ts';
 
 /** sc::ColRowSpan (columnspanset.hxx): a span of columns or rows. */
@@ -2120,5 +2122,30 @@ export class ScDocFunc {
 
     aModificator.SetDocumentModified();
   }
-}
 
+  ConvertFormulaToValue(rRange: ScRange, bInteraction: boolean): void {
+    const aModificator = new ScDocShellModificator(this.rDocShell);
+    const rDoc = this.rDocShell.GetDocument();
+    let bRecord = true;
+    if (!rDoc.IsUndoEnabled()) bRecord = false;
+
+    let bEditable = true;
+    for (let nTab = rRange.aStart.Tab(); nTab <= rRange.aEnd.Tab(); ++nTab) if (!lcl_TestEditable(rDoc, null, nTab)) bEditable = false;
+    if (!bEditable) {
+      if (bInteraction) this.rDocShell.ErrorMessage(STR_PROTECTIONERR);
+      return;
+    }
+
+    const aUndoVals = new TableValues(rRange);
+    const pUndoVals = bRecord ? aUndoVals : null;
+
+    rDoc.ConvertFormulaToValue(rRange, pUndoVals);
+
+    if (bRecord && pUndoVals) this.rDocShell.GetUndoManager().AddUndoAction(new UndoFormulaToValue(this.rDocShell, pUndoVals));
+
+    this.rDocShell.PostPaint(rRange, PaintPartFlags.Grid);
+    this.rDocShell.PostDataChanged();
+    for (let nTab = rRange.aStart.Tab(); nTab <= rRange.aEnd.Tab(); ++nTab) rDoc.BroadcastRange(nTab, rRange.aStart.Col(), rRange.aStart.Row(), rRange.aEnd.Col(), rRange.aEnd.Row());
+    aModificator.SetDocumentModified();
+  }
+}

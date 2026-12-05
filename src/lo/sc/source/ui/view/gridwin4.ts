@@ -113,6 +113,7 @@ export function DrawPane(ctx: ScRenderContext, rViewData: ScViewData, eWhich: Sc
   aOutputData.SetGridColor(rOpts.GetGridColor() || colors.grid);
   aOutputData.SetShowNullValues(rOpts.GetOption(ViewOption.NULLVALS));
   aOutputData.SetShowFormulas(bFormulaMode);
+  aOutputData.SetSyntaxMode(rOpts.GetOption(ViewOption.SYNTAX));
   aOutputData.SetMarkClipped(true); // Office.Calc/Content/Display/ClipMarks
   if (o.editCell) aOutputData.SetEditCell(o.editCell.nCol, o.editCell.nRow);
   // SetPagebreakMode also initializes bPrinted Flags

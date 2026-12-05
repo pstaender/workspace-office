@@ -1,0 +1,82 @@
+// Small Calc commands: View > Value Highlighting (FID_TOGGLESYNTAX), Data > Calculate > Formula to
+// Value (SID_CONVERT_FORMULA_TO_VALUE), Edit > Select > Select Visible Rows/Columns
+// (SID_SELECT_VISIBLE_ROWS/COLUMNS, ScCellShell::ExecuteEdit in cellsh1.cxx) and Tools > Goal Seek
+// (SID_OPENDLG_SOLVE, then SID_SOLVE).
+import type { CommandTable } from '@shell/commands.ts';
+import { ScRange } from '@lo/sc/inc/address.ts';
+import { ViewOption } from '@lo/sc/inc/viewopti.ts';
+import type { ScViewData } from '@lo/sc/source/ui/view/viewdata.ts';
+import type { Controller } from './controller.ts';
+
+/** SID_SELECT_VISIBLE_ROWS and SID_SELECT_VISIBLE_COLUMNS: the hidden rows (columns) are taken out
+    of the selection. */
+export function SelectVisible(rData: ScViewData, bRows: boolean): void {
+  const rMark = rData.GetMarkData();
+  const rDoc = rData.GetDocument();
+
+  rMark.MarkToMulti();
+
+  const aMultiArea = rMark.GetMultiMarkArea().clone();
+  const nStartCol = aMultiArea.aStart.Col();
+  const nStartRow = aMultiArea.aStart.Row();
+  const nEndCol = aMultiArea.aEnd.Col();
+  const nEndRow = aMultiArea.aEnd.Row();
+
+  let bChanged = false;
+  for (const nTab of rMark) {
+    if (bRows) {
+      for (let nRow = nStartRow; nRow <= nEndRow; ++nRow) {
+        const nLastRow = { value: nRow };
+        if (rDoc.RowHidden(nRow, nTab, null, nLastRow)) {
+          rMark.SetMultiMarkArea(new ScRange(nStartCol, nRow, nTab, nEndCol, nLastRow.value, nTab), false);
+          bChanged = true;
+          nRow = nLastRow.value;
+        }
+      }
+    } else {
+      for (let nCol = nStartCol; nCol <= nEndCol; ++nCol) {
+        const nLastCol = { value: nCol };
+        if (rDoc.ColHidden(nCol, nTab, null, nLastCol)) {
+          rMark.SetMultiMarkArea(new ScRange(nCol, nStartRow, nTab, nLastCol.value, nEndRow, nTab), false);
+          bChanged = true;
+          nCol = nLastCol.value;
+        }
+      }
+    }
+  }
+
+  if (bChanged && !rMark.HasAnyMultiMarks()) rMark.ResetMark();
+
+  rMark.MarkToSimple();
+}
+
+/** The marked range, or the cursor's cell (GetMarkData().GetMarkArea / the cursor in GetState). */
+function markRange(c: Controller): ScRange {
+  return c.view.GetViewData().GetSimpleArea().rRange;
+}
+
+export const SMALL_COMMANDS: CommandTable<Controller> = {
+  '.uno:ViewValueHighlighting': {
+    exec: (c) => { c.viewOptions.SetOption(ViewOption.SYNTAX, !c.viewOptions.GetOption(ViewOption.SYNTAX)); c.saveOptions(); },
+    checked: (c) => c.viewOptions.GetOption(ViewOption.SYNTAX),
+  },
+  '.uno:ConvertFormulaToValue': {
+    exec: (c) => {
+      c.view.ConvertFormulaToValue();
+      const e = c.sh.GetLastError();
+      if (e) { c.setMessage(e); c.sh.ClearLastError(); }
+      c.notify();
+    },
+    // Check and see if the marked range has at least one formula cell.
+    enabled: (c) => !c.edit && c.sh.GetDocument().HasFormulaCell(markRange(c)),
+  },
+  '.uno:SelectVisibleRows': {
+    exec: (c) => { SelectVisible(c.view.GetViewData(), true); c.view.SelectionChanged(); c.notify(); },
+    enabled: (c) => !c.edit,
+  },
+  '.uno:SelectVisibleColumns': {
+    exec: (c) => { SelectVisible(c.view.GetViewData(), false); c.view.SelectionChanged(); c.notify(); },
+    enabled: (c) => !c.edit,
+  },
+  '.uno:GoalSeekDialog': { exec: (c) => { if (c.edit) c.commitEdit('none'); c.setDialog('goalseek'); } },
+};

@@ -17,7 +17,8 @@
 // (InsertPageBreak, DeletePageBreak, RemoveManualBreaks) and the print ranges (SetPrintRanges,
 // without the print named ranges and the LibreOfficeKit callback). The notes' functions of
 // viewfunc.cxx and viewfun6.cxx (SetNoteText, ReplaceNote, ShowNote); EditNote is the web shell's
-// note editor.
+// note editor. EnterValue, ConvertFormulaToValue and Solve (Goal Seek; the question whether to
+// insert the result is asked by the web shell).
 import type { ScValidationData } from '../../core/data/validat.ts';
 import { ScAddress, ScAddressDetails, ScRange, ScRefFlags, type SCCOL, type SCROW, type SCTAB } from '../../../inc/address.ts';
 import { ScRangeList } from '../../../inc/rangelst.ts';
@@ -28,7 +29,7 @@ import { DelCellCmd, InsCellCmd, InsertDeleteFlags, ScSizeMode, type FillDir } f
 import type { ScInputOptions } from '../../../inc/inputopt.ts';
 import { ScMarkData } from '../../../inc/markdata.ts';
 import type { ScItemSet, SvxBorderLine, SvxBoxItem } from '../../../inc/scitems.ts';
-import { GenerateFormat, GetFormatSpecialInfo, GetStandardFormat, GetType, SvNumFormatType } from '../../../../svl/source/numbers/zforlist.ts';
+import { GenerateFormat, GetFormatSpecialInfo, GetOutputString, GetStandardFormat, GetType, SvNumFormatType } from '../../../../svl/source/numbers/zforlist.ts';
 import { ScCellMergeOption } from './cellmergeoption.ts';
 import type { ColRowSpan } from '../docshell/docfunc.ts';
 import type { ScDocShell } from '../docshell/docsh.ts';
@@ -36,7 +37,16 @@ import { ScTabView } from './tabview.ts';
 import { ScMarkType, ScFollowMode } from './viewdata.ts';
 import { ScClipParam, ScDocument, ScDocumentMode } from '../../core/data/document.ts';
 import { ScUndoPaste } from '../undo/undoblk.ts';
-import { PaintPartFlags } from '../docshell/docsh.ts';
+import { PaintPartFlags, ScDocShellModificator } from '../docshell/docsh.ts';
+import { ScCellValue } from '../../../inc/cellvalue.ts';
+import type { ScSolveParam } from '../../../inc/paramisc.ts';
+import { ScUndoEnterValue } from '../undo/undocell.ts';
+
+const STR_MSSG_SOLVE_0 = 'Goal Seek succeeded. Result: ';
+const STR_MSSG_SOLVE_1 = '\n\nInsert the result into the variable cell?';
+const STR_MSSG_SOLVE_2 = 'Goal Seek failed.\n\n';
+const STR_MSSG_SOLVE_3 = 'Insert the closest value (';
+const STR_MSSG_SOLVE_4 = ') into the variable cell anyway?';
 
 export class ScViewFunc extends ScTabView {
   constructor(rDocSh: ScDocShell, fnInputOptions: () => ScInputOptions) {
@@ -82,6 +92,72 @@ export class ScViewFunc extends ScTabView {
     }
     rDocFunc.EndListAction();
     this.CellContentChanged();
+  }
+
+  EnterValue(nCol: SCCOL, nRow: SCROW, nTab: SCTAB, rValue: number): void {
+    const rDoc = this.aViewData.GetDocument();
+    const pDocSh = this.aViewData.GetDocShell();
+
+    const bUndo = rDoc.IsUndoEnabled();
+    const aModificator = new ScDocShellModificator(pDocSh);
+
+    if (!rDoc.IsTabProtected(nTab)) {
+      const aPos = new ScAddress(nCol, nRow, nTab);
+      const aUndoCell = bUndo ? new ScCellValue(rDoc.GetRefCellValue(aPos)) : new ScCellValue();
+
+      rDoc.SetValue(nCol, nRow, nTab, rValue);
+
+      // because of ChangeTrack after change in document
+      if (bUndo) pDocSh.GetUndoManager().AddUndoAction(new ScUndoEnterValue(pDocSh, aPos, aUndoCell, rValue));
+
+      pDocSh.PostPaintCell(nCol, nRow, nTab);
+      aModificator.SetDocumentModified();
+    } else pDocSh.ErrorMessage('Protected cells can not be modified.');
+  }
+
+  /** Data > Calculate > Formula to Value (viewfun2.cxx). */
+  ConvertFormulaToValue(): void {
+    const { rRange } = this.aViewData.GetSimpleArea();
+    const aRange = rRange.clone();
+    aRange.PutInOrder();
+
+    const pDocSh = this.aViewData.GetDocShell();
+    pDocSh.GetDocFunc().ConvertFormulaToValue(aRange, true);
+    // tdf#131326 - invalidate cell slots and update input line with new content
+    this.CellContentChanged();
+    pDocSh.PostPaint(aRange, PaintPartFlags.Grid);
+  }
+
+  /** Tools > Goal Seek (viewfun2.cxx). Reduced: the question whether to insert the result is asked
+      by the caller, which then calls EnterValue; null when the variable cell is protected. */
+  Solve(rParam: ScSolveParam): { bExact: boolean; nSolveResult: number; aMsgStr: string } | null {
+    const rDoc = this.aViewData.GetDocument();
+
+    const nDestCol = rParam.aRefVariableCell.Col();
+    const nDestRow = rParam.aRefVariableCell.Row();
+    const nDestTab = rParam.aRefVariableCell.Tab();
+
+    if (rDoc.IsTabProtected(nDestTab)) {
+      this.aViewData.GetDocShell().ErrorMessage('Protected cells can not be modified.');
+      return null;
+    }
+
+    let aTargetValStr = '';
+    if (rParam.pStrTargetVal !== null) aTargetValStr = rParam.pStrTargetVal;
+
+    let aMsgStr = '';
+    const { bRet: bExact, nX: nSolveResult } = rDoc.Solver(
+      rParam.aRefFormulaCell.Col(), rParam.aRefFormulaCell.Row(), rParam.aRefFormulaCell.Tab(),
+      nDestCol, nDestRow, nDestTab, aTargetValStr);
+
+    const pPattern = rDoc.GetPattern(nDestCol, nDestRow, nDestTab);
+    const aLang = pPattern.GetItem('ATTR_LANGUAGE_FORMAT') || 'en-US';
+    const aResStr = GetOutputString(nSolveResult, pPattern.GetNumberFormat(), aLang).text;
+
+    if (bExact) aMsgStr += STR_MSSG_SOLVE_0 + aResStr + STR_MSSG_SOLVE_1;
+    else aMsgStr = STR_MSSG_SOLVE_2 + STR_MSSG_SOLVE_3 + aResStr + STR_MSSG_SOLVE_4;
+
+    return { bExact, nSolveResult, aMsgStr };
   }
 
   /** CellContentChanged: the cells changed (the input line, the status bar). */

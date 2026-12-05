@@ -22,6 +22,7 @@ import { ScBreakType } from '@lo/sc/inc/global.ts';
 import { SfxStyleFamily } from '@lo/sc/inc/stlsheet.ts';
 import { DATA_COMMANDS } from './datacommands.ts';
 import { NOTE_COMMANDS } from './notecommands.ts';
+import { SMALL_COMMANDS } from './smallcommands.ts';
 
 export type Command = ShellCommand<Controller>;
 
@@ -432,6 +433,7 @@ export const COMMANDS: CommandTable<Controller> = {
   '.uno:SortDescending': { exec: (c) => quickSort(c, false), enabled: notEditing },
   ...DATA_COMMANDS,
   ...NOTE_COMMANDS,
+  ...SMALL_COMMANDS,
   // View
   '.uno:ToggleSheetGrid': {
     exec: (c) => { const v = c.view.GetViewData(); v.SetShowGrid(!v.IsGridMode()); c.notify(); },
