@@ -145,6 +145,12 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
   autoSave = readSetting(suiteKey(LS_AUTOSAVE)) !== 'false';
   /** Menu > Classic or Ribbon (the default), kept for later sessions (per app). */
   uiMode: UiMode;
+  /**
+   * View > Full Screen (SfxViewFrame::MiscExec_Impl, SID_WIN_FULLSCREEN): the menus, toolbars,
+   * ribbon, status bar and docked windows are hidden, and the window fills the screen where the
+   * browser lets it; the Full Screen toolbar (fullscreenbar.xml) turns it off.
+   */
+  fullScreen = false;
   /** Tools > Options > View > Icon theme (Fluent's outlines by default), kept for later sessions. */
   iconTheme: IconTheme = (() => {
     const v = readSetting(suiteKey(LS_ICON_THEME));
@@ -198,6 +204,8 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') this.flush(); });
       addEventListener('pagehide', () => this.flush());
+      // The browser leaves full screen by itself (Esc, its own control): so does the window's UI.
+      document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && this.fullScreen) this.setFullScreen(false); });
     }
   }
 
@@ -407,6 +415,23 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
     this.iconTheme = th;
     setIconTheme(th, () => this.notify());
     try { localStorage.setItem(suiteKey(LS_ICON_THEME), th); } catch { /* storage may be unavailable */ }
+    this.notify();
+  }
+
+  /**
+   * View > Full Screen: hides the window's bars (the layout manager's HideCurrentUI, the hidden
+   * menu bar) and asks the browser to show the page on the whole screen (WorkWindow::
+   * ShowFullScreenMode). Where the browser refuses or has no full screen (an iPhone), the bars are
+   * hidden all the same, and the Full Screen toolbar brings them back.
+   */
+  setFullScreen(on: boolean): void {
+    if (on === this.fullScreen) return;
+    this.fullScreen = on;
+    if (typeof document !== 'undefined') {
+      const root = document.documentElement;
+      if (on && !document.fullscreenElement && root.requestFullscreen) root.requestFullscreen().catch(() => { /* the bars stay hidden */ });
+      else if (!on && document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+    }
     this.notify();
   }
 

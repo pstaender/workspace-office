@@ -63,6 +63,8 @@ export const SHELL_COMMANDS: CommandTable = {
   'app:AutoSave': { exec: (c) => c.setAutoSave(!c.autoSave), checked: (c) => c.autoSave },
   'app:MenuClassic': { exec: (c) => c.setUiMode('classic'), checked: (c) => c.uiMode === 'classic' },
   'app:MenuRibbon': { exec: (c) => c.setUiMode('ribbon'), checked: (c) => c.uiMode === 'ribbon' },
+  // SID_WIN_FULLSCREEN: View > Full Screen (Ctrl+Shift+J), and the Full Screen toolbar's button.
+  '.uno:FullScreen': { exec: (c) => c.setFullScreen(!c.fullScreen), checked: (c) => c.fullScreen },
   '.uno:About': { exec: (c) => c.setDialog('about') },
   '.uno:ZoomPlus': { exec: (c) => c.setZoom(clamp(c.zoom * 1.2, 0.2, 6)) },
   '.uno:ZoomMinus': { exec: (c) => c.setZoom(clamp(c.zoom / 1.2, 0.2, 6)) },
