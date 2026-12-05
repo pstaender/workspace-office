@@ -1,6 +1,6 @@
 # Changelog
 
-## 26.1.0-beta (unreleased)
+## 26.1.0 (unreleased)
 
 First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Workspace Office 26
 (Beta).
