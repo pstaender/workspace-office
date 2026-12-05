@@ -190,6 +190,8 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
   setPasswordQuery: { allowEmpty: boolean; resolve: (password: string | null) => void } | null = null;
   /** Set by the edit window: returns keyboard focus to the document. */
   focusEditor: () => void = () => {};
+  /** Ends the preview of a command (Command.preview) the menus showed; the app's, which shows them. */
+  endCommandPreview(): void {}
 
   /** Font profiles and web fonts (Tools > Options > Fonts). */
   readonly fonts = new FontService();
@@ -807,6 +809,8 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
   /** SfxObjectShell::SaveTo_Impl: the document in the app's own format, with its versions. */
   protected package(doc: TDoc = this.document, medium: SfxMedium = this.medium, args?: SaveToArgs, template = this.template, more: ZipEntry[] = []): Promise<Uint8Array> {
     // A style preview is not stored.
+    // A command's preview is not stored.
+    this.endCommandPreview();
     this.beforeSerialise();
     return SaveTo_Impl((extra) => this.exportPackage(doc, [...extra, ...more], template), medium, args);
   }
@@ -831,6 +835,8 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
    * medium's when not given, none with null) when the type is the own format or OOXML.
    */
   private async serialise(filename: string, aEncryptionData: EncryptionData | null = this.medium.GetEncryptionData()): Promise<Blob> {
+    // A command's preview is not stored.
+    this.endCommandPreview();
     this.beforeSerialise();
     const other = await this.exportFile(filename);
     if (other) {
@@ -1196,6 +1202,8 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
    * page with `?openSharedUrl=`).
    */
   async share(server: string, password = ''): Promise<void> {
+    // A command's preview is not stored.
+    this.endCommandPreview();
     this.beforeSerialise();
     const bytes = await this.exportPackage(this.document, [], false);
     const { url, access } = await shareDocument(server, this.app.id, this.name, bytes, this.app.docType.mime, password);

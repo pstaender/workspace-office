@@ -678,6 +678,9 @@ export class Controller extends AppController<SwDoc, Exclude<DialogId, null>, Vi
     this.previewChanged(same ? ranges : null);
   }
 
+  /** The Styles menu's preview (Command.preview) is the style list's. */
+  override endCommandPreview(): void { this.endParaStylePreview(); }
+
   /** Ends the style preview: the paragraphs have their styles and attributes back. */
   endParaStylePreview(): void {
     const restored = this.restoreParaStyles();

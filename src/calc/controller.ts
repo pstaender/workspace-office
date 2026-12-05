@@ -8,12 +8,15 @@ import { t } from '@shell/i18n.ts';
 import type { ZipEntry } from '@lo/package/source/zipapi/zip.ts';
 import { DateTimeNow } from '@lo/sfx2/source/doc/SfxDocumentMetaData.ts';
 import { CanvasTextMeasurer, GetFontStacksGeneration, cssFont } from '@lo/vcl/source/outdev/text.ts';
-import { ScDocShell } from '@lo/sc/source/ui/docshell/docsh.ts';
+import { PaintPartFlags, ScDocShell } from '@lo/sc/source/ui/docshell/docsh.ts';
+import { ScDocument, ScDocumentMode } from '@lo/sc/source/core/data/document.ts';
+import type { ScMarkData } from '@lo/sc/inc/markdata.ts';
+import { SfxStyleFamily } from '@lo/sc/inc/stlsheet.ts';
 import { ScAddress, ScRange, type SCCOL, type SCROW, type SCTAB } from '@lo/sc/inc/address.ts';
 import { ScInputOptions } from '@lo/sc/inc/inputopt.ts';
 import { ScAppOptions } from '@lo/sc/inc/appoptio.ts';
 import { ScViewOptions, ViewOption } from '@lo/sc/inc/viewopti.ts';
-import { ScDirection } from '@lo/sc/inc/global.ts';
+import { InsertDeleteFlags, ScDirection } from '@lo/sc/inc/global.ts';
 import { ScTabViewShell } from '@lo/sc/source/ui/view/tabvwsh.ts';
 import { ScFollowMode, ScRefType, SC_SPLIT_BOTTOM, SC_SPLIT_LEFT, SC_SPLIT_RIGHT, SC_SPLIT_TOP, ScSplitMode } from '@lo/sc/source/ui/view/viewdata.ts';
 import { GetAutoInputCompletion, GetRefString, GetReferenceAt, InitRangeFinder, IsFormulaText, IsRefInputPosition, type ScRangeFindList } from '@lo/sc/source/ui/app/inputhdl.ts';
@@ -517,6 +520,46 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
    * SetReference: the range picked with the mouse or keyboard replaces the reference being picked
    * (or the one at the caret) in the formula.
    */
+  /**
+   * The preview of a cell style (Command.preview, the Styles menu's entries): the selected cells
+   * (or the cursor's) show the style as ScDocFunc::ApplyStyle would set it, but outside undo and
+   * without modifying the document (no change listener runs: nothing is stored, shared or
+   * counted). Their attributes are kept, as ScUndoSelectionStyle keeps them, to get back.
+   */
+  private cellStylePreview: { pUndoDoc: ScDocument; aMark: ScMarkData; aRange: ScRange } | null = null;
+
+  previewCellStyle(rStyleName: string): void {
+    this.endCellStylePreview();
+    const rDoc = this.sh.GetDocument();
+    const pStyleSheet = rDoc.GetStyleSheetPool().Find(rStyleName, SfxStyleFamily.Para);
+    if (!pStyleSheet || this.edit) return;
+    const v = this.view.GetViewData();
+    // ScViewFunc's GetFuncMark: the marks, or the cursor's cell
+    const aMark = v.GetMarkData().clone();
+    if (!aMark.IsMarked() && !aMark.IsMultiMarked()) aMark.SetMarkArea(v.GetSimpleArea().rRange);
+    aMark.SelectOneTable(v.GetTabNo());
+    const bMulti = aMark.IsMultiMarked();
+    const aRange = (bMulti ? aMark.GetMultiMarkArea() : aMark.GetMarkArea()).clone();
+    const nTab = v.GetTabNo();
+    const pUndoDoc = new ScDocument(ScDocumentMode.SCDOCMODE_UNDO);
+    pUndoDoc.InitUndo(rDoc, nTab, nTab);
+    rDoc.CopyToDocument(aRange, InsertDeleteFlags.ATTRIB, bMulti, pUndoDoc, aMark);
+    rDoc.ApplySelectionStyle(pStyleSheet, aMark);
+    this.cellStylePreview = { pUndoDoc, aMark, aRange };
+    this.sh.PostPaint(aRange, PaintPartFlags.Grid);
+  }
+
+  /** Ends the cell style preview: the cells have their attributes back. */
+  endCellStylePreview(): void {
+    const p = this.cellStylePreview;
+    if (!p) return;
+    this.cellStylePreview = null;
+    p.pUndoDoc.CopyToDocument(p.aRange, InsertDeleteFlags.ATTRIB, true, this.sh.GetDocument(), p.aMark);
+    this.sh.PostPaint(p.aRange, PaintPartFlags.Grid);
+  }
+
+  override endCommandPreview(): void { this.endCellStylePreview(); }
+
   private refChanged(): void {
     const e = this.edit;
     const v = this.view.GetViewData();

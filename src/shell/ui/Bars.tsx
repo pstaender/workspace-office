@@ -23,6 +23,8 @@ export function isEnabled(c: Controller, cmd: string): boolean {
 const hasImplemented = (e: MenuEntry): boolean => (e.items ? e.items.some(hasImplemented) : !!e.cmd && isImplemented(e.cmd));
 
 export function MenuItems({ c, items, close, style, label, listRef }: { c: Controller; items: MenuEntry[]; close: () => void; style?: CSSProperties; label?: string; listRef?: Ref<HTMLUListElement> }) {
+  // A menu closing under the pointer takes its entry's preview back.
+  useEffect(() => () => c.endCommandPreview(), [c]);
   return (
     <ul className="menu-popup" role="menu" style={style} aria-label={label} ref={listRef}>
       {items.map((it, i) => {
@@ -58,10 +60,13 @@ export function MenuItems({ c, items, close, style, label, listRef }: { c: Contr
         const enabled = isEnabled(c, it.cmd);
         const cmd = it.cmd;
         const checked = commandOf(cmd)?.checked?.(c);
+        const preview = () => { const p = commandOf(cmd)?.preview; if (enabled && p) p(c); };
+        const unpreview = () => { if (commandOf(cmd)?.preview) c.endCommandPreview(); };
         return (
           <li key={i} role="menuitem" tabIndex={-1} aria-disabled={!enabled} className={`menu-item${enabled ? '' : ' disabled'}`}
             title={isImplemented(cmd) ? undefined : 'Not ported yet'}
-            onClick={() => { if (enabled) { close(); dispatch(c, cmd); c.focusEditor(); } }}>
+            onMouseEnter={preview} onFocus={preview} onMouseLeave={unpreview} onBlur={unpreview}
+            onClick={() => { if (enabled) { c.endCommandPreview(); close(); dispatch(c, cmd); c.focusEditor(); } }}>
             <span className="menu-check">{checked ? '✓' : ''}</span>
             <span className="menu-label">{menuLabel(cmd)}</span>
             <span className="menu-key">{shortcutText(cmd)}</span>

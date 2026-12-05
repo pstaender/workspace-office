@@ -62,7 +62,7 @@ export function CellStyleBox({ c }: { c: Controller }) {
   );
 }
 
-/** A ribbon or toolbar entry `.uno:StyleApply?Style:string=Good&…`: a button applying that cell style. */
+/** A ribbon or toolbar entry `.uno:StyleApply?Style:string=Good&…`: a button applying that cell style, previewed in the selected cells while the pointer is on it. */
 export function StyleApplyButton({ c, cmd }: { c: Controller; cmd: string }) {
   const style = decodeURIComponent(/Style:string=([^&]*)/.exec(cmd)?.[1] ?? 'Default');
   const cur = c.view.GetSelectionPattern().GetStyleName();
@@ -70,7 +70,8 @@ export function StyleApplyButton({ c, cmd }: { c: Controller; cmd: string }) {
   return (
     <button className={`tool style-apply${cur === style ? ' on' : ''}`} aria-pressed={cur === style} title={style}
       style={{ background: s?.GetItem('ATTR_BACKGROUND') ?? undefined, color: s?.GetItem('ATTR_FONT_COLOR') ?? undefined, fontWeight: s?.GetItem('ATTR_FONT_WEIGHT') ? 600 : undefined }}
-      onMouseDown={(e) => e.preventDefault()} onClick={() => { c.view.SetStyleSheetToMarked(style); c.focusEditor(); }}>{style}</button>
+      onMouseEnter={() => c.previewCellStyle(style)} onMouseLeave={() => c.endCellStylePreview()}
+      onMouseDown={(e) => e.preventDefault()} onClick={() => { c.endCellStylePreview(); c.view.SetStyleSheetToMarked(style); c.focusEditor(); }}>{style}</button>
   );
 }
 
