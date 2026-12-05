@@ -3,7 +3,7 @@
 // @upstream sc/source/ui/undo/undoblk.cxx partial
 // The undo actions of inserting and deleting cells, rows and columns (ScUndoInsertCells,
 // ScUndoDeleteCells), pasting (ScUndoPaste), applying a cell style (ScUndoSelectionStyle),
-// entering an array formula (ScUndoEnterMatrix), removing merges (ScUndoRemoveMerge), removing a
+// entering an array formula (ScUndoEnterMatrix), listing the names (ScUndoListNames), removing merges (ScUndoRemoveMerge), removing a
 // sheet's manual page breaks (ScUndoRemoveBreaks, which keeps the breaks themselves instead of an
 // undo document of the row and column flags) and changing the conditional formats
 // (ScUndoConditionalFormat, keeping format lists, not documents). Change
@@ -582,5 +582,42 @@ export class ScUndoConditionalFormat extends ScSimpleUndo {
     }
     for (const r of aCombinedRange) this.rDocShell.PostPaint(r, PaintPartFlags.Grid);
     this.rDocShell.PostDataChanged();
+  }
+}
+
+/** STR_UNDO_LISTNAMES */
+const STR_UNDO_LISTNAMES = 'List names';
+
+export class ScUndoListNames extends ScBlockUndo {
+  private xUndoDoc: ScDocument;
+  private xRedoDoc: ScDocument;
+
+  constructor(rNewDocShell: ScDocShell, rRange: ScRange, pNewUndoDoc: ScDocument, pNewRedoDoc: ScDocument) {
+    super(rNewDocShell, rRange, ScBlockUndoMode.SC_UNDO_AUTOHEIGHT);
+    this.xUndoDoc = pNewUndoDoc;
+    this.xRedoDoc = pNewRedoDoc;
+  }
+
+  override GetComment(): string { return STR_UNDO_LISTNAMES; }
+
+  private DoChange(pSrcDoc: ScDocument): void {
+    const rDoc = this.rDocShell.GetDocument();
+
+    rDoc.DeleteAreaTab(this.aBlockRange, InsertDeleteFlags.ALL);
+    pSrcDoc.CopyToDocument(this.aBlockRange, InsertDeleteFlags.ALL, false, rDoc);
+    this.rDocShell.PostPaint(this.aBlockRange, PaintPartFlags.Grid);
+    this.rDocShell.PostDataChanged();
+  }
+
+  override Undo(): void {
+    this.BeginUndo();
+    this.DoChange(this.xUndoDoc);
+    this.EndUndo();
+  }
+
+  override Redo(): void {
+    this.BeginRedo();
+    this.DoChange(this.xRedoDoc);
+    this.EndRedo();
   }
 }

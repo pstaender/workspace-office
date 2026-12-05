@@ -4,18 +4,20 @@
 // The undo actions of single-cell input: ScUndoEnterData (typed input on the selected sheets),
 // ScUndoEnterValue (a value from the API), ScUndoSetCell (any cell content), ScUndoPageBreak
 // (a manual page break inserted or deleted), and of cell notes: ScUndoReplaceNote (a note
-// inserted, edited or deleted) and ScUndoShowHideNote. Change tracking, the cursor movement of the
+// inserted, edited or deleted), ScUndoShowHideNote and ScUndoRangeNames (one list of names replaced). Change tracking, the cursor movement of the
 // view, Repeat, the drawing undo actions of note captions (notes have no caption objects here) and
 // the LOK notifications are left out; the other actions of undocell.cxx (cursor attributes, print
-// zoom, thesaurus, detective, range names) are not ported.
+// zoom, thesaurus, detective) are not ported.
 import { EditTextObject } from '../../../../editeng/source/editeng/editobj.ts';
-import { ScAddress, ScRange } from '../../../inc/address.ts';
+import { ScAddress, ScRange, type SCTAB } from '../../../inc/address.ts';
 import { CELLTYPE_EDIT, CELLTYPE_FORMULA, CELLTYPE_NONE, CELLTYPE_STRING, CELLTYPE_VALUE, ScCellValue } from '../../../inc/cellvalue.ts';
 import { ScSetStringParam, TextFormatPolicy } from '../../../inc/stringutil.ts';
 import { ScFormulaCell } from '../../core/data/formulacell.ts';
 import { ScPostIt, type ScNoteData } from '../../core/data/postit.ts';
 import type { ScDocShell } from '../docshell/docsh.ts';
 import { ScSimpleUndo } from './undobase.ts';
+import type { ScRangeName } from '../../core/tool/rangenam.ts';
+import { STR_UNDO_RANGENAMES } from './undorangename.ts';
 
 /** STR_UNDO_ENTERDATA */
 const STR_UNDO_ENTERDATA = 'Input';
@@ -352,5 +354,52 @@ export class ScUndoShowHideNote extends ScSimpleUndo {
 
   override GetComment(): string {
     return this.mbShown ? STR_UNDO_SHOWNOTE : STR_UNDO_HIDENOTE;
+  }
+}
+
+export class ScUndoRangeNames extends ScSimpleUndo {
+  private pOldRanges: ScRangeName;
+  private pNewRanges: ScRangeName;
+  private mnTab: SCTAB;
+
+  //use nTab = -1 for global range names
+  constructor(rNewDocShell: ScDocShell, pOld: ScRangeName, pNew: ScRangeName, nTab: SCTAB) {
+    super(rNewDocShell);
+    this.pOldRanges = pOld;
+    this.pNewRanges = pNew;
+    this.mnTab = nTab;
+  }
+
+  override GetComment(): string { return STR_UNDO_RANGENAMES; }
+
+  private DoChange(bUndo: boolean): void {
+    const rDoc = this.rDocShell.GetDocument();
+    rDoc.PreprocessRangeNameUpdate();
+
+    if (bUndo) {
+      const p = this.pOldRanges.clone(rDoc);
+      if (this.mnTab >= 0) rDoc.SetRangeName(p, this.mnTab);
+      else rDoc.SetRangeName(p);
+    } else {
+      const p = this.pNewRanges.clone(rDoc);
+      if (this.mnTab >= 0) rDoc.SetRangeName(p, this.mnTab);
+      else rDoc.SetRangeName(p);
+    }
+
+    rDoc.CompileHybridFormula();
+
+    this.rDocShell.PostDataChanged();
+  }
+
+  override Undo(): void {
+    this.BeginUndo();
+    this.DoChange(true);
+    this.EndUndo();
+  }
+
+  override Redo(): void {
+    this.BeginRedo();
+    this.DoChange(false);
+    this.EndRedo();
   }
 }

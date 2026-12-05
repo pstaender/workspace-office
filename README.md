@@ -67,7 +67,8 @@ Filter), the Standard Filter dialog, Reset Filter and the filtered records in th
 subtotals; Group and Outline (Group, Ungroup, AutoOutline, Remove Outline, Show and Hide Details, the outline
 bars with their level and +/− buttons; in ODS and XLSX); validity (the dialog, the list, input help and error alerts); comments (insert, edit, show
 and hide one or all, delete, the comment marks and the caption under the mouse, with undo, in ODS
-and XLSX); conditional formatting with cell value and formula conditions; the Analysis and Date add-in functions; Tools > Options pages
+and XLSX); named ranges and expressions (Manage, Define, Insert with Paste All, Create from
+labels, global and sheet-local names, with undo, in ODS and XLSX); conditional formatting with cell value and formula conditions; the Analysis and Date add-in functions; Tools > Options pages
 (General, View, Calculate, Formula) and Excel keyboard templates; printing (the browser's print dialog
 with the pages as SVG) and PDF export, with Format > Page Style (paper, margins, centring, scaling and
 fitting to pages, page order, headers and footers with their fields, grid and headers), print ranges and
@@ -77,7 +78,7 @@ repeated rows and columns, manual page breaks and View > Page Break.
 | --- | --- |
 | Files | the Text Import dialog; printing notes pages, the PDF export's options and embedded fonts; in XLSX, content the model lacks (charts, images, conditional formatting, validation, AutoFilter, pivot tables, tables, macros) is reported and left out |
 | Cells | Rich text within a cell, rotated and stacked text, shrink to fit, hyperlinks; moving, resizing and formatting comment captions; in validity, macros on errors; in conditional formatting, colour scales, data bars, icon sets and date conditions (reported as lost when a file has them) and the easy-condition submenu |
-| Data | Pivot tables (and their grouping through Group and Show Details), Data > More Filters > Advanced Filter, filtering by colour and the date tree in the AutoFilter, Refresh Range (RepeatDB), the output of a filter elsewhere keeping the formats and sizing the range, sort and import settings of database ranges in ODS, named range management (named ranges can be used in the Name Box) |
+| Data | Pivot tables (and their grouping through Group and Show Details), Data > More Filters > Advanced Filter, filtering by colour and the date tree in the AutoFilter, Refresh Range (RepeatDB), the output of a filter elsewhere keeping the formats and sizing the range, sort and import settings of database ranges in ODS |
 | View | Split windows that are not frozen, dragging page breaks in the page break view, page break lines in the normal view, print preview, charts and drawing objects, value highlighting, the Navigator and the sidebar, the Function Wizard |
 | Formula options | Other separators than Calc's own (the formula syntax can be chosen) |
 

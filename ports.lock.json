@@ -368,7 +368,8 @@
       "sc/source/core/data/documen7.cxx": "6d9f29d83beed43ae02e12e1e7e64987ca3386a5",
       "sc/source/core/data/documen8.cxx": "7738f1f00013624e663171ef39a6ee82ee852455",
       "sc/source/core/data/documen9.cxx": "c0e8a57d444c1cc67d144b16847a691a33a4f98a",
-      "sc/source/core/data/document.cxx": "eeadfc52f19eb845c6633a72b24356006173a54a"
+      "sc/source/core/data/document.cxx": "eeadfc52f19eb845c6633a72b24356006173a54a",
+      "sc/source/core/data/document10.cxx": "f1d5b084f31b7fa98892832d8b34dc5b1a6f54c5"
     },
     "src/lo/sc/source/core/data/documentimport.ts": {
       "sc/inc/documentimport.hxx": "2ffc75d67b82c0e1571aff3cb2ce61964d1c0c1f",
@@ -677,6 +678,25 @@
       "sc/source/ui/docshell/pagedata.cxx": "4ab70ed9fea721d3dbba6f122a5028fe64db7f0b",
       "sc/source/ui/inc/pagedata.hxx": "265a8574321933953084cdcec3d8602a032cc547"
     },
+    "src/lo/sc/source/ui/inc/scui_def.ts": {
+      "sc/source/ui/inc/scui_def.hxx": "af4252ba4abe8b9b53aebe3e3a9ad7c7572e98c6"
+    },
+    "src/lo/sc/source/ui/namedlg/namedefdlg.ts": {
+      "sc/source/ui/inc/namedefdlg.hxx": "63afb02645e33ea119d3d45c5037f3fd96be1482",
+      "sc/source/ui/namedlg/namedefdlg.cxx": "09ed2ebf53045b68b85cda3f82c0edecd5fa41f7"
+    },
+    "src/lo/sc/source/ui/namedlg/namedlg.ts": {
+      "sc/source/ui/inc/namedlg.hxx": "4ee3592b7ceb240112eb890df67c69b3385d4d5f",
+      "sc/source/ui/namedlg/namedlg.cxx": "f5d6a9b881f94b4f70c9ff1c76deb21c34a3c8c0"
+    },
+    "src/lo/sc/source/ui/namedlg/namemgrtable.ts": {
+      "sc/source/ui/inc/namemgrtable.hxx": "34f46bbc1a172fa87a71ed63a7d288d894d7851b",
+      "sc/source/ui/namedlg/namemgrtable.cxx": "5b2330665374e65629818c48031e250fb5f9a62f"
+    },
+    "src/lo/sc/source/ui/namedlg/namepast.ts": {
+      "sc/source/ui/inc/namepast.hxx": "b155dfacc627abbdd2cd9fb8cc8568b2e993c237",
+      "sc/source/ui/namedlg/namepast.cxx": "165eb6b946af33f4794795f5fda134a3d269ac8b"
+    },
     "src/lo/sc/source/ui/undo/refundo.ts": {
       "sc/source/ui/inc/refundo.hxx": "9b6787222768f56f8d2897856a2abfb340155a4f",
       "sc/source/ui/undo/refundo.cxx": "356d69167a84259f94f3615319b1a516f8055956"
@@ -703,6 +723,10 @@
     "src/lo/sc/source/ui/undo/undodat.ts": {
       "sc/source/ui/inc/undodat.hxx": "170cdea79a2603bb5ac9b8dfb221a550d0bdbedc",
       "sc/source/ui/undo/undodat.cxx": "1fdd7e64e7651adc4c0251de272c9789deead1d9"
+    },
+    "src/lo/sc/source/ui/undo/undorangename.ts": {
+      "sc/inc/undorangename.hxx": "25dbf352295d16c68bbe0422115f5bf61930ebb2",
+      "sc/source/ui/undo/undorangename.cxx": "08aae2bbd2ab8ca5dc080261f8e93a45908b69d9"
     },
     "src/lo/sc/source/ui/undo/undosort.ts": {
       "sc/source/ui/inc/undosort.hxx": "ad0671b08d64dea79a032a5258b1ee147a1ec322",

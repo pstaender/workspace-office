@@ -8,7 +8,9 @@
 // checkFormula and the formula compilation of applyFormulaToCell), setting cells, deleting
 // contents, attributes and cell styles, inserting and deleting cells, rows and columns, column
 // widths and row heights, merging, sheets, filling and array formulas, and cell notes (ShowNote,
-// SetNoteText, ReplaceNote: notes have no caption drawing objects).
+// SetNoteText, ReplaceNote: notes have no caption drawing objects), and the named ranges
+// (ModifyRangeNames, SetNewRangeNames, ModifyAllRangeNames, CreateNames with the question whether
+// to replace a name asked through an asynchronous callback answering yes or no, InsertNameList).
 // Left out: the editable test is reduced to sheet protection (cell protection, matrix
 // fragments, sheet views and pivot tables are not checked), change tracking, the drawing layer
 // and note captions' drawing undo, detective, validation circles, the formula AutoCorrection and its query
@@ -22,7 +24,7 @@ import { EditTextObject } from '../../../../editeng/source/editeng/editobj.ts';
 import { FormulaError } from '../../../../include/formula/errorcodes.ts';
 import { FormulaGrammar } from '../../../../include/formula/grammar.ts';
 import { GetType as NFGetType, IsNumberFormat, GetStandardFormat, SvNumFormatType } from '../../../../svl/source/numbers/zforlist.ts';
-import { MAXTAB, ScAddress, ScRange, type SCCOL, type SCCOLROW, type SCROW, type SCTAB } from '../../../inc/address.ts';
+import { MAXTAB, ScAddress, ScRange, ScRefFlags, type SCCOL, type SCCOLROW, type SCROW, type SCTAB } from '../../../inc/address.ts';
 import { CELLTYPE_EDIT, ScCellValue, type ScCellData } from '../../../inc/cellvalue.ts';
 import { DelCellCmd, FillCmd, FillDateCmd, FillDir, HasAttrFlags, InsCellCmd, InsertDeleteFlags, ScBreakType, ScDirection, ScSizeMode } from '../../../inc/global.ts';
 import { ScMarkData } from '../../../inc/markdata.ts';
@@ -42,7 +44,11 @@ import { ScRefUndoData } from '../undo/refundo.ts';
 import { ScUndoConditionalFormat, ScUndoDeleteCells, ScUndoEnterMatrix, ScUndoInsertCells, ScUndoRemoveMerge, ScUndoSelectionStyle } from '../undo/undoblk.ts';
 import { ScUndoWidthOrHeight } from '../undo/undoblk2.ts';
 import { ScUndoAutoFill, ScUndoDeleteContents, ScUndoMerge, ScUndoSelectionAttr } from '../undo/undoblk3.ts';
-import { ScUndoEnterData, ScUndoEnterDataValue, ScUndoPageBreak, ScUndoReplaceNote, ScUndoSetCell, ScUndoShowHideNote } from '../undo/undocell.ts';
+import { ScUndoEnterData, ScUndoEnterDataValue, ScUndoPageBreak, ScUndoRangeNames, ScUndoReplaceNote, ScUndoSetCell, ScUndoShowHideNote } from '../undo/undocell.ts';
+import { ScUndoAllRangeNames } from '../undo/undorangename.ts';
+import { ScUndoListNames } from '../undo/undoblk.ts';
+import { ScRangeData, ScRangeData_QsortNameCompare, ScRangeDataType, type ScRangeName } from '../../core/tool/rangenam.ts';
+import { CreateNameFlags } from '../inc/scui_def.ts';
 import { ScNoteUtil } from '../../core/data/postit.ts';
 import { ScUndoDeleteTab, ScUndoInsertTab, ScUndoRenameTab } from '../undo/undotab.ts';
 import { ScCellMergeOption } from '../view/cellmergeoption.ts';
@@ -64,6 +70,7 @@ const STR_TABINSERT_ERROR = 'The table could not be inserted.';
 const STR_UNDO_INSERTCELLS = 'Insert';
 const STR_UNDO_DELETECELLS = 'Delete';
 const STR_UNDO_ENTERDATA = 'Input';
+const STR_CREATENAME_REPLACE = 'Replace existing definition of #?';
 
 /** ScEditableTester, reduced to sheet protection. */
 function lcl_TestEditable(rDoc: ScDocument, rMark: ScMarkData | null, nTab?: SCTAB): boolean {
@@ -2119,6 +2126,239 @@ export class ScDocFunc {
     for (const r of aRepaint) this.rDocShell.PostPaint(r, PaintPartFlags.Grid);
 
     aModificator.SetDocumentModified();
+  }
+
+  // --- named ranges ---------------------------------------------------------------------------
+
+  ModifyRangeNames(rNewRanges: ScRangeName, nTab: SCTAB = -1): void {
+    this.SetNewRangeNames(rNewRanges.clone(this.rDocShell.GetDocument()), true, nTab);
+  }
+
+  /** takes ownership of pNewRanges */
+  SetNewRangeNames(pNewRanges: ScRangeName, bModifyDoc: boolean, nTab: SCTAB = -1): void {
+    const aModificator = new ScDocShellModificator(this.rDocShell);
+
+    const rDoc = this.rDocShell.GetDocument();
+    const bUndo = rDoc.IsUndoEnabled();
+
+    if (bUndo) {
+      let pOld: ScRangeName;
+      if (nTab >= 0) pOld = rDoc.GetRangeName(nTab)!;
+      else pOld = rDoc.GetRangeName()!;
+      const pUndoRanges = pOld.clone(rDoc);
+      const pRedoRanges = pNewRanges.clone(rDoc);
+      this.rDocShell.GetUndoManager().AddUndoAction(new ScUndoRangeNames(this.rDocShell, pUndoRanges, pRedoRanges, nTab));
+    }
+
+    // #i55926# While loading XML, formula cells only have a single string token,
+    // so CompileNameFormula would never find any name (index) tokens, and would
+    // unnecessarily loop through all cells.
+    const bCompile = !rDoc.IsImportingXML();
+
+    if (bCompile) rDoc.PreprocessRangeNameUpdate();
+    if (nTab >= 0) rDoc.SetRangeName(pNewRanges, nTab); // takes ownership
+    else rDoc.SetRangeName(pNewRanges); // takes ownership
+    if (bCompile) rDoc.CompileHybridFormula();
+
+    if (bModifyDoc) {
+      aModificator.SetDocumentModified();
+      this.rDocShell.PostDataChanged();
+    }
+  }
+
+  ModifyAllRangeNames(rRangeMap: Map<string, ScRangeName>): void {
+    const aModificator = new ScDocShellModificator(this.rDocShell);
+    const rDoc = this.rDocShell.GetDocument();
+
+    if (rDoc.IsUndoEnabled()) {
+      const aOldRangeMap = rDoc.GetRangeNameMap();
+      this.rDocShell.GetUndoManager().AddUndoAction(new ScUndoAllRangeNames(this.rDocShell, aOldRangeMap, rRangeMap));
+    }
+
+    rDoc.PreprocessAllRangeNamesUpdate(rRangeMap);
+    rDoc.SetAllRangeNames(rRangeMap);
+    rDoc.CompileHybridFormula();
+
+    aModificator.SetDocumentModified();
+    this.rDocShell.PostDataChanged();
+  }
+
+  /** CreateOneName; rCancel is an object so that a cancelled question stops the following names.
+      fnQueryReplace asks "Replace existing definition of #?" and answers whether to replace. */
+  private async CreateOneName(rList: ScRangeName, nPosX: SCCOL, nPosY: SCROW, nTab: SCTAB, nX1: SCCOL, nY1: SCROW, nX2: SCCOL, nY2: SCROW,
+    rCancel: { value: boolean }, bApi: boolean, fnQueryReplace?: (aMessage: string) => Promise<boolean | null>): Promise<void> {
+    if (rCancel.value) return;
+
+    const rDoc = this.rDocShell.GetDocument();
+    if (rDoc.HasValueData(nPosX, nPosY, nTab)) return;
+
+    let aName = rDoc.GetString(nPosX, nPosY, nTab);
+    aName = ScRangeData.MakeValidName(rDoc, aName);
+    if (!aName) return;
+
+    const aContent = new ScRange(nX1, nY1, nTab, nX2, nY2, nTab).Format(rDoc, ScRefFlags.RANGE_ABS_3D, { eConv: rDoc.GetAddressConvention(), nRow: nPosY, nCol: nPosX });
+
+    let bInsert = false;
+    const pOld = rList.findByUpperName(aName.toUpperCase());
+    if (pOld) {
+      const aOldStr = pOld.GetSymbol();
+      if (aOldStr !== aContent) {
+        if (bApi || !fnQueryReplace) bInsert = true; // don't check via API
+        else {
+          const aTemplate = STR_CREATENAME_REPLACE;
+          const aMessage = aTemplate.split('#')[0]! + aName + (aTemplate.split('#')[1] ?? '');
+
+          const nResult = await fnQueryReplace(aMessage);
+          if (nResult === true) {
+            rList.erase(pOld);
+            bInsert = true;
+          } else if (nResult === null) rCancel.value = true;
+        }
+      }
+    } else bInsert = true;
+
+    if (bInsert) {
+      const pData = new ScRangeData(rDoc, aName, aContent, new ScAddress(nPosX, nPosY, nTab));
+      if (!rList.insert(pData)) {
+        // nanu?
+      }
+    }
+  }
+
+  async CreateNames(rRange: ScRange, nFlags: CreateNameFlags, bApi: boolean, aTab: SCTAB = -1, fnQueryReplace?: (aMessage: string) => Promise<boolean | null>): Promise<boolean> {
+    if (nFlags === CreateNameFlags.NONE) return false; // was nothing
+
+    const aModificator = new ScDocShellModificator(this.rDocShell);
+
+    let bDone = false;
+    const nStartCol = rRange.aStart.Col();
+    const nStartRow = rRange.aStart.Row();
+    const nEndCol = rRange.aEnd.Col();
+    const nEndRow = rRange.aEnd.Row();
+    const nTab = rRange.aStart.Tab();
+
+    let bValid = true;
+    if (nFlags & (CreateNameFlags.Top | CreateNameFlags.Bottom)) if (nStartRow === nEndRow) bValid = false;
+    if (nFlags & (CreateNameFlags.Left | CreateNameFlags.Right)) if (nStartCol === nEndCol) bValid = false;
+
+    if (bValid) {
+      const rDoc = this.rDocShell.GetDocument();
+      let pNames: ScRangeName | null;
+      if (aTab >= 0) pNames = rDoc.GetRangeName(nTab);
+      else pNames = rDoc.GetRangeName();
+
+      if (!pNames) return false; // shouldn't happen
+      const aNewRanges = pNames.clone(rDoc);
+
+      const bTop = (nFlags & CreateNameFlags.Top) !== 0;
+      const bLeft = (nFlags & CreateNameFlags.Left) !== 0;
+      const bBottom = (nFlags & CreateNameFlags.Bottom) !== 0;
+      const bRight = (nFlags & CreateNameFlags.Right) !== 0;
+
+      let nContX1 = nStartCol;
+      let nContY1 = nStartRow;
+      let nContX2 = nEndCol;
+      let nContY2 = nEndRow;
+
+      if (bTop) ++nContY1;
+      if (bLeft) ++nContX1;
+      if (bBottom) --nContY2;
+      if (bRight) --nContX2;
+
+      const bCancel = { value: false };
+      let i: SCCOL;
+      let j: SCROW;
+
+      if (bTop) for (i = nContX1; i <= nContX2; i++) await this.CreateOneName(aNewRanges, i, nStartRow, nTab, i, nContY1, i, nContY2, bCancel, bApi, fnQueryReplace);
+      if (bLeft) for (j = nContY1; j <= nContY2; j++) await this.CreateOneName(aNewRanges, nStartCol, j, nTab, nContX1, j, nContX2, j, bCancel, bApi, fnQueryReplace);
+      if (bBottom) for (i = nContX1; i <= nContX2; i++) await this.CreateOneName(aNewRanges, i, nEndRow, nTab, i, nContY1, i, nContY2, bCancel, bApi, fnQueryReplace);
+      if (bRight) for (j = nContY1; j <= nContY2; j++) await this.CreateOneName(aNewRanges, nEndCol, j, nTab, nContX1, j, nContX2, j, bCancel, bApi, fnQueryReplace);
+
+      if (bTop && bLeft) await this.CreateOneName(aNewRanges, nStartCol, nStartRow, nTab, nContX1, nContY1, nContX2, nContY2, bCancel, bApi, fnQueryReplace);
+      if (bTop && bRight) await this.CreateOneName(aNewRanges, nEndCol, nStartRow, nTab, nContX1, nContY1, nContX2, nContY2, bCancel, bApi, fnQueryReplace);
+      if (bBottom && bLeft) await this.CreateOneName(aNewRanges, nStartCol, nEndRow, nTab, nContX1, nContY1, nContX2, nContY2, bCancel, bApi, fnQueryReplace);
+      if (bBottom && bRight) await this.CreateOneName(aNewRanges, nEndCol, nEndRow, nTab, nContX1, nContY1, nContX2, nContY2, bCancel, bApi, fnQueryReplace);
+
+      this.ModifyRangeNames(aNewRanges, aTab);
+      bDone = true;
+    }
+
+    void aModificator;
+    return bDone;
+  }
+
+  InsertNameList(rStartPos: ScAddress, bApi: boolean): boolean {
+    const aModificator = new ScDocShellModificator(this.rDocShell);
+
+    let bDone = false;
+    const rDoc = this.rDocShell.GetDocument();
+    const bRecord = rDoc.IsUndoEnabled();
+    const nTab = rStartPos.Tab();
+
+    //local names have higher priority than global names
+    const pLocalList = rDoc.GetRangeName(nTab)!;
+    let nValidCount = 0;
+    for (const r of pLocalList) {
+      if (!r.HasType(ScRangeDataType.Database)) ++nValidCount;
+    }
+    const pList = rDoc.GetRangeName()!;
+    for (const r of pList) {
+      if (!r.HasType(ScRangeDataType.Database) && !pLocalList.findByUpperName(r.GetUpperName())) ++nValidCount;
+    }
+
+    if (nValidCount) {
+      const nStartCol = rStartPos.Col();
+      const nStartRow = rStartPos.Row();
+      const nEndCol = nStartCol + 1;
+      const nEndRow = nStartRow + nValidCount - 1;
+
+      if (lcl_TestEditable(rDoc, null, nTab)) {
+        let pUndoDoc: ScDocument | null = null;
+
+        if (bRecord) {
+          pUndoDoc = new ScDocument(ScDocumentMode.SCDOCMODE_UNDO);
+          pUndoDoc.InitUndo(rDoc, nTab, nTab);
+          rDoc.CopyToDocument(new ScRange(nStartCol, nStartRow, nTab, nEndCol, nEndRow, nTab), InsertDeleteFlags.ALL, false, pUndoDoc);
+        }
+
+        const ppSortArray: ScRangeData[] = [];
+        for (const r of pLocalList) {
+          if (!r.HasType(ScRangeDataType.Database)) ppSortArray.push(r);
+        }
+        for (const r of pList) {
+          if (!r.HasType(ScRangeDataType.Database) && !pLocalList.findByUpperName(r.GetUpperName())) ppSortArray.push(r);
+        }
+        ppSortArray.sort(ScRangeData_QsortNameCompare);
+        let nOutRow = nStartRow;
+        for (let j = 0; j < nValidCount; j++) {
+          const pData = ppSortArray[j]!;
+          const aName = pData.GetName();
+          // adjust relative references to the left column in Excel-compliant way:
+          const aContent = pData.UpdateSymbol(new ScAddress(nStartCol, nOutRow, nTab));
+          const aFormula = '=' + aContent;
+          const aParam = new ScSetStringParam();
+          aParam.setTextInput();
+          rDoc.SetString(new ScAddress(nStartCol, nOutRow, nTab), aName, aParam);
+          rDoc.SetString(new ScAddress(nEndCol, nOutRow, nTab), aFormula, aParam);
+          ++nOutRow;
+        }
+
+        if (bRecord) {
+          const pRedoDoc = new ScDocument(ScDocumentMode.SCDOCMODE_UNDO);
+          pRedoDoc.InitUndo(rDoc, nTab, nTab);
+          rDoc.CopyToDocument(new ScRange(nStartCol, nStartRow, nTab, nEndCol, nEndRow, nTab), InsertDeleteFlags.ALL, false, pRedoDoc);
+
+          this.rDocShell.GetUndoManager().AddUndoAction(new ScUndoListNames(this.rDocShell, new ScRange(nStartCol, nStartRow, nTab, nEndCol, nEndRow, nTab), pUndoDoc!, pRedoDoc));
+        }
+
+        if (!this.AdjustRowHeight(new ScRange(0, nStartRow, nTab, rDoc.MaxCol(), nEndRow, nTab), true, true))
+          this.rDocShell.PostPaint(nStartCol, nStartRow, nTab, nEndCol, nEndRow, nTab, PaintPartFlags.Grid);
+
+        aModificator.SetDocumentModified();
+        bDone = true;
+      } else if (!bApi) this.rDocShell.ErrorMessage(STR_PROTECTIONERR);
+    }
+    return bDone;
   }
 }
 

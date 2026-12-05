@@ -2173,7 +2173,7 @@ export class ScCompiler extends FormulaCompiler {
   }
 
   /** Put relative references of the named expression into the sheet's dimensions (ScRefUpdate::MoveRelWrap). */
-  private MoveRelWrap(): void {
+  MoveRelWrap(): void {
     const lim = this.rDoc.GetSheetLimits();
     const wrap = (r: ScSingleRefData) => {
       if (r.IsColRel()) {
