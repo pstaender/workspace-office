@@ -69,7 +69,7 @@
   }
   .status-funcs { max-width: 50vw; overflow: hidden; text-overflow: ellipsis; color: var(--fg) !important; }
   .status-menu { min-width: 180px; top: auto; }
-  .cell-style-box { height: 28px; max-width: 140px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); }
+  .cell-style-box select { height: 28px; max-width: 140px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); }
   .style-apply { padding-inline: 8px !important; font-size: 12px; border: 1px solid var(--line) !important; }
 
   .calc-dialog {

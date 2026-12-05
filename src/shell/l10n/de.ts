@@ -136,7 +136,7 @@ const de: Catalogue = {
   'link.click': 'Klick öffnet Hyperlink: {link}',
   'fontsize.list': 'Schriftgrößen',
   'fontname.list': 'Schriftarten',
-  'parastyle.list': 'Absatzvorlagen',
+  'parastyle.list': 'Absatzvorlagen', 'cellstyle.list': 'Zellvorlagen',
   'contextmenu.label': 'Kontextmenü',
   'options.ctrlClick': 'Zum Öffnen von Hyperlinks Strg+Klick erforderlich',
   'keys.title': "Tastenkombinationen",
