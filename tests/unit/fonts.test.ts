@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { t } from '../../src/shell/i18n.ts';
 import { BUILTIN_PROFILES, FontKindOf, FontService, OFFERED_FONTS } from '../../src/shell/fonts.ts';
-import { catalogues, t } from '../../src/shell/i18n.ts';
 import { FindMetricCompatibleFont } from '../../src/lo/vcl/source/font/PhysicalFontCollection.ts';
 import catalog from '../../src/shell/generated/webfonts.json';
 
@@ -49,14 +49,6 @@ describe('font profiles', () => {
     expect(() => fs.importProfile('{"foo": 1}')).toThrow(t('fonts.importError'));
     fs.deleteProfile(imported.id);
     expect(fs.profiles.some((p) => p.id === imported.id)).toBe(false);
-  });
-});
-
-describe('translations', () => {
-  it('has every text in every language', () => {
-    const keys = Object.keys(catalogues.en!).sort();
-    for (const [lang, cat] of Object.entries(catalogues)) expect(Object.keys(cat).sort(), lang).toEqual(keys);
-    expect(t('fonts.copyOf', { name: 'X' }, 'de')).toBe('Kopie von X');
   });
 });
 

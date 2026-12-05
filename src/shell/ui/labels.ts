@@ -1,6 +1,6 @@
 // An app's menus, toolbars, notebookbar and command labels, from its generated upstream-ui.json
 // (tools/upstream/gen-ui.ts), with the web shell's own edits; and the keys menus show for them.
-import { t } from '../i18n.ts';
+import { t, uiTranslation } from '../i18n.ts';
 import { KeymapStore, commandForEvent, keyText, menuKeys } from '../keymaps.ts';
 
 export interface MenuEntry { sep?: boolean; cmd?: string; items?: MenuEntry[] }
@@ -77,9 +77,12 @@ export interface UiEdits {
   menusAfter?: Record<string, MenuEntry[]>;
   /** Further upstream commands the app names through t(), besides APP_LABELS. */
   labels?: readonly string[];
+  /** The app whose own labels a translation has (its `modules` and `ribbon` entry: `writer`). */
+  module?: string;
 }
 
-const clean = (s: string) => s.replace(/~/g, '');
+/** A label without its mnemonic: `~File`, and `ファイル(~F)` as vcl's MnemonicGenerator erases it. */
+const clean = (s: string) => s.replace(/\s*\(~[^)]\)/g, '').replace(/~/g, '');
 const base = (cmd: string) => cmd.split('?')[0]!;
 
 export const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
@@ -119,26 +122,31 @@ export function createAppUi(ui: UpstreamUi, keymap: KeymapStore, edits: UiEdits 
     items = items.filter((i, k) => !i.sep || (k > 0 && k < items.length - 1 && !items[k - 1]!.sep));
     return { ...m, items };
   }
-  const labels = ui.labels;
+  /** A command's labels: the translation's fields (Tools > Options > Languages), else upstream's English. */
+  const labelsOf = (cmd: string): CommandLabel | undefined => {
+    const tr = uiTranslation();
+    const own = tr && ((edits.module ? tr.modules[edits.module]?.[cmd] : undefined) ?? tr.commands[cmd]);
+    return own ? { ...ui.labels[cmd], ...own } : ui.labels[cmd];
+  };
 
   /** Mirrors vcl's choice: a popup label wins in menus, then the module's context label. */
   function menuLabel(cmd: string): string {
     if (cmd.startsWith('app:')) return t(`menu.${cmd.slice(4)}`);
     if (APP_LABELS_.has(base(cmd))) return t(`menu.${base(cmd).slice(5)}`);
-    const l = labels[base(cmd)];
+    const l = labelsOf(base(cmd));
     return clean(l?.popup ?? l?.context ?? l?.label ?? cmd.replace('.uno:', ''));
   }
 
   /** A toolbar button's text beside its icon: the command's label, without the dialog ellipsis. */
   function buttonLabel(cmd: string): string {
     if (APP_LABELS_.has(base(cmd))) return t(`button.${base(cmd).slice(5)}`);
-    const l = labels[base(cmd)];
+    const l = labelsOf(base(cmd));
     return clean(l?.label ?? l?.context ?? cmd.replace('.uno:', '')).replace(/\.\.\.$|…$/, '');
   }
 
   function tooltip(cmd: string): string {
     if (APP_LABELS_.has(base(cmd))) return t(`button.${base(cmd).slice(5)}`);
-    const l = labels[base(cmd)];
+    const l = labelsOf(base(cmd));
     return clean(l?.tooltip ?? l?.label ?? cmd.replace('.uno:', ''));
   }
 
@@ -155,7 +163,11 @@ export function createAppUi(ui: UpstreamUi, keymap: KeymapStore, edits: UiEdits 
     menubar,
     popupmenus: ui.popupmenus as Record<string, MenuEntry[]>,
     toolbars: ui.toolbars as Record<string, ToolEntry[]>,
-    notebookbar: ui.notebookbar as RibbonTab[],
+    // The tab labels are read when shown, in the language loaded by then.
+    notebookbar: (ui.notebookbar as RibbonTab[]).map((tab) => ({
+      id: tab.id, contexts: tab.contexts, groups: tab.groups,
+      get label() { return clean((edits.module ? uiTranslation()?.ribbon[edits.module]?.[tab.id] : undefined) ?? tab.label); },
+    })),
     menuLabel, buttonLabel, tooltip, keymap,
     commandForKeyEvent: (e: KeyboardEvent) => commandForEvent(keymap.map, e, isMac),
     shortcutText,

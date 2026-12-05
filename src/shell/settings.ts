@@ -49,6 +49,7 @@ export const appKey = (app: string, name: string): string => `${app}:${name}`;
 /** Friendly names of settings, for defaultSettings.json and the exported settings: name → storage name. */
 export const SETTING_ALIASES: Readonly<Record<string, string>> = {
   menuBarStyle: 'ui-mode',
+  uiLanguage: 'ui-language',
   iconTheme: 'icon-theme',
   autoSave: 'autosave',
   ctrlClickHyperlink: 'ctrlclick',

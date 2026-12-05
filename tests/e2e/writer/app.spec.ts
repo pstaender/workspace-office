@@ -2291,11 +2291,11 @@ test('Menu switches between the classic menus and the ribbon, which follows the 
 
 test.describe('with a German browser', () => {
   test.use({ locale: 'de-DE' });
-  test('the shell speaks the language of the menus, which exist in English only', async ({ page }) => {
+  test('the shell speaks the language of the menus, German', async ({ page }) => {
     const errors = await fresh(page);
-    await page.getByRole('menuitem', { name: 'Menu', exact: true }).click();
-    await expect(page.getByRole('menuitem', { name: 'Classic' })).toBeVisible();
-    await expect(page.getByText('Klassisch')).toHaveCount(0);
+    await page.getByRole('menuitem', { name: 'Menü', exact: true }).click();
+    await expect(page.getByRole('menuitem', { name: 'Klassisch' })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'Datei', exact: true })).toBeVisible();
     expect(errors).toEqual([]);
   });
 });

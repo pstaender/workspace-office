@@ -183,7 +183,7 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
   /** The file the repair query asks about, and its awaited answer (RequestPackageReparation). */
   repairQuery: { name: string; resolve: (repair: boolean) => void } | null = null;
   /** A yes/no message dialog (weld::MessageDialogController) and its awaited answer. */
-  messageQuery: { title: string; text: string; resolve: (yes: boolean) => void } | null = null;
+  messageQuery: { title: string; text: string; yes?: string; no?: string; resolve: (yes: boolean) => void } | null = null;
   /** The password request of a file being opened (uui's PasswordDialog) and its awaited answer, null when cancelled. */
   passwordQuery: { name: string; reenter: boolean; resolve: (password: string | null) => void } | null = null;
   /** The Set Password dialog (cui's PasswordToOpenModifyDialog) and its awaited answer; `allowEmpty` removes the password. */
@@ -491,10 +491,24 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
     this.install(this.newDoc(), 'Untitled', newId(), null);
   }
 
-  /** Asks a yes/no question in a message dialog; No, Escape and closing answer false. */
-  queryYesNo(title: string, text: string): Promise<boolean> {
+  /**
+   * Asks a yes/no question in a message dialog; No, Escape and closing answer false. The buttons
+   * can be named (`yes`, `no`) instead of Yes and No.
+   */
+  queryYesNo(title: string, text: string, yes?: string, no?: string): Promise<boolean> {
     this.messageQuery?.resolve(false);
-    return new Promise<boolean>((resolve) => { this.messageQuery = { title, text, resolve }; this.setDialog('query'); });
+    return new Promise<boolean>((resolve) => { this.messageQuery = { title, text, yes, no, resolve }; this.setDialog('query'); });
+  }
+
+  /**
+   * After the user interface's language changed (Tools > Options > Languages): svtools'
+   * RestartDialog with its reason_language_change. Restarting stores the document and reloads the page.
+   */
+  async queryRestartForLanguage(): Promise<void> {
+    const product = getProductName();
+    if (!(await this.queryYesNo(t('restart.title', { product }), t('restart.language', { product }), t('restart.now'), t('restart.later')))) return;
+    this.flushSave();
+    location.reload();
   }
 
   /** The yes/no query's answer. */

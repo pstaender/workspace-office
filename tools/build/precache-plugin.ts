@@ -24,7 +24,9 @@ export function precacheServiceWorker(): Plugin {
         .filter((f) => f.isFile() && !f.name.startsWith('.'))
         .map((f) => relative(fileURLToPath(publicDir), join(f.parentPath, f.name)).split(sep).join('/'))
         .filter((f) => !onDemand.has(f.split('/')[0]!));
-      const files = [...new Set([...Object.keys(bundle), ...publicFiles])].filter((f) => f !== 'sw.js').sort();
+      // Nor the user interface's translations (src/shell/generated/l10n): the chosen one is cached when loaded.
+      const translation = (f: string) => { const item = bundle[f]; return item?.type === 'chunk' && !!item.facadeModuleId?.includes('/generated/l10n/'); };
+      const files = [...new Set([...Object.keys(bundle), ...publicFiles])].filter((f) => f !== 'sw.js' && !translation(f)).sort();
       // Each page (the Start Center, every app) is also cached by its directory's URL, which is
       // what a navigation requests.
       const pages = files.filter((f) => f.endsWith('index.html')).map((f) => `./${f.slice(0, -'index.html'.length)}`);

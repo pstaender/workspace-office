@@ -105,6 +105,15 @@ both read each other's.
 | A custom property's value that does not match its type asks in a message box whether to store it as text. | The question is shown inside the Custom Properties page, with OK and Cancel. | A second modal dialog would close File > Properties. |
 | The duration of a custom property is edited in a dialog opened from its field. | The years, months, days, hours, minutes, seconds and milliseconds are edited in the line itself. | Fewer nested dialogs. |
 
+## User interface language (Tools > Options > Languages)
+
+| LibreOffice | Here | Why |
+| --- | --- | --- |
+| The user interface language's Default is the system's language; the other languages are the installed language packs. | Default is the **browser's language** (the first of its languages there is a translation for); the list has every language LibreOffice is localised into (its `completelangiso`), each translation loaded when chosen. | A browser has no language packs to install. |
+| The language list names each language in the user interface's language. | Each language's own name follows in parentheses where it differs (German (Deutsch)). | One can find one's language again after choosing one that cannot be read. |
+| A changed language asks to restart LibreOffice (Restart Now, Restart Later). | Restart Now reloads the page. The setting is shared by every app of the suite and applies to each when it is next opened. | |
+| — | The web version's own texts (its menus, dialogs and messages) are in English, German, French and Spanish; in other languages they are LibreOffice's translation of the same English text where LibreOffice has one, else English. | They are not in LibreOffice's translations; a wording of the web version's own is translated by hand ([src/shell/l10n](src/shell/l10n)). |
+
 ## Menus, toolbars and look
 
 | LibreOffice | Here | Why |
