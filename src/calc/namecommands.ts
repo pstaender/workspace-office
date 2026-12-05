@@ -26,6 +26,8 @@ export const NAME_COMMANDS: CommandTable<Controller> = {
   '.uno:AddName': { exec: (c) => { if (c.edit) c.commitEdit('none'); c.setDialog('definename'); } },
   // FID_INSERT_NAME: Insert Names (F3), also while typing a formula
   '.uno:InsertName': { exec: (c) => c.setDialog('insertname') },
+  // the Sheet menu's entry, whose TargetURL is .uno:InsertName (CalcCommands.xcu)
+  '.uno:SheetInsertName': { exec: (c) => c.setDialog('insertname') },
   // FID_USE_NAME: Create Names from labels, for a simple selection
   '.uno:CreateNames': {
     exec: (c) => { if (c.edit) c.commitEdit('none'); c.setDialog('createnames'); },

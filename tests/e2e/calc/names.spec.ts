@@ -86,7 +86,7 @@ test('Define, Manage, Insert and Create names', async ({ page }) => {
 
   // Paste All lists the names
   await select(page, 'G1');
-  await run(page, '.uno:InsertName');
+  await run(page, '.uno:SheetInsertName');
   await ins.getByRole('button', { name: 'Paste All' }).click();
   expect(await model<string[]>(page, '[0,1,2].map((r) => d.GetString(6, r, 0))')).toEqual(['Feb', 'first', 'Jan']);
   expect(errors).toEqual([]);
