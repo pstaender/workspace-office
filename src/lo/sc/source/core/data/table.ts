@@ -13,11 +13,13 @@
 // table5.cxx: manual breaks, the automatic breaks UpdatePageBreaks distributes over the page
 // size ScPrintFunc sets, and the print area functions ScPrintFunc uses (GetPrintArea,
 // GetPrintAreaHor/Ver, ExtendPrintArea, which measures the text with a TextMeasurer instead
-// of an output device). Outlines, protection details, scenarios and draw objects are left out.
+// of an output device). The outline table (table2.cxx's SetOutlineTable, StartOutlineTable,
+// UpdateOutlineCol/Row, DoAutoOutline, and table5.cxx's LastHiddenColRow) follows inserted and
+// deleted rows and columns. Protection details, scenarios and draw objects are left out.
 import { EditTextObject } from '../../../../editeng/source/editeng/editobj.ts';
 import { FormulaGrammar } from '../../../../include/formula/grammar.ts';
 import { ScAddress, ScRange, type SCCOL, type SCROW, type SCTAB } from '../../../inc/address.ts';
-import { CELLTYPE_NONE, ScRefCellValue, type CellType, type ScCellData } from '../../../inc/cellvalue.ts';
+import { CELLTYPE_FORMULA, CELLTYPE_NONE, ScRefCellValue, type CellType, type ScCellData } from '../../../inc/cellvalue.ts';
 import { CRFlags, HasAttrFlags, InsertDeleteFlags, STD_COL_WIDTH, ScMoveDirection } from '../../../inc/global.ts';
 import { SC_TABSTART_NONE, SCCOL_REPEAT_NONE, SCROW_REPEAT_NONE } from '../../../inc/address.ts';
 import { GetPrintOptions } from '../../../inc/printopt.ts';
@@ -35,6 +37,7 @@ import { ScFormulaCell } from './formulacell.ts';
 import type { ScDBData } from '../tool/dbdata.ts';
 import { ScConditionalFormatList } from './conditio.ts';
 import { ScFlatSegments, SumValues } from './segmenttree.ts';
+import { ScOutlineTable } from './olinetab.ts';
 import type { ScDocument } from './document.ts';
 
 /** ScGlobal::nStdRowHeight: the default row height in twips (0.45 cm for a 10 pt font). */
@@ -59,6 +62,7 @@ export class ScTable {
   private mpHiddenRows: ScFlatSegments<boolean>;
   private mpFilteredRows: ScFlatSegments<boolean>;
   private pDBDataNoName: ScDBData | null = null;
+  private pOutlineTable: ScOutlineTable | null = null;
   private mpCondFormatList = new ScConditionalFormatList();
   /** CRFlags per row (ManualSize). */
   private pRowFlags: ScFlatSegments<number>;
@@ -314,6 +318,8 @@ export class ScTable {
   /** Whether nSize rows can be inserted (no data would be pushed beyond the last row). */
   TestInsertRow(nStartCol: SCCOL, nEndCol: SCCOL, nStartRow: SCROW, nSize: number): boolean {
     if (nStartRow + nSize > this.rDocument.MaxRow()) return false;
+    if (nStartCol === 0 && nEndCol === this.rDocument.MaxCol() && this.pOutlineTable)
+      if (!this.pOutlineTable.TestInsertRow(nSize, this.rDocument.MaxRow())) return false;
     const nLast = this.rDocument.MaxRow() - nSize + 1;
     for (let i = nStartCol; i <= Math.min(nEndCol, this.aCol.length - 1); i++) if (!this.aCol[i]!.IsEmptyBlock(nLast, this.rDocument.MaxRow())) return false;
     return true;
@@ -327,6 +333,8 @@ export class ScTable {
       this.mpHiddenRows.insertSegment(nStartRow, nSize);
       this.mpFilteredRows.insertSegment(nStartRow, nSize, false);
 
+      if (this.pOutlineTable) this.pOutlineTable.InsertRow(nStartRow, nSize);
+
       if (this.maRowManualBreaks.size) {
         // Copy all breaks up to nStartRow (non-inclusive), and shift the rest by nSize.
         this.maRowManualBreaks = new Set([...this.maRowManualBreaks].map((r) => (r < nStartRow ? r : r + nSize)).filter((r) => r <= this.rDocument.MaxRow()));
@@ -338,6 +346,8 @@ export class ScTable {
 
   DeleteRow(nStartCol: SCCOL, nEndCol: SCCOL, nStartRow: SCROW, nSize: number): void {
     if (nStartCol === 0 && nEndCol === this.rDocument.MaxCol()) {
+      if (this.pOutlineTable) this.pOutlineTable.DeleteRow(nStartRow, nSize);
+
       this.mpRowHeights.removeSegment(nStartRow, nStartRow + nSize - 1);
       this.pRowFlags.removeSegment(nStartRow, nStartRow + nSize - 1);
       this.mpHiddenRows.removeSegment(nStartRow, nStartRow + nSize - 1);
@@ -356,6 +366,7 @@ export class ScTable {
   /** Whether nSize columns can be inserted. */
   TestInsertCol(nStartRow: SCROW, nEndRow: SCROW, nSize: number): boolean {
     if (nSize > this.rDocument.MaxCol()) return false;
+    if (nStartRow === 0 && nEndRow === this.rDocument.MaxRow() && this.pOutlineTable && !this.pOutlineTable.TestInsertCol(nSize, this.rDocument.MaxCol())) return false;
     for (let i = this.rDocument.MaxCol() - nSize + 1; i < this.aCol.length; i++) if (!this.aCol[i]!.IsEmptyBlock(nStartRow, nEndRow)) return false;
     return true;
   }
@@ -365,6 +376,7 @@ export class ScTable {
     if (nStartRow === 0 && nEndRow === this.rDocument.MaxRow()) {
       this.mpColWidth.insertSegment(nStartCol, nSize);
       this.mpHiddenCols.insertSegment(nStartCol, nSize);
+      if (this.pOutlineTable) this.pOutlineTable.InsertCol(nStartCol, nSize);
       if (this.maColManualBreaks.size) {
         this.maColManualBreaks = new Set([...this.maColManualBreaks].map((c) => (c < nStartCol ? c : c + nSize)).filter((c) => c <= nMaxCol));
       }
@@ -416,6 +428,7 @@ export class ScTable {
     if (nStartRow === 0 && nEndRow === this.rDocument.MaxRow()) {
       this.mpColWidth.removeSegment(nStartCol, nStartCol + nSize - 1);
       this.mpHiddenCols.removeSegment(nStartCol, nStartCol + nSize - 1);
+      if (this.pOutlineTable) this.pOutlineTable.DeleteCol(nStartCol, nSize);
       if (this.maColManualBreaks.size) {
         this.maColManualBreaks = new Set([...this.maColManualBreaks].filter((c) => c < nStartCol || c > nStartCol + nSize - 1).map((c) => (c < nStartCol ? c : c - nSize)));
       }
@@ -725,6 +738,11 @@ export class ScTable {
 
       nStartRow = nEndRow + 1;
     }
+
+    //  #i12341# For Show/Hide rows, the outlines are updated separately from the outside.
+    //  For filtering, the changes aren't visible to the caller, so UpdateOutlineRow has
+    //  to be done here.
+    if (this.pOutlineTable) this.UpdateOutlineRow(nRow1, nRow2, bShow);
   }
 
   /** The conditional formats of the sheet (mpCondFormatList). */
@@ -741,6 +759,103 @@ export class ScTable {
     for (const r of this.mpHiddenRows.runs(nStartRow, nEndRow)) if (!r.mnValue) n += r.mnPos2 - r.mnPos1 + 1;
     return n;
   }
+  /** The last hidden column or row of the run at nPos, SCCOLROW_MAX if it is visible
+      (LastHiddenColRow, ScTableFilterData::lastHiddenColRow). */
+  LastHiddenColRow(nPos: number, bCol: boolean): number {
+    const r = (bCol ? this.mpHiddenCols : this.mpHiddenRows).getRangeData(nPos);
+    return r.mnValue ? r.mnPos2 : 0x7fffffff;
+  }
+
+  // --- outlines (table2.cxx) ---------------------------------------------------------------------
+
+  GetOutlineTable(): ScOutlineTable | null { return this.pOutlineTable; }
+
+  /** Replace the outline table by a copy of pNewOutline; returns whether the depths changed. */
+  SetOutlineTable(pNewOutline: ScOutlineTable | null): boolean {
+    let nOldSizeX = 0;
+    let nOldSizeY = 0;
+    let nNewSizeX = 0;
+    let nNewSizeY = 0;
+
+    if (this.pOutlineTable) {
+      nOldSizeX = this.pOutlineTable.GetColArray().GetDepth();
+      nOldSizeY = this.pOutlineTable.GetRowArray().GetDepth();
+      this.pOutlineTable = null;
+    }
+
+    if (pNewOutline) {
+      this.pOutlineTable = new ScOutlineTable(pNewOutline);
+      nNewSizeX = this.pOutlineTable.GetColArray().GetDepth();
+      nNewSizeY = this.pOutlineTable.GetRowArray().GetDepth();
+    }
+
+    return nNewSizeX !== nOldSizeX || nNewSizeY !== nOldSizeY; // changed size?
+  }
+
+  StartOutlineTable(): void {
+    if (!this.pOutlineTable) this.pOutlineTable = new ScOutlineTable();
+  }
+
+  UpdateOutlineCol(nStartCol: SCCOL, nEndCol: SCCOL, bShow: boolean): boolean {
+    if (this.pOutlineTable) return this.pOutlineTable.GetColArray().ManualAction(nStartCol, nEndCol, bShow, this, true);
+    return false;
+  }
+
+  UpdateOutlineRow(nStartRow: SCROW, nEndRow: SCROW, bShow: boolean): boolean {
+    if (this.pOutlineTable) return this.pOutlineTable.GetRowArray().ManualAction(nStartRow, nEndRow, bShow, this, false);
+    return false;
+  }
+
+  /** Auto-Outline: groups from the formulas that sum up the rows above or the columns beside them. */
+  DoAutoOutline(nStartCol: SCCOL, nStartRow: SCROW, nEndCol: SCCOL, nEndRow: SCROW): void {
+    const DiffSign = (a: number, b: number): number => (a < b ? -1 : a > b ? 1 : 0);
+
+    let nCol: SCCOL;
+    let nRow: SCROW;
+    let bFound: boolean;
+
+    nEndCol = this.ClampToAllocatedColumns(nEndCol);
+
+    this.StartOutlineTable();
+
+    // Rows
+
+    const aUsed = new Set<SCROW>();
+    for (nCol = nStartCol; nCol <= nEndCol; nCol++) this.aCol[nCol]!.ForEachCell(nStartRow, nEndRow, (r) => aUsed.add(r));
+
+    const rRowArray = this.pOutlineTable!.GetRowArray();
+    for (const nUsedRow of [...aUsed].sort((a, b) => a - b)) {
+      nRow = nUsedRow;
+      bFound = false;
+      for (nCol = nStartCol; nCol <= nEndCol && !bFound; nCol++) {
+        if (this.aCol[nCol]!.GetCellType(nRow) !== CELLTYPE_FORMULA) continue;
+
+        const aRef = this.aCol[nCol]!.GetFormulaCell(nRow)!.HasRefListExpressibleAsOneReference();
+        if (!aRef) continue;
+
+        if (aRef.aStart.Col() === nCol && aRef.aEnd.Col() === nCol && aRef.aStart.Tab() === this.nTab && aRef.aEnd.Tab() === this.nTab && DiffSign(aRef.aStart.Row(), nRow) === DiffSign(aRef.aEnd.Row(), nRow)) {
+          if (rRowArray.Insert(aRef.aStart.Row(), aRef.aEnd.Row()).bRet) bFound = true;
+        }
+      }
+    }
+
+    // Column
+    const rColArray = this.pOutlineTable!.GetColArray();
+    for (nCol = nStartCol; nCol <= nEndCol; nCol++) {
+      if (this.aCol[nCol]!.IsEmptyData()) continue;
+
+      // OutlineArrayFinder
+      this.aCol[nCol]!.ForEachCell(nStartRow, nEndRow, (nRow2, p) => {
+        if (!(p instanceof ScFormulaCell)) return;
+        const aRef = p.HasRefListExpressibleAsOneReference();
+        if (!aRef) return;
+        if (aRef.aStart.Row() !== nRow2 || aRef.aEnd.Row() !== nRow2 || aRef.aStart.Tab() !== this.nTab || aRef.aEnd.Tab() !== this.nTab) return;
+        if (DiffSign(aRef.aStart.Col(), nCol) !== DiffSign(aRef.aEnd.Col(), nCol)) return;
+        rColArray.Insert(aRef.aStart.Col(), aRef.aEnd.Col());
+      });
+    }
+  }
+
   /** The last hidden row of the run starting at nRow, -1 if nRow is visible. */
   LastHiddenRow(nRow: SCROW): SCROW {
     const r = this.mpHiddenRows.getRangeData(nRow);
@@ -1489,6 +1604,9 @@ export class ScTable {
       else if (nFlags & InsertDeleteFlags.ATTRIB) pDestTab.FetchColumn(i)?.pAttrArray.DeleteArea(nRow1, nRow2);
     }
     if (bColRowFlags) this.CopyColRowFlags(nCol1, nRow1, nCol2, nRow2, pDestTab);
+
+    if (nFlags & InsertDeleteFlags.OUTLINE) // also only when bColRowFlags
+      pDestTab.SetOutlineTable(this.pOutlineTable);
   }
 
   /** Copy column widths, row heights and hidden states (for whole columns/rows of the block). */

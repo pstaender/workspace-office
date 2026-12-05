@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
 // @upstream sc/source/ui/inc/dbfunc.hxx reduced
 // @upstream sc/source/ui/view/dbfunc.cxx partial
+// @upstream sc/source/ui/view/dbfunc3.cxx partial
 // ScDBFunc: the view's database functions: the database range of the selection (GetDBData),
 // sorting (Sort), filtering (Query), the AutoFilter buttons (ToggleAutoFilter, HideAutoFilter,
 // ClearAutoFilter), through ScDBDocFunc with undo. The question whether the first row is a header
 // and the "no data" message are handed to the caller (fnQueryHeader, ErrorMessage) instead of
-// message boxes. Subtotals, outlines, pivot tables and database import are left out.
+// message boxes. From dbfunc3.cxx the outline functions (MakeOutline to HideMarkedOutlines), without
+// the LibreOfficeKit notifications. Pivot tables and database import are left out.
 import { ScRange, type SCROW, type SCTAB } from '../../../inc/address.ts';
 import { ScGetDBMode, ScGetDBSelection } from '../../../inc/global.ts';
 import { ScQueryParam } from '../../../inc/queryparam.ts';
@@ -17,12 +19,15 @@ import { PaintPartFlags, ScDocShellModificator } from '../docshell/docsh.ts';
 import type { ScInputOptions } from '../../../inc/inputopt.ts';
 import { ScSortParam } from '../../../inc/sortparam.ts';
 import { ScDBDocFunc } from '../docshell/dbdocfun.ts';
+import { ScOutlineDocFunc } from '../docshell/olinefun.ts';
+import { ScSubOutlineIterator, type ScOutlineEntry } from '../../core/data/olinetab.ts';
 import type { ScDocShell } from '../docshell/docsh.ts';
 import { ScViewFunc } from './viewfunc.ts';
 import { ScMarkType, type ScViewData } from './viewdata.ts';
 
 const STR_UNDO_QUERY = 'Filter';
 const STR_ERR_AUTOFILTER = 'The range does not contain column headers.\nDo you want the first line to be used as column header?';
+const STR_NOMULTISELECT = "This function cannot be used with multiple selections.";
 const STR_ERR_AUTOFILTER_NODATA = 'Range does not contain data.';
 
 /** Asks whether the first row of the range is a header (STR_MSSG_MAKEAUTOFILTER_0); calls back with the answer. */
@@ -303,5 +308,221 @@ export class ScDBFunc extends ScViewFunc {
     aParam.bInplace = true;
 
     this.Query(aParam, null, true);
+  }
+
+  //          outliner
+
+  // create outline grouping
+
+  MakeOutline(bColumns: boolean, bRecord = true): void {
+    const { eMarkType, rRange: aRange } = this.GetViewData().GetSimpleArea();
+    if (eMarkType === ScMarkType.SC_MARK_SIMPLE) {
+      const pDocSh = this.GetViewData().GetDocShell();
+      const aFunc = new ScOutlineDocFunc(pDocSh);
+      aFunc.MakeOutline(aRange, bColumns, bRecord, false);
+    } else this.GetViewData().GetDocShell().ErrorMessage(STR_NOMULTISELECT);
+  }
+
+  // delete outline grouping
+
+  RemoveOutline(bColumns: boolean, bRecord = true): void {
+    const { eMarkType, rRange: aRange } = this.GetViewData().GetSimpleArea();
+    if (eMarkType === ScMarkType.SC_MARK_SIMPLE) {
+      const pDocSh = this.GetViewData().GetDocShell();
+      const aFunc = new ScOutlineDocFunc(pDocSh);
+      aFunc.RemoveOutline(aRange, bColumns, bRecord, false);
+    } else this.GetViewData().GetDocShell().ErrorMessage(STR_NOMULTISELECT);
+  }
+
+  //  menu status: delete outlines
+
+  TestRemoveOutline(): { rCol: boolean; rRow: boolean } {
+    let bColFound = false;
+    let bRowFound = false;
+
+    const { eMarkType, rRange } = this.GetViewData().GetSimpleArea();
+    if (eMarkType === ScMarkType.SC_MARK_SIMPLE) {
+      const nStartCol = rRange.aStart.Col(), nStartRow = rRange.aStart.Row(), nStartTab = rRange.aStart.Tab();
+      const nEndCol = rRange.aEnd.Col(), nEndRow = rRange.aEnd.Row();
+      const nTab = nStartTab;
+      const rDoc = this.GetViewData().GetDocument();
+      const pTable = rDoc.GetOutlineTable(nTab);
+      if (pTable) {
+        let pEntry: ScOutlineEntry | null;
+        let nStart: number;
+        let nEnd: number;
+        const bColMarked = nStartRow === 0 && nEndRow === rDoc.MaxRow();
+        const bRowMarked = nStartCol === 0 && nEndCol === rDoc.MaxCol();
+
+        // columns
+
+        if (!bRowMarked || bColMarked) { // not when entire rows are marked
+          const aColIter = new ScSubOutlineIterator(pTable.GetColArray());
+          while (!bColFound) {
+            pEntry = aColIter.GetNext();
+            if (!pEntry) break;
+            nStart = pEntry.GetStart();
+            nEnd = pEntry.GetEnd();
+            if (nStartCol <= nEnd && nEndCol >= nStart) bColFound = true;
+          }
+        }
+
+        // rows
+
+        if (!bColMarked || bRowMarked) { // not when entire columns are marked
+          const aRowIter = new ScSubOutlineIterator(pTable.GetRowArray());
+          while (!bRowFound) {
+            pEntry = aRowIter.GetNext();
+            if (!pEntry) break;
+            nStart = pEntry.GetStart();
+            nEnd = pEntry.GetEnd();
+            if (nStartRow <= nEnd && nEndRow >= nStart) bRowFound = true;
+          }
+        }
+      }
+    }
+
+    return { rCol: bColFound, rRow: bRowFound };
+  }
+
+  RemoveAllOutlines(bRecord = true): void {
+    const nTab = this.GetViewData().CurrentTabForData();
+    const pDocSh = this.GetViewData().GetDocShell();
+    const aFunc = new ScOutlineDocFunc(pDocSh);
+
+    aFunc.RemoveAllOutlines(nTab, bRecord);
+  }
+
+  // auto outlines
+
+  AutoOutline(): void {
+    const rDoc = this.GetViewData().GetDocument();
+    const nTab = this.GetViewData().CurrentTabForData();
+    let aRange = new ScRange(0, 0, nTab, rDoc.MaxCol(), rDoc.MaxRow(), nTab); // the complete sheet, if nothing is marked
+    const rMark = this.GetViewData().GetMarkData();
+    if (rMark.IsMarked() || rMark.IsMultiMarked()) {
+      rMark.MarkToMulti();
+      aRange = rMark.GetMultiMarkArea().clone();
+    }
+
+    const pDocSh = this.GetViewData().GetDocShell();
+    const aFunc = new ScOutlineDocFunc(pDocSh);
+    aFunc.AutoOutline(aRange, true);
+  }
+
+  // select outline level
+
+  SelectLevel(bColumns: boolean, nLevel: number, bRecord = true): void {
+    const nTab = this.GetViewData().CurrentTabForData();
+    const pDocSh = this.GetViewData().GetDocShell();
+    const aFunc = new ScOutlineDocFunc(pDocSh);
+
+    aFunc.SelectLevel(nTab, bColumns, nLevel, bRecord, true /*bPaint*/);
+  }
+
+  // show individual outline groups
+
+  SetOutlineState(bColumns: boolean, nLevel: number, nEntry: number, bHidden: boolean): void {
+    const nHeadEntry = -1;
+    if (nEntry === nHeadEntry) this.SelectLevel(bColumns, nLevel);
+    else {
+      if (!bHidden) this.ShowOutline(bColumns, nLevel, nEntry);
+      else this.HideOutline(bColumns, nLevel, nEntry);
+    }
+  }
+
+  ShowOutline(bColumns: boolean, nLevel: number, nEntry: number, bRecord = true, bPaint = true): void {
+    const nTab = this.GetViewData().CurrentTabForData();
+    const pDocSh = this.GetViewData().GetDocShell();
+    const aFunc = new ScOutlineDocFunc(pDocSh);
+
+    aFunc.ShowOutline(nTab, bColumns, nLevel, nEntry, bRecord, bPaint);
+  }
+
+  // hide individual outline groups
+
+  HideOutline(bColumns: boolean, nLevel: number, nEntry: number, bRecord = true, bPaint = true): void {
+    const nTab = this.GetViewData().CurrentTabForData();
+    const pDocSh = this.GetViewData().GetDocShell();
+    const aFunc = new ScOutlineDocFunc(pDocSh);
+
+    aFunc.HideOutline(nTab, bColumns, nLevel, nEntry, bRecord, bPaint);
+  }
+
+  // menu status: show/hide marked range
+
+  OutlinePossible(bHide: boolean): boolean {
+    let bEnable = false;
+
+    const { eMarkType, rRange } = this.GetViewData().GetSimpleArea();
+    if (eMarkType === ScMarkType.SC_MARK_SIMPLE) {
+      const nStartCol = rRange.aStart.Col(), nStartRow = rRange.aStart.Row();
+      const nEndCol = rRange.aEnd.Col(), nEndRow = rRange.aEnd.Row();
+      const rDoc = this.GetViewData().GetDocument();
+      const nTab = this.GetViewData().CurrentTabForData();
+      const pTable = rDoc.GetOutlineTable(nTab);
+      if (pTable) {
+        let nStart: number;
+        let nEnd: number;
+
+        // columns
+
+        const aColIter = new ScSubOutlineIterator(pTable.GetColArray());
+        while (!bEnable) {
+          const pEntry = aColIter.GetNext();
+          if (!pEntry) break;
+          nStart = pEntry.GetStart();
+          nEnd = pEntry.GetEnd();
+          if (bHide) {
+            if (nStartCol <= nEnd && nEndCol >= nStart)
+              if (!pEntry.IsHidden()) bEnable = true;
+          } else {
+            if (nStart >= nStartCol && nEnd <= nEndCol)
+              if (pEntry.IsHidden()) bEnable = true;
+          }
+        }
+
+        // rows
+
+        const aRowIter = new ScSubOutlineIterator(pTable.GetRowArray());
+        for (;;) {
+          const pEntry = aRowIter.GetNext();
+          if (!pEntry) break;
+          nStart = pEntry.GetStart();
+          nEnd = pEntry.GetEnd();
+          if (bHide) {
+            if (nStartRow <= nEnd && nEndRow >= nStart)
+              if (!pEntry.IsHidden()) bEnable = true;
+          } else {
+            if (nStart >= nStartRow && nEnd <= nEndRow)
+              if (pEntry.IsHidden()) bEnable = true;
+          }
+        }
+      }
+    }
+
+    return bEnable;
+  }
+
+  // show marked range
+
+  ShowMarkedOutlines(bRecord = true): void {
+    const { eMarkType, rRange: aRange } = this.GetViewData().GetSimpleArea();
+    if (eMarkType === ScMarkType.SC_MARK_SIMPLE) {
+      const pDocSh = this.GetViewData().GetDocShell();
+      const aFunc = new ScOutlineDocFunc(pDocSh);
+      aFunc.ShowMarkedOutlines(aRange, bRecord);
+    } else this.GetViewData().GetDocShell().ErrorMessage(STR_NOMULTISELECT);
+  }
+
+  // hide marked range
+
+  HideMarkedOutlines(bRecord = true): void {
+    const { eMarkType, rRange: aRange } = this.GetViewData().GetSimpleArea();
+    if (eMarkType === ScMarkType.SC_MARK_SIMPLE) {
+      const pDocSh = this.GetViewData().GetDocShell();
+      const aFunc = new ScOutlineDocFunc(pDocSh);
+      aFunc.HideMarkedOutlines(aRange, bRecord);
+    } else this.GetViewData().GetDocShell().ErrorMessage(STR_NOMULTISELECT);
   }
 }

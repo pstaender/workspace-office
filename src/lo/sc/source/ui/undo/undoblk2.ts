@@ -2,12 +2,13 @@
 // @upstream sc/source/ui/undo/undoblk2.cxx reduced
 // ScUndoWidthOrHeight: undo of column widths and row heights. Redo calls ScDocFunc's
 // SetWidthOrHeight without recording (upstream goes through the view, which then also selects
-// the sheet). Outlines, the drawing layer and the LOK notifications are left out.
+// the sheet). The drawing layer and the LOK notifications are left out.
 import type { SCCOLROW, SCTAB } from '../../../inc/address.ts';
 import { ScRange } from '../../../inc/address.ts';
 import { InsertDeleteFlags, ScSizeMode } from '../../../inc/global.ts';
 import type { ScMarkData } from '../../../inc/markdata.ts';
 import type { ScDocument } from '../../core/data/document.ts';
+import type { ScOutlineTable } from '../../core/data/olinetab.ts';
 import { PaintPartFlags, type ScDocShell } from '../docshell/docsh.ts';
 import type { ColRowSpan } from '../docshell/docfunc.ts';
 import { ScSimpleUndo } from './undobase.ts';
@@ -25,11 +26,12 @@ export class ScUndoWidthOrHeight extends ScSimpleUndo {
   private nEndTab: SCTAB;
   private pUndoDoc: ScDocument;
   private maRanges: ColRowSpan[];
+  private pUndoTab: ScOutlineTable | null;
   private nNewSize: number;
   private bWidth: boolean;
   private eMode: ScSizeMode;
 
-  constructor(rNewDocShell: ScDocShell, rMark: ScMarkData, nNewStart: SCCOLROW, nNewStartTab: SCTAB, nNewEnd: SCCOLROW, nNewEndTab: SCTAB, pNewUndoDoc: ScDocument, rRanges: ColRowSpan[], eNewMode: ScSizeMode, nNewSizeTwips: number, bNewWidth: boolean) {
+  constructor(rNewDocShell: ScDocShell, rMark: ScMarkData, nNewStart: SCCOLROW, nNewStartTab: SCTAB, nNewEnd: SCCOLROW, nNewEndTab: SCTAB, pNewUndoDoc: ScDocument, rRanges: ColRowSpan[], pNewUndoTab: ScOutlineTable | null, eNewMode: ScSizeMode, nNewSizeTwips: number, bNewWidth: boolean) {
     super(rNewDocShell);
     this.aMarkData = rMark.clone();
     this.nStart = nNewStart;
@@ -38,6 +40,7 @@ export class ScUndoWidthOrHeight extends ScSimpleUndo {
     this.nEndTab = nNewEndTab;
     this.pUndoDoc = pNewUndoDoc;
     this.maRanges = rRanges.map((r) => ({ ...r }));
+    this.pUndoTab = pNewUndoTab;
     this.nNewSize = nNewSizeTwips;
     this.bWidth = bNewWidth;
     this.eMode = eNewMode;
@@ -53,6 +56,10 @@ export class ScUndoWidthOrHeight extends ScSimpleUndo {
 
     const rDoc = this.rDocShell.GetDocument();
     const nPaintStart = this.nStart > 0 ? this.nStart - 1 : 0;
+
+    //! outlines from all tables?
+    if (this.pUndoTab) // Outlines are included when saving ?
+      rDoc.SetOutlineTable(this.nStartTab, this.pUndoTab);
 
     const nTabCount = rDoc.GetTableCount();
     for (const rTab of this.aMarkData) {

@@ -644,6 +644,24 @@ function CondFormatManager({ c }: { c: Controller }) {
   );
 }
 
+/** Group and Ungroup (groupdialog.ui and ungroupdialog.ui, ScGroupDlg): rows or columns, rows preselected. */
+function GroupDlg({ c, bUnGroup }: { c: Controller; bUnGroup: boolean }) {
+  return (
+    <FormDialog c={c} title={t(bUnGroup ? 'calc.ungroup' : 'calc.group')} onSubmit={(f) => {
+      const bColumn = f.get('include') === 'cols';
+      if (bUnGroup) c.view.RemoveOutline(bColumn);
+      else c.view.MakeOutline(bColumn);
+      const e = c.sh.GetLastError();
+      if (e) { c.setMessage(e); c.sh.ClearLastError(); }
+    }}>
+      <fieldset><legend>{t(bUnGroup ? 'calc.groupDeactivate' : 'calc.groupInclude')}</legend>
+        <label><input type="radio" name="include" value="rows" defaultChecked autoFocus /> {t('calc.groupRows')}</label>
+        <label><input type="radio" name="include" value="cols" /> {t('calc.groupColumns')}</label>
+      </fieldset>
+    </FormDialog>
+  );
+}
+
 export function DataDialogs({ c }: { c: Controller }) {
   switch (c.dialog) {
     case 'condformat': return <CondFormat c={c} />;
@@ -654,6 +672,8 @@ export function DataDialogs({ c }: { c: Controller }) {
     case 'standardfilter': return <StandardFilter c={c} />;
     case 'definedb': return <DefineDB c={c} />;
     case 'selectdb': return <SelectDB c={c} />;
+    case 'group': return <GroupDlg c={c} bUnGroup={false} />;
+    case 'ungroup': return <GroupDlg c={c} bUnGroup />;
     default: return null;
   }
 }

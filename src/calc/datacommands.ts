@@ -1,6 +1,7 @@
 // The Data menu's commands (ScCellShell::ExecuteDB and GetDBState, cellsh2.cxx): AutoFilter,
 // the standard filter, removing and hiding filters, defining and selecting database ranges,
-// subtotals and validity. Kept apart from commands.ts so the Data features stay together.
+// subtotals, validity and Group and Outline (ScCellShell::ExecuteEdit's SID_OUTLINE_*, cellsh1.cxx,
+// and ScTabViewShell::Execute's SID_AUTO_OUTLINE and SID_OUTLINE_DELETEALL). Kept apart from commands.ts so the Data features stay together.
 import type { CommandTable } from '@shell/commands.ts';
 import { t } from '@shell/i18n.ts';
 import type { Controller } from './controller.ts';
@@ -84,6 +85,44 @@ export const DATA_COMMANDS: CommandTable<Controller> = {
   // SID_DEFINE_DBNAME, SID_SELECT_DB
   '.uno:DefineDBName': { exec: (c) => c.setDialog('definedb'), enabled: notEditing },
   '.uno:SelectDB': { exec: (c) => c.setDialog('selectdb'), enabled: (c) => notEditing(c) && !c.sh.GetDocument().GetDBCollection().getNamedDBs().empty() },
+
+  // --- Data > Group and Outline ---
+  // (the change tracking that disables Group and AutoOutline is not ported)
+  // SID_OUTLINE_MAKE: rows or columns from the selection, the dialog when not whole rows or columns are marked
+  '.uno:Group': {
+    exec: (c) => {
+      const v = c.view.GetViewData();
+      if (v.SimpleColMarked() && !v.SimpleRowMarked()) c.view.MakeOutline(true);
+      else if (!v.SimpleColMarked() && v.SimpleRowMarked()) c.view.MakeOutline(false);
+      else { c.setDialog('group'); return; }
+      done(c);
+    },
+    enabled: (c) => notEditing(c) && !c.view.GetViewData().IsMultiMarked(),
+  },
+  // SID_OUTLINE_REMOVE: the dialog only when removal for rows and columns is possible
+  '.uno:Ungroup': {
+    exec: (c) => {
+      const { rCol, rRow } = c.view.TestRemoveOutline();
+      if (rCol && rRow) { c.setDialog('ungroup'); return; }
+      if (rCol) c.view.RemoveOutline(true);
+      else if (rRow) c.view.RemoveOutline(false);
+      done(c);
+    },
+    enabled: (c) => { if (!notEditing(c)) return false; const { rCol, rRow } = c.view.TestRemoveOutline(); return rCol || rRow; },
+  },
+  // SID_OUTLINE_DELETEALL
+  '.uno:ClearOutline': {
+    exec: (c) => { c.view.RemoveAllOutlines(); done(c); },
+    enabled: (c) => notEditing(c) && !!c.sh.GetDocument().GetOutlineTable(c.view.GetViewData().GetTabNo()),
+  },
+  // SID_AUTO_OUTLINE
+  '.uno:AutoOutline': {
+    exec: (c) => { c.view.AutoOutline(); done(c); },
+    enabled: (c) => notEditing(c) && !c.view.GetViewData().IsMultiMarked(),
+  },
+  // SID_OUTLINE_SHOW, SID_OUTLINE_HIDE (the pivot table's details are not ported)
+  '.uno:ShowDetail': { exec: (c) => { c.view.ShowMarkedOutlines(); done(c); }, enabled: (c) => notEditing(c) && c.view.OutlinePossible(false) },
+  '.uno:HideDetail': { exec: (c) => { c.view.HideMarkedOutlines(); done(c); }, enabled: (c) => notEditing(c) && c.view.OutlinePossible(true) },
 };
 
 /** The status bar's "x of y records found" for the AutoFilter range at the cursor, when no range

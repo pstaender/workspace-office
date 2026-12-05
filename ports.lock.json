@@ -333,6 +333,10 @@
       "sc/inc/funcdesc.hxx": "8fec801d3b9ed027a93daa00bab5b6747825b4fd",
       "sc/source/core/data/funcdesc.cxx": "556c6ba72c6f42e752c0c65d58b8f938c2c01a4d"
     },
+    "src/lo/sc/source/core/data/olinetab.ts": {
+      "sc/inc/olinetab.hxx": "7c434b825988b3c7643f87b977d41b5f166215cf",
+      "sc/source/core/data/olinetab.cxx": "82a70f0a04aba50db7d4b37d7c555306230fad85"
+    },
     "src/lo/sc/source/core/data/queryevaluator.ts": {
       "sc/inc/queryevaluator.hxx": "d522a766f45519d6a67eef8823b985817181d078",
       "sc/source/core/data/queryevaluator.cxx": "4fc793b4d73e9558a2288ead48c8c6becf9c4005"
@@ -607,6 +611,10 @@
       "sc/source/ui/docshell/impex.cxx": "0d08d1f7447b641d6c8724bd535f60d6b46bf962",
       "sc/source/ui/inc/impex.hxx": "ecc984f00c2eaff88970aceda8c9fcbafb00a803"
     },
+    "src/lo/sc/source/ui/docshell/olinefun.ts": {
+      "sc/source/ui/docshell/olinefun.cxx": "650e8007e7d0e09864b09238645effc5c60ed346",
+      "sc/source/ui/inc/olinefun.hxx": "ec167a8e4c52be77c89ccf053ace9da44edaad2c"
+    },
     "src/lo/sc/source/ui/docshell/pagedata.ts": {
       "sc/source/ui/docshell/pagedata.cxx": "4ab70ed9fea721d3dbba6f122a5028fe64db7f0b",
       "sc/source/ui/inc/pagedata.hxx": "265a8574321933953084cdcec3d8602a032cc547"
@@ -659,7 +667,8 @@
     },
     "src/lo/sc/source/ui/view/dbfunc.ts": {
       "sc/source/ui/inc/dbfunc.hxx": "0a9463e87e151e973f728eadbde2e8cfca9b931f",
-      "sc/source/ui/view/dbfunc.cxx": "db3d23d8684c1674739f0a66105964b8809b617c"
+      "sc/source/ui/view/dbfunc.cxx": "db3d23d8684c1674739f0a66105964b8809b617c",
+      "sc/source/ui/view/dbfunc3.cxx": "b7d43f37cf8a3388b95e29cf55a265e59f53797b"
     },
     "src/lo/sc/source/ui/view/gridwin.ts": {
       "sc/source/ui/cctrl/checklistmenu.cxx": "e6f6d864bbb0c41439b71cc864422270ed33f6fc",
@@ -674,6 +683,10 @@
     "src/lo/sc/source/ui/view/hdrcont.ts": {
       "sc/source/ui/inc/hdrcont.hxx": "06b7f67678b8b8c2f80c0f99012c3b4b1239a41e",
       "sc/source/ui/view/hdrcont.cxx": "6c938a8919c8f8cf963e26ab3d5866277da4a82d"
+    },
+    "src/lo/sc/source/ui/view/olinewin.ts": {
+      "sc/source/ui/inc/olinewin.hxx": "05a923b89713258abc20183966d36ca4b0c51808",
+      "sc/source/ui/view/olinewin.cxx": "52a78b2dcf0e9f253337c96962437d9c14a19dbb"
     },
     "src/lo/sc/source/ui/view/output.ts": {
       "sc/source/ui/inc/output.hxx": "8c805ea09a922f662bc937fe74bd7b7414f2427f",

@@ -395,8 +395,8 @@ export class ScDBDocFunc {
   }
 
   /** Data - Subtotals (DoSubTotals): the old subtotal rows removed (bReplace), the range sorted by
-      the groups (bDoSort), the subtotal rows inserted. Reduced: the outline groups are not made
-      (outlines are not ported); the "delete data?" question for subtotals with data beside them
+      the groups (bDoSort), the subtotal rows inserted with their outline groups. Reduced: the
+      undo document holds the whole sheet (with its outline); the "delete data?" question for subtotals with data beside them
       is answered yes. */
   DoSubTotals(nTab: SCTAB, rParam: ScSubTotalParam, bRecord: boolean, bApi: boolean): void {
     const bDo = !rParam.bRemoveOnly; // sal_False = only delete
@@ -430,6 +430,10 @@ export class ScDBDocFunc {
       const pDocDB = rDoc.GetDBCollection();
       if (!pDocDB.empty()) pUndoDB = pDocDB.clone();
     }
+
+    //      rDoc.SetOutlineTable( nTab, NULL );
+    const pOut = rDoc.GetOutlineTable(nTab);
+    if (pOut) pOut.GetRowArray().RemoveAll(); // only delete row outlines
 
     if (rParam.bReplace) rDoc.RemoveSubTotals(nTab, aNewParam);
     let bSuccess = true;

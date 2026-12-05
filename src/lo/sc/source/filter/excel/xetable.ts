@@ -6,7 +6,8 @@
 // XclExpColinfo::SaveXml computes them, hidden, the column's default XF), sheetData (XclExpRow
 // with number, string, rich string and formula cells, cached formula results as
 // XclXmlUtils::GetFormulaTypeAndValue gives them, array formulas, blank cells with formats),
-// mergeCells, hyperlinks and the notes' legacyDrawing. Reduced: outlines are not modelled; there
+// mergeCells, hyperlinks and the notes' legacyDrawing, and the outline levels of columns and rows
+// (XclExpOutlineBuffer). Reduced: there
 // are no row default formats (every formatted cell gets its own c element); shared formulas are
 // written as single formulas; cells hidden by a filter and the dimension's used area as upstream
 // computes it are simplified; a cached result in a cell with the BOOLEAN format is written as a
@@ -17,6 +18,7 @@ import { FormulaError } from '../../../../include/formula/errorcodes.ts';
 import { EditTextObject } from '../../../../editeng/source/editeng/editobj.ts';
 import { ScFormulaCell, ScMatrixMode } from '../../core/data/formulacell.ts';
 import type { ScDocument } from '../../core/data/document.ts';
+import { SC_OL_MAXDEPTH, type ScOutlineArray } from '../../core/data/olinetab.ts';
 import type { ScPatternAttr } from '../../../inc/patattr.ts';
 import { CRFlags } from '../../../inc/global.ts';
 import { SvNumFormatType } from '../../../../svl/source/numbers/zformat.ts';
@@ -29,6 +31,90 @@ const ToPsz = (b: boolean) => (b ? 'true' : 'false');
 const convertTwipToMm100 = (n: number) => Math.round((n * 127) / 72);
 
 /** XclTools::GetXclColumnWidth: 1/256 of the character width. */
+
+/** XclExpOutlineBuffer: the Excel outline level and the collapsed flag of each column or row, in
+    order (UpdateColRow is called for consecutive positions). */
+class XclExpOutlineBuffer {
+  private mpScOLArray: ScOutlineArray | null = null;
+  private maLevelInfos: { mnScEndPos: number; mbHidden: boolean }[] = Array.from({ length: SC_OL_MAXDEPTH }, () => ({ mnScEndPos: 0, mbHidden: false }));
+  private mnCurrLevel = 0;
+  private mbCurrCollapse = false;
+
+  constructor(rDoc: ScDocument, nTab: number, bRows: boolean) {
+    const pOutlineTable = rDoc.GetOutlineTable(nTab);
+    if (pOutlineTable) this.mpScOLArray = bRows ? pOutlineTable.GetRowArray() : pOutlineTable.GetColArray();
+
+    if (this.mpScOLArray)
+      for (let nLevel = 0; nLevel < SC_OL_MAXDEPTH; ++nLevel) {
+        const pEntry = this.mpScOLArray.GetEntryByPos(nLevel, 0);
+        if (pEntry) this.maLevelInfos[nLevel]!.mnScEndPos = pEntry.GetEnd();
+      }
+  }
+
+  /** The last position whose level or flag can differ from 0 (the end of the groups + 1), -1 without groups. */
+  GetLastPos(): number {
+    if (!this.mpScOLArray || !this.mpScOLArray.GetDepth()) return -1;
+    return this.mpScOLArray.GetRange().rEnd + 1;
+  }
+
+  /** The highest level (GetHighestOutlineLevel). */
+  GetHighestLevel(): number { return this.mpScOLArray ? Math.min(this.mpScOLArray.GetDepth(), 7) : 0; }
+
+  UpdateColRow(nScPos: number): void {
+    if (!this.mpScOLArray) return;
+
+    // find open level index for passed position
+    let nNewOpenScLevel = 0; // new open level (0-based Calc index)
+    let nNewLevel = 0; // new open level (1-based Excel index)
+
+    const r = this.mpScOLArray.FindTouchedLevel(nScPos, nScPos);
+    if (r.bFound) {
+      nNewOpenScLevel = r.rFindLevel;
+      nNewLevel = nNewOpenScLevel + 1;
+    }
+    // else nNewLevel keeps 0 to show that there are no groups
+
+    this.mbCurrCollapse = false;
+    if (nNewLevel >= this.mnCurrLevel) {
+      // new level(s) opened, or no level closed - update all level infos
+      for (let nScLevel = 0; nScLevel <= nNewOpenScLevel; ++nScLevel) {
+        /*  In each level: check if a new group is started (there may be
+            neighbored groups without gap - therefore check ALL levels). */
+        if (this.maLevelInfos[nScLevel]!.mnScEndPos < nScPos) {
+          const pEntry = this.mpScOLArray.GetEntryByPos(nScLevel, nScPos);
+          if (pEntry) {
+            this.maLevelInfos[nScLevel]!.mnScEndPos = pEntry.GetEnd();
+            this.maLevelInfos[nScLevel]!.mbHidden = pEntry.IsHidden();
+          }
+        }
+      }
+    } else {
+      // level(s) closed - check if any of the closed levels are collapsed
+      // Calc uses 0-based level indexes
+      const nOldOpenScLevel = this.mnCurrLevel - 1;
+      for (let nScLevel = nNewOpenScLevel + 1; !this.mbCurrCollapse && nScLevel <= nOldOpenScLevel; ++nScLevel) this.mbCurrCollapse = this.maLevelInfos[nScLevel]!.mbHidden;
+    }
+
+    // cache new opened level
+    this.mnCurrLevel = nNewLevel;
+  }
+
+  GetLevel(): number { return Math.min(this.mnCurrLevel, 7); }
+  IsCollapsed(): boolean { return this.mbCurrCollapse; }
+
+  /** The levels and collapsed flags of positions 0..GetLastPos(). */
+  Collect(): { aLevel: number[]; aCollapsed: boolean[] } {
+    const aLevel: number[] = [], aCollapsed: boolean[] = [];
+    const nLast = this.GetLastPos();
+    for (let n = 0; n <= nLast; n++) {
+      this.UpdateColRow(n);
+      aLevel.push(this.GetLevel());
+      aCollapsed.push(this.IsCollapsed());
+    }
+    return { aLevel, aCollapsed };
+  }
+}
+
 export const GetXclColumnWidth = (nScWidth: number, nScCharWidth: number) => Math.max(0, Math.min(0xffff, Math.trunc(((nScWidth + 0.5) * 256.0) / nScCharWidth)));
 
 /** lcl_GetErrorString (xestream.cxx) with XclTools::GetXclErrorCode */
@@ -98,16 +184,19 @@ export function SaveCellTableXml(rDoc: ScDocument, nTab: number, rXF: XclExpXFBu
   const fDefColWidth = nMaxUsedWidth / 256.0;
   const IsDefWidth = (nXclColWidth: number) => Math.abs(256.0 * fDefColWidth - nXclColWidth) < 256.0 / 16.0;
   let colsXml = '';
+  const aColOutline = new XclExpOutlineBuffer(rDoc, nTab, false);
+  const { aLevel: aColLevel, aCollapsed: aColCollapsed } = aColOutline.Collect();
+  const colLevel = (n: number) => aColLevel[n] ?? 0, colCollapsed = (n: number) => aColCollapsed[n] ?? false;
   for (let nCol = 0; nCol <= nMaxCol;) {
     const c = aColInfos[nCol]!;
     let nLast = nCol;
-    while (nLast + 1 <= nMaxCol && aColInfos[nLast + 1]!.nScWidth === c.nScWidth && aColInfos[nLast + 1]!.bHidden === c.bHidden && aColInfos[nLast + 1]!.nXF === c.nXF) nLast++;
+    while (nLast + 1 <= nMaxCol && aColInfos[nLast + 1]!.nScWidth === c.nScWidth && aColInfos[nLast + 1]!.bHidden === c.bHidden && aColInfos[nLast + 1]!.nXF === c.nXF && colLevel(nLast + 1) === colLevel(nCol) && colCollapsed(nLast + 1) === colCollapsed(nCol)) nLast++;
     const bCustomWidth = !IsDefWidth(c.nWidth);
-    if (c.nXF !== 0 || c.bHidden || bCustomWidth) {
+    if (c.nXF !== 0 || c.bHidden || bCustomWidth || colLevel(nCol) > 0 || colCollapsed(nCol)) {
       // tdf#101363 In MS specification the output value is set with double precision after delimiter
       const nExcelColumnWidth = c.nScWidth / ((nCharWidth * 127) / 72);
       const nTruncatedExcelColumnWidth = Math.trunc(nExcelColumnWidth * 100.0 + 0.5) / 100.0;
-      colsXml += `<col collapsed="false" customWidth="${ToPsz(bCustomWidth)}" hidden="${ToPsz(c.bHidden)}" outlineLevel="0" max="${nLast + 1}" min="${nCol + 1}" style="${c.nXF}" width="${nTruncatedExcelColumnWidth}"/>`;
+      colsXml += `<col collapsed="${ToPsz(colCollapsed(nCol))}" customWidth="${ToPsz(bCustomWidth)}" hidden="${ToPsz(c.bHidden)}" outlineLevel="${colLevel(nCol)}" max="${nLast + 1}" min="${nCol + 1}" style="${c.nXF}" width="${nTruncatedExcelColumnWidth}"/>`;
     }
     nCol = nLast + 1;
   }
@@ -132,6 +221,10 @@ export function SaveCellTableXml(rDoc: ScDocument, nTab: number, rXF: XclExpXFBu
   for (const r of rState.heights.runs(0, nMaxRow)) if (r.mnValue !== nDefHeight) for (let n = r.mnPos1; n <= r.mnPos2; n++) if (!aRows.has(n)) aRows.set(n, new Set());
   for (const r of rState.hidden.runs(0, nMaxRow)) if (r.mnValue !== bDefHidden) for (let n = r.mnPos1; n <= r.mnPos2; n++) if (!aRows.has(n)) aRows.set(n, new Set());
   for (const r of rState.flags.runs(0, nMaxRow)) if (((r.mnValue & CRFlags.ManualSize) !== 0) !== bDefManual) for (let n = r.mnPos1; n <= r.mnPos2; n++) if (!aRows.has(n)) aRows.set(n, new Set());
+
+  const { aLevel: aRowLevel, aCollapsed: aRowCollapsed } = new XclExpOutlineBuffer(rDoc, nTab, true).Collect();
+  aRowLevel.forEach((nLevel, n) => { if ((nLevel > 0 || aRowCollapsed[n]) && n <= nMaxRow && !aRows.has(n)) aRows.set(n, new Set()); });
+  const nRowLevels = new XclExpOutlineBuffer(rDoc, nTab, true).GetHighestLevel();
 
   const aMerged: string[] = [];
   const aLinks: XclExpHyperlink[] = [];
@@ -178,7 +271,7 @@ export function SaveCellTableXml(rDoc: ScDocument, nTab: number, rXF: XclExpXFBu
       nMinCol = Math.min(nMinCol, nCol); nMaxUsedCol = Math.max(nMaxUsedCol, nCol);
     }
     if (rowXml) { if (nMinRow < 0) nMinRow = nRow; nMaxUsedRow = nRow; }
-    dataXml += `<row r="${nRow + 1}"${aRowCols.length ? ` spans="${aRowCols[0]! + 1}:${aRowCols[aRowCols.length - 1]! + 1}"` : ''} ht="${nHeight / 20}" hidden="${ToPsz(bHidden)}" customHeight="${ToPsz(bManual)}" outlineLevel="0" collapsed="false">${rowXml}</row>`;
+    dataXml += `<row r="${nRow + 1}"${aRowCols.length ? ` spans="${aRowCols[0]! + 1}:${aRowCols[aRowCols.length - 1]! + 1}"` : ''} ht="${nHeight / 20}" hidden="${ToPsz(bHidden)}" customHeight="${ToPsz(bManual)}" outlineLevel="${aRowLevel[nRow] ?? 0}" collapsed="${ToPsz(aRowCollapsed[nRow] ?? false)}">${rowXml}</row>`;
   }
 
   // notes
@@ -194,7 +287,7 @@ export function SaveCellTableXml(rDoc: ScDocument, nTab: number, rXF: XclExpXFBu
     + aHeadXml.sheetPr
     + `<dimension ref="${aDim}"/>`
     + aHeadXml.sheetViews
-    + `<sheetFormatPr defaultColWidth="${fDefColWidth}" defaultRowHeight="${nDefHeight / 20}" customHeight="${ToPsz(bDefManual)}" zeroHeight="${ToPsz(bDefHidden)}" outlineLevelRow="0" outlineLevelCol="0"/>`
+    + `<sheetFormatPr defaultColWidth="${fDefColWidth}" defaultRowHeight="${nDefHeight / 20}" customHeight="${ToPsz(bDefManual)}" zeroHeight="${ToPsz(bDefHidden)}" outlineLevelRow="${nRowLevels}" outlineLevelCol="${aColOutline.GetHighestLevel()}"/>`
     + (colsXml ? `<cols>${colsXml}</cols>` : '')
     + `<sheetData>${dataXml}</sheetData>`
     + aHeadXml.afterData

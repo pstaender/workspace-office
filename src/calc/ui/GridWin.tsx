@@ -1,5 +1,5 @@
-// The spreadsheet's window: ScTabView's grid windows (the panes, frozen or not), the column and
-// row headers, the corner, the scroll bars, and the cell editor over the cell being edited. The
+// The spreadsheet's window: ScTabView's grid windows (the panes, frozen or not), the outline bars
+// (ScOutlineWindow) above the column and beside the row headers, the column and row headers, the corner, the scroll bars, and the cell editor over the cell being edited. The
 // cells are painted on one canvas (src/lo's ScGridWindow DrawPane and ScHeaderControl); a
 // transparent scroller over the cells gives the native scroll bars and takes the mouse; a
 // textarea is the keyboard's target and becomes the cell editor when typing starts.
@@ -7,6 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as Rea
 import type { Controller } from '../controller.ts';
 import { DrawPane, SC_AUTOFILL_HANDLE, GetListValButtonRect, GetRangePixelRect } from '@lo/sc/source/ui/view/gridwin4.ts';
 import { ScHeaderControl, DEFAULT_HEADER_COLORS, type ScHeaderColors } from '@lo/sc/source/ui/view/hdrcont.ts';
+import { ScOutlineWindow, ScOutlineMode } from '@lo/sc/source/ui/view/olinewin.ts';
 import {
   SC_SPLIT_BOTTOM, SC_SPLIT_BOTTOMLEFT, SC_SPLIT_BOTTOMRIGHT, SC_SPLIT_LEFT, SC_SPLIT_RIGHT, SC_SPLIT_TOP, SC_SPLIT_TOPLEFT, SC_SPLIT_TOPRIGHT,
   ScFollowMode, ScRefType, ScSplitMode, WhichH, WhichV, type ScSplitPos,
@@ -32,6 +33,8 @@ const HEADER_HEIGHT = 20;
 const MAX_SCROLL_PX = 8_000_000;
 
 interface Geometry {
+  /** The outline bars' breadths (0 without outline groups): olW beside the row headers, olH above the column headers. */
+  olW: number; olH: number;
   hdrW: number; hdrH: number;
   gx: number; gy: number; gw: number; gh: number;
   splitX: number; splitY: number;
@@ -61,7 +64,7 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
   const spacerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const frame = useRef(0);
-  const geo = useRef<Geometry>({ hdrW: 40, hdrH: HEADER_HEIGHT, gx: 40, gy: HEADER_HEIGHT, gw: 0, gh: 0, splitX: 0, splitY: 0, bH: false, bV: false });
+  const geo = useRef<Geometry>({ olW: 0, olH: 0, hdrW: 40, hdrH: HEADER_HEIGHT, gx: 40, gy: HEADER_HEIGHT, gw: 0, gh: 0, splitX: 0, splitY: 0, bH: false, bV: false });
   const scrollScale = useRef({ x: 1, y: 1, baseX: 0, baseY: 0 });
   const ignoreScroll = useRef(false);
   const composing = useRef(false);
@@ -77,6 +80,7 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     | { kind: 'fill'; r: ScRange }
     | { kind: 'colsel' | 'rowsel' }
     | { kind: 'resize'; bCol: boolean; nEntry: number; start: number; size: number; cols: number[] }
+    | { kind: 'outline' }
     | null
   >(null);
 
@@ -115,10 +119,14 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     const lastRow = vd.GetPosY(SC_SPLIT_BOTTOM) + 200;
     const digits = String(lastRow + 1).length;
     const hdrW = hdrH ? Math.max(Math.round(36 * Math.min(1.6, Math.max(0.75, zoom))), digits * 8 + 12) : 0;
-    const gw = Math.max(0, root.clientWidth - hdrW), gh = Math.max(0, root.clientHeight - hdrH);
+    // the outline bars (ScTabView::UpdateShow: the outline symbols option and groups in the direction)
+    const bOutl = vd.GetOptions().GetOption(ViewOption.OUTLINER);
+    const olH = bOutl ? new ScOutlineWindow(vd, ScOutlineMode.SC_OUTLINE_HOR, SC_SPLIT_BOTTOMLEFT, 0, 0).GetDepthSize() : 0;
+    const olW = bOutl ? new ScOutlineWindow(vd, ScOutlineMode.SC_OUTLINE_VER, SC_SPLIT_BOTTOMLEFT, 0, 0).GetDepthSize() : 0;
+    const gw = Math.max(0, root.clientWidth - olW - hdrW), gh = Math.max(0, root.clientHeight - olH - hdrH);
     vd.SetScrSize(gw, gh);
     geo.current = {
-      hdrW, hdrH, gx: hdrW, gy: hdrH, gw, gh,
+      olW, olH, hdrW, hdrH, gx: olW + hdrW, gy: olH + hdrH, gw, gh,
       splitX: vd.GetHSplitPos(), splitY: vd.GetVSplitPos(),
       bH: vd.GetHSplitMode() !== ScSplitMode.SC_SPLIT_NONE, bV: vd.GetVSplitMode() !== ScSplitMode.SC_SPLIT_NONE,
     };
@@ -161,24 +169,64 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
       const hc = dark ? DARK_HEADERS : DEFAULT_HEADER_COLORS;
       for (const eH of g.bH ? [SC_SPLIT_LEFT, SC_SPLIT_RIGHT] as const : [SC_SPLIT_LEFT] as const) {
         const r = paneRect(eH === SC_SPLIT_LEFT ? SC_SPLIT_BOTTOMLEFT : SC_SPLIT_BOTTOMRIGHT);
-        new ScHeaderControl(vd, false, eH).Paint(ctx, r.x, 0, r.w, g.hdrH, hc, vd.GetZoomX(), c.inputOptions.GetMarkHeader());
+        new ScHeaderControl(vd, false, eH).Paint(ctx, r.x, g.olH, r.w, g.hdrH, hc, vd.GetZoomX(), c.inputOptions.GetMarkHeader());
       }
       for (const eV of g.bV ? [SC_SPLIT_TOP, SC_SPLIT_BOTTOM] as const : [SC_SPLIT_BOTTOM] as const) {
         const r = paneRect(eV === SC_SPLIT_TOP ? SC_SPLIT_TOPLEFT : SC_SPLIT_BOTTOMLEFT);
-        new ScHeaderControl(vd, true, eV).Paint(ctx, 0, r.y, r.h, g.hdrW, hc, vd.GetZoomY(), c.inputOptions.GetMarkHeader());
+        new ScHeaderControl(vd, true, eV).Paint(ctx, g.olW, r.y, r.h, g.hdrW, hc, vd.GetZoomY(), c.inputOptions.GetMarkHeader());
       }
       ctx.fillStyle = hc.face;
-      ctx.fillRect(0, 0, g.hdrW, g.hdrH);
+      ctx.fillRect(g.olW, g.olH, g.hdrW, g.hdrH);
       ctx.fillStyle = hc.line;
-      ctx.fillRect(g.hdrW - 1, 0, 1, g.hdrH);
-      ctx.fillRect(0, g.hdrH - 1, g.hdrW, 1);
+      ctx.fillRect(g.gx - 1, g.olH, 1, g.hdrH);
+      ctx.fillRect(g.olW, g.gy - 1, g.hdrW, 1);
       // the corner's triangle (select all)
-      ctx.beginPath(); ctx.moveTo(g.hdrW - 4, g.hdrH - 12); ctx.lineTo(g.hdrW - 4, g.hdrH - 4); ctx.lineTo(g.hdrW - 12, g.hdrH - 4); ctx.closePath(); ctx.fillStyle = hc.line; ctx.fill();
+      ctx.beginPath(); ctx.moveTo(g.gx - 4, g.gy - 12); ctx.lineTo(g.gx - 4, g.gy - 4); ctx.lineTo(g.gx - 12, g.gy - 4); ctx.closePath(); ctx.fillStyle = hc.line; ctx.fill();
+    }
+    // the outline bars, and the empty corner where they meet
+    if (g.olW || g.olH) {
+      const hc = dark ? DARK_HEADERS : DEFAULT_HEADER_COLORS;
+      const oc = { face: hc.face, line: hc.line, text: hc.text };
+      for (const o of outlineWindows()) o.win.Paint(ctx, o.x, o.y, oc);
+      ctx.fillStyle = hc.face;
+      ctx.fillRect(0, 0, g.olW, g.olH);
     }
     updateScroller();
     placeEditor();
   };
   const schedule = () => { if (!frame.current) frame.current = requestAnimationFrame(paint); };
+
+  /** The outline windows of the panes (ScTabView's pColOutline and pRowOutline) and where they are
+      in the canvas; the first of each direction also covers the headers' breadth (SetHeaderSize). */
+  const outlineWindows = () => {
+    const g = geo.current, vd = v();
+    const out: { win: ScOutlineWindow; x: number; y: number; w: number; h: number }[] = [];
+    if (g.olH) {
+      for (const eH of g.bH ? [SC_SPLIT_LEFT, SC_SPLIT_RIGHT] as const : [SC_SPLIT_LEFT] as const) {
+        const ePos = eH === SC_SPLIT_LEFT ? SC_SPLIT_BOTTOMLEFT : SC_SPLIT_BOTTOMRIGHT;
+        const r = paneRect(ePos);
+        const nHeader = eH === SC_SPLIT_LEFT ? g.hdrW : 0;
+        const x = r.x - nHeader, w = r.w + nHeader;
+        out.push({ win: new ScOutlineWindow(vd, ScOutlineMode.SC_OUTLINE_HOR, ePos, w, g.olH, nHeader), x, y: 0, w, h: g.olH });
+      }
+    }
+    if (g.olW) {
+      for (const eV of g.bV ? [SC_SPLIT_TOP, SC_SPLIT_BOTTOM] as const : [SC_SPLIT_BOTTOM] as const) {
+        const ePos = eV === SC_SPLIT_TOP ? SC_SPLIT_TOPLEFT : SC_SPLIT_BOTTOMLEFT;
+        const r = paneRect(ePos);
+        const bFirst = !g.bV || eV === SC_SPLIT_TOP;
+        const nHeader = bFirst ? g.hdrH : 0;
+        const y = r.y - nHeader, h = r.h + nHeader;
+        out.push({ win: new ScOutlineWindow(vd, ScOutlineMode.SC_OUTLINE_VER, ePos, g.olW, h, nHeader), x: 0, y, w: g.olW, h });
+      }
+    }
+    return out;
+  };
+  /** The outline window at a point of the canvas, and the point in it. */
+  const outlineAt = (px: number, py: number) => {
+    for (const o of outlineWindows()) if (px >= o.x && px < o.x + o.w && py >= o.y && py < o.y + o.h) return { win: o.win, x: px - o.x, y: py - o.y };
+    return null;
+  };
 
   /** The scroll bars: the spacer's size and the position follow the view (UpdateScrollBars). */
   const updateScroller = () => {
@@ -434,6 +482,18 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     e.preventDefault();
     inputRef.current?.focus({ preventScroll: true });
     const vd = v();
+    if (px < g.olW || py < g.olH) {
+      // the outline bars (ScOutlineWindow::MouseButtonDown)
+      const o = outlineAt(px, py);
+      if (!o) return;
+      if (c.edit) c.commitEdit('none');
+      if (o.win.MouseButtonDown(c.view, o.x, o.y, e.detail)) {
+        if (ScOutlineWindow.IsMouseTracking()) drag.current = { kind: 'outline' };
+        c.notify();
+      }
+      schedule();
+      return;
+    }
     if (px < g.gx && py < g.gy) {
       // the corner: select all
       if (c.edit) c.commitEdit('none');
@@ -471,12 +531,12 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
   const headerHit = (px: number, py: number) => {
     const g = geo.current;
     const vd = v();
-    if (py < g.gy && px >= g.gx) {
+    if (py < g.gy && py >= g.olH && px >= g.gx) {
       const right = g.bH && px - g.gx >= g.splitX;
       const r = paneRect(right ? SC_SPLIT_BOTTOMRIGHT : SC_SPLIT_BOTTOMLEFT);
       return new ScHeaderControl(vd, false, right ? SC_SPLIT_RIGHT : SC_SPLIT_LEFT).GetMousePos(px - r.x);
     }
-    if (px < g.gx && py >= g.gy) {
+    if (px < g.gx && px >= g.olW && py >= g.gy) {
       const top = g.bV && py - g.gy < g.splitY;
       const r = paneRect(top ? SC_SPLIT_TOPLEFT : SC_SPLIT_BOTTOMLEFT);
       return new ScHeaderControl(vd, true, top ? SC_SPLIT_TOP : SC_SPLIT_BOTTOM).GetMousePos(py - r.y);
@@ -498,11 +558,20 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
         if (px < 0 || py < 0 || px > b.width || py > b.height) return;
         const g = geo.current;
         let cur = 'cell';
-        if (px < g.gx || py < g.gy) {
+        if (px < g.olW || py < g.olH) cur = 'default';
+        else if (px < g.gx || py < g.gy) {
           const h = headerHit(px, py);
           cur = h?.bBorder ? (py < g.gy ? 'col-resize' : 'row-resize') : 'default';
         } else if (onFillHandle(e.clientX, e.clientY)) cur = 'crosshair';
         if (cur !== cursorStyle) setCursorStyle(cur);
+        return;
+      }
+      if (d.kind === 'outline') {
+        const b = rootRef.current!.getBoundingClientRect();
+        const o = outlineAt(e.clientX - b.left, e.clientY - b.top);
+        // outside the bars: the button is drawn released until the pointer is back
+        const bChanged = o ? o.win.MouseMove(o.x, o.y) : outlineWindows().some((w) => w.win.MouseMove(-1, -1));
+        if (bChanged) schedule();
         return;
       }
       if (d.kind === 'resize') {
@@ -521,7 +590,7 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
       }
       if (d.kind === 'colsel' || d.kind === 'rowsel') {
         const b = rootRef.current!.getBoundingClientRect();
-        const h = headerHit(d.kind === 'colsel' ? Math.max(geo.current.gx, e.clientX - b.left) : 0, d.kind === 'colsel' ? 0 : Math.max(geo.current.gy, e.clientY - b.top));
+        const h = headerHit(d.kind === 'colsel' ? Math.max(geo.current.gx, e.clientX - b.left) : geo.current.olW, d.kind === 'colsel' ? geo.current.olH : Math.max(geo.current.gy, e.clientY - b.top));
         if (!h) return;
         const rDoc = c.sh.GetDocument();
         if (vd.IsRefMode()) c.view.UpdateRef(d.kind === 'colsel' ? h.nEntry : rDoc.MaxCol(), d.kind === 'colsel' ? rDoc.MaxRow() : h.nEntry, nTab);
@@ -571,12 +640,21 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
       c.view.AlignToCursor(nCol, nRow, ScFollowMode.SC_FOLLOW_LINE);
       c.view.SelectionChanged();
     };
-    const up = () => {
+    const up = (e: MouseEvent) => {
       const d = drag.current;
       drag.current = null;
       if (!d) return;
       const vd = v();
       const nTab = vd.GetTabNo();
+      if (d.kind === 'outline') {
+        const b = rootRef.current!.getBoundingClientRect();
+        const o = outlineAt(e.clientX - b.left, e.clientY - b.top);
+        if (o) o.win.MouseButtonUp(c.view, o.x, o.y);
+        ScOutlineWindow.EndMouseTracking();
+        c.notify();
+        schedule();
+        return;
+      }
       if (d.kind === 'resize') {
         const rDoc = c.sh.GetDocument();
         const size = d.bCol ? rDoc.GetColWidth(d.nEntry, nTab) : rDoc.GetRowHeight(d.nEntry, nTab);
