@@ -11,7 +11,8 @@
 // Text is measured in twips (the font sized numerically in twips) and scaled by nPPTX/nPPTY when
 // painted, so that a cell's layout does not change with zoom (upstream's reference device).
 // Reduced: no edit engine: DrawEdit lays out multi-line and wrapped text itself, line by line,
-// without rich text runs, hyphenation or rotated, stacked and asian vertical text; DrawFrame
+// with an edit cell's character attribute runs and URL fields as portions (font, size, weight,
+// posture, colour, under- and overline, strikeout, escapement), without hyphenation or rotated, stacked and asian vertical text; DrawFrame
 // draws each cell's own border lines (no svx::frame::Array, so line joins and the priority of
 // adjacent borders are simplified, diagonal lines are drawn plainly); conditional formatting,
 // data bars, icon sets, sparklines, shadows, change tracking marks, the page break
@@ -33,6 +34,7 @@ import type { FontDesc, TextMeasurer } from '../../../../vcl/source/outdev/text.
 import { cssFont } from '../../../../vcl/source/outdev/text.ts';
 import type { ScPageBreakData } from '../docshell/pagedata.ts';
 import type { SpellCheckContext } from './spellcheckcontext.ts';
+import type { EditCharAttrib, EditCharAttribs } from '../../../../editeng/source/editeng/editobj.ts';
 
 /** The drawing calls ScOutputData makes: a CanvasRenderingContext2D's (SVGContext and PDFWriterImpl emulate them). */
 export interface ScRenderContext {
@@ -471,13 +473,16 @@ export class ScOutputData {
       (CALCVALUE, CALCTEXT, CALCFORMULA; the second set for a dark document background). */
   /** The misspelled words of the cells, for automatic spell checking (null: none shown). */
   mpSpellCheckCxt: SpellCheckContext | null = null;
+  /** Where the URL fields were painted (for the grid window's clicks), when collected. */
+  mpShownLinks: ScShownLink[] | null = null;
+  SetShownLinks(p: ScShownLink[] | null): void { this.mpShownLinks = p; }
   SetSpellCheckContext(pCxt: SpellCheckContext | null): void { this.mpSpellCheckCxt = pCxt; }
 
   /**
    * The wavy lines under a line's misspelled words (the edit engine's DrawWavyLine in
    * COL_LIGHTRED): `nOffset` is the line's start in its paragraph, the ranges are the paragraph's.
    */
-  private PaintMisspellings(nCellX: SCCOL, nCellY: SCROW, nPara: number, rLine: string, nOffset: number, aRanges: readonly { mnStart: number; mnEnd: number }[], aFont: FontDesc, nX: number, nBaseY: number): void {
+  private PaintMisspellings(nCellX: SCCOL, nCellY: SCROW, nPara: number, nLineStart: number, nLineEnd: number, aRanges: readonly { mnStart: number; mnEnd: number }[], aFont: FontDesc, fnX: (nParaPos: number) => number, nBaseY: number): void {
     const ctx = this.mpDev;
     const m = this.mpMeasurer.GetFontMetric(aFont);
     // the wave just below the baseline, within the descent (a cell's row is barely higher than its text)
@@ -487,10 +492,9 @@ export class ScOutputData {
     ctx.strokeStyle = '#ff0000';
     ctx.lineWidth = 1;
     for (const r of aRanges) {
-      const nStart = Math.max(0, r.mnStart - nOffset), nEnd = Math.min(rLine.length, r.mnEnd - nOffset);
+      const nStart = Math.max(nLineStart, r.mnStart), nEnd = Math.min(nLineEnd, r.mnEnd);
       if (nEnd <= nStart) continue;
-      const x1 = nX + this.mpMeasurer.GetTextWidth(aFont, rLine.slice(0, nStart)) * this.mnPPTX;
-      const x2 = nX + this.mpMeasurer.GetTextWidth(aFont, rLine.slice(0, nEnd)) * this.mnPPTX;
+      const x1 = fnX(nStart), x2 = fnX(nEnd);
       // where the word is, for the spelling popup's hit test
       this.mpSpellCheckCxt?.addShownWord({ nCol: nCellX, nRow: nCellY, nPara, nStart: r.mnStart, nEnd: r.mnEnd, nLeft: x1, nRight: x2, nTop: nBaseY - m.ascent * this.mnPPTY, nBottom: nY + nAmp });
       ctx.beginPath();
@@ -1472,17 +1476,18 @@ export class ScOutputData {
 
     // Standard orientation: the baseline
     nJustPosY += aVars.nAscentPixel;
-    this.PaintText(aVars.GetString(), aVars.aFont, this.TextColor(aVars, pPattern), pPattern, nJustPosX, nJustPosY, aVars.GetTextSize().Width);
+    this.PaintText(aVars.GetString(), aVars.aFont, this.TextColor(aVars, pPattern), PatternDeco(pPattern), nJustPosX, nJustPosY, aVars.GetTextSize().Width);
     // a text cell's misspelled words (its text, not a "###" or number)
     if (nTextCellX >= 0) {
       const aRanges = this.MisspellRangesOf(nTextCellX, nCellY, 0);
-      if (aRanges.length) this.PaintMisspellings(nTextCellX, nCellY, 0, aVars.GetString(), 0, aRanges, aVars.aFont, nJustPosX, nJustPosY);
+      const rStr = aVars.GetString();
+      if (aRanges.length) this.PaintMisspellings(nTextCellX, nCellY, 0, 0, rStr.length, aRanges, aVars.aFont, (n) => nJustPosX + this.mpMeasurer.GetTextWidth(aVars.aFont, rStr.slice(0, n)) * this.mnPPTX, nJustPosY);
     }
     ctx.restore();
   }
 
   /** Draws a line of text at a baseline position in pixels, with underline, overline and strikeout. */
-  private PaintText(rText: string, aFont: FontDesc, rColor: string, pPattern: ScPatternAttr, nX: number, nBaseY: number, nWidthPx: number): void {
+  private PaintText(rText: string, aFont: FontDesc, rColor: string, aDeco: TextDeco, nX: number, nBaseY: number, nWidthPx: number): void {
     const ctx = this.mpDev;
     ctx.save();
     ctx.fillStyle = rColor;
@@ -1491,8 +1496,7 @@ export class ScOutputData {
     ctx.font = cssFont(aFont);
     ctx.fillText(rText, 0, 0);
     ctx.restore();
-    const eUnder = pPattern.GetItem('ATTR_FONT_UNDERLINE'), eOver = pPattern.GetItem('ATTR_FONT_OVERLINE');
-    const bStrike = pPattern.GetItem('ATTR_FONT_CROSSEDOUT');
+    const { eUnder, eOver, bStrike } = aDeco;
     if (eUnder !== 'none' || eOver !== 'none' || bStrike) {
       const m = this.mpMeasurer.GetFontMetric(aFont);
       const nLine = Math.max(1, Math.round(aFont.size * this.mnPPTY / 14));
@@ -1526,31 +1530,49 @@ export class ScOutputData {
       if (aCell.getType() === CELLTYPE_FORMULA) bCellIsValue = aCell.getFormula()!.IsValue();
       const eOutHorJust = ScOutputData.getAlignmentFromContext(aVars.GetHorJust(), bCellIsValue, aString, pPattern, this.mbLayoutRTL, false);
 
-      // The width of the longest line without wrapping decides the overflow into neighbours.
+      // the paragraphs' portions: an edit cell's character attribute runs and fields over the cell's
+      // font (the edit engine's TextPortions), one portion for other cells
+      const pEdit = aCell.getType() === CELLTYPE_EDIT ? aCell.getEditText() : null;
       const aParas = aString.split(/\r\n|\r|\n/);
+      const color = (() => { aVars.SetText(aCell); return this.TextColor(aVars, pPattern); })();
+      const aBase: EditPortion = { nStart: 0, nEnd: 0, aFont: aVars.aFont, rColor: color, aDeco: PatternDeco(pPattern), nRise: 0 };
+      const sLinkColor = IsDark(this.maDocColor) ? '#1D99F3' : '#000080';
+      const aPortions = aParas.map((p, nPara) => EditPortions(p, pEdit?.GetParagraph(nPara)?.maCharAttribs ?? [], aBase, sLinkColor));
+      const fnWidth = (nPara: number, nStart: number, nEnd: number): number => {
+        let w = 0;
+        for (const pt of aPortions[nPara]!) {
+          const a = Math.max(nStart, pt.nStart), b = Math.min(nEnd, pt.nEnd);
+          if (b > a) w += this.mpMeasurer.GetTextWidth(pt.aFont, aParas[nPara]!.slice(a, b));
+        }
+        return w;
+      };
+
+      // The width of the longest line without wrapping decides the overflow into neighbours.
       const nLeft = Math.trunc(aVars.GetLeftTotal() * this.mnPPTX), nRight = Math.trunc(aVars.GetMargin().right * this.mnPPTX);
       let nNeeded = 0;
-      if (!bBreak) for (const p of aParas) nNeeded = Math.max(nNeeded, Math.ceil(this.mpMeasurer.GetTextWidth(aVars.aFont, p) * this.mnPPTX));
+      if (!bBreak) aParas.forEach((p, nPara) => { nNeeded = Math.max(nNeeded, Math.ceil(fnWidth(nPara, 0, p.length) * this.mnPPTX)); });
       const aArea = this.GetOutputArea(nX, nArrY, nPosX, nPosY, nCellX, nCellY, nNeeded + nLeft + nRight, pPattern, eOutHorJust, bCellIsValue, bBreak, false);
 
-      // the lines (in twips widths), with their paragraph and start in it for the spell check marks
+      // the lines (in twips widths): their paragraph and range in it, and their height
       const nAvailTwips = Math.max(1, (aArea.maAlignRect.GetWidth() - nLeft - nRight) / this.mnPPTX);
-      const aLines: string[] = [];
-      const aLinePos: { nPara: number; nStart: number }[] = [];
+      const aLines: { nPara: number; nStart: number; nEnd: number; nAscent: number; nDescent: number }[] = [];
       aParas.forEach((p, nPara) => {
-        if (!bBreak) { aLines.push(p); aLinePos.push({ nPara, nStart: 0 }); return; }
-        let nPos = 0;
-        for (const l of BreakLines(p, nAvailTwips, (s) => this.mpMeasurer.GetTextWidth(aVars.aFont, s))) {
-          const nStart = Math.max(nPos, p.indexOf(l, nPos));
-          aLines.push(l);
-          aLinePos.push({ nPara, nStart });
-          nPos = nStart + l.length;
+        const aRanges = bBreak ? BreakLineRanges(p, nAvailTwips, (a, b) => fnWidth(nPara, a, b)) : [{ nStart: 0, nEnd: p.length }];
+        for (const r of aRanges) {
+          let nAscent = 0, nDescent = 0;
+          for (const pt of aPortions[nPara]!) {
+            // the portions on the line (an empty line has the font of the portion it is in)
+            if (pt.nEnd < r.nStart || pt.nStart > r.nEnd || (pt.nEnd === r.nStart && r.nEnd > r.nStart) || (pt.nStart === r.nEnd && r.nEnd > r.nStart)) continue;
+            const m = this.mpMeasurer.GetFontMetric(pt.aFont);
+            nAscent = Math.max(nAscent, m.ascent + Math.max(0, pt.nRise));
+            nDescent = Math.max(nDescent, m.descent + Math.max(0, -pt.nRise));
+          }
+          if (!nAscent && !nDescent) { const m = this.mpMeasurer.GetFontMetric(aVars.aFont); nAscent = m.ascent; nDescent = m.descent; }
+          aLines.push({ nPara, ...r, nAscent, nDescent });
         }
       });
       const bTextCell = aCell.getType() === CELLTYPE_EDIT || aCell.getType() === CELLTYPE_STRING;
-      const m = this.mpMeasurer.GetFontMetric(aVars.aFont);
-      const nLineH = (m.ascent + m.descent) * this.mnPPTY;
-      const nTextH = nLineH * aLines.length;
+      const nTextH = aLines.reduce((h, l) => h + (l.nAscent + l.nDescent) * this.mnPPTY, 0);
       const rAlign = aArea.maAlignRect;
       let nY = rAlign.Top();
       switch (aVars.GetVerJust()) {
@@ -1565,19 +1587,34 @@ export class ScOutputData {
       ctx.beginPath();
       ctx.rect(r.Left(), r.Top(), r.GetWidth(), r.GetHeight());
       ctx.clip();
-      const color = (() => { aVars.SetText(aCell); return this.TextColor(aVars, pPattern); })();
-      aLines.forEach((l, i) => {
-        const w = this.mpMeasurer.GetTextWidth(aVars.aFont, l) * this.mnPPTX;
+      for (const l of aLines) {
+        const rPara = aParas[l.nPara]!;
+        const w = fnWidth(l.nPara, l.nStart, l.nEnd) * this.mnPPTX;
         let x = rAlign.Left() + nLeft;
         if (eOutHorJust === 'Right') x = rAlign.Right() + 1 - nRight - w;
         else if (eOutHorJust === 'Center') x = rAlign.Left() + (rAlign.GetWidth() - w + nLeft - nRight) / 2;
-        this.PaintText(l, aVars.aFont, color, pPattern, x, nY + m.ascent * this.mnPPTY, w);
-        if (bTextCell) {
-          const aRanges = this.MisspellRangesOf(nCellX, nCellY, aLinePos[i]!.nPara);
-          if (aRanges.length) this.PaintMisspellings(nCellX, nCellY, aLinePos[i]!.nPara, l, aLinePos[i]!.nStart, aRanges, aVars.aFont, x, nY + m.ascent * this.mnPPTY);
+        const nBaseY = nY + l.nAscent * this.mnPPTY;
+        let xp = x;
+        for (const pt of aPortions[l.nPara]!) {
+          const a = Math.max(l.nStart, pt.nStart), b = Math.min(l.nEnd, pt.nEnd);
+          if (b <= a) continue;
+          const t = rPara.slice(a, b);
+          const pw = this.mpMeasurer.GetTextWidth(pt.aFont, t) * this.mnPPTX;
+          this.PaintText(t, pt.aFont, pt.rColor, pt.aDeco, xp, nBaseY - pt.nRise * this.mnPPTY, pw);
+          if (pt.aURL !== undefined && this.mpShownLinks) {
+            // the visible part of the link
+            const nLeft = Math.max(xp, r.Left()), nRight = Math.min(xp + pw, r.Right() + 1);
+            const nTop = Math.max(nY, r.Top()), nBottom = Math.min(nY + (l.nAscent + l.nDescent) * this.mnPPTY, r.Bottom() + 1);
+            if (nRight > nLeft && nBottom > nTop) this.mpShownLinks.push({ nCol: nCellX, nRow: nCellY, aURL: pt.aURL, nLeft, nRight, nTop, nBottom });
+          }
+          xp += pw;
         }
-        nY += nLineH;
-      });
+        if (bTextCell) {
+          const aRanges = this.MisspellRangesOf(nCellX, nCellY, l.nPara);
+          if (aRanges.length) this.PaintMisspellings(nCellX, nCellY, l.nPara, l.nStart, l.nEnd, aRanges, aVars.aFont, (n) => x + fnWidth(l.nPara, l.nStart, n) * this.mnPPTX, nBaseY);
+        }
+        nY += (l.nAscent + l.nDescent) * this.mnPPTY;
+      }
       ctx.restore();
     }
   }
@@ -1585,23 +1622,84 @@ export class ScOutputData {
 
 /** Breaks a paragraph into lines that fit a width (in the measurer's units): at spaces, else within words. */
 export function BreakLines(rText: string, nWidth: number, fnWidth: (s: string) => number): string[] {
-  const out: string[] = [];
-  let rest = rText;
-  while (rest.length) {
-    if (fnWidth(rest) <= nWidth) { out.push(rest); break; }
+  return BreakLineRanges(rText, nWidth, (a, b) => fnWidth(rText.slice(a, b))).map((r) => rText.slice(r.nStart, r.nEnd));
+}
+
+/** BreakLines with the lines as ranges of the paragraph (trailing spaces left out), measured by range. */
+export function BreakLineRanges(rText: string, nWidth: number, fnWidth: (nStart: number, nEnd: number) => number): { nStart: number; nEnd: number }[] {
+  const out: { nStart: number; nEnd: number }[] = [];
+  let nPos = 0;
+  while (nPos < rText.length) {
+    if (fnWidth(nPos, rText.length) <= nWidth) { out.push({ nStart: nPos, nEnd: rText.length }); break; }
     // the longest prefix that fits
-    let lo = 1, hi = rest.length;
+    let lo = 1, hi = rText.length - nPos;
     while (lo < hi) {
       const mid = (lo + hi + 1) >> 1;
-      if (fnWidth(rest.slice(0, mid)) <= nWidth) lo = mid;
+      if (fnWidth(nPos, nPos + mid) <= nWidth) lo = mid;
       else hi = mid - 1;
     }
-    let cut = lo;
-    const sp = rest.lastIndexOf(' ', lo);
-    if (sp > 0) cut = sp + 1;
-    out.push(rest.slice(0, cut).replace(/ +$/, ''));
-    rest = rest.slice(cut);
+    let cut = nPos + lo;
+    const sp = rText.lastIndexOf(' ', cut);
+    if (sp > nPos) cut = sp + 1;
+    let nEnd = cut;
+    while (nEnd > nPos && rText[nEnd - 1] === ' ') nEnd--;
+    out.push({ nStart: nPos, nEnd });
+    nPos = cut;
   }
-  if (!out.length) out.push('');
+  if (!out.length) out.push({ nStart: 0, nEnd: 0 });
   return out;
+}
+
+/** A line's decorations: underline, overline (their styles) and strikeout. */
+export interface TextDeco { eUnder: string; eOver: string; bStrike: boolean }
+
+/** The decorations of a cell's font. */
+export function PatternDeco(pPattern: ScPatternAttr): TextDeco {
+  return { eUnder: pPattern.GetItem('ATTR_FONT_UNDERLINE'), eOver: pPattern.GetItem('ATTR_FONT_OVERLINE'), bStrike: pPattern.GetItem('ATTR_FONT_CROSSEDOUT') };
+}
+
+/** A text portion of an edit cell's paragraph: its range, font, colour, decorations and rise (escapement, in twips). */
+export interface EditPortion { nStart: number; nEnd: number; aFont: FontDesc; rColor: string; aDeco: TextDeco; nRise: number; aURL?: string }
+
+/** A painted hyperlink (a URL field's portion), in the device's pixels: for clicking it. */
+export interface ScShownLink { nCol: SCCOL; nRow: SCROW; aURL: string; nLeft: number; nRight: number; nTop: number; nBottom: number }
+
+/** DFLT_ESC_PROP: the size of superscript and subscript text, in percent. */
+const DFLT_ESC_PROP = 58;
+
+/**
+ * The portions of a paragraph (ImpEditEngine's CreateTextPortions, reduced): the character
+ * attribute runs over the cell's font, later runs winning; a URL field in the link colour and
+ * underlined (ScEditUtil::GetCellFieldValue).
+ */
+export function EditPortions(rText: string, aRuns: readonly EditCharAttrib[], aBase: EditPortion, sLinkColor: string): EditPortion[] {
+  const aCuts = new Set<number>([0, rText.length]);
+  for (const r of aRuns) { aCuts.add(Math.max(0, Math.min(rText.length, r.nStart))); aCuts.add(Math.max(0, Math.min(rText.length, r.nEnd))); }
+  const aPos = [...aCuts].sort((a, b) => a - b);
+  const out: EditPortion[] = [];
+  for (let i = 0; i + 1 < aPos.length || (i === 0 && aPos.length === 1); i++) {
+    const nStart = aPos[i]!, nEnd = aPos[i + 1] ?? nStart;
+    const a: EditCharAttribs = {};
+    for (const r of aRuns) if (r.nStart <= nStart && r.nEnd >= nEnd && r.nEnd > r.nStart) Object.assign(a, r.aAttribs);
+    const aFont: FontDesc = {
+      family: a.ATTR_FONT ?? aBase.aFont.family,
+      size: a.ATTR_FONT_HEIGHT ?? aBase.aFont.size,
+      bold: a.ATTR_FONT_WEIGHT ?? aBase.aFont.bold,
+      italic: a.ATTR_FONT_POSTURE ?? aBase.aFont.italic,
+    };
+    let nRise = 0;
+    if (a.ESCAPEMENT) {
+      nRise = Math.round(aFont.size * a.ESCAPEMENT / 100);
+      aFont.size = Math.round(aFont.size * DFLT_ESC_PROP / 100);
+    }
+    const aDeco: TextDeco = {
+      eUnder: a.URL !== undefined ? 'single' : a.ATTR_FONT_UNDERLINE ?? aBase.aDeco.eUnder,
+      eOver: a.ATTR_FONT_OVERLINE ?? aBase.aDeco.eOver,
+      bStrike: a.ATTR_FONT_CROSSEDOUT ?? aBase.aDeco.bStrike,
+    };
+    const rColor = a.URL !== undefined ? sLinkColor : a.ATTR_FONT_COLOR ?? aBase.rColor;
+    out.push({ nStart, nEnd, aFont, rColor, aDeco, nRise, ...(a.URL !== undefined ? { aURL: a.URL } : {}) });
+  }
+  // empty portions are left out (an empty paragraph keeps its one)
+  return out.filter((p, i) => i === 0 || p.nEnd > p.nStart || out.length === 1);
 }

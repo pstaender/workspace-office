@@ -81,13 +81,16 @@ Spreadsheet Structure, Format Cells > Cell Protection and the Cell Protection to
 Select Unprotected Cells; protected cells refuse editing, the cursor skips cells the options do not
 allow selecting, hidden formulas stay out of the formula bar; in ODS and XLSX);
 spelling (automatic spell checking with the misspelled words marked in the cells and their suggestions on a
-right-click, Tools > Spelling through the sheet or the selection), with Writer's dictionaries and user dictionary.
+right-click, Tools > Spelling through the sheet or the selection), with Writer's dictionaries and user dictionary;
+rich text in cells (bold, italic, underline, strikeout, colour, font, size, superscript and subscript for part of the
+text, kept when the text is edited) and hyperlinks (Insert > Hyperlink, edit, remove, copy and open them, Ctrl+click,
+links to cells and named ranges), in ODS and XLSX.
 
 | Calc: not ported yet | |
 | --- | --- |
 | Protection | the Retype Password dialog: a sheet protected in Excel with a SHA-512 password keeps its password in XLSX, but is saved to ODS (also the copy kept in the browser) protected without a password; Excel's protected ranges with their own passwords do not move when rows or columns are inserted |
 | Files | the Text Import dialog; printing notes pages, the PDF export's options and embedded fonts; in XLSX, content the model lacks (charts, images, conditional formatting, validation, AutoFilter, pivot tables, tables, macros) is reported and left out |
-| Cells | Rich text within a cell, rotated and stacked text, shrink to fit, hyperlinks; moving, resizing and formatting comment captions; in validity, macros on errors; in conditional formatting, colour scales, data bars, icon sets and date conditions (reported as lost when a file has them) and the easy-condition submenu |
+| Cells | Rotated and stacked text, shrink to fit, the HYPERLINK function, Format > Character for part of a cell's text; moving, resizing and formatting comment captions; in validity, macros on errors; in conditional formatting, colour scales, data bars, icon sets and date conditions (reported as lost when a file has them) and the easy-condition submenu |
 | Data | Pivot tables (and their grouping through Group and Show Details), Data > More Filters > Advanced Filter, filtering by colour and the date tree in the AutoFilter, Refresh Range (RepeatDB), the output of a filter elsewhere keeping the formats and sizing the range, sort and import settings of database ranges in ODS |
 | Sheet | Define Label Range (and labels in formulas), Insert External Data, Sheet Events (macros); Insert Sheet from File cannot link the sheets to the file; Fill Sheets without its operations and Skip empty cells |
 | View | Split windows that are not frozen, dragging page breaks in the page break view, page break lines in the normal view, print preview, charts and drawing objects, the Navigator and the sidebar, the Function Wizard |

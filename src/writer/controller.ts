@@ -1251,8 +1251,7 @@ export class Controller extends AppController<SwDoc, Exclude<DialogId, null>, Vi
       this.notify();
       return;
     }
-    if (/^(javascript|data|vbscript):/i.test(url)) { this.setMessage(`Links of this kind are not opened: ${url}`); return; }
-    window.open(url, '_blank', 'noopener,noreferrer');
+    this.openExternalURL(url);
   }
 
   /** Replaces the page geometry and re-lays out the document. */

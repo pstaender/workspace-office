@@ -5,6 +5,8 @@ import {
 } from '@shell/appcontroller.ts';
 import { appKey, readSetting } from '@shell/settings.ts';
 import { t } from '@shell/i18n.ts';
+import { ApplyRunAttribs, AttribsAt, EditTextOf, RemapRuns, RunsOf, type TextRun } from './richtext.ts';
+import type { EditCharAttribs } from '@lo/editeng/source/editeng/editobj.ts';
 import { userLanguage } from '@shell/spell.ts';
 import { SpellCheckContext, type ShownMisspelling } from '@lo/sc/source/ui/view/spellcheckcontext.ts';
 import { ReplaceSpellingWord, ScSpellingEngine } from '@lo/sc/source/ui/view/spelleng.ts';
@@ -15,7 +17,7 @@ import { PaintPartFlags, ScDocShell } from '@lo/sc/source/ui/docshell/docsh.ts';
 import { ScDocument, ScDocumentMode } from '@lo/sc/source/core/data/document.ts';
 import type { ScMarkData } from '@lo/sc/inc/markdata.ts';
 import { SfxStyleFamily } from '@lo/sc/inc/stlsheet.ts';
-import { ScAddress, ScRange, type SCCOL, type SCROW, type SCTAB } from '@lo/sc/inc/address.ts';
+import { ScAddress, ScRange, ScRefFlags, type SCCOL, type SCROW, type SCTAB } from '@lo/sc/inc/address.ts';
 import { ScInputOptions } from '@lo/sc/inc/inputopt.ts';
 import { ScAppOptions } from '@lo/sc/inc/appoptio.ts';
 import { ScViewOptions, ViewOption } from '@lo/sc/inc/viewopti.ts';
@@ -23,7 +25,7 @@ import { InsertDeleteFlags, ScDirection } from '@lo/sc/inc/global.ts';
 import { ScTabViewShell } from '@lo/sc/source/ui/view/tabvwsh.ts';
 import { ScFollowMode, ScRefType, SC_SPLIT_BOTTOM, SC_SPLIT_LEFT, SC_SPLIT_RIGHT, SC_SPLIT_TOP, ScSplitMode } from '@lo/sc/source/ui/view/viewdata.ts';
 import { GetAutoInputCompletion, GetRefString, GetReferenceAt, InitRangeFinder, IsFormulaText, IsRefInputPosition, type ScRangeFindList } from '@lo/sc/source/ui/app/inputhdl.ts';
-import { CELLTYPE_FORMULA } from '@lo/sc/inc/cellvalue.ts';
+import { CELLTYPE_EDIT, CELLTYPE_FORMULA } from '@lo/sc/inc/cellvalue.ts';
 import { ScEditableTester, STR_MATRIXFRAGMENTERR, STR_PROTECTIONERR } from '@lo/sc/source/ui/docshell/editable.ts';
 import { SCSTR_WRONGPASSWORD } from '@lo/sc/source/ui/docshell/docfunc.ts';
 import { DefaultViewSettings, DefaultViewSettingsTable, ExportFODS, ExportODS, ImportFODS, ImportODS, type ScViewSettings } from '@lo/sc/source/filter/xml/ods.ts';
@@ -47,7 +49,7 @@ export type DialogId = ShellDialogId | 'formatcells' | 'insertcells' | 'deletece
   | 'fillseries' | 'definename' | 'managenames' | 'insertname' | 'createnames' | 'gotocell' | 'print' | 'exportpdf' | 'pagestyle' | 'headerfooter' | 'printranges'
   | 'standardfilter' | 'definedb' | 'selectdb' | 'subtotals' | 'validation' | 'condformat' | 'condformatmanager' | 'validityerror'
   | 'group' | 'ungroup' | 'appendsheet' | 'gototab' | 'filltable' | 'randomnumber' | 'insertsheetfile' | 'goalseek'
-  | 'protectsheet' | 'protectpassword' | 'spelling';
+  | 'protectsheet' | 'protectpassword' | 'spelling' | 'hyperlink';
 
 /** Where a spreadsheet was left: the shown sheet, and per sheet the cursor, scroll position, zoom and frozen panes. */
 export interface ViewPosition {
@@ -94,6 +96,10 @@ export interface EditState {
   refSel: { nStart: number; nEnd: number } | null;
   /** AutoInput's completion shown after the caret (selected in the editor). */
   completion: string | null;
+  /** The character attribute runs of the text (an edit cell's, and the formatting set while editing). */
+  runs: TextRun[];
+  /** The runs were changed by formatting (the input differs from the cell even with the same text). */
+  bRunsChanged: boolean;
 }
 
 /** Options kept in this browser: view options (ScViewCfg), input options (ScInputCfg), app options. */
@@ -215,6 +221,134 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
       this.spellEngine = new ScSpellingEngine(this.view, this.sh, this.spell, () => this.defaultLanguage());
       this.setDialog('spelling');
     });
+  }
+
+  /**
+   * Goes to a reference, a sheet's reference or a named range (ScPosWnd::DoEnter, and a hyperlink
+   * into the document); false, with a message, when the name is none of them.
+   */
+  gotoName(rName: string): boolean {
+    const v = this.view.GetViewData();
+    const rDoc = this.sh.GetDocument();
+    const name = rName.trim();
+    const aRange = new ScRange();
+    let nFlags = aRange.Parse(name, rDoc);
+    if (!(nFlags & ScRefFlags.VALID)) {
+      const aAddr = new ScAddress();
+      nFlags = aAddr.Parse(name, rDoc);
+      if (nFlags & ScRefFlags.VALID) { aRange.aStart.Set(aAddr.Col(), aAddr.Row(), aAddr.Tab()); aRange.aEnd.Set(aAddr.Col(), aAddr.Row(), aAddr.Tab()); }
+    }
+    if (nFlags & ScRefFlags.VALID) {
+      if (!(nFlags & ScRefFlags.TAB_3D)) { aRange.aStart.SetTab(v.GetTabNo()); aRange.aEnd.SetTab(v.GetTabNo()); }
+    } else {
+      // a named range (the sheet's, then the document's)
+      const pData = rDoc.GetRangeName(v.GetTabNo())?.findByUpperName(name.toUpperCase()) ?? rDoc.GetRangeName()?.findByUpperName(name.toUpperCase());
+      const r = pData?.IsValidReference();
+      if (!r) { this.setMessage(t('calc.invalidReference', { name })); return false; }
+      aRange.aStart.Set(r.aStart.Col(), r.aStart.Row(), r.aStart.Tab());
+      aRange.aEnd.Set(r.aEnd.Col(), r.aEnd.Row(), r.aEnd.Tab());
+    }
+    if (this.edit) this.commitEdit('none');
+    if (aRange.aStart.equals(aRange.aEnd)) {
+      this.view.SetTabNo(aRange.aStart.Tab());
+      this.view.MoveCursorAbs(aRange.aStart.Col(), aRange.aStart.Row(), ScFollowMode.SC_FOLLOW_JUMP, false, false);
+    } else this.view.MarkRange(aRange);
+    return true;
+  }
+
+  // --- hyperlinks: URL fields in cells (ScTabViewShell::InsertURL, ScEditShell's SID_HYPERLINK_*) ---
+
+  /**
+   * The hyperlink at the cursor: while editing, the URL run at the caret or selection start
+   * (offsets in the edited text); else the first one of the cursor's cell.
+   */
+  linkAtCursor(): { url: string; text: string; nStart: number; nEnd: number } | null {
+    const e = this.edit;
+    if (e) {
+      const r = e.runs.find((r) => r.aAttribs.URL !== undefined && r.nStart <= e.selStart && e.selStart <= r.nEnd && e.selEnd <= r.nEnd);
+      return r ? { url: r.aAttribs.URL!, text: e.text.slice(r.nStart, r.nEnd), nStart: r.nStart, nEnd: r.nEnd } : null;
+    }
+    const v = this.view.GetViewData();
+    const pEdit = this.sh.GetDocument().GetEditText(new ScAddress(v.GetCurX(), v.GetCurY(), v.GetTabNo()));
+    if (!pEdit) return null;
+    const aText = pEdit.GetString();
+    const r = RunsOf(pEdit).find((r) => r.aAttribs.URL !== undefined);
+    return r ? { url: r.aAttribs.URL!, text: aText.slice(r.nStart, r.nEnd), nStart: r.nStart, nEnd: r.nEnd } : null;
+  }
+
+  /** The text Insert > Hyperlink proposes: the selected text while editing, else the cell's (or its link's). */
+  linkDialogText(): string {
+    const e = this.edit;
+    if (e) return this.linkAtCursor()?.text ?? e.text.slice(e.selStart, e.selEnd);
+    return this.linkAtCursor()?.text ?? this.inputLineText();
+  }
+
+  /**
+   * InsertURLField: the link replaces the edited text's selection (or the link at the caret);
+   * not editing, the cell's content (a cell with text, as tdf#80043) or goes into the empty cell,
+   * and the input ends at once (upstream stays in edit mode with the field selected).
+   */
+  insertURL(rURL: string, rName: string): void {
+    let bStarted = false;
+    if (!this.edit) {
+      if (!this.testEditable()) { this.notify(); return; }
+      this.startEdit(undefined, 'cell');
+      const e0 = this.edit as EditState | null;
+      if (!e0) return;
+      bStarted = true;
+      e0.selStart = 0;
+      e0.selEnd = e0.text.length;
+    }
+    const e = this.edit as EditState;
+    const pLink = this.linkAtCursor();
+    const nStart = pLink && e.selStart === e.selEnd ? pLink.nStart : e.selStart;
+    const nEnd = pLink && e.selStart === e.selEnd ? pLink.nEnd : e.selEnd;
+    const aRepr = rName || rURL;
+    const aText = e.text.slice(0, nStart) + aRepr + e.text.slice(nEnd);
+    e.runs = ApplyRunAttribs(RemapRuns(e.runs, e.text, aText), nStart, nStart + aRepr.length, { URL: rURL });
+    e.text = aText;
+    e.selStart = e.selEnd = nStart + aRepr.length;
+    e.bRunsChanged = true;
+    e.completion = null;
+    if (bStarted) this.commitEdit('none');
+    else { this.notify(); if (e.where === 'cell') this.focusCellEditor(); }
+  }
+
+  /** Remove Hyperlink: the link's text stays, without the URL (the edited text's link, or the cursor cell's links). */
+  removeHyperlink(): void {
+    const e = this.edit;
+    const strip = (aRuns: TextRun[], nStart: number, nEnd: number): TextRun[] => aRuns
+      .map((r) => {
+        if (r.aAttribs.URL === undefined || r.nEnd <= nStart || r.nStart >= nEnd) return r;
+        const aAttribs = { ...r.aAttribs };
+        delete aAttribs.URL;
+        return { ...r, aAttribs };
+      })
+      .filter((r) => Object.keys(r.aAttribs).length > 0);
+    if (e) {
+      const pLink = this.linkAtCursor();
+      e.runs = strip(e.runs, pLink?.nStart ?? e.selStart, pLink?.nEnd ?? e.selEnd);
+      e.bRunsChanged = true;
+      this.notify();
+      return;
+    }
+    const v = this.view.GetViewData();
+    const nCol = v.GetCurX(), nRow = v.GetCurY(), nTab = v.GetTabNo();
+    const pEdit = this.sh.GetDocument().GetEditText(new ScAddress(nCol, nRow, nTab));
+    if (!pEdit || !this.testEditable()) { this.notify(); return; }
+    const aText = pEdit.GetString();
+    this.view.EnterData(nCol, nRow, nTab, EditTextOf(aText, strip(RunsOf(pEdit), 0, aText.length)), true);
+    this.notify();
+  }
+
+  /** Opens a link: into the document ("#Sheet1.A1", "#Name") or outside it (ScGlobal::OpenURL). */
+  openURL(url: string): void {
+    if (url.startsWith('#')) {
+      if (this.gotoName(url.slice(1))) this.focusEditor();
+      this.notify();
+      return;
+    }
+    this.openExternalURL(url);
   }
 
   /** The spelling popup's suggestion: the word replaced in its cell. */
@@ -584,7 +718,11 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
     if (!this.testEditable()) { this.notify(); return; }
     const s = text ?? this.inputLineText(nCol, nRow, nTab);
     const c = caret ?? s.length;
-    this.edit = { nCol, nRow, nTab, text: s, selStart: c, selEnd: c, bByTyping, where, refSel: null, completion: null };
+    // an edit cell's formatting is kept while its text is edited (not when typing replaces it)
+    const aPos = new ScAddress(nCol, nRow, nTab);
+    const rDoc = this.sh.GetDocument();
+    const runs = !bByTyping && rDoc.GetCellType(aPos) === CELLTYPE_EDIT && rDoc.GetEditText(aPos) && rDoc.GetEditText(aPos)!.GetString() === s ? RunsOf(rDoc.GetEditText(aPos)!) : [];
+    this.edit = { nCol, nRow, nTab, text: s, selStart: c, selEnd: c, bByTyping, where, refSel: null, completion: null, runs, bRunsChanged: false };
     v.SetEditEngine(nCol, nRow);
     this.updateRangeFinder();
     this.notify();
@@ -595,6 +733,7 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
     const e = this.edit;
     if (!e) return;
     const changed = e.text !== text;
+    if (changed && e.runs.length) e.runs = RemapRuns(e.runs, e.text, text);
     e.text = text;
     e.selStart = selStart;
     e.selEnd = selEnd;
@@ -607,6 +746,26 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
     if (bTyped) this.updateAutoInput();
     if (changed) this.updateRangeFinder();
     this.notify();
+  }
+
+  /**
+   * ScEditShell's character attributes: while a cell is edited with text selected, they go to the
+   * selection's runs (shown when the input ends); false when not editing such a selection.
+   */
+  applyEditAttribs(aSet: EditCharAttribs): boolean {
+    const e = this.edit;
+    if (!e || e.selEnd <= e.selStart || IsFormulaText(e.text)) return false;
+    e.runs = ApplyRunAttribs(e.runs, e.selStart, e.selEnd, aSet);
+    e.bRunsChanged = true;
+    this.notify();
+    return true;
+  }
+
+  /** The character attributes at the editor's selection start (the cell's where no run sets them). */
+  editAttribs(): EditCharAttribs | null {
+    const e = this.edit;
+    if (!e || e.selEnd <= e.selStart || IsFormulaText(e.text)) return null;
+    return AttribsAt(e.runs, e.selStart);
   }
 
   /** UseColData: AutoInput's completion after the caret, from the column's texts. */
@@ -728,7 +887,8 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
     // back to the edited cell's sheet
     if (v.GetTabNo() !== e.nTab) this.view.SetTabNo(e.nTab);
     if (bBlock) this.view.EnterBlock(text);
-    else if (text !== this.inputLineText(e.nCol, e.nRow, e.nTab) || !e.bByTyping) this.view.EnterData(e.nCol, e.nRow, e.nTab, text);
+    else if (e.runs.length && !IsFormulaText(text)) this.view.EnterData(e.nCol, e.nRow, e.nTab, EditTextOf(text, e.completion ? RemapRuns(e.runs, e.text, text) : e.runs), true);
+    else if (text !== this.inputLineText(e.nCol, e.nRow, e.nTab) || !e.bByTyping || e.bRunsChanged) this.view.EnterData(e.nCol, e.nRow, e.nTab, text);
     switch (move) {
       case 'enter': case 'shift-enter':
         if (!this.view.MoveCursorEnter(move === 'shift-enter')) this.notify();

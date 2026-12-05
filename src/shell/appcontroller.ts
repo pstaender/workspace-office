@@ -348,6 +348,15 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
   }
 
   /**
+   * Opens a hyperlink to outside the document in a new browsing context, without giving it access
+   * to this one; links that would run code here are refused with a message.
+   */
+  openExternalURL(url: string): void {
+    if (/^(javascript|data|vbscript):/i.test(url)) { this.setMessage(`Links of this kind are not opened: ${url}`); return; }
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }
+
+  /**
    * Tools > Options > LanguageTool (officecfg's GrammarChecking/LanguageTool), kept in this
    * browser. LanguageTool runs in the browser by default, so that no text leaves the computer
    * unless the user chooses a server.

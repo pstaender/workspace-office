@@ -30,6 +30,7 @@ import { DoAutoFilterButton, GetListValidation, LaunchAutoFilterMenu, LaunchData
 import './data.css';
 import { AutoFilterPopup } from './AutoFilterPopup.tsx';
 import { CellParagraphs, type ShownMisspelling } from '@lo/sc/source/ui/view/spellcheckcontext.ts';
+import type { ScShownLink } from '@lo/sc/source/ui/view/output.ts';
 
 /** The headers' size at 100%: the column header's height. */
 const HEADER_HEIGHT = 20;
@@ -68,6 +69,9 @@ function useDark(): boolean {
 const DARK_HEADERS: ScHeaderColors = {
   face: '#2b2d31', text: '#d0d0d0', line: '#45474c', selFace: '#33475f', selText: '#ffffff', fullFace: '#3f6aa5', fullText: '#ffffff', selLine: '#7aa7e6',
 };
+
+/** The commands of the keys that format the selected text while a cell is edited. */
+const EDIT_SHELL_COMMANDS = new Set(['.uno:Bold', '.uno:Italic', '.uno:Underline', '.uno:UnderlineDouble', '.uno:Strikeout', '.uno:SuperScript', '.uno:SubScript', '.uno:Grow', '.uno:Shrink']);
 
 /** The spelling popup: the suggestions, Ignore All, Add to Dictionary and the Spelling dialog. */
 function SpellMenu({ x, y, sugg, close, replace, ignoreAll, add, dialog }: { x: number; y: number; sugg: string[]; close: () => void; replace: (s: string) => void; ignoreAll: () => void; add: () => void; dialog: () => void }) {
@@ -108,6 +112,10 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
   /** The spelling popup on a misspelled word (ScGridWindow::Command's spelling popup). */
   const [spellMenu, setSpellMenu] = useState<{ x: number; y: number; w: ShownMisspelling; word: string; sugg: string[] } | null>(null);
   const [cursorStyle, setCursorStyle] = useState('cell');
+  /** The hyperlinks of the last paint (ScGridWindow::GetEditUrl's hit test). */
+  const shownLinks = useRef<ScShownLink[]>([]);
+  /** The hyperlink at a point of the grid (relative to it). */
+  const linkAt = (px: number, py: number) => shownLinks.current.find((l) => px >= l.nLeft && px < l.nRight && py >= l.nTop && py < l.nBottom) ?? null;
   const [valList, setValList] = useState<{ nCol: number; nRow: number; x: number; y: number; w: number; items: string[]; sel: number } | null>(null);
   const assist = useFormulaAssist(c, 'cell');
   const drag = useRef<
@@ -193,10 +201,11 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     if (vd.IsPagebreakMode() && !c.view.GetPageBreakData()) c.view.UpdatePageBreakData();
     const pageBreakMode = vd.IsPagebreakMode() ? { pPageData: c.view.GetPageBreakData(), aPageStr: t('calc.pagebreak.page') } : null;
     c.spellCheckContext()?.clearShownWords();
+    shownLinks.current = [];
     for (const ePos of parts) {
       const r = paneRect(ePos);
       DrawPane(ctx, vd, ePos, r.x, r.y, r.w, r.h, c.measurer, {
-        spellCheckCxt: c.spellCheckContext(),
+        spellCheckCxt: c.spellCheckContext(), shownLinks: shownLinks.current,
         editCell, rangeFinder: c.rangeFinder?.maEntries, copySource: c.copySource, colors, pageBreakMode, listValPos: listValPos(),
         noteOverlay: c.noteOverlay?.aPos ?? null, noteEdit: c.noteEdit?.aPos ?? null, noteEditText: c.noteEdit?.text, formatNoteDate,
       });
@@ -463,6 +472,12 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     const nTab = vd.GetTabNo();
     const { nCol, nRow, ePos, x, y } = cellAt(e.clientX, e.clientY);
     if (c.noteOverlay) { c.noteOverlay = null; schedule(); }
+    // a hyperlink opens with Ctrl+click, or a click when the option does not ask for Ctrl (ScGridWindow::MouseButtonUp)
+    if (!c.edit) {
+      const b = rootRef.current!.getBoundingClientRect();
+      const pLink = linkAt(e.clientX - b.left, e.clientY - b.top);
+      if (pLink && ((isMac ? e.metaKey : e.ctrlKey) || !c.ctrlClickHyperlink)) { c.openURL(pLink.aURL); return; }
+    }
     // a shown note's caption: a double-click edits it (FuSelection::TestComment)
     const hitNote = captionAt(ePos, x, y);
     if (hitNote) {
@@ -636,6 +651,11 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
           const h = headerHit(px, py);
           cur = h?.bBorder ? (py < g.gy ? 'col-resize' : 'row-resize') : 'default';
         } else if (onFillHandle(e.clientX, e.clientY)) cur = 'crosshair';
+        // over a hyperlink: its tip, and the hand when a click opens it
+        const pLink = !c.edit ? linkAt(px, py) : null;
+        if (pLink && ((isMac ? e.metaKey : e.ctrlKey) || !c.ctrlClickHyperlink)) cur = 'pointer';
+        const sTip = pLink ? (c.ctrlClickHyperlink ? t('link.ctrlClick', { key: isMac ? '⌘' : 'Ctrl', link: pLink.aURL }) : t('link.click', { link: pLink.aURL })) : '';
+        if (scrollerRef.current && scrollerRef.current.title !== sTip) scrollerRef.current.title = sTip;
         if (cur !== cursorStyle) setCursorStyle(cur);
         // a note under the mouse shows its caption (ScGridWindow::RequestHelp, ShowNoteMarker)
         const bCells = px >= g.gx && py >= g.gy && !c.noteEdit;
@@ -899,6 +919,11 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
         e.preventDefault();
         c.setEditText(ed.text, ed.selStart);
         return;
+      }
+      // the character formatting of the selected text (ScEditShell's shortcuts)
+      if (mod || e.altKey) {
+        const cmd = commandForKeyEvent(e.nativeEvent, c)?.cmd;
+        if (cmd && EDIT_SHELL_COMMANDS.has(cmd) && c.editAttribs() && dispatch(c, cmd)) { e.preventDefault(); return; }
       }
       return; // the textarea edits the text
     }

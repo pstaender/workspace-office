@@ -46,7 +46,9 @@ import { CreateNameFlags } from '../inc/scui_def.ts';
 import { FormulaError } from '../../../../include/formula/errorcodes.ts';
 import { ScCellValue } from '../../../inc/cellvalue.ts';
 import type { ScSolveParam } from '../../../inc/paramisc.ts';
-import { ScUndoEnterValue } from '../undo/undocell.ts';
+import { ScUndoEnterData, ScUndoEnterDataValue, ScUndoEnterValue } from '../undo/undocell.ts';
+import type { EditTextObject } from '../../../../editeng/source/editeng/editobj.ts';
+import { ScEditableTester } from '../docshell/editable.ts';
 
 /** STR_CREATENAME_MARKERR */
 const STR_CREATENAME_MARKERR = 'Invalid selection for range names';
@@ -73,8 +75,14 @@ export class ScViewFunc extends ScTabView {
     return aFuncMark;
   }
 
-  /** EnterData: a cell's input (number, text or formula) through ScDocFunc::EnterData. */
-  EnterData(nCol: SCCOL, nRow: SCROW, nTab: SCTAB, rString: string): boolean {
+  /**
+   * EnterData: a cell's input (number, text or formula) through ScDocFunc::EnterData; or rich
+   * text (an EditTextObject): set as an edit cell with ScUndoEnterData, unless bTestSimple finds
+   * that it needs no object (ScEditAttrTester, reduced: no character attributes or fields; the
+   * attributes common to the whole text are not moved to the cell) or it is a formula.
+   */
+  EnterData(nCol: SCCOL, nRow: SCROW, nTab: SCTAB, rString: string | EditTextObject, bTestSimple = false): boolean {
+    if (typeof rString !== 'string') return this.EnterEditData(nCol, nRow, nTab, rString, bTestSimple);
     const rDocFunc = this.aViewData.GetDocFunc();
     const rMark = this.aViewData.GetMarkData().clone();
     rMark.SelectOneTable(nTab);
@@ -83,6 +91,74 @@ export class ScViewFunc extends ScTabView {
     this.aViewData.GetDocShell().PostPaintCell(nCol, nRow, nTab);
     this.CellContentChanged();
     return bOk;
+  }
+
+  private EnterEditData(nCol: SCCOL, nRow: SCROW, nTab: SCTAB, rData: EditTextObject, bTestSimple: boolean): boolean {
+    const pDocSh = this.aViewData.GetDocShell();
+    const rMark = this.aViewData.GetMarkData();
+    const rDoc = pDocSh.GetDocument();
+    const bRecord = rDoc.IsUndoEnabled();
+
+    const aModificator = new ScDocShellModificator(pDocSh);
+
+    const aTester = ScEditableTester.CreateAndTestBlock(rDoc, nTab, nCol, nRow, nCol, nRow);
+    if (!aTester.IsEditable()) {
+      pDocSh.ErrorMessage(aTester.GetMessageId());
+      return false;
+    }
+
+    //      test for attribute
+
+    let bSimple = false;
+    if (bTestSimple) {
+      // test, if simple string without attribute
+      bSimple = !rData.HasCharAttribs() && !rData.HasField();
+
+      // formulas have to be recognized even if they're formatted
+      if (!bSimple) {
+        const aParStr = rData.GetText(0);
+        if (aParStr[0] === '=') bSimple = true;
+      }
+    }
+
+    // #i97726# always get text for "repeat" of undo action
+    const aString = rData.GetString();
+
+    //      undo
+
+    let pUndoData: EditTextObject | null = null;
+    const aOldValues: ScUndoEnterDataValue[] = [];
+
+    if (bRecord && !bSimple) {
+      for (const rTab of rMark.GetSelectedTabs().length ? rMark.GetSelectedTabs() : [nTab]) {
+        const aOldValue = new ScUndoEnterDataValue();
+        aOldValue.mnTab = rTab;
+        aOldValue.maCell = new ScCellValue(rDoc.GetRefCellValue(new ScAddress(nCol, nRow, rTab)));
+        aOldValues.push(aOldValue);
+      }
+
+      pUndoData = rData.Clone();
+    }
+
+    //      enter data
+
+    if (bSimple) return this.EnterData(nCol, nRow, nTab, aString);
+
+    const aTabs = rMark.GetSelectedTabs().length ? rMark.GetSelectedTabs() : [nTab];
+    for (const rTab of aTabs) rDoc.SetEditText(new ScAddress(nCol, nRow, rTab), rData.Clone());
+
+    if (bRecord) {
+      //  because of ChangeTrack current first
+      pDocSh.GetUndoManager().AddUndoAction(new ScUndoEnterData(pDocSh, new ScAddress(nCol, nRow, nTab), aOldValues, aString, pUndoData));
+    }
+
+    for (const rTab of aTabs) pDocSh.AdjustRowHeight(nRow, nRow, rTab);
+
+    for (const rTab of aTabs) pDocSh.PostPaintCell(nCol, nRow, rTab);
+
+    aModificator.SetDocumentModified();
+    this.CellContentChanged();
+    return true;
   }
 
   /** EnterBlock's simple case (Alt+Enter in the cell: Enter with the selection filled, Alt+Enter). */
