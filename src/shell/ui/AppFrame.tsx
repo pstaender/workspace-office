@@ -5,6 +5,7 @@ import { useEffect } from 'react';
 import type { AnyController as Controller } from '../appcontroller.ts';
 import { t } from '../i18n.ts';
 import { browserUses, detectBrowser, eventKeyNames } from '../keymaps.ts';
+import { ToolButton } from './Bars.tsx';
 import { isMac } from './labels.ts';
 import { commandForKeyEvent, dispatch } from './registry.ts';
 
@@ -100,6 +101,19 @@ export function OpeningIndicator({ c }: { c: Controller }) {
     // on the compositor all the same.
     <div className="opening" role="status" aria-live="polite">
       <div className="opening-card"><span className="spinner" aria-hidden="true" />{t('opening', { name: c.opening })}</div>
+    </div>
+  );
+}
+
+/**
+ * The Full Screen toolbar (fullscreenbar.xml), which upstream's work window shows alone in full
+ * screen mode: one button that turns it off, floating over the document's corner.
+ */
+export function FullScreenBar({ c }: { c: Controller }) {
+  if (!c.fullScreen) return null;
+  return (
+    <div className="toolbar fullscreenbar" role="toolbar" aria-label={t('fullscreen.toolbar')}>
+      <ToolButton c={c} cmd=".uno:FullScreen" />
     </div>
   );
 }

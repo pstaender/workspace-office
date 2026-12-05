@@ -123,6 +123,8 @@
   img.icon-fallback { filter: grayscale(1) contrast(1.15); opacity: 0.8; }
   @media (prefers-color-scheme: dark) { img.icon-fallback { filter: grayscale(1) invert(0.9); } }
   .tool-run { display: contents; }
+  /* The Full Screen toolbar: floating, as upstream's, at the window's top start corner. */
+  .toolbar.fullscreenbar { position: fixed; z-index: 40; inset-block-start: 8px; inset-inline-start: 8px; padding: 3px; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 16px oklch(0% 0 0 / 0.18); }
   .tool-popup { position: relative; & select { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; } }
   .graf-spin {
     display: inline-flex; align-items: center; gap: 2px; height: 28px; padding-inline: 2px;
