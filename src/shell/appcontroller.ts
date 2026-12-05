@@ -151,6 +151,8 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
    * browser lets it; the Full Screen toolbar (fullscreenbar.xml) turns it off.
    */
   fullScreen = false;
+  /** Whether the browser shows the page on the whole screen for full screen mode (its fullscreenchange). */
+  private browserFullScreen = false;
   /** Tools > Options > View > Icon theme (Fluent's outlines by default), kept for later sessions. */
   iconTheme: IconTheme = (() => {
     const v = readSetting(suiteKey(LS_ICON_THEME));
@@ -205,7 +207,13 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
       document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') this.flush(); });
       addEventListener('pagehide', () => this.flush());
       // The browser leaves full screen by itself (Esc, its own control): so does the window's UI.
-      document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && this.fullScreen) this.setFullScreen(false); });
+      // Not the late event of leaving it here (the Full Screen toolbar), which may come after full
+      // screen was turned on again.
+      document.addEventListener('fullscreenchange', () => {
+        const now = !!document.fullscreenElement;
+        if (!now && this.browserFullScreen && this.fullScreen) this.setFullScreen(false);
+        this.browserFullScreen = now;
+      });
     }
   }
 
@@ -429,8 +437,15 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
     this.fullScreen = on;
     if (typeof document !== 'undefined') {
       const root = document.documentElement;
-      if (on && !document.fullscreenElement && root.requestFullscreen) root.requestFullscreen().catch(() => { /* the bars stay hidden */ });
-      else if (!on && document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+      // Escape belongs to the document (ending an edit, closing a popup), as in LibreOffice, where it
+      // does not end full screen: where the browser lets a page have it (the Keyboard Lock API,
+      // Chromium), only holding Escape leaves the browser's full screen.
+      const keyboard = (navigator as Navigator & { keyboard?: { lock?(keys: string[]): Promise<void>; unlock?(): void } }).keyboard;
+      if (on && !document.fullscreenElement && root.requestFullscreen) {
+        root.requestFullscreen().then(() => keyboard?.lock?.(['Escape'])).catch(() => { /* the bars stay hidden */ });
+      }
+      if (!on) { keyboard?.unlock?.(); this.browserFullScreen = false; }
+      if (!on && document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
     }
     this.notify();
   }
