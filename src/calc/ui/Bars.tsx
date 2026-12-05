@@ -3,7 +3,7 @@
 // status bar (the sheet, the selection's functions, the zoom).
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Controller } from '../controller.ts';
-import { autoFunc, dispatch, BORDER_PRESETS, LINE_WIDTHS } from '../commands.ts';
+import { applyChar, autoFunc, charAttr, dispatch, BORDER_PRESETS, LINE_WIDTHS } from '../commands.ts';
 import { ToolButton, ToolColor, ToolPopup, isImplemented } from '@shell/ui/Bars.tsx';
 import { FontNameBox as ShellFontNameBox, FontSizeBox as ShellFontSizeBox } from '@shell/ui/FontBoxes.tsx';
 import { ColorControl as ShellColorControl } from '@shell/ui/ColorWindow.tsx';
@@ -23,13 +23,13 @@ export { ContextMenu, DocTitle, MenuBar, MenuItems, ToolButton, VisibleEntries, 
 const twipsToPt = (t: number) => Math.round((t / 20) * 10) / 10;
 
 export function FontNameBox({ c }: { c: Controller }) {
-  const font = c.view.GetSelectionPattern().GetItem('ATTR_FONT');
-  return <ShellFontNameBox c={c} font={font} families={c.fonts.listFonts([font, ...c.documentFonts()])} onApply={(name) => c.view.ApplyAttributes({ ATTR_FONT: name })} />;
+  const font = charAttr(c, 'ATTR_FONT');
+  return <ShellFontNameBox c={c} font={font} families={c.fonts.listFonts([font, ...c.documentFonts()])} onApply={(name) => applyChar(c, { ATTR_FONT: name })} />;
 }
 
 export function FontSizeBox({ c }: { c: Controller }) {
-  const size = twipsToPt(c.view.GetSelectionPattern().GetItem('ATTR_FONT_HEIGHT'));
-  return <ShellFontSizeBox c={c} size={size} onApply={(pt) => c.view.ApplyAttributes({ ATTR_FONT_HEIGHT: Math.round(pt * 20) })} />;
+  const size = twipsToPt(charAttr(c, 'ATTR_FONT_HEIGHT'));
+  return <ShellFontSizeBox c={c} size={size} onApply={(pt) => applyChar(c, { ATTR_FONT_HEIGHT: Math.round(pt * 20) })} />;
 }
 
 /** The colours the spreadsheet uses: its cell styles' (for the colour window). */
@@ -126,31 +126,8 @@ function NameBox({ c }: { c: Controller }) {
   useEffect(() => { c.focusNameBox = () => { ref.current?.focus(); ref.current?.select(); }; }, [c]);
   /** ScPosWnd::DoEnter: a reference, a sheet's reference, or a named range. */
   const go = (s: string) => {
-    const name = s.trim();
-    if (!name) return;
-    const aRange = new ScRange();
-    let nFlags = aRange.Parse(name, rDoc);
-    if (!(nFlags & ScRefFlags.VALID)) {
-      const aAddr = new ScAddress();
-      nFlags = aAddr.Parse(name, rDoc);
-      if (nFlags & ScRefFlags.VALID) { aRange.aStart.Set(aAddr.Col(), aAddr.Row(), aAddr.Tab()); aRange.aEnd.Set(aAddr.Col(), aAddr.Row(), aAddr.Tab()); }
-    }
-    if (nFlags & ScRefFlags.VALID) {
-      if (!(nFlags & ScRefFlags.TAB_3D)) { aRange.aStart.SetTab(v.GetTabNo()); aRange.aEnd.SetTab(v.GetTabNo()); }
-    } else {
-      // a named range (the sheet's, then the document's)
-      const pData = rDoc.GetRangeName(v.GetTabNo())?.findByUpperName(name.toUpperCase()) ?? rDoc.GetRangeName()?.findByUpperName(name.toUpperCase());
-      const r = pData?.IsValidReference();
-      if (!r) { c.setMessage(t('calc.invalidReference', { name })); return; }
-      aRange.aStart.Set(r.aStart.Col(), r.aStart.Row(), r.aStart.Tab());
-      aRange.aEnd.Set(r.aEnd.Col(), r.aEnd.Row(), r.aEnd.Tab());
-    }
-    if (c.edit) c.commitEdit('none');
-    if (aRange.aStart.equals(aRange.aEnd)) {
-      c.view.SetTabNo(aRange.aStart.Tab());
-      c.view.MoveCursorAbs(aRange.aStart.Col(), aRange.aStart.Row(), ScFollowMode.SC_FOLLOW_JUMP, false, false);
-    } else c.view.MarkRange(aRange);
-    c.focusEditor();
+    if (!s.trim()) return;
+    if (c.gotoName(s)) c.focusEditor();
   };
   return (
     <input ref={ref} className="name-box" data-testid="name-box" aria-label={t('calc.nameBox')} title={t('calc.nameBox')} key={text} defaultValue={text} spellCheck={false}

@@ -843,7 +843,8 @@ export class ScTable {
 
   /**
    * The optimal height of a row (ScTable::GetOptimalHeight, reduced): the tallest cell's font
-   * height times its line count plus the margins, at least the default row height.
+   * height times its line count (an edit cell's paragraphs each as high as their largest portion)
+   * plus the margins, at least the default row height.
    */
   GetOptimalRowHeight(nRow: SCROW): number {
     let nHeight = ScStdRowHeight;
@@ -870,7 +871,12 @@ export class ScTable {
         nLines = Math.max(nLines, s.split('\n').reduce((n, line) => n + Math.max(1, Math.ceil(line.length / nPerLine)), 0));
       }
       const m = p.GetItem('ATTR_MARGIN');
-      const nCellHeight = Math.round(nFontHeight * 1.18) * nLines + m.top + m.bottom;
+      let nCellHeight = Math.round(nFontHeight * 1.18) * nLines + m.top + m.bottom;
+      // an edit cell's paragraphs are as high as their largest text portion
+      if (aCell.getType() === 4 /* EDIT */ && !p.GetItem('ATTR_LINEBREAK')) {
+        const nParas = aCell.getEditText()!.GetParagraphs().reduce((n, para) => n + Math.round(Math.max(nFontHeight, ...para.maCharAttribs.map((a) => a.aAttribs.ATTR_FONT_HEIGHT ?? 0)) * 1.18), 0);
+        nCellHeight = Math.max(nCellHeight, nParas + m.top + m.bottom);
+      }
       nHeight = Math.max(nHeight, nCellHeight);
     }
     return Math.max(nHeight, this.mnOptimalMinRowHeight);

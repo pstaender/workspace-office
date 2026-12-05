@@ -27,6 +27,7 @@ import { NOTE_COMMANDS } from './notecommands.ts';
 import { SMALL_COMMANDS } from './smallcommands.ts';
 import { PROTECT_COMMANDS } from './protectcommands.ts';
 import { SPELL_COMMANDS } from './spellcommands.ts';
+import { HYPERLINK_COMMANDS } from './hyperlinkcommands.ts';
 
 export type Command = ShellCommand<Controller>;
 
@@ -39,13 +40,34 @@ const notEditing = (c: Controller) => !c.edit;
 const docEditable = (c: Controller) => c.sh.GetDocument().IsDocEditable();
 
 /** A toggle of a boolean font attribute (SID_ATTR_CHAR_WEIGHT …), for the selection. */
+/** The character attributes an edit cell's text portions can have. */
+type CharKey = 'ATTR_FONT' | 'ATTR_FONT_HEIGHT' | 'ATTR_FONT_WEIGHT' | 'ATTR_FONT_POSTURE' | 'ATTR_FONT_CROSSEDOUT' | 'ATTR_FONT_UNDERLINE' | 'ATTR_FONT_OVERLINE' | 'ATTR_FONT_COLOR';
+const CHAR_KEYS = new Set<string>(['ATTR_FONT', 'ATTR_FONT_HEIGHT', 'ATTR_FONT_WEIGHT', 'ATTR_FONT_POSTURE', 'ATTR_FONT_CROSSEDOUT', 'ATTR_FONT_UNDERLINE', 'ATTR_FONT_OVERLINE', 'ATTR_FONT_COLOR']);
+/** A font attribute: the edited text's selection's (ScEditShell) while editing one, else the cells'. */
+export function charAttr<K extends keyof ScItems>(c: Controller, k: K): ScItems[K] {
+  const a = CHAR_KEYS.has(k) ? c.editAttribs() : null;
+  const v = a?.[k as CharKey];
+  return v !== undefined ? v as ScItems[K] : attr(c, k);
+}
+/** Sets font attributes: on the edited text's selection while editing one, else on the cells. */
+export function applyChar(c: Controller, aSet: Partial<ScItems>): void {
+  const bChar = Object.keys(aSet).every((k) => CHAR_KEYS.has(k));
+  if (bChar && c.applyEditAttribs(aSet as Parameters<Controller['applyEditAttribs']>[0])) return;
+  c.view.ApplyAttributes(aSet);
+}
 const toggle = (key: 'ATTR_FONT_WEIGHT' | 'ATTR_FONT_POSTURE' | 'ATTR_FONT_CROSSEDOUT' | 'ATTR_FONT_SHADOWED' | 'ATTR_FONT_CONTOUR' | 'ATTR_LINEBREAK'): Command => ({
-  exec: (c) => c.view.ApplyAttributes({ [key]: !attr(c, key) }),
-  checked: (c) => attr(c, key),
+  exec: (c) => applyChar(c, { [key]: !charAttr(c, key) }),
+  checked: (c) => charAttr(c, key),
 });
 const line = (key: 'ATTR_FONT_UNDERLINE' | 'ATTR_FONT_OVERLINE', style: 'single' | 'double'): Command => ({
-  exec: (c) => c.view.ApplyAttributes({ [key]: attr(c, key) === style ? 'none' : style }),
-  checked: (c) => attr(c, key) === style,
+  exec: (c) => applyChar(c, { [key]: charAttr(c, key) === style ? 'none' : style }),
+  checked: (c) => charAttr(c, key) === style,
+});
+/** Superscript and subscript (ScEditShell's SID_SET_SUPER_SCRIPT and SID_SET_SUB_SCRIPT): only for the edited text's selection. */
+const script = (nEsc: number): Command => ({
+  exec: (c) => { const cur = c.editAttribs()?.ESCAPEMENT ?? 0; c.applyEditAttribs({ ESCAPEMENT: Math.sign(cur) === Math.sign(nEsc) ? 0 : nEsc }); },
+  checked: (c) => Math.sign(c.editAttribs()?.ESCAPEMENT ?? 0) === Math.sign(nEsc),
+  enabled: (c) => c.editAttribs() !== null,
 });
 /** ScFormatShell's horizontal alignment: a second click goes back to the standard alignment. */
 const horJustify = (j: SvxCellHorJustify): Command => ({
@@ -97,7 +119,8 @@ const notMulti = (c: Controller) => !c.view.GetViewData().GetMarkData().IsMultiM
 function setColor(c: Controller, kind: 'font' | 'highlight', v: number | undefined): void {
   const color = v === undefined ? lastColor(kind) : v < 0 ? null : fromColorInt(v);
   if (color) rememberColor(kind, color);
-  c.view.ApplyAttributes(kind === 'font' ? { ATTR_FONT_COLOR: color } : { ATTR_BACKGROUND: color });
+  if (kind === 'font') applyChar(c, { ATTR_FONT_COLOR: color });
+  else c.view.ApplyAttributes({ ATTR_BACKGROUND: color });
 }
 
 /** The border line of the toolbar (SvxLineStyleToolBoxControl's width), and its colour. */
@@ -381,8 +404,10 @@ export const COMMANDS: CommandTable<Controller> = {
   '.uno:UnderlineDouble': line('ATTR_FONT_UNDERLINE', 'double'),
   '.uno:Overline': line('ATTR_FONT_OVERLINE', 'single'),
   '.uno:WrapText': toggle('ATTR_LINEBREAK'),
-  '.uno:Grow': { exec: (c) => c.view.ApplyAttributes({ ATTR_FONT_HEIGHT: attr(c, 'ATTR_FONT_HEIGHT') + 20 }) },
-  '.uno:Shrink': { exec: (c) => c.view.ApplyAttributes({ ATTR_FONT_HEIGHT: Math.max(40, attr(c, 'ATTR_FONT_HEIGHT') - 20) }) },
+  '.uno:Grow': { exec: (c) => applyChar(c, { ATTR_FONT_HEIGHT: charAttr(c, 'ATTR_FONT_HEIGHT') + 20 }) },
+  '.uno:Shrink': { exec: (c) => applyChar(c, { ATTR_FONT_HEIGHT: Math.max(40, charAttr(c, 'ATTR_FONT_HEIGHT') - 20) }) },
+  '.uno:SuperScript': script(33),
+  '.uno:SubScript': script(-33),
   '.uno:Color': { exec: (c, a) => setColor(c, 'font', a?.Color) },
   '.uno:BackgroundColor': { exec: (c, a) => setColor(c, 'highlight', a?.BackgroundColor) },
   // the font boxes dispatch their values themselves (CharFontName, FontHeight)
@@ -447,6 +472,7 @@ export const COMMANDS: CommandTable<Controller> = {
   ...SMALL_COMMANDS,
   ...PROTECT_COMMANDS,
   ...SPELL_COMMANDS,
+  ...HYPERLINK_COMMANDS,
   // View
   '.uno:ToggleSheetGrid': {
     exec: (c) => { const v = c.view.GetViewData(); v.SetShowGrid(!v.IsGridMode()); c.notify(); },

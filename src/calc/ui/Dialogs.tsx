@@ -22,6 +22,7 @@ import { SheetDialogs } from './SheetDialogs.tsx';
 import { GoalSeekDialog } from './GoalSeekDialog.tsx';
 import { ProtectPasswordDialog, ProtectSheetDialog } from './ProtectionDialogs.tsx';
 import { SpellingDialog } from './SpellingDialog.tsx';
+import { HyperlinkDialog } from '@shell/ui/HyperlinkDialog.tsx';
 
 /** Twips as centimetres for the dialogs' fields (Calc's metric default), and back. */
 const toCm = (twips: number) => Math.round((twips / 1440) * 2.54 * 100) / 100;
@@ -580,6 +581,7 @@ export function Dialogs({ c }: { c: Controller }) {
     case 'protectsheet': return <ProtectSheetDialog c={c} />;
     case 'protectpassword': return <ProtectPasswordDialog c={c} />;
     case 'spelling': return <SpellingDialog c={c} />;
+    case 'hyperlink': return <HyperlinkDialog c={c} url={c.linkAtCursor()?.url ?? ''} text={c.linkDialogText()} onApply={(url, text) => c.insertURL(url, text)} />;
     default: return <ShellDialogs c={c} />;
   }
 }

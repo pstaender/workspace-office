@@ -27,7 +27,7 @@ import { cssFont, type FontDesc, type TextMeasurer } from '../../../../vcl/sourc
 import { ScRangeList } from '../../../inc/rangelst.ts';
 import { ScBreakType } from '../../../inc/global.ts';
 import type { ScPageBreakData } from '../docshell/pagedata.ts';
-import { ScOutputData, ScOutputType, type ScRenderContext } from './output.ts';
+import { ScOutputData, ScOutputType, type ScRenderContext, type ScShownLink } from './output.ts';
 import type { SpellCheckContext } from './spellcheckcontext.ts';
 import { ScFillMode, ScRefType, WhichH, WhichV, type ScSplitPos, type ScViewData } from './viewdata.ts';
 
@@ -59,6 +59,8 @@ export interface ScGridWindowOverlays {
   formatNoteDate?: (rDate: string) => string;
   /** The automatic spell checking's misspelled words (mpSpellCheckCxt; null: off). */
   spellCheckCxt?: SpellCheckContext | null;
+  /** Collects where the cells' hyperlinks are painted. */
+  shownLinks?: ScShownLink[];
 }
 
 export interface ScGridColors { doc: string; grid: string; selection: string; selectionBorder: string; cursor: string; handle: string; buttonFace: string; buttonLine: string; buttonText: string }
@@ -134,6 +136,7 @@ export function DrawPane(ctx: ScRenderContext, rViewData: ScViewData, eWhich: Sc
   aOutputData.SetMarkClipped(true); // Office.Calc/Content/Display/ClipMarks
   if (o.editCell) aOutputData.SetEditCell(o.editCell.nCol, o.editCell.nRow);
   aOutputData.SetSpellCheckContext(o.spellCheckCxt ?? null);
+  aOutputData.SetShownLinks(o.shownLinks ?? null);
   // SetPagebreakMode also initializes bPrinted Flags
   if (o.pageBreakMode) aOutputData.SetPagebreakMode(o.pageBreakMode.pPageData);
 
