@@ -25,7 +25,7 @@
 // lost: linked images (their description links to them), forms (their text is kept), scripts,
 // comments, frames and embedded objects, image maps.
 import { SwDoc } from '../../../inc/doc.ts';
-import { CH_TXTATR_BREAKWORD, type SvxULSpace, type SwAttrSet, type SwCharAttrSet } from '../../../inc/hintids.ts';
+import { CH_TXTATR_BREAKWORD, type SvxULSpace, type SwAttrSet, type SwCharAttrSet, type SwFormatFootnote } from '../../../inc/hintids.ts';
 import type { SwTextNode } from '../../../inc/ndtxt.ts';
 import type { SwCharFormat, SwTextFormatColl } from '../../../inc/format.ts';
 import { MAXLEVEL, SwNumFormat, SwNumRule, numfunc } from '../../../inc/numrule.ts';
@@ -139,6 +139,8 @@ class SwHTMLParser extends HTMLParser {
   private m_aFootnotes = new Map<string, string>();
   /** The footnote placeholder inserted by the current SDFOOTNOTEANC anchor. */
   private m_bInFootEndNoteAnchor = false;
+  /** The footnote of an SDFIXED anchor, which takes the anchor's text as its mark. */
+  private m_pFixedFootEndNote: SwFormatFootnote | null = null;
   private m_bInFootEndNoteSymbol = false;
   /** Inside an SDFIELD that became a field. */
   private m_bInField = false;
@@ -940,12 +942,15 @@ class SwHTMLParser extends HTMLParser {
   // ---- footnotes (htmlftn.cxx) ----
 
   /** SwHTMLParser::InsertFootEndNote: the anchor of a footnote, SDFOOTNOTEnANC. */
-  private InsertFootEndNote(rName: string, bEndNote: boolean): void {
+  private InsertFootEndNote(rName: string, bEndNote: boolean, bFixed: boolean): void {
     const id = this.m_xDoc.NewFootnoteId();
     const sec = this.nodes.MakeFootnoteSection(id, this.coll(bEndNote ? 'Endnote' : 'Footnote'));
     void sec;
     this.m_aFootnotes.set(rName.toLowerCase(), id);
-    this.InsertText(CH_TXTATR_BREAKWORD, { RES_TXTATR_FTN: bEndNote ? { id, endnote: true } : { id } });
+    const aFootnote: SwFormatFootnote = bEndNote ? { id, endnote: true } : { id };
+    this.InsertText(CH_TXTATR_BREAKWORD, { RES_TXTATR_FTN: aFootnote });
+    // FinishFootEndNote: a fixed mark (SDFIXED) is the anchor's text (InsertFootEndNoteText).
+    this.m_pFixedFootEndNote = bFixed ? aFootnote : null;
     this.m_bInFootEndNoteAnchor = true;
   }
 
@@ -960,7 +965,12 @@ class SwHTMLParser extends HTMLParser {
     }
     // The text of the footnote marks is the footnote's number.
     if (this.m_bInFootEndNoteAnchor || this.m_bInFootEndNoteSymbol) {
-      if (nToken === HtmlTokenId.ANCHOR_OFF) { this.m_bInFootEndNoteAnchor = false; this.m_bInFootEndNoteSymbol = false; }
+      if (nToken === HtmlTokenId.ANCHOR_OFF) { this.m_bInFootEndNoteAnchor = false; this.m_bInFootEndNoteSymbol = false; this.m_pFixedFootEndNote = null; }
+      else if (nToken === HtmlTokenId.TEXTTOKEN && this.m_bInFootEndNoteAnchor && this.m_pFixedFootEndNote) {
+        // The note was just inserted and nothing shares its format yet.
+        const sNum = (this.m_pFixedFootEndNote.numStr ?? '') + this.aToken;
+        if (sNum.trim()) this.m_pFixedFootEndNote.numStr = sNum.trim();
+      }
       return;
     }
     const opts = (): HTMLOptions => this.GetOptions();
@@ -1304,7 +1314,7 @@ class SwHTMLParser extends HTMLParser {
     if (aClass === 'sdfootnoteanc' || aClass === 'sdendnoteanc') {
       // the key of the footnote is its href's target without "sym": #sdfootnote1sym -> sdfootnote1
       const key = (href ?? '').replace(/^#/, '').replace(/sym$/i, '') || (name ?? '').replace(/anc$/i, '');
-      this.InsertFootEndNote(key, aClass === 'sdendnoteanc');
+      this.InsertFootEndNote(key, aClass === 'sdendnoteanc', opts.some((o) => o.aToken === 'sdfixed'));
       return;
     }
     if (aClass === 'sdfootnotesym' || aClass === 'sdendnotesym') { this.m_bInFootEndNoteSymbol = true; return; }

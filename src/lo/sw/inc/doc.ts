@@ -8,6 +8,7 @@
 // @upstream sw/source/core/docnode/ndtbl.cxx reduced
 // @upstream sw/source/core/doc/doc.cxx reduced
 // @upstream sw/source/core/doc/DocumentLayoutManager.cxx partial
+// @upstream sw/source/core/doc/docftn.cxx partial
 // Undo snapshots the touched node range instead of using upstream's per-operation SwUndo classes.
 // Ranges are widened to whole sections, so tables are always restored complete.
 import { NumberingType } from '../../i18npool/source/defaultnumberingprovider/defaultnumberingprovider.ts';
@@ -16,7 +17,7 @@ import { TransliterationFlags } from '../../i18npool/source/transliteration/tran
 import { SwTextFormatColl, SwCharFormat, type SwFormat } from './format.ts';
 import { DEFAULT_PAGE_DESC, MakePoolPageDesc, SwPageDesc } from './pagedesc.ts';
 import { SwPaM, SwPosition } from './pam.ts';
-import { CH_TXTATR_BREAKWORD, LIST_KEYS, PARA_HIDDEN_PROPERTIES, PARA_OWN_KEYS, type SwAttrSet, type SwCharAttrSet, type SwField, type SwFlyCnt, type SwPostItField, type SwRedlineData } from './hintids.ts';
+import { CH_TXTATR_BREAKWORD, LIST_KEYS, PARA_HIDDEN_PROPERTIES, PARA_OWN_KEYS, type SwAttrSet, type SwCharAttrSet, type SwField, type SwFlyCnt, type SwFormatFootnote, type SwPostItField, type SwRedlineData } from './hintids.ts';
 import { GetNumRuleFromPool, MAXLEVEL, POOL_NUMRULES, SwNumRule } from './numrule.ts';
 import { SameRedline, SwTextNode, type SwTextAttr } from './ndtxt.ts';
 import { SwEndNode, SwSectionNode, SwStartNode, SwTableNode, type SwAreaKind, type SwNode, type SwSectionData } from './node.ts';
@@ -1593,9 +1594,9 @@ export class SwDoc {
 
   /**
    * SwDoc::InsertPoolItem for SwFormatFootnote: an anchor at the point and a new footnote section,
-   * as one undo step. Returns the id.
+   * as one undo step. rNumStr is a mark of its own (SwFormatFootnote::SetNumStr). Returns the id.
    */
-  InsertFootnote(pam: SwPaM, bEndNote = false): string {
+  InsertFootnote(pam: SwPaM, bEndNote = false, rNumStr = ''): string {
     if (pam.HasMark()) this.DeleteAndJoin(pam);
     const nodes = this.m_aNodes;
     const id = this.NewFootnoteId();
@@ -1605,9 +1606,59 @@ export class SwDoc {
       nodes.MakeFootnoteSection(id, this.FindTextFormatCollByName(bEndNote ? 'Endnote' : 'Footnote')!);
       const n = pt.GetNode(), pos = pt.GetContentIndex();
       n.InsertText(CH_TXTATR_BREAKWORD, pos);
-      n.SetAttr(pos, pos + 1, { RES_TXTATR_FTN: bEndNote ? { id, endnote: true } : { id } });
+      const aFootNote: SwFormatFootnote = bEndNote ? { id, endnote: true } : { id };
+      if (rNumStr) aFootNote.numStr = rNumStr;
+      n.SetAttr(pos, pos + 1, { RES_TXTATR_FTN: aFootNote });
     });
     return id;
+  }
+
+  /**
+   * SwDoc::SetCurFootnote: gives the footnotes anchored in the PaM (its end included) the mark
+   * rNumStr (empty: automatic numbering) and makes them footnotes or endnotes. A footnote that
+   * changes its kind takes the Footnote or Endnote paragraph style (lcl_ChgFormatColl). One undo
+   * step; returns whether anything changed.
+   */
+  SetCurFootnote(rPam: SwPaM, rNumStr: string, bIsEndNote: boolean): boolean {
+    const pStart = rPam.Start(), pEnd = rPam.End();
+    const nSttNd = pStart.GetNodeIndex(), nSttCnt = pStart.GetContentIndex();
+    const nEndNd = pEnd.GetNodeIndex(), nEndCnt = pEnd.GetContentIndex();
+    const nodes = this.m_aNodes;
+    const aChanges: { pNode: SwTextNode; nStart: number; rFootnote: SwFormatFootnote }[] = [];
+    for (let nIdx = nSttNd; nIdx <= nEndNd; nIdx++) {
+      const pNode = nodes.node(nIdx);
+      if (!pNode.IsTextNode()) continue;
+      for (const h of pNode.m_aHints) {
+        const rFootnote = h.aAttrs.RES_TXTATR_FTN;
+        if (!rFootnote) continue;
+        if (nIdx === nSttNd && h.nStart < nSttCnt) continue;
+        if (nIdx === nEndNd && h.nStart > nEndCnt) continue;
+        if ((rFootnote.numStr ?? '') !== rNumStr || !!rFootnote.endnote !== bIsEndNote) aChanges.push({ pNode, nStart: h.nStart, rFootnote });
+      }
+    }
+    if (!aChanges.length) return false;
+    const ranges: [number, number][] = [[nSttNd, nEndNd]];
+    const aTypeChgd = aChanges.filter((c) => !!c.rFootnote.endnote !== bIsEndNote).map((c) => nodes.FindFootnoteSection(c.rFootnote.id)).filter((sec) => !!sec);
+    for (const sec of aTypeChgd) ranges.push([sec.GetIndex(), sec.EndOfSectionNode().GetIndex()]);
+    this.recordedRanges('footnote', rPam, ranges, () => {
+      for (const { pNode, nStart, rFootnote } of aChanges) {
+        // Formats are replaced, never mutated (SetNumber, SetEndNote).
+        const aNote: SwFormatFootnote = bIsEndNote ? { id: rFootnote.id, endnote: true } : { id: rFootnote.id };
+        if (rNumStr) aNote.numStr = rNumStr;
+        pNode.SetAttr(nStart, nStart + 1, { RES_TXTATR_FTN: aNote });
+        pNode.m_nVersion++;
+      }
+      // lcl_ChgFormatColl: every paragraph of the note takes the pool style of its new kind.
+      const pChangeToTextFormatColl = this.FindTextFormatCollByName(bIsEndNote ? 'Endnote' : 'Footnote')!;
+      for (const sec of aTypeChgd) {
+        for (let i = sec.GetIndex() + 1; i < sec.EndOfSectionNode().GetIndex(); i++) {
+          const pTextNode = nodes.node(i);
+          if (pTextNode.IsTextNode()) { pTextNode.m_pColl = pChangeToTextFormatColl; pTextNode.m_nVersion++; }
+        }
+      }
+    });
+    this.SetModified();
+    return true;
   }
 
   /**

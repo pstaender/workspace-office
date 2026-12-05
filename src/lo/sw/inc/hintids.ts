@@ -197,8 +197,11 @@ export interface SvxHyphenZoneItem {
 
 export interface SvxTabStop { pos: number; adjust: 'left' | 'right' | 'center' | 'decimal'; fill: string; decimal: string }
 
-/** SwFormatFootnote: refers to the footnote's section by id; m_bEndNote for endnotes. */
-export interface SwFormatFootnote { id: string; endnote?: boolean }
+/**
+ * SwFormatFootnote: refers to the footnote's section by id; m_bEndNote for endnotes; m_aNumber
+ * (GetNumStr) is a mark of its own instead of the automatic number.
+ */
+export interface SwFormatFootnote { id: string; endnote?: boolean; numStr?: string }
 
 /**
  * SwPostItField, reduced: the comment's text is plain paragraphs separated by newlines instead of

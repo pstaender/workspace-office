@@ -1558,13 +1558,14 @@ export class SwRootFrame {
     this.m_aExpStates = new Map();
     this.m_sAreaLang = GetDocLanguage(this.doc);
     this.m_aEndnotes = [];
-    let nFootnotes = 0;
+    let nFootnotes = 0, nEndnotes = 0;
     for (let n = nodes.GoNext(nodes.BodyStart() - 1); n; n = nodes.GoNext(n.GetIndex())) {
       for (const h of n.m_aHints) {
         const f = h.aAttrs.RES_TXTATR_FTN;
         if (!f) continue;
-        if (f.endnote) { this.m_aEndnotes.push(f.id); this.m_aFootnoteNums.set(f.id, makeNumberingString(NumberingType.ROMAN_LOWER, this.m_aEndnotes.length)); }
-        else this.m_aFootnoteNums.set(f.id, String(++nFootnotes));
+        // A footnote with a mark of its own shows the mark and takes no number (SwFootnoteIdxs::UpdateFootnote).
+        if (f.endnote) { this.m_aEndnotes.push(f.id); this.m_aFootnoteNums.set(f.id, f.numStr || makeNumberingString(NumberingType.ROMAN_LOWER, ++nEndnotes)); }
+        else this.m_aFootnoteNums.set(f.id, f.numStr || String(++nFootnotes));
       }
     }
     this.UpdateGetReferences();

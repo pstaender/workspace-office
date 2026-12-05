@@ -208,6 +208,13 @@ both read each other's.
 | A document with a password opened from LibreOffice's autorecovery is encrypted with the keys it was opened with, without asking. | The stored copy is encrypted: after a reload, the document (and any stored document opened from File > Open) asks for its password again. Cancelling leaves the empty document. | The browser does not keep the password between sessions. |
 | — | File > Share uploads a document with a password unencrypted (the collaboration server has its own password). | Shared editing exchanges the document's content with the server. |
 
+## Footnotes and endnotes (Insert > Footnote or Endnote)
+
+| LibreOffice | Here | Why |
+| --- | --- | --- |
+| **Choose…** in the Insert (Edit) Footnote/Endnote dialog opens the Special Characters dialog, and the chosen character's font becomes the anchor's font. | Choose… shows the special characters inside the footnote dialog; the anchor keeps its font. | The application shows one dialog at a time; the characters are offered in the fonts the page already has. |
+| A Word footnote mark of its own (`w:customMarkFollows`) spread over several runs is read partly: sw/qa's tdf129912.docx gets the mark "Ñ12b", without "PR". | The mark is the text after the reference in its run and in the following runs of the reference's character style, as Word shows it ("Ñ12PRb"); the copy Word puts at the start of the note is dropped. | Upstream's own test notes its result as wrong. |
+
 ## Printing and PDF
 
 | LibreOffice | Here | Why |

@@ -613,19 +613,120 @@ function Hyperlink({ c }: { c: Controller }) {
 // The characters offered first by the Special Characters dropdown, then common symbols.
 const SPECIAL_CHARS = [...'“”‘’„«»‹›–—…•·€£¥¢$©®™§¶†‡°±×÷≠≈≤≥∞√∑∏∫π∆µΩαβγδελσφ→←↑↓↔⇒⇔✓✗★☆♥♦♣♠½¼¾¹²³‰′″№℃'];
 
-function SpecialChar({ c }: { c: Controller }) {
+/** The grid of special characters (SvxCharacterMap's), with the code point of the one under the pointer. */
+function CharMap({ onPick, hint }: { onPick: (ch: string) => void; hint: string }) {
   const [hover, setHover] = useState('');
-  const insert = (ch: string) => { c.sh.Insert(ch); c.setDialog(null); };
   return (
-    <Modal c={c} title="Special Characters" wide>
+    <>
       <div className="charmap" role="grid" aria-label="Characters">
         {SPECIAL_CHARS.map((ch) => (
           <button key={ch} type="button" title={`U+${ch.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}`}
-            onMouseEnter={() => setHover(ch)} onFocus={() => setHover(ch)} onClick={() => insert(ch)}>{ch}</button>
+            onMouseEnter={() => setHover(ch)} onFocus={() => setHover(ch)} onClick={() => onPick(ch)}>{ch}</button>
         ))}
       </div>
-      <p className="muted">{hover ? `U+${hover.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}` : 'Choose a character to insert it.'}</p>
+      <p className="muted">{hover ? `U+${hover.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}` : hint}</p>
+    </>
+  );
+}
+
+function SpecialChar({ c }: { c: Controller }) {
+  const insert = (ch: string) => { c.sh.Insert(ch); c.setDialog(null); };
+  return (
+    <Modal c={c} title="Special Characters" wide>
+      <CharMap onPick={insert} hint="Choose a character to insert it." />
       <footer><button onClick={() => c.setDialog(null)}>Close</button></footer>
+    </Modal>
+  );
+}
+
+/** insfnote.cxx: whether the last footnote dialog made a footnote (static bFootnote). */
+let bFootnote = true;
+
+/**
+ * Insert > Footnote or Endnote and Edit > Footnote or Endnote (sw insertfootnote.ui, SwInsFootNoteDlg):
+ * automatic numbering or a mark of one's own, footnote or endnote. Editing starts at the footnote
+ * anchor at the cursor and can move to the previous and next ones. Choose… picks from the special
+ * characters in this dialog instead of opening the Special Characters dialog, and keeps the
+ * anchor's font (the character map has no font of its own).
+ */
+function InsFootNoteDialog({ c, bEdit }: { c: Controller; bEdit: boolean }) {
+  const rSh = c.sh;
+  interface State { bNumChar: boolean; sNumStr: string; bEndNote: boolean; bPrev: boolean; bNext: boolean; bExtCharAvailable: boolean }
+  // SwInsFootNoteDlg::Init: the footnote at the cursor, whose anchor is then selected.
+  const Init = (): State => {
+    let sNumStr = '';
+    const aFootnoteNote = rSh.GetCurFootnote();
+    if (aFootnoteNote) {
+      sNumStr = aFootnoteNote.numStr ?? '';
+      bFootnote = !aFootnoteNote.endnote;
+    }
+    // bNext and bPrev are only false (simultaneously) for single-footnote documents, because
+    // GotoNextFootnoteAnchor / GotoPrevFootnoteAnchor may wrap.
+    const bNext = rSh.GotoNextFootnoteAnchor(true), bPrev = rSh.GotoPrevFootnoteAnchor(true);
+    rSh.Right(true);
+    c.notify();
+    return { bNumChar: !!sNumStr, sNumStr, bEndNote: !bFootnote, bPrev, bNext, bExtCharAvailable: !!sNumStr };
+  };
+  const [st, setSt] = useState<State>(() => (bEdit ? Init() : { bNumChar: false, sNumStr: '', bEndNote: false, bPrev: false, bNext: false, bExtCharAvailable: false }));
+  const [bChoose, setChoose] = useState(false);
+  const charRef = useRef<HTMLInputElement>(null);
+  // ImplDestroy: the anchor is no longer selected.
+  useEffect(() => () => { if (bEdit) { rSh.m_pCursor.DeleteMark(); c.notify(); } }, []);
+  const GetStr = () => (st.bNumChar ? st.sNumStr : '');
+  // NumberEditHdl and NumberToggleHdl: OK needs a character, unless numbering automatically.
+  const bOk = !st.bNumChar || !!st.sNumStr;
+  // SwInsFootNoteDlg::Apply: editing changes the footnote at the cursor.
+  const Apply = () => {
+    if (bEdit) {
+      rSh.Left();
+      rSh.SetCurFootnote(GetStr(), st.bEndNote);
+    }
+    bFootnote = !st.bEndNote;
+  };
+  const NextPrevHdl = (bNext: boolean) => {
+    Apply();
+    // go to the next foot/endnote here
+    if (bNext) rSh.GotoNextFootnoteAnchor(); else rSh.GotoPrevFootnoteAnchor();
+    setSt(Init());
+    setChoose(false);
+  };
+  const submit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!bOk) return;
+    Apply();
+    // FN_INSERT_FOOTNOTE_DLG: then FN_INSERT_FOOTNOTE or FN_INSERT_ENDNOTE with the mark.
+    if (!bEdit) rSh.InsertFootnote(GetStr(), st.bEndNote);
+    c.setDialog(null);
+    c.notify();
+  };
+  // NumberExtCharHdl: the chosen character is the mark.
+  const pick = (ch: string) => { setSt({ ...st, bNumChar: true, sNumStr: ch, bExtCharAvailable: true }); setChoose(false); charRef.current?.focus(); };
+  return (
+    <Modal c={c} title={t(bEdit ? 'footnote.editTitle' : 'footnote.title')}>
+      <form method="dialog" onSubmit={submit}>
+        <fieldset><legend>{t('footnote.numbering')}</legend>
+          <label className="check"><input type="radio" name="numbering" checked={!st.bNumChar} onChange={() => setSt({ ...st, bNumChar: false })} autoFocus={!st.bNumChar} /> {t('footnote.automatic')}</label>
+          <div className="footnote-char">
+            <label className="check"><input type="radio" name="numbering" checked={st.bNumChar} onChange={() => { setSt({ ...st, bNumChar: true }); charRef.current?.focus(); }} /> {t('footnote.character')}</label>
+            <input ref={charRef} type="text" size={6} aria-label={t('footnote.characterName')} value={st.sNumStr} autoFocus={st.bNumChar}
+              onChange={(e) => setSt({ ...st, bNumChar: true, sNumStr: e.currentTarget.value })} />
+            <button type="button" aria-expanded={bChoose} onClick={() => { setSt({ ...st, bNumChar: true }); setChoose(!bChoose); }}>{t('footnote.choose')}</button>
+          </div>
+          {bChoose && <CharMap onPick={pick} hint={t('footnote.chooseHint')} />}
+        </fieldset>
+        <fieldset><legend>{t('footnote.type')}</legend>
+          <label className="check"><input type="radio" name="type" checked={!st.bEndNote} onChange={() => setSt({ ...st, bEndNote: false })} /> {t('footnote.footnote')}</label>
+          <label className="check"><input type="radio" name="type" checked={st.bEndNote} onChange={() => setSt({ ...st, bEndNote: true })} /> {t('footnote.endnote')}</label>
+        </fieldset>
+        <footer>
+          {bEdit && <span className="footnote-nav">
+            <button type="button" title={t('footnote.prev')} aria-label={t('footnote.prev')} disabled={!st.bPrev} onClick={() => NextPrevHdl(false)}>▲</button>
+            <button type="button" title={t('footnote.next')} aria-label={t('footnote.next')} disabled={!st.bNext} onClick={() => NextPrevHdl(true)}>▼</button>
+          </span>}
+          <button type="button" onClick={() => c.setDialog(null)}>{t('common.cancel')}</button>
+          <button type="submit" className="primary" disabled={!bOk}>{t('common.ok')}</button>
+        </footer>
+      </form>
     </Modal>
   );
 }
@@ -1458,10 +1559,11 @@ function CrossReferencePage({ c }: { c: Controller }) {
       case 'heading': return GetOutlineNodes(doc).map((n) => ({ text: label(n), insert: ref(ReferencesSubtype.Bookmark, {}, { node: n, bHeading: true }) }));
       case 'numitem': return GetNumItems(doc, nums).map((n) => ({ text: label(n), insert: ref(ReferencesSubtype.Bookmark, {}, { node: n, bHeading: false }) }));
       case 'bookmark': return access.getBookmarks().map((m) => ({ text: m.GetName(), insert: ref(ReferencesSubtype.Bookmark, { name: m.GetName() }) }));
-      case 'footnote': case 'endnote': return GetFootnotes(doc, type === 'endnote').map((id, k) => {
+      case 'footnote': case 'endnote': return GetFootnotes(doc, type === 'endnote').map((id) => {
         const sec = doc.GetNodes().FindFootnoteSection(id);
         const first = sec ? doc.GetNodes().GoNext(sec.GetIndex()) : null;
-        return { text: `${type === 'endnote' ? makeNumberingString(NumberingType.ROMAN_LOWER, k + 1) : k + 1}  ${first?.GetText() ?? ''}`, insert: ref(type === 'endnote' ? ReferencesSubtype.Endnote : ReferencesSubtype.Footnote, { name: id }) };
+        // SwFormatFootnote::GetViewNumStr: the number, or the footnote's own mark.
+        return { text: `${c.sh.m_pRoot.m_aFootnoteNums.get(id) ?? ''}  ${first?.GetText() ?? ''}`, insert: ref(type === 'endnote' ? ReferencesSubtype.Endnote : ReferencesSubtype.Footnote, { name: id }) };
       });
       default: {
         const cat = type.slice(4);
@@ -3229,6 +3331,8 @@ export function Dialogs({ c }: { c: Controller }) {
     case 'table': return <InsertTable c={c} />;
     case 'hyperlink': return <Hyperlink c={c} />;
     case 'specialchar': return <SpecialChar c={c} />;
+    case 'insfootnote': return <InsFootNoteDialog c={c} bEdit={false} />;
+    case 'editfootnote': return <InsFootNoteDialog c={c} bEdit />;
     case 'options': return <Options c={c} />;
     case 'autocorrect': return <AutoCorrectDialog c={c} />;
     case 'style': return <StyleDialog c={c} />;

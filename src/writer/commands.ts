@@ -539,7 +539,10 @@ export const COMMANDS: Record<string, Command> = {
   '.uno:CharmapControl': { exec: (c) => c.setDialog('specialchar') },
   '.uno:InsertSymbol': { exec: (c) => c.setDialog('specialchar') },
   '.uno:InsertFootnote': { exec: (c) => c.sh.InsertFootnote(), enabled: (c) => !c.sh.IsInHeaderFooter() },
-  '.uno:InsertEndnote': { exec: (c) => c.sh.InsertFootnote(true), enabled: (c) => !c.sh.IsInHeaderFooter() },
+  '.uno:InsertEndnote': { exec: (c) => c.sh.InsertFootnote('', true), enabled: (c) => !c.sh.IsInHeaderFooter() },
+  // FN_INSERT_FOOTNOTE_DLG and FN_EDIT_FOOTNOTE: SwInsFootNoteDlg, to insert or to edit the footnote at the cursor.
+  '.uno:InsertFootnoteDialog': { exec: (c) => c.setDialog('insfootnote'), enabled: (c) => !c.sh.IsInHeaderFooter() },
+  '.uno:EditFootnote': { exec: (c) => c.setDialog('editfootnote'), enabled: (c) => !!c.sh.GetCurFootnote() },
   '.uno:JumpToFootnoteOrAnchor': { exec: (c) => { c.sh.GotoFootnoteOrAnchor(); } },
   '.uno:InsertAnnotation': {
     exec: (c) => {

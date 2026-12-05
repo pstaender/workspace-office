@@ -103,9 +103,12 @@ class SwHTMLWriter {
   /** PRE is open (consecutive preformatted paragraphs share it). */
   private m_bInPRE = false;
   /** The footnotes and endnotes in the order of their anchors, for OutFootEndNotes. */
-  private m_aFootEndNotes: { id: string; endnote: boolean; nNo: number }[] = [];
+  private m_aFootEndNotes: { id: string; endnote: boolean; nNo: number; sSym: string }[] = [];
   private m_nFootNote = 0;
   private m_nEndNote = 0;
+  /** The automatic numbers, which skip the notes with a mark of their own (GetViewNumStr). */
+  private m_nFootNoteNum = 0;
+  private m_nEndNoteNum = 0;
   private readonly m_eLang: string;
   /** Bookmarks by paragraph. */
   private readonly m_aBookmarks = new Map<SwNode, { pos: number; name: string }[]>();
@@ -524,7 +527,7 @@ class SwHTMLWriter {
         const fly = a.RES_TXTATR_FLYCNT;
         if (fly.graphic && !fly.math && !fly.shape) atPos.set(h.nStart, this.OutHTML_Image(fly.graphic, fly.width, fly.height, fly.name, fly.alt, fly.title));
         else atPos.set(h.nStart, '');
-      } else if (a.RES_TXTATR_FTN) atPos.set(h.nStart, this.OutHTML_SwFormatFootnote(a.RES_TXTATR_FTN.id, !!a.RES_TXTATR_FTN.endnote));
+      } else if (a.RES_TXTATR_FTN) atPos.set(h.nStart, this.OutHTML_SwFormatFootnote(a.RES_TXTATR_FTN.id, !!a.RES_TXTATR_FTN.endnote, a.RES_TXTATR_FTN.numStr ?? ''));
       else if (a.RES_TXTATR_FIELD) atPos.set(h.nStart, SwHTMLWriter.OutHTML_SwFormatField(a.RES_TXTATR_FIELD));
       else if (a.RES_TXTATR_ANNOTATION) atPos.set(h.nStart, '');
       if (h.nEnd > h.nStart) this.InsertItems(items, rNode, a, h.nStart, Math.min(h.nEnd, nEnd));
@@ -668,13 +671,14 @@ class SwHTMLWriter {
   // ---- footnotes (htmlftn.cxx) ----
 
   /** OutHTML_SwFormatFootnote: the anchor, linked to the note at the end. */
-  private OutHTML_SwFormatFootnote(id: string, bEndNote: boolean): string {
+  private OutHTML_SwFormatFootnote(id: string, bEndNote: boolean, rNumStr: string): string {
     const nNo = bEndNote ? ++this.m_nEndNote : ++this.m_nFootNote;
-    this.m_aFootEndNotes.push({ id, endnote: bEndNote, nNo });
+    // GetViewNumStr: a mark of its own, else the automatic number.
+    const sLabel = rNumStr ? rNumStr : bEndNote ? SwHTMLWriter.Roman(++this.m_nEndNoteNum) : String(++this.m_nFootNoteNum);
+    this.m_aFootEndNotes.push({ id, endnote: bEndNote, nNo, sSym: sLabel });
     const sClass = bEndNote ? 'sdendnoteanc' : 'sdfootnoteanc';
     const sName = `${bEndNote ? 'sdendnote' : 'sdfootnote'}${nNo}`;
-    const sLabel = bEndNote ? SwHTMLWriter.Roman(nNo) : String(nNo);
-    return `<a class="${sClass}" name="${sName}anc" href="#${sName}sym"><sup>${sLabel}</sup></a>`;
+    return `<a class="${sClass}" name="${sName}anc" href="#${sName}sym"${rNumStr ? ' sdfixed' : ''}><sup>${ConvertStringToHTML(sLabel)}</sup></a>`;
   }
 
   /** The endnotes are numbered i, ii, iii (SwEndNoteInfo's default). */
@@ -700,7 +704,7 @@ class SwHTMLWriter {
       const nStart = this.out.length;
       this.Out_SwDoc(sec.GetIndex() + 1, sec.EndOfSectionNode().GetIndex());
       // The number goes at the start of the first paragraph (OutFootEndNoteSym).
-      const sym = `<a class="${n.endnote ? 'sdendnotesym' : 'sdfootnotesym'}" name="${sName}sym" href="#${sName}anc">${n.endnote ? SwHTMLWriter.Roman(n.nNo) : n.nNo}</a>`;
+      const sym = `<a class="${n.endnote ? 'sdendnotesym' : 'sdfootnotesym'}" name="${sName}sym" href="#${sName}anc">${ConvertStringToHTML(n.sSym)}</a>`;
       for (let i = nStart; i < this.out.length; i++) {
         const m = /^<(p|h[1-6]|pre|blockquote|address|dt|dd)\b[^>]*>/.exec(this.out[i]!);
         if (m) {

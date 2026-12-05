@@ -3101,5 +3101,48 @@ test('defaultSettings.json gives the defaults, suite-wide and per app, under the
   await expect(page.locator('#splash')).toBeHidden();
   expect(await state()).toEqual({ uiMode: 'ribbon', author: 'Ada' });
   await ctx.close();
+});
+
+test('Insert > Footnote and Endnote > Insert Special Footnote/Endnote inserts a note with its own mark, and Edit > Reference > Footnote or Endnote changes it', async ({ page }) => {
+  const errors = await fresh(page);
+  await page.keyboard.type('Claim');
+  await page.getByRole('menuitem', { name: 'Insert', exact: true }).click();
+  await page.locator('.menu-root.open .menu-item', { hasText: /^Footnote and Endnote/ }).first().hover();
+  await page.locator('.menu-item', { hasText: /^Insert Special Footnote\/Endnote/ }).first().click();
+  const dlg = page.getByRole('dialog', { name: 'Insert Footnote/Endnote' });
+  await expect(dlg).toBeVisible();
+  await expect(dlg.getByRole('radio', { name: 'Automatic' })).toBeChecked();
+  await dlg.getByRole('radio', { name: 'Character:' }).check();
+  await expect(dlg.getByRole('button', { name: 'OK' })).toBeDisabled();
+  await dlg.getByRole('button', { name: 'Choose…' }).click();
+  await dlg.locator('.charmap button', { hasText: '†' }).click();
+  await expect(dlg.getByRole('textbox', { name: 'Character' })).toHaveValue('†');
+  await dlg.getByRole('radio', { name: 'Endnote' }).check();
+  await page.screenshot({ path: 'test-results/insert-footnote-dialog.png' });
+  await dlg.getByRole('button', { name: 'OK' }).click();
+  await expect(dlg).toBeHidden();
+  expect(await model(page, 'paras()[0].m_aHints.find((h) => h.aAttrs.RES_TXTATR_FTN).aAttrs.RES_TXTATR_FTN')).toMatchObject({ endnote: true, numStr: '†' });
+  // The cursor is in the endnote; back before its anchor, the Edit menu edits it.
+  await expect(page.getByTestId('document-input')).toBeFocused();
+  await page.keyboard.type('the note');
+  await expect.poll(() => model<string>(page, 'sh.m_pCursor.GetPoint().GetNode().GetText()')).toBe('The note');
+  await model(page, 'sh.GotoFootnoteOrAnchor()');
+  await page.keyboard.press('ArrowLeft');
+  await expect.poll(() => model<boolean>(page, '!!sh.GetCurFootnote()')).toBe(true);
+  await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
+  await page.locator('.menu-root.open .menu-item', { hasText: /^Reference/ }).first().hover();
+  await page.locator('.menu-item', { hasText: /^Footnote or Endnote/ }).first().click();
+  const edit = page.getByRole('dialog', { name: 'Edit Footnote/Endnote' });
+  await expect(edit.getByRole('textbox', { name: 'Character' })).toHaveValue('†');
+  await expect(edit.getByRole('radio', { name: 'Endnote' })).toBeChecked();
+  await expect(edit.getByRole('button', { name: 'Next footnote/endnote' })).toBeDisabled();
+  await page.screenshot({ path: 'test-results/edit-footnote-dialog.png' });
+  await edit.getByRole('radio', { name: 'Automatic' }).check();
+  await edit.getByRole('radio', { name: 'Footnote' }).check();
+  await edit.getByRole('button', { name: 'OK' }).click();
+  await expect(edit).toBeHidden();
+  expect(await model(page, 'paras()[0].m_aHints.find((h) => h.aAttrs.RES_TXTATR_FTN).aAttrs.RES_TXTATR_FTN')).not.toHaveProperty('numStr');
+  expect(await model(page, 'sh.m_pRoot.m_aFootnoteNums.get(sh.GetCurFootnote().id)')).toBe('1');
+  expect(await model(page, 'sh.HasSelection()')).toBe(false);
   expect(errors).toEqual([]);
 });

@@ -84,14 +84,14 @@ describe('endnotes', () => {
     const m = { GetTextWidth: (_f: unknown, t: string) => t.length * 100, GetFontMetric: () => ({ ascent: 200, descent: 40 }) };
     const sh = new SwWrtShell(new SwDoc(), m);
     sh.Insert('Body');
-    sh.InsertFootnote(true);
+    sh.InsertFootnote('', true);
     sh.Insert('First endnote');
     const body = sh.m_pDoc.GetNodes().FirstTextNode();
     sh.SelectRange(body, 1, 1);
     sh.InsertFootnote();
     sh.Insert('A footnote');
     sh.SelectRange(body, body.Len(), body.Len());
-    sh.InsertFootnote(true);
+    sh.InsertFootnote('', true);
     sh.Insert('Second endnote');
     const root = sh.m_pRoot;
     expect([...root.m_aFootnoteNums.values()]).toEqual(['1', 'i', 'ii']);
@@ -104,5 +104,118 @@ describe('endnotes', () => {
     expect(back.lost).toEqual([]);
     const sh2 = new SwWrtShell(back.doc, m);
     expect([...sh2.m_pRoot.m_aFootnoteNums.values()]).toEqual(['1', 'i', 'ii']);
+  });
+});
+
+describe('footnotes with a mark of their own (SwInsFootNoteDlg)', () => {
+  const anchors = (sh: SwWrtShell) => sh.m_pRoot.pages[0]!.frames.find((f) => f.node === sh.m_pDoc.GetNodes().FirstTextNode())!.lines[0]!.portions.filter((p) => p.kind === 'field').map((p) => p.aExpand);
+  const make = () => {
+    const sh = new SwWrtShell(new SwDoc(), mono);
+    sh.Insert('a');
+    sh.InsertFootnote();
+    sh.Insert('one');
+    sh.GotoFootnoteOrAnchor();
+    sh.Insert('b');
+    sh.InsertFootnote('*');
+    sh.Insert('star');
+    sh.GotoFootnoteOrAnchor();
+    sh.Insert('c');
+    sh.InsertFootnote();
+    sh.Insert('two');
+    sh.GotoFootnoteOrAnchor();
+    return sh;
+  };
+
+  it('shows the mark at the anchor and in the note, and the automatic numbers skip it', () => {
+    const sh = make();
+    expect(anchors(sh)).toEqual(['1', '*', '2']);
+    const notes = sh.m_pRoot.pages[0]!.frames.filter((f) => f.pArea === 'footnote');
+    expect(notes.map((f) => f.lines[0]!.portions[0]!.aExpand)).toEqual(['1', '*', '2']);
+  });
+
+  it('keeps a selection when inserting behind it, and can stay at the anchor (bEdit false)', () => {
+    const sh = new SwWrtShell(new SwDoc(), mono);
+    sh.Insert('word');
+    sh.SttDoc();
+    sh.Right(true); sh.Right(true);
+    sh.InsertFootnote('†', false, false);
+    expect(sh.m_pDoc.GetNodes().FirstTextNode().GetText()).toBe('wo\u0001rd');
+    expect(sh.m_pCursor.GetPoint().GetContentIndex()).toBe(3);
+    expect(sh.HasSelection()).toBe(false);
+  });
+
+  it('edits the mark and the kind of the footnote at the cursor, as one undo step', () => {
+    const sh = make();
+    sh.SttDoc();
+    expect(sh.GotoNextFootnoteAnchor()).toBe(true);
+    expect(sh.GetCurFootnote()?.numStr).toBeUndefined();
+    expect(sh.GotoNextFootnoteAnchor()).toBe(true);
+    expect(sh.GetCurFootnote()?.numStr).toBe('*');
+    // the first and the last anchor are found by wrapping around
+    expect(sh.GotoPrevFootnoteAnchor(true)).toBe(true);
+    expect(sh.SetCurFootnote('', false)).toBe(true);
+    expect(anchors(sh)).toEqual(['1', '2', '3']);
+    sh.Undo();
+    expect(anchors(sh)).toEqual(['1', '*', '2']);
+    // A footnote made an endnote takes the Endnote paragraph style and moves to the end.
+    expect(sh.SetCurFootnote('§', true)).toBe(true);
+    const id = sh.GetCurFootnote()!.id;
+    const sec = sh.m_pDoc.GetNodes().FindFootnoteSection(id)!;
+    expect(sh.m_pDoc.GetNodes().GoNext(sec.GetIndex())!.GetTextColl().GetName()).toBe('Endnote');
+    expect(anchors(sh)).toEqual(['1', '§', '2']);
+    expect(sh.m_pRoot.m_aEndnotes).toEqual([id]);
+    expect(sh.SetCurFootnote('§', true)).toBe(false);
+  });
+
+  it('wraps from the last anchor to the first, and a single footnote has no other', () => {
+    const sh = new SwWrtShell(new SwDoc(), mono);
+    sh.Insert('x');
+    sh.InsertFootnote();
+    sh.GotoFootnoteOrAnchor();
+    sh.Left();
+    expect(sh.GetCurFootnote()).not.toBeNull();
+    expect(sh.GotoNextFootnoteAnchor(true)).toBe(false);
+    expect(sh.GotoPrevFootnoteAnchor(true)).toBe(false);
+  });
+
+  it('round-trips the mark through ODT (text:label), DOCX (customMarkFollows) and HTML (sdfixed)', async () => {
+    const sh = make();
+    const marks = (doc: SwDoc) => {
+      const out: (string | undefined)[] = [];
+      for (const h of doc.GetNodes().FirstTextNode().m_aHints) if (h.aAttrs.RES_TXTATR_FTN) out.push(h.aAttrs.RES_TXTATR_FTN.numStr);
+      return out;
+    };
+    const noteText = (doc: SwDoc) => {
+      const out: string[] = [];
+      for (const h of doc.GetNodes().FirstTextNode().m_aHints) {
+        const f = h.aAttrs.RES_TXTATR_FTN;
+        if (f) { const sec = doc.GetNodes().FindFootnoteSection(f.id)!; out.push(doc.GetNodes().GoNext(sec.GetIndex())!.GetText()); }
+      }
+      return out;
+    };
+    const odt = await ExportODT(sh.m_pDoc);
+    const { readZip } = await import('../../src/lo/package/source/zipapi/zip.ts');
+    expect(new TextDecoder().decode((await readZip(odt)).get('content.xml'))).toContain('<text:note-citation text:label="*">*</text:note-citation>');
+    const fromOdt = (await ImportODT(odt)).doc;
+    expect(marks(fromOdt)).toEqual([undefined, '*', undefined]);
+
+    const { ExportDOCX } = await import('../../src/lo/sw/source/filter/ww8/docxexport.ts');
+    const { ImportDOCX } = await import('../../src/lo/sw/source/writerfilter/dmapper/DomainMapper.ts');
+    const docx = await ExportDOCX(sh.m_pDoc);
+    const files = await readZip(docx);
+    expect(new TextDecoder().decode(files.get('word/document.xml'))).toContain('w:customMarkFollows="1"');
+    const fromDocx = (await ImportDOCX(docx)).doc;
+    expect(marks(fromDocx)).toEqual([undefined, '*', undefined]);
+    expect(fromDocx.GetNodes().FirstTextNode().GetText()).toBe('a\u0001b\u0001c\u0001');
+    // the mark Word repeats in the note is not kept as text (the space after it is, as for numbered notes)
+    expect(noteText(fromDocx)).toEqual([' one', ' star', ' two']);
+
+    const { ExportHTML } = await import('../../src/lo/sw/source/filter/html/wrthtml.ts');
+    const { ImportHTML } = await import('../../src/lo/sw/source/filter/html/swhtml.ts');
+    const html = ExportHTML(sh.m_pDoc);
+    expect(html).toMatch(/sdfixed><sup>\*<\/sup>/);
+    expect(html).toContain('<sup>2</sup>');
+    const fromHtml = ImportHTML(html).doc;
+    expect(marks(fromHtml)).toEqual([undefined, '*', undefined]);
   });
 });
