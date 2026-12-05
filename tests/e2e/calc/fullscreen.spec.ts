@@ -27,6 +27,11 @@ test('View > Full Screen hides the bars until the Full Screen toolbar or the bro
   await expect(page.getByTestId('grid-canvas')).toBeVisible();
   await expect.poll(() => inFullScreen(page)).toBe(true);
 
+  // Escape is the document's: it does not end full screen.
+  await page.keyboard.press('Escape');
+  await expect(bar).toBeVisible();
+  expect(await inFullScreen(page)).toBe(true);
+
   // The toolbar's button ends it.
   await bar.getByRole('button').click();
   await expect(bar).toHaveCount(0);
@@ -34,7 +39,7 @@ test('View > Full Screen hides the bars until the Full Screen toolbar or the bro
   await expect(page.locator('.statusbar')).toBeVisible();
   await expect.poll(() => inFullScreen(page)).toBe(false);
 
-  // Leaving the browser's full screen (Escape) brings the bars back too.
+  // Leaving the browser's full screen (its own control) brings the bars back too.
   expect(await page.evaluate(() => (globalThis as unknown as { __dispatch: (c: string) => boolean }).__dispatch('.uno:FullScreen'))).toBe(true);
   await expect(bar).toBeVisible();
   await expect.poll(() => inFullScreen(page)).toBe(true);
