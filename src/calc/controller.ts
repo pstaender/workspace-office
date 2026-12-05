@@ -21,6 +21,8 @@ import { ScTabViewShell } from '@lo/sc/source/ui/view/tabvwsh.ts';
 import { ScFollowMode, ScRefType, SC_SPLIT_BOTTOM, SC_SPLIT_LEFT, SC_SPLIT_RIGHT, SC_SPLIT_TOP, ScSplitMode } from '@lo/sc/source/ui/view/viewdata.ts';
 import { GetAutoInputCompletion, GetRefString, GetReferenceAt, InitRangeFinder, IsFormulaText, IsRefInputPosition, type ScRangeFindList } from '@lo/sc/source/ui/app/inputhdl.ts';
 import { CELLTYPE_FORMULA } from '@lo/sc/inc/cellvalue.ts';
+import { ScEditableTester, STR_MATRIXFRAGMENTERR, STR_PROTECTIONERR } from '@lo/sc/source/ui/docshell/editable.ts';
+import { SCSTR_WRONGPASSWORD } from '@lo/sc/source/ui/docshell/docfunc.ts';
 import { DefaultViewSettings, DefaultViewSettingsTable, ExportFODS, ExportODS, ImportFODS, ImportODS, type ScViewSettings } from '@lo/sc/source/filter/xml/ods.ts';
 import { ExportCSV, ImportCSV } from '@lo/sc/source/ui/docshell/impex.ts';
 import { ExportXLSX, ImportXLSX } from '@lo/sc/source/filter/oox/xlsx.ts';
@@ -30,11 +32,19 @@ import type { ScValidationError } from '@lo/sc/source/core/data/validat.ts';
 import { SetUserFullName } from '@lo/sc/source/core/data/postit.ts';
 import { CheckValidity } from './datacommands.ts';
 
+/** The translations of ScDocShell::ErrorMessage's upstream messages. */
+const ERROR_KEYS: Record<string, string> = {
+  [STR_PROTECTIONERR]: 'calc.error.protection',
+  [STR_MATRIXFRAGMENTERR]: 'calc.error.matrixFragment',
+  [SCSTR_WRONGPASSWORD]: 'calc.error.wrongPassword',
+};
+
 export type DialogId = ShellDialogId | 'formatcells' | 'insertcells' | 'deletecells' | 'deletecontents' | 'rowheight' | 'colwidth'
   | 'optimalrowheight' | 'optimalcolwidth' | 'insertsheet' | 'renamesheet' | 'movesheet' | 'tabcolor' | 'sort' | 'find' | 'pastespecial'
   | 'fillseries' | 'definename' | 'managenames' | 'insertname' | 'createnames' | 'gotocell' | 'print' | 'exportpdf' | 'pagestyle' | 'headerfooter' | 'printranges'
   | 'standardfilter' | 'definedb' | 'selectdb' | 'subtotals' | 'validation' | 'condformat' | 'condformatmanager' | 'validityerror'
-  | 'group' | 'ungroup' | 'appendsheet' | 'gototab' | 'filltable' | 'randomnumber' | 'insertsheetfile' | 'goalseek';
+  | 'group' | 'ungroup' | 'appendsheet' | 'gototab' | 'filltable' | 'randomnumber' | 'insertsheetfile' | 'goalseek'
+  | 'protectsheet' | 'protectpassword';
 
 /** Where a spreadsheet was left: the shown sheet, and per sheet the cursor, scroll position, zoom and frozen panes. */
 export interface ViewPosition {
@@ -444,7 +454,34 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
 
   override notify(): void {
     this.zoom = this.view?.GetViewData().GetZoomX() ?? this.zoom;
+    // ScDocShell::ErrorMessage's message box: an operation the document refused (a protected cell)
+    const e = this.sh?.GetLastError();
+    if (e) {
+      this.sh.ClearLastError();
+      this.setMessage(ERROR_KEYS[e] ? t(ERROR_KEYS[e]) : e);
+      return;
+    }
     super.notify();
+  }
+
+  // --- protection's password dialogs (SfxPasswordDialog) ---
+
+  /** The open protection password dialog: its title, label and whether it asks for a confirmation. */
+  protectPasswordQuery: { title: string; label: string; confirm: boolean; resolve: (p: string | null) => void } | null = null;
+
+  /** Asks for a password to protect or unprotect a sheet or the document; null when cancelled. */
+  queryProtectPassword(title: string, label: string, confirm: boolean): Promise<string | null> {
+    this.protectPasswordQuery?.resolve(null);
+    return new Promise((resolve) => { this.protectPasswordQuery = { title, label, confirm, resolve }; this.setDialog('protectpassword'); });
+  }
+
+  /** The protection password dialog's answer. */
+  answerProtectPassword(password: string | null): void {
+    const q = this.protectPasswordQuery;
+    this.protectPasswordQuery = null;
+    if (this.dialog === 'protectpassword') { this.dialog = null; setTimeout(() => this.focusEditor(), 0); }
+    this.notify();
+    q?.resolve(password);
   }
 
   // --- cell input (ScInputHandler) ---
@@ -453,8 +490,30 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
   inputLineText(nCol = this.view.GetViewData().GetCurX(), nRow = this.view.GetViewData().GetCurY(), nTab = this.view.GetViewData().GetTabNo()): string {
     const rDoc = this.sh.GetDocument();
     const aPos = new ScAddress(nCol, nRow, nTab);
-    if (rDoc.GetCellType(aPos) === CELLTYPE_FORMULA) return rDoc.GetFormula(aPos);
+    // a protected sheet hides the formulas (or all contents) of cells with the attribute
+    let bHideFormula = false;
+    let bHideAll = false;
+    if (rDoc.IsTabProtected(nTab)) {
+      const rProt = rDoc.GetPattern(nCol, nRow, nTab).GetItem('ATTR_PROTECTION');
+      bHideFormula = rProt.bHideFormula;
+      bHideAll = rProt.bHideCell;
+    }
+    if (bHideAll) return '';
+    if (rDoc.GetCellType(aPos) === CELLTYPE_FORMULA) return bHideFormula ? '' : rDoc.GetFormula(aPos);
     return rDoc.GetInputString(aPos);
+  }
+
+  /** ScInputHandler::StartTable's editable test: the error message for a cell that may not be edited. */
+  private testEditable(): boolean {
+    const vd = this.view.GetViewData();
+    const rDoc = this.sh.GetDocument();
+    const rMark = vd.GetMarkData();
+    const aTester = new ScEditableTester();
+    if (rMark.IsMarked() || rMark.IsMultiMarked()) aTester.TestSelection(rDoc, rMark);
+    else aTester.TestSelectedBlock(rDoc, vd.GetCurX(), vd.GetCurY(), vd.GetCurX(), vd.GetCurY(), rMark);
+    if (aTester.IsEditable()) return true;
+    this.sh.ErrorMessage(aTester.GetMessageId());
+    return false;
   }
 
   /**
@@ -465,6 +524,7 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
     const v = this.view.GetViewData();
     const nCol = v.GetCurX(), nRow = v.GetCurY(), nTab = v.GetTabNo();
     const bByTyping = text !== undefined;
+    if (!this.testEditable()) { this.notify(); return; }
     const s = text ?? this.inputLineText(nCol, nRow, nTab);
     const c = caret ?? s.length;
     this.edit = { nCol, nRow, nTab, text: s, selStart: c, selEnd: c, bByTyping, where, refSel: null, completion: null };

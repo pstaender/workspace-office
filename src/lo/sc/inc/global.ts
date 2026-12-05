@@ -239,3 +239,16 @@ export const ScGetDBSelection = {
   ForceMark: 3,
 } as const;
 export type ScGetDBSelection = (typeof ScGetDBSelection)[keyof typeof ScGetDBSelection];
+
+/** sc::EditAction: what an edit of a protected sheet does (IsEditActionAllowed). */
+export const EditAction = {
+  Unknown: 0,
+  InsertColumnsBefore: 1,
+  InsertColumnsAfter: 2,
+  InsertRowsBefore: 3,
+  InsertRowsAfter: 4,
+  DeleteColumns: 5,
+  DeleteRows: 6,
+  UpdatePivotTable: 7,
+} as const;
+export type EditAction = (typeof EditAction)[keyof typeof EditAction];

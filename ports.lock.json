@@ -340,6 +340,10 @@
       "sc/inc/subtotalparam.hxx": "df9f5ef390e3e64e384429ff6053d9c2e033316d",
       "sc/source/core/data/subtotalparam.cxx": "a056871be521a2d12e591f4ca66ba5876f1da209"
     },
+    "src/lo/sc/inc/tabprotection.ts": {
+      "sc/inc/tabprotection.hxx": "8fc6705c617748c4c5180e40fdeeb5f0462f9184",
+      "sc/source/core/data/tabprotection.cxx": "e2229e75a5fba664f1c8b3c057bfe3e9bdf495f9"
+    },
     "src/lo/sc/inc/viewopti.ts": {
       "sc/inc/viewopti.hxx": "fa25ffd0e7a97ba2b345bc5e559834cd8c5da621",
       "sc/source/core/tool/viewopti.cxx": "fe30f64e5096f736be893487c574546857bd9f24"
@@ -530,6 +534,9 @@
       "sc/inc/userlist.hxx": "ede6e4b60ab77b8da15bf0a4714621496c9e9c0d",
       "sc/source/core/tool/userlist.cxx": "85d6f99d4cf595c11b7a79a38efb6a633009e575"
     },
+    "src/lo/sc/source/filter/excel/excrecds.ts": {
+      "sc/source/filter/excel/excrecds.cxx": "def9da8bdeca59f124265c864eb1d5ad206cbca2"
+    },
     "src/lo/sc/source/filter/excel/xecontent.ts": {
       "sc/source/filter/excel/xecontent.cxx": "cfc2d2c80ddfef7da1b5fece54d4b92007c59fb6",
       "sc/source/filter/excel/xestring.cxx": "5715227cf12771fdfb317e9e6128fa9e1de53fb1"
@@ -671,6 +678,10 @@
       "sc/source/ui/docshell/docsh5.cxx": "7f75da68806b3b0731ebc2ad4e1afc9a8ec4cf92",
       "sc/source/ui/inc/docsh.hxx": "f8d380d4ad0be847c54a84a7db85c54b17db0794",
       "sfx2/source/doc/objxtor.cxx": "cbc612284a44b2919f50e401cf01342bc1b74e77"
+    },
+    "src/lo/sc/source/ui/docshell/editable.ts": {
+      "sc/source/ui/docshell/editable.cxx": "c10d0e0d4e212865a92c3bf79bacfa418222ef16",
+      "sc/source/ui/inc/editable.hxx": "5128fb47301d368a19fd181a8cae15846f45593a"
     },
     "src/lo/sc/source/ui/docshell/impex.ts": {
       "sc/source/ui/docshell/docsh.cxx": "923a97253d0dde3f4b2c9769c37878d014d29320",
@@ -964,6 +975,10 @@
     "src/lo/starmath/source/wordexportbase.ts": {
       "starmath/source/wordexportbase.cxx": "adf1a275c37f2179b8251794a8858e55dd58ff22",
       "starmath/source/wordexportbase.hxx": "33a179d05fbbd4febf147958fb1cc21b7b6e1279"
+    },
+    "src/lo/svl/source/misc/PasswordHelper.ts": {
+      "include/svl/PasswordHelper.hxx": "405b3962aab693831e5a817f5d797087bd640e67",
+      "svl/source/misc/PasswordHelper.cxx": "f2775ae9007701579c779595f52c329abdcfba2d"
     },
     "src/lo/svl/source/numbers/zforlist.ts": {
       "svl/source/numbers/zforfind.cxx": "1d2b52881ddd4a907211973473f32a60cd8b3232",

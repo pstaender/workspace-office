@@ -13,7 +13,7 @@
 // booleans and errors as formulas as upstream, ISO dates, formulas with their cached results,
 // shared formulas, array formulas), the cell, row and column formats (XFs), merged cells,
 // hyperlinks, cell notes (comments part, shown state from the VML drawing), sheet protection
-// without its password and the page settings. Reduced: the formula buffer keeps formula strings
+// (with its password hashes, options and protected ranges) and the page settings. Reduced: the formula buffer keeps formula strings
 // (compiled in the OOXML grammar) instead of token sequences; cached error results are
 // recalculated; boolean cells and boolean formula results without a number format get the
 // BOOLEAN format (the port shows a formula's result type through the cell format only); a row
@@ -25,6 +25,8 @@
 import { FormulaGrammar } from '../../../../include/formula/grammar.ts';
 import { ScAddress, ScRange } from '../../../inc/address.ts';
 import { ScPatternAttr } from '../../../inc/patattr.ts';
+import { ScEnhancedProtection, ScPasswordHash, ScTableProtection, ScTableProtectionOption } from '../../../inc/tabprotection.ts';
+import { ScRangeList } from '../../../inc/rangelst.ts';
 import { CELLTYPE_EDIT, CELLTYPE_STRING } from '../../../inc/cellvalue.ts';
 import { EditTextObject } from '../../../../editeng/source/editeng/editobj.ts';
 import { ScFormulaCell } from '../../core/data/formulacell.ts';
@@ -83,6 +85,32 @@ function cachedResult(aValue: string | null, aType: string): number | string | n
   }
 }
 
+/** SheetProtectionModel (worksheetsettings.hxx) */
+class SheetProtectionModel {
+  maAlgorithmName = ''; /// Algorithm name, "SHA-512", "SHA-1", ...
+  maHashValue = ''; /// Hash value computed by the algorithm, base-64 encoded
+  maSaltValue = ''; /// Salt value to be prepended to the password, base-64 encoded
+  mnSpinCount = 0; /// Spin count, iterations to run algorithm
+  mnPasswordHash = 0; /// Hash value from sheet protection password. (unrecommended, legacy)
+  mbSheet = false; /// True = sheet protection enabled, locked cells are protected.
+  mbObjects = false; /// True = objects locked.
+  mbScenarios = false; /// True = scenarios locked.
+  mbFormatCells = true; /// True = format cells locked.
+  mbFormatColumns = true; /// True = format columns locked.
+  mbFormatRows = true; /// True = format rows locked.
+  mbInsertColumns = true; /// True = insert columns locked.
+  mbInsertRows = true; /// True = insert rows locked.
+  mbInsertHyperlinks = true; /// True = insert hyperlinks locked.
+  mbDeleteColumns = true; /// True = delete columns locked.
+  mbDeleteRows = true; /// True = delete rows locked.
+  mbSelectLocked = false; /// True = select locked cells locked.
+  mbSort = true; /// True = sorting locked.
+  mbAutoFilter = true; /// True = autofilters locked.
+  mbPivotTables = true; /// True = pivot tables locked.
+  mbSelectUnlocked = false; /// True = select unlocked cells locked.
+  maEnhancedProtections: ScEnhancedProtection[] = [];
+}
+
 export class WorksheetFragment {
   private readonly mrCtx: WorkbookContext;
   private readonly mnTab: number;
@@ -106,6 +134,7 @@ export class WorksheetFragment {
   readonly maSheetViewSett = new SheetViewSettings();
   private mnRow = -1;
   private mnCol = -1;
+  private readonly maSheetProt = new SheetProtectionModel();
 
   constructor(rCtx: WorkbookContext, nTab: number, aPart: string) {
     this.mrCtx = rCtx;
@@ -141,14 +170,8 @@ export class WorksheetFragment {
         case 'cols': for (const c of kids(e, 'col')) this.importCol(attrs(c)); break;
         case 'sheetData': this.importSheetData(e); break;
         case 'sheetCalcPr': break;
-        case 'sheetProtection':
-          // worksheetsettings.cxx: the protection flags; the password hash is not kept
-          if (a.getBool('sheet', false)) {
-            this.mrCtx.doc.SetTabProtection(this.mnTab, true);
-            if (a.hasAttribute('password') || a.hasAttribute('hashValue')) this.lose('Sheet protection passwords (the sheets stay protected without a password)');
-          }
-          break;
-        case 'protectedRanges': this.lose('Protected ranges'); break;
+        case 'sheetProtection': this.importSheetProtection(a); break;
+        case 'protectedRanges': for (const c of kids(e, 'protectedRange')) this.importProtectedRange(attrs(c)); break;
         case 'scenarios': this.lose('Scenarios'); break;
         case 'autoFilter': this.lose('AutoFilter'); break;
         case 'sortState': break;
@@ -238,7 +261,7 @@ export class WorksheetFragment {
         else if (n === 'dataValidations') this.lose('Data validation');
         else if (n === 'sparklineGroups') this.lose('Sparklines');
         else if (n === 'slicerList') this.lose('Slicers');
-        else if (n === 'protectedRanges') this.lose('Protected ranges');
+        else if (n === 'protectedRanges') for (const r of childElements(c)) if (r.name.replace(/^.*:/, '') === 'protectedRange') this.importProtectedRange(attrs(r));
       }
     }
   }
@@ -545,6 +568,96 @@ export class WorksheetFragment {
 
     this.convertColumns();
     this.convertRows();
+    this.finalizeSheetProtection();
+  }
+
+  // worksheetsettings.cxx
+
+  private importSheetProtection(rAttribs: AttributeList): void {
+    const m = this.maSheetProt;
+    m.maAlgorithmName = rAttribs.getString('algorithmName', '')!;
+    m.maHashValue = rAttribs.getString('hashValue', '')!;
+    m.maSaltValue = rAttribs.getString('saltValue', '')!;
+    m.mnSpinCount = Math.max(0, rAttribs.getInteger('spinCount', 0));
+    // CodecHelper::getPasswordHash
+    const nPasswordHash = rAttribs.getIntegerHex('password', 0);
+    m.mnPasswordHash = nPasswordHash >= 0 && nPasswordHash <= 0xffff ? nPasswordHash : 0;
+    m.mbSheet = rAttribs.getBool('sheet', false);
+    m.mbObjects = rAttribs.getBool('objects', false);
+    m.mbScenarios = rAttribs.getBool('scenarios', false);
+    m.mbFormatCells = rAttribs.getBool('formatCells', true);
+    m.mbFormatColumns = rAttribs.getBool('formatColumns', true);
+    m.mbFormatRows = rAttribs.getBool('formatRows', true);
+    m.mbInsertColumns = rAttribs.getBool('insertColumns', true);
+    m.mbInsertRows = rAttribs.getBool('insertRows', true);
+    m.mbInsertHyperlinks = rAttribs.getBool('insertHyperlinks', true);
+    m.mbDeleteColumns = rAttribs.getBool('deleteColumns', true);
+    m.mbDeleteRows = rAttribs.getBool('deleteRows', true);
+    m.mbSelectLocked = rAttribs.getBool('selectLockedCells', false);
+    m.mbSort = rAttribs.getBool('sort', true);
+    m.mbAutoFilter = rAttribs.getBool('autoFilter', true);
+    m.mbPivotTables = rAttribs.getBool('pivotTables', true);
+    m.mbSelectUnlocked = rAttribs.getBool('selectUnlockedCells', false);
+  }
+
+  private importProtectedRange(rAttribs: AttributeList): void {
+    const aProt = new ScEnhancedProtection();
+    aProt.maTitle = rAttribs.getString('name', '')!;
+    /* XXX ECMA-376/OOXML XMLSchema and ISO/IEC 29500 say 'securityDescriptor'
+     * would be an element, but Excel2013 stores it as attribute. */
+    aProt.maSecurityDescriptorXML = rAttribs.getString('securityDescriptor', '')!;
+    /* XXX ECMA-376/OOXML or ISO/IEC 29500 do not even mention a 'password'
+     * attribute here (or anywhere else), but this is what Excel2013 writes,
+     * similar to BIFF, if the original file was a BIFF file. OOXML XMLschema
+     * and ISO/IEC 29500 instead define 'algorithmName', 'hashValue',
+     * 'saltValue' and 'spinCount' that are written if the protection was newly
+     * created. */
+    aProt.mnPasswordVerifier = rAttribs.getIntegerHex('password', 0);
+    aProt.maPasswordHash.maAlgorithmName = rAttribs.getString('algorithmName', '')!;
+    aProt.maPasswordHash.maHashValue = rAttribs.getString('hashValue', '')!;
+    aProt.maPasswordHash.maSaltValue = rAttribs.getString('saltValue', '')!;
+    aProt.maPasswordHash.mnSpinCount = Math.max(0, rAttribs.getInteger('spinCount', 0));
+    const aRefs = rAttribs.getString('sqref', '')!;
+    if (aRefs) {
+      const xRangeList = new ScRangeList();
+      for (const r of this.mrCtx.addressConverter.convertToCellRangeList(aRefs, this.mnTab)) xRangeList.push_back(r);
+      if (!xRangeList.empty()) aProt.maRangeList = xRangeList;
+    }
+    this.maSheetProt.maEnhancedProtections.push(aProt);
+  }
+
+  /** WorksheetSettings::finalizeImport: the sheet protection. */
+  private finalizeSheetProtection(): void {
+    const m = this.maSheetProt;
+    if (!m.mbSheet) return;
+    const aProtect = new ScTableProtection();
+    aProtect.setProtected(true);
+    aProtect.setOoxPasswordHash(m.maAlgorithmName, m.maHashValue, m.maSaltValue, m.mnSpinCount);
+    // Set the simple hash after the proper hash because setting the proper
+    // hash resets the simple hash, yet if the simple hash is present we
+    // may as well use it and more important want to keep it for saving the
+    // document again.
+    if (m.mnPasswordHash) aProtect.setPasswordHash(Uint8Array.of(m.mnPasswordHash >> 8, m.mnPasswordHash & 0xff), ScPasswordHash.PASSHASH_XL);
+    const O = ScTableProtectionOption;
+    aProtect.setOption(O.OBJECTS, !m.mbObjects);
+    aProtect.setOption(O.SCENARIOS, !m.mbScenarios);
+    aProtect.setOption(O.FORMAT_CELLS, !m.mbFormatCells);
+    aProtect.setOption(O.FORMAT_COLUMNS, !m.mbFormatColumns);
+    aProtect.setOption(O.FORMAT_ROWS, !m.mbFormatRows);
+    aProtect.setOption(O.INSERT_COLUMNS, !m.mbInsertColumns);
+    aProtect.setOption(O.INSERT_ROWS, !m.mbInsertRows);
+    aProtect.setOption(O.INSERT_HYPERLINKS, !m.mbInsertHyperlinks);
+    aProtect.setOption(O.DELETE_COLUMNS, !m.mbDeleteColumns);
+    aProtect.setOption(O.DELETE_ROWS, !m.mbDeleteRows);
+    aProtect.setOption(O.SELECT_LOCKED_CELLS, !m.mbSelectLocked);
+    aProtect.setOption(O.SORT, !m.mbSort);
+    aProtect.setOption(O.AUTOFILTER, !m.mbAutoFilter);
+    aProtect.setOption(O.PIVOT_TABLES, !m.mbPivotTables);
+    aProtect.setOption(O.SELECT_UNLOCKED_CELLS, !m.mbSelectUnlocked);
+
+    aProtect.setEnhancedProtection(m.maEnhancedProtections.slice());
+
+    this.mrCtx.doc.SetTabProtection(this.mnTab, aProtect);
   }
 
   private getPattern(nXfId: number): ScPatternAttr | null {

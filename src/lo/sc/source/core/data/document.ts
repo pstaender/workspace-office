@@ -29,7 +29,7 @@ import { CELLTYPE_EDIT, CELLTYPE_FORMULA, CELLTYPE_NONE, CELLTYPE_STRING, CELLTY
 import { TableValues } from '../../../inc/cellvalues.ts';
 import type { ScGoalSeekSettings } from '../../../inc/paramisc.ts';
 import { ScDocOptions } from '../../../inc/docoptio.ts';
-import { FillCmd, FillDateCmd, FillDir, HasAttrFlags, InsertDeleteFlags, ScBreakType, ScGlobal, ScPasteFunc, ScQueryConnect, type ScDirection } from '../../../inc/global.ts';
+import { EditAction, FillCmd, FillDateCmd, FillDir, HasAttrFlags, InsertDeleteFlags, ScBreakType, ScGlobal, ScPasteFunc, ScQueryConnect, type ScDirection } from '../../../inc/global.ts';
 import type { TextMeasurer } from '../../../../vcl/source/outdev/text.ts';
 import { ScPrintRangeSaver } from '../../../inc/prnsave.ts';
 import { ScDBCollection, ScDBData, ScDBDataPortion, STR_DB_LOCAL_NONAME } from '../tool/dbdata.ts';
@@ -42,6 +42,7 @@ import type { ReorderParam, ScSortParam } from '../../../inc/sortparam.ts';
 import type { ScMarkData } from '../../../inc/markdata.ts';
 import { CellAttributeHelper, ScPatternAttr } from '../../../inc/patattr.ts';
 import { ScRangeList } from '../../../inc/rangelst.ts';
+import { ScDocProtection, type ScTableProtection } from '../../../inc/tabprotection.ts';
 import { RefUpdateContext, RefUpdateDeleteTabContext, RefUpdateInsertTabContext, RefUpdateMoveTabContext, UpdateRefMode } from '../../../inc/refupdatecontext.ts';
 import { ScMF, type ScItemId, type ScItems, type ScItemSet } from '../../../inc/scitems.ts';
 import { ScSheetLimits } from '../../../inc/sheetlimits.ts';
@@ -114,6 +115,7 @@ export class ScDocument {
   private bAutoCalc = true;
   private bCalcingAfterLoad = false;
   private bImportingXML = false;
+  private pDocProtection: ScDocProtection | null = null;
   private bExpandRefs = false;
   private nNoListening = 0;
   private nInterpretLevel = 0;
@@ -626,8 +628,84 @@ export class ScDocument {
     return true;
   }
 
+  // documen3.cxx
+  GetDocProtection(): ScDocProtection | null { return this.pDocProtection; }
+
+  SetDocProtection(pProtect: ScDocProtection | null): void {
+    if (pProtect) this.pDocProtection = new ScDocProtection(pProtect);
+    else this.pDocProtection = null;
+  }
+
+  IsDocProtected(): boolean { return !!this.pDocProtection && this.pDocProtection.isProtected(); }
+
+  IsDocEditable(): boolean {
+    // Import into read-only document is possible
+    return !this.IsDocProtected();
+  }
+
   IsTabProtected(nTab: SCTAB): boolean { return this.FetchTable(nTab)?.IsProtected() ?? false; }
-  SetTabProtection(nTab: SCTAB, b: boolean): void { this.FetchTable(nTab)?.SetProtection(b); }
+
+  GetTabProtection(nTab: SCTAB): ScTableProtection | null { return this.FetchTable(nTab)?.GetProtection() ?? null; }
+
+  SetTabProtection(nTab: SCTAB, pProtect: ScTableProtection | null): void { this.FetchTable(nTab)?.SetProtection(pProtect); }
+
+  CopyTabProtection(nTabSrc: SCTAB, nTabDest: SCTAB): void {
+    if (!this.HasTable(nTabSrc) || !this.HasTable(nTabDest)) return;
+
+    this.FetchTable(nTabDest)!.SetProtection(this.FetchTable(nTabSrc)!.GetProtection());
+  }
+
+  // document.cxx
+  GetUnprotectedCells(rRangeList: ScRangeList, nTab: SCTAB): void { this.FetchTable(nTab)?.GetUnprotectedCells(rRangeList); }
+
+  IsBlockEditable(nTab: SCTAB, nStartCol: SCCOL, nStartRow: SCROW, nEndCol: SCCOL, nEndRow: SCROW, pOnlyNotBecauseOfMatrix?: { v: boolean } | null, bNoMatrixAtAll = false): boolean {
+    const pTable = this.FetchTable(nTab);
+    if (pTable) return pTable.IsBlockEditable(nStartCol, nStartRow, nEndCol, nEndRow, pOnlyNotBecauseOfMatrix, bNoMatrixAtAll);
+
+    if (pOnlyNotBecauseOfMatrix) pOnlyNotBecauseOfMatrix.v = false;
+    return false;
+  }
+
+  IsSelectionEditable(rMark: ScMarkData, pOnlyNotBecauseOfMatrix?: { v: boolean } | null): boolean {
+    const aRange = rMark.GetMarkArea();
+
+    let bOk = true;
+    let bMatrix = !!pOnlyNotBecauseOfMatrix;
+    const nMax = this.GetTableCount();
+    for (const rTab of rMark) {
+      if (rTab >= nMax) break;
+
+      const pTab = this.FetchTable(rTab);
+      if (pTab) {
+        if (rMark.IsMarked()) {
+          if (!pTab.IsBlockEditable(aRange.aStart.Col(), aRange.aStart.Row(), aRange.aEnd.Col(), aRange.aEnd.Row(), pOnlyNotBecauseOfMatrix)) {
+            bOk = false;
+            if (pOnlyNotBecauseOfMatrix) bMatrix = pOnlyNotBecauseOfMatrix.v;
+          }
+        }
+        if (rMark.IsMultiMarked()) {
+          if (!pTab.IsSelectionEditable(rMark, pOnlyNotBecauseOfMatrix)) {
+            bOk = false;
+            if (pOnlyNotBecauseOfMatrix) bMatrix = pOnlyNotBecauseOfMatrix.v;
+          }
+        }
+      }
+
+      if (!bOk && !bMatrix) break;
+    }
+
+    if (pOnlyNotBecauseOfMatrix) pOnlyNotBecauseOfMatrix.v = !bOk && bMatrix;
+
+    return bOk;
+  }
+
+  // document10.cxx
+  IsEditActionAllowed(eAction: EditAction, nTab: SCTAB, nStartCol: SCCOL, nStartRow: SCROW, nEndCol: SCCOL, nEndRow: SCROW): boolean {
+    const pTab = this.FetchTable(nTab);
+    if (!pTab) return false;
+
+    return pTab.IsEditActionAllowed(eAction, nStartCol, nStartRow, nEndCol, nEndRow);
+  }
 
   // --- named expressions -------------------------------------------------------------------------
 

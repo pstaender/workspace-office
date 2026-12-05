@@ -25,6 +25,7 @@ import { DATA_COMMANDS } from './datacommands.ts';
 import { NAME_COMMANDS } from './namecommands.ts';
 import { NOTE_COMMANDS } from './notecommands.ts';
 import { SMALL_COMMANDS } from './smallcommands.ts';
+import { PROTECT_COMMANDS } from './protectcommands.ts';
 
 export type Command = ShellCommand<Controller>;
 
@@ -33,6 +34,8 @@ const { SC_FOLLOW_LINE, SC_FOLLOW_JUMP, SC_FOLLOW_FIX, SC_FOLLOW_JUMP_END } = Sc
 const pattern = (c: Controller) => c.view.GetSelectionPattern();
 const attr = <K extends keyof ScItems>(c: Controller, k: K): ScItems[K] => pattern(c).GetItem(k);
 const notEditing = (c: Controller) => !c.edit;
+/** ScDocument::IsDocEditable: the document's structure is not protected (tabvwshf.cxx's GetStateTable). */
+const docEditable = (c: Controller) => c.sh.GetDocument().IsDocEditable();
 
 /** A toggle of a boolean font attribute (SID_ATTR_CHAR_WEIGHT …), for the selection. */
 const toggle = (key: 'ATTR_FONT_WEIGHT' | 'ATTR_FONT_POSTURE' | 'ATTR_FONT_CROSSEDOUT' | 'ATTR_FONT_SHADOWED' | 'ATTR_FONT_CONTOUR' | 'ATTR_LINEBREAK'): Command => ({
@@ -280,7 +283,7 @@ export const COMMANDS: CommandTable<Controller> = {
   '.uno:DataSort': { exec: (c) => c.setDialog('sort'), enabled: notEditing },
   '.uno:SearchDialog': { exec: (c) => c.setDialog('find') },
   // Sheets (ScTabViewShell::ExecuteTable)
-  '.uno:Insert': { exec: (c) => c.setDialog('insertsheet'), enabled: notEditing },
+  '.uno:Insert': { exec: (c) => c.setDialog('insertsheet'), enabled: (c) => notEditing(c) && docEditable(c) },
   '.uno:Remove': {
     exec: async (c) => {
       const tabs = c.view.GetViewData().GetMarkData().GetSelectedTabs();
@@ -290,12 +293,13 @@ export const COMMANDS: CommandTable<Controller> = {
       for (const n of [...tabs].sort((a, b) => b - a)) c.view.DeleteTable(n);
       rDocFunc.EndListAction();
     },
-    enabled: (c) => notEditing(c) && c.sh.GetDocument().GetTableCount() > c.view.GetViewData().GetMarkData().GetSelectCount(),
+    // FID_DELETE_TABLE: not a protected sheet or document, a visible sheet must stay
+    enabled: (c) => notEditing(c) && docEditable(c) && !c.sh.GetDocument().IsTabProtected(curTab(c)) && c.sh.GetDocument().GetTableCount() > c.view.GetViewData().GetMarkData().GetSelectCount(),
   },
-  '.uno:RenameTable': { exec: (c) => c.setDialog('renamesheet'), enabled: notEditing },
-  '.uno:Move': { exec: (c) => c.setDialog('movesheet'), enabled: notEditing },
-  '.uno:DuplicateSheet': { exec: (c) => { const n = c.view.GetViewData().GetTabNo(); c.view.MoveTable(n + 1, true, n); }, enabled: notEditing },
-  '.uno:SetTabBgColor': { exec: (c) => c.setDialog('tabcolor') },
+  '.uno:RenameTable': { exec: (c) => c.setDialog('renamesheet'), enabled: (c) => notEditing(c) && docEditable(c) && !c.sh.GetDocument().IsTabProtected(curTab(c)) && c.view.GetViewData().GetMarkData().GetSelectCount() <= 1 },
+  '.uno:Move': { exec: (c) => c.setDialog('movesheet'), enabled: (c) => notEditing(c) && docEditable(c) },
+  '.uno:DuplicateSheet': { exec: (c) => { const n = c.view.GetViewData().GetTabNo(); c.view.MoveTable(n + 1, true, n); }, enabled: (c) => notEditing(c) && docEditable(c) },
+  '.uno:SetTabBgColor': { exec: (c) => c.setDialog('tabcolor'), enabled: (c) => docEditable(c) && !c.sh.GetDocument().IsTabProtected(curTab(c)) },
   ...SHEET_COMMANDS,
   // Printing and PDF (SfxViewShell's print, ScTabViewShell::Execute's page style and print ranges)
   '.uno:Print': { exec: (c) => { if (c.edit) c.commitEdit('none'); c.setDialog('print'); } },
@@ -326,11 +330,11 @@ export const COMMANDS: CommandTable<Controller> = {
   '.uno:TableDeselectAll': { exec: (c) => { const v = c.view.GetViewData(); v.GetMarkData().SelectOneTable(v.GetTabNo()); c.notify(); } },
   '.uno:Hide': {
     exec: (c) => { const v = c.view.GetViewData(); const rDoc = c.sh.GetDocument(); const n = v.GetTabNo(); rDoc.SetVisible(n, false); c.sh.SetDocumentModified(); c.view.SelectNextTab(1); if (v.GetTabNo() === n) c.view.SelectNextTab(-1); c.notify(); },
-    enabled: (c) => { const rDoc = c.sh.GetDocument(); let vis = 0; for (let i = 0; i < rDoc.GetTableCount(); i++) if (rDoc.IsVisible(i)) vis++; return vis > 1; },
+    enabled: (c) => { const rDoc = c.sh.GetDocument(); let vis = 0; for (let i = 0; i < rDoc.GetTableCount(); i++) if (rDoc.IsVisible(i)) vis++; return vis > c.view.GetViewData().GetMarkData().GetSelectCount() && rDoc.IsDocEditable(); },
   },
   '.uno:Show': {
     exec: (c) => { const rDoc = c.sh.GetDocument(); for (let i = 0; i < rDoc.GetTableCount(); i++) rDoc.SetVisible(i, true); c.sh.SetDocumentModified(); c.notify(); },
-    enabled: (c) => { const rDoc = c.sh.GetDocument(); for (let i = 0; i < rDoc.GetTableCount(); i++) if (!rDoc.IsVisible(i)) return true; return false; },
+    enabled: (c) => { const rDoc = c.sh.GetDocument(); if (rDoc.IsDocProtected()) return false; for (let i = 0; i < rDoc.GetTableCount(); i++) if (!rDoc.IsVisible(i)) return true; return false; },
   },
   // Edit
   '.uno:ClearContents': { exec: (c) => c.view.DeleteContents(InsertDeleteFlags.CONTENTS & ~InsertDeleteFlags.NOTE), enabled: notEditing },
@@ -440,6 +444,7 @@ export const COMMANDS: CommandTable<Controller> = {
   ...NAME_COMMANDS,
   ...NOTE_COMMANDS,
   ...SMALL_COMMANDS,
+  ...PROTECT_COMMANDS,
   // View
   '.uno:ToggleSheetGrid': {
     exec: (c) => { const v = c.view.GetViewData(); v.SetShowGrid(!v.IsGridMode()); c.notify(); },

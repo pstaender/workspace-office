@@ -472,6 +472,8 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
       return;
     }
     if (c.edit) c.commitEdit('none');
+    // a protected sheet may not allow the cursor on this cell (ScViewFunctionSet::SetCursorAtCell)
+    if (!c.view.CanSetCursorAtCell(nCol, nRow)) return;
     if (e.detail === 2) {
       // double-click: edit the cell (SID_SETINPUTMODE)
       c.view.ClickCursor(nCol, nRow);

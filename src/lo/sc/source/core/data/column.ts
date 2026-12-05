@@ -16,7 +16,8 @@ import { FormulaError } from '../../../../include/formula/errorcodes.ts';
 import { approxFloor } from '../../../../sal/rtl/math.ts';
 import { ScFilterEntries, ScTypedStrData, ScTypedStrDataType } from '../../../inc/filterentries.ts';
 import { FormulaGrammar } from '../../../../include/formula/grammar.ts';
-import { ScAddress, type SCCOL, type SCROW, type SCTAB } from '../../../inc/address.ts';
+import { ScAddress, ScRange, type SCCOL, type SCROW, type SCTAB } from '../../../inc/address.ts';
+import type { ScRangeList } from '../../../inc/rangelst.ts';
 import { CELLTYPE_EDIT, CELLTYPE_FORMULA, CELLTYPE_NONE, CELLTYPE_STRING, CELLTYPE_VALUE, GetCellType, ScRefCellValue, type CellType, type ScCellData } from '../../../inc/cellvalue.ts';
 import { InsertDeleteFlags, ScGlobal, type HasAttrFlags } from '../../../inc/global.ts';
 import type { ScPatternAttr } from '../../../inc/patattr.ts';
@@ -651,6 +652,33 @@ export class ScColumn {
   ClearItems(nStartRow: SCROW, nEndRow: SCROW, aWhich: readonly ScItemId[]): void { this.pAttrArray.ClearItems(nStartRow, nEndRow, aWhich); }
 
   HasAttrib(nRow1: SCROW, nRow2: SCROW, nMask: HasAttrFlags): boolean { return this.pAttrArray.HasAttrib(nRow1, nRow2, nMask); }
+
+  /** The runs of rows without ATTR_PROTECTION's protection, joined into rRangeList (column4.cxx). */
+  GetUnprotectedCells(nStartRow: SCROW, nEndRow: SCROW, rRangeList: ScRangeList): void {
+    let nRow = nStartRow;
+    while (nRow <= nEndRow) {
+      const { pPattern, nStartRow: nTmpStart, nEndRow: nTmpEnd } = this.pAttrArray.GetPatternRange(nRow);
+      if (!pPattern.GetItem('ATTR_PROTECTION').bProtection) {
+        // Limit the span to the range in question.
+        rRangeList.Join(new ScRange(this.nCol, Math.max(nTmpStart, nStartRow), this.nTab, this.nCol, Math.min(nTmpEnd, nEndRow), this.nTab));
+      }
+      nRow = nTmpEnd + 1;
+    }
+  }
+
+  /** The matrix formulas with a cell in the rows nRow1 … nRow2: their origin and size. */
+  GetMatrixRanges(nRow1: SCROW, nRow2: SCROW, rRanges: ScRange[]): void {
+    this.ForEachCell(nRow1, nRow2, (_nRow, p) => {
+      if (!(p instanceof ScFormulaCell) || p.GetMatrixFlag() === ScMatrixMode.NONE) return;
+      const aOrg = p.GetMatrixOrigin();
+      if (!aOrg) return;
+      const pOrg = this.rDoc.GetFormulaCell(aOrg);
+      if (!pOrg) return;
+      const { nCols, nRows } = pOrg.GetMatColsRows();
+      const aRange = new ScRange(aOrg.Col(), aOrg.Row(), aOrg.Tab(), aOrg.Col() + Math.max(1, nCols) - 1, aOrg.Row() + Math.max(1, nRows) - 1, aOrg.Tab());
+      if (!rRanges.some((r) => r.equals(aRange))) rRanges.push(aRange);
+    });
+  }
 
   ApplyFlags(nStartRow: SCROW, nEndRow: SCROW, nFlags: number): boolean { return this.pAttrArray.ApplyFlags(nStartRow, nEndRow, nFlags); }
   RemoveFlags(nStartRow: SCROW, nEndRow: SCROW, nFlags: number): boolean { return this.pAttrArray.RemoveFlags(nStartRow, nEndRow, nFlags); }

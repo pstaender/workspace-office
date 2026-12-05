@@ -8,6 +8,7 @@
 // the menu chose). ScCheckListMenuControl's getResult is the members' state the web shell's popup
 // hands back; the validity list's entries (LaunchDataSelectMenu). Left out: filtering and sorting by colour, the date members' year/month/day tree
 // (dates are plain members with their ISO date), the LibreOfficeKit messages.
+import { ScTableProtectionOption } from '../../../inc/tabprotection.ts';
 import { ScAddress, type SCCOL, type SCROW } from '../../../inc/address.ts';
 import { ScQueryConnect, ScQueryOp } from '../../../inc/global.ts';
 import { ScQueryEntry, ScQueryEntryItem } from '../../../inc/queryentry.ts';
@@ -60,6 +61,9 @@ export interface AutoFilterData {
 export function DoAutoFilterButton(rViewData: ScViewData, nCol: SCCOL, nRow: SCROW, eWhich: ScSplitPos, x: number, y: number): boolean {
   const rDoc = rViewData.GetDocument();
   const nTab = rViewData.CurrentTabForData();
+  // a protected sheet without its AutoFilter option has no working buttons (ScGridWindow::HandleMouseButtonDown)
+  const pTabProtection = rDoc.IsTabProtected(nTab) ? rDoc.GetTabProtection(nTab) : null;
+  if (pTabProtection && !pTabProtection.isOptionEnabled(ScTableProtectionOption.AUTOFILTER)) return false;
   if (!(rDoc.GetAttr(nCol, nRow, nTab, 'ATTR_MERGE_FLAG') & ScMF.Auto)) return false;
   const r = GetAutoFilterButtonRect(rViewData, nCol, nRow, eWhich);
   return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;

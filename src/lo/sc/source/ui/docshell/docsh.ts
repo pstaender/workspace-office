@@ -470,7 +470,7 @@ export class ScDocShell {
         let nAdjSource = nSrcTab;
         if (nDestTab <= nSrcTab) ++nAdjSource; // new position of source table after CopyTab
 
-        if (m_pDocument.IsTabProtected(nAdjSource)) m_pDocument.SetTabProtection(nDestTab, true);
+        if (m_pDocument.IsTabProtected(nAdjSource)) m_pDocument.CopyTabProtection(nAdjSource, nDestTab);
 
         if (bRecord) this.GetUndoManager().AddUndoAction(new ScUndoCopyTab(this, [nSrcTab], [nDestTab]));
       }

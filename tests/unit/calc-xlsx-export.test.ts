@@ -2,6 +2,7 @@
 // assertions (subsequent_export_test*.cxx) on parts of the package.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { ScTableProtection } from '../../src/lo/sc/inc/tabprotection.ts';
 import { ScNoteData, ScPostIt } from '../../src/lo/sc/source/core/data/postit.ts';
 import { ExportXLSX, ImportXLSX } from '../../src/lo/sc/source/filter/oox/xlsx.ts';
 import { readZip } from '../../src/lo/package/source/zipapi/zip.ts';
@@ -69,7 +70,9 @@ function buildDoc(): ScDocShell {
   const pCell = pPool.Make('Important', SfxStyleFamily.Para, { ATTR_FONT_POSTURE: true, ATTR_FONT_HEIGHT: 280 });
   d.ApplyStyleAreaTab(0, 13, 0, 13, 0, pCell);
   d.SetString(A(0, 13), 'styled');
-  d.SetTabProtection(1, true);
+  const aProt = new ScTableProtection();
+  aProt.setProtected(true);
+  d.SetTabProtection(1, aProt);
   sh.m_xDocProps.setTitle('XLSX round trip');
   sh.m_xDocProps.setAuthor('Tester');
   d.CalcAll();

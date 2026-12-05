@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
 // @upstream comphelper/source/misc/docpasswordhelper.cxx partial
-// DocPasswordHelper::requestAndVerifyDocPassword and GetOoxHashAsVector. The interaction handler
+// DocPasswordHelper::requestAndVerifyDocPassword, GetXLHashAsUINT16, GetXLHashAsSequence and the
+// GetOoxHash… functions. The interaction handler
 // is a function that asks the user for the password (a DocPasswordRequest, PASSWORD_ENTER at first
 // and PASSWORD_REENTER after a wrong one) and gives null when they cancel; verifiers are
 // asynchronous, as decrypting is here.
 import { CreatePackageEncryptionData, PACKAGE_ENCRYPTIONDATA_SHA256UTF8, type EncryptionData } from './storagehelper.ts';
 import { Hash, HashType, type IterCount } from './hash.ts';
+import { Base64Decode } from '../../../package/source/manifest/ManifestImport.ts';
+import { Base64Encode } from '../../../package/source/manifest/ManifestExport.ts';
 
 export const DocPasswordVerifierResult = { OK: 0, WrongPassword: 1, Abort: 2 } as const;
 export type DocPasswordVerifierResult = (typeof DocPasswordVerifierResult)[keyof typeof DocPasswordVerifierResult];
@@ -108,4 +111,42 @@ export function GetOoxHashAsVector(rPassword: string, rSaltValue: Uint8Array, nS
   else if (rAlgorithmName === 'MD5') eType = HashType.MD5;
   else return new Uint8Array(0);
   return Hash.calculatePasswordHash(rPassword, rSaltValue, nSpinCount, eIterCount, eType);
+}
+
+/** DocPasswordHelper::GetXLHashAsUINT16: Excel's 16 bit password hash (of the UTF-8 bytes). */
+export function GetXLHashAsUINT16(aUString: string): number {
+  let nResult = 0;
+
+  const aString = new TextEncoder().encode(aUString);
+
+  if (aString.length && aString.length <= 0xffff) {
+    for (let nInd = aString.length - 1; nInd >= 0; nInd--) {
+      nResult = ((nResult >> 14) & 0x01) | ((nResult << 1) & 0x7fff);
+      nResult ^= aString[nInd]!;
+    }
+
+    nResult = ((nResult >> 14) & 0x01) | ((nResult << 1) & 0x7fff);
+    nResult ^= 0x8000 | (0x4e << 8) | 0x4b;
+    nResult ^= aString.length;
+  }
+
+  return nResult;
+}
+
+/** DocPasswordHelper::GetXLHashAsSequence: the 16 bit hash, high byte first. */
+export function GetXLHashAsSequence(aUString: string): Uint8Array {
+  const nHash = GetXLHashAsUINT16(aUString);
+  return Uint8Array.of(nHash >> 8, nHash & 0xff);
+}
+
+/** DocPasswordHelper::GetOoxHashAsSequence: the salt given in base64. */
+export function GetOoxHashAsSequence(rPassword: string, rSaltValue: string, nSpinCount: number, eIterCount: IterCount, rAlgorithmName: string): Uint8Array {
+  const aSaltVec = rSaltValue ? Base64Decode(rSaltValue) : new Uint8Array(0);
+  return GetOoxHashAsVector(rPassword, aSaltVec, nSpinCount, eIterCount, rAlgorithmName);
+}
+
+/** DocPasswordHelper::GetOoxHashAsBase64 */
+export function GetOoxHashAsBase64(rPassword: string, rSaltValue: string, nSpinCount: number, eIterCount: IterCount, rAlgorithmName: string): string {
+  const aSeq = GetOoxHashAsSequence(rPassword, rSaltValue, nSpinCount, eIterCount, rAlgorithmName);
+  return aSeq.length ? Base64Encode(aSeq) : '';
 }

@@ -16,6 +16,7 @@ import { GetGeneratorString } from '../../../../unotools/source/config/docinfohe
 import type { ScDocShell } from '../../ui/docshell/docsh.ts';
 import type { ScViewSettings } from '../xml/ods.ts';
 import { SaveDefinedNamesXml } from './xename.ts';
+import { SaveSheetProtectionXml, SaveWorkbookProtectionXml } from './excrecds.ts';
 import { SaveCommentsVml, SaveCommentsXml } from './xeescher.ts';
 import { XclExpSst } from './xecontent.ts';
 import { SavePageSettingsXml } from './xepage.ts';
@@ -62,7 +63,7 @@ export async function ExportXLSX(sh: ScDocShell, viewSettings?: ScViewSettings):
     const head = {
       sheetPr: SaveSheetPrXml(rDoc.GetTabBgColor(nTab), page.bFitToPages),
       sheetViews: SaveSheetViewXml(viewSettings, aName, nTab === nActive, rDoc.IsLayoutRTL(nTab)),
-      afterData: rDoc.IsTabProtected(nTab) ? '<sheetProtection sheet="true" objects="true" scenarios="true"/>' : '',
+      afterData: SaveSheetProtectionXml(rDoc, nTab),
       page: page.xml,
     };
     const res = SaveCellTableXml(rDoc, nTab, rXF, rSst, head, 'rIdVml');
@@ -88,6 +89,7 @@ export async function ExportXLSX(sh: ScDocShell, viewSettings?: ScViewSettings):
   const workbook = `${HEAD}<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="${NS_REL}">`
     + '<fileVersion appName="Calc"/>'
     + `<workbookPr backupFile="false" showObjects="all"${b1904 ? ' date1904="true"' : ''}/>`
+    + SaveWorkbookProtectionXml(rDoc)
     + SaveBookViewsXml(viewSettings, nActive)
     + `<sheets>${sheetsXml}</sheets>`
     + SaveDefinedNamesXml(rDoc)
