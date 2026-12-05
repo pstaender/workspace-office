@@ -14,6 +14,10 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
 - The name Workspace Office and version 26 (Beta), following the LibreOffice release 26.2; the About
   dialog, PDF producer and document generator use them (the application itself stays Writer);
   `npm run version:bump` sets the version
+- The user interface in LibreOffice's 122 languages (Tools > Options > Languages, by default the
+  browser's language, for every app): menus, toolbars and the ribbon from LibreOffice's translations
+  (`translations` repository, `tools/upstream/gen-l10n.ts`); the web version's own texts by hand in
+  English, German, French and Spanish
 - The logo of Workspace Office on the Start Center and as its icon; Writer's and Calc's icons in the
   logo's blue and green
 - Document model: node array, paragraphs, character attributes, paragraph styles, page style

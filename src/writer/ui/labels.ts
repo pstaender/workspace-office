@@ -11,7 +11,7 @@ export type { MenuEntry, RibbonTab, ToolEntry } from '@shell/ui/labels.ts';
  * (through t()).
  */
 export const writerUi = createAppUi(ui as UpstreamUi, new KeymapStore((() => { try { return localStorage; } catch { return null; } })()), {
-  labels: ['.uno:PrintLayout', '.uno:BrowseView'],
+  labels: ['.uno:PrintLayout', '.uno:BrowseView'], module: 'writer',
 });
 
 export const { menubar, popupmenus, toolbars, notebookbar, menuLabel, buttonLabel, tooltip, keymap, commandForKeyEvent, shortcutText } = writerUi;

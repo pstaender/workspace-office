@@ -29,6 +29,7 @@ This is a working editor, but **not yet feature-equivalent to desktop Writer**. 
 | Images and text frames anchored to page, paragraph or character, with text wrap; image mode, transparency and colour adjustments; captions of images, frames, formulas and shapes; text boxes and vertical text; drawing shapes (Insert > Shape and the Drawing toolbar of the standard bar's Show Draw Functions: the preset shapes, lines with arrowheads, polygons, curves and freeform lines, arcs, pies and circle segments; their line, line ends, fill and rotation in the Drawing Object Properties bar and dialog; also in ODT and DOCX); signature lines (not signing) | Tracked paragraph formatting changes |
 | Sections and columns (balanced), page styles with follow styles and renumbering, Insert > Content from Document (ODT, DOCX, Word 97-2003, HTML, Markdown and text files, with their footnotes, comments, bookmarks, objects and missing styles); hidden text (Format > Character, shown with formatting marks; also in ODT, DOCX, Word 97-2003 and HTML); drop caps (Format > Paragraph and paragraph styles; also in ODT and from DOCX) | Hidden paragraphs (fields and conditions), drop caps in DOCX and Word 97-2003 export, the Drop Caps preview and its replacement text |
 | Track changes: record, show, accept, reject, manage, also of character formatting (rejecting restores the formatting before, also from DOCX); Compare Document, Merge Document | RTF export |
+| The user interface in LibreOffice's 122 languages (Tools > Options > Languages; by default the browser's): menus, toolbars and the ribbon from LibreOffice's translations, the web version's own texts in English, German, French and Spanish and, for other languages, where LibreOffice has the same text | Text the document model makes (style names, undo descriptions, Calc's function names and messages, field names) is in English; right-to-left languages are not mirrored |
 | Spell checking in 152 languages, dictionaries downloaded on demand; spelling and grammar checking with LanguageTool (Tools > Options > LanguageTool) in the browser for English and German, or on a LanguageTool server for its languages | Vertical text, Asian layout |
 | Right-to-left and mixed-direction text | Encrypted Word 97-2003 (.doc) files; the password to modify (open read-only) |
 | Line breaking, justification, line spacing, pagination with widows, orphans, keep-with-next | |
@@ -164,7 +165,8 @@ default of every app; in an app's object (`"writer": { … }`) it is that app's 
 }
 ```
 
-The friendly names are `menuBarStyle` (`"ribbon"` or `"classic"`), `iconTheme`, `autoSave`,
+The friendly names are `menuBarStyle` (`"ribbon"` or `"classic"`), `uiLanguage` (`"auto"`, the
+browser's language, or a language as in `src/shell/generated/l10n`: `"de"`, `"pt-BR"`), `iconTheme`, `autoSave`,
 `autoSpellcheck`, `ctrlClickHyperlink`, `languageTool`, `userDictionary`, `viewOptions`,
 `fontProfiles` and `fontProfile` (`src/shell/settings.ts`, `SETTING_ALIASES`); any other setting goes by
 its storage name (`navigator`, `keymap`, …). The easiest way to get a file to start from is
@@ -266,7 +268,10 @@ browsers download the file instead.
 
 ## Tracking upstream
 
-Every port declares its C++ origin, and `ports.lock.json` records the exact upstream blob. To move
+Every port declares its C++ origin, and `ports.lock.json` records the exact upstream blob.
+LibreOffice's translations (the `translations` repository, pinned in `upstream.json` at the commit
+of the same tag) are fetched sparsely into `upstream/translations` by `npm run upstream:fetch`;
+`npm run upstream:gen` (`tools/upstream/gen-l10n.ts`) turns them into `src/shell/generated/l10n/<lang>.json`. To move
 to a new LibreOffice release, see "Upgrading to a new LibreOffice release" in [CLAUDE.md](CLAUDE.md).
 
 ## Versioning

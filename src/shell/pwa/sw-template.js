@@ -52,5 +52,10 @@ self.addEventListener('fetch', (event) => {
   const lookup = event.request.mode === 'navigate' ? pageFor(url) : event.request;
   // ignoreVary: script tags are requested with CORS, the precache without. A server sending
   // `Vary: Origin` would otherwise turn every precached asset into a cache miss when offline.
-  event.respondWith(caches.match(lookup, { cacheName: CACHE, ignoreVary: true }).then((hit) => hit ?? fetch(event.request)));
+  // A bundled file that is not precached (the user interface's translation, loaded for the chosen
+  // language) is kept in this build's cache once fetched, for offline use.
+  event.respondWith(caches.match(lookup, { cacheName: CACHE, ignoreVary: true }).then((hit) => hit ?? fetch(event.request).then(async (res) => {
+    if (res.ok && url.pathname.includes('/assets/')) await caches.open(CACHE).then((c) => c.put(event.request, res.clone())).catch(() => {});
+    return res;
+  })));
 });

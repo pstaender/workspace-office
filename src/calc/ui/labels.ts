@@ -6,7 +6,7 @@ import { KeymapStore } from '../keymaps.ts';
 
 export type { MenuEntry, RibbonTab, ToolEntry } from '@shell/ui/labels.ts';
 
-export const calcUi = createAppUi(ui as UpstreamUi, new KeymapStore((() => { try { return localStorage; } catch { return null; } })()));
+export const calcUi = createAppUi(ui as UpstreamUi, new KeymapStore((() => { try { return localStorage; } catch { return null; } })()), { module: 'calc' });
 
 export const { menubar, popupmenus, toolbars, notebookbar, menuLabel, buttonLabel, tooltip, keymap, commandForKeyEvent, shortcutText } = calcUi;
 

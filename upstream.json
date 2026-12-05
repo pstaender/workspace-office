@@ -1,5 +1,27 @@
 {
   "repository": "https://github.com/LibreOffice/core.git",
   "tag": "libreoffice-26.2.7.3",
-  "commit": "08dfbf04dcac895fc3a8d30dbf5a00de1b9dda5e"
+  "commit": "08dfbf04dcac895fc3a8d30dbf5a00de1b9dda5e",
+  "translations": {
+    "repository": "https://github.com/LibreOffice/translations.git",
+    "commit": "9cc04377e29ca28545b6167bc086fd6e72ad8c61",
+    "sparse": [
+      "source/*/officecfg/registry/data/org/openoffice/Office/UI.po",
+      "source/*/sw/messages.po",
+      "source/*/sc/messages.po",
+      "source/*/sfx2/messages.po",
+      "source/*/svx/messages.po",
+      "source/*/cui/messages.po",
+      "source/*/svtools/messages.po",
+      "source/*/vcl/messages.po",
+      "source/*/editeng/messages.po",
+      "source/*/formula/messages.po",
+      "source/*/framework/messages.po",
+      "source/*/uui/messages.po",
+      "source/*/fpicker/messages.po",
+      "source/*/desktop/messages.po",
+      "source/*/xmlsecurity/messages.po",
+      "source/*/chart2/messages.po"
+    ]
+  }
 }

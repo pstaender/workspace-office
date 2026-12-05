@@ -12,8 +12,11 @@ export type PortStatus = 'faithful' | 'partial' | 'reduced';
 export interface PortDecl { file: string; upstream: string; status: PortStatus }
 export interface LockFile { commit: string; tag: string; ports: Record<string, Record<string, string>> }
 
-export const pin = (): { repository: string; tag: string; commit: string } =>
+/** LibreOffice's translations (the `translations` repository at core's tag), for tools/upstream/gen-l10n.ts. */
+export interface TranslationsPin { repository: string; commit: string; sparse: string[] }
+export const pin = (): { repository: string; tag: string; commit: string; translations: TranslationsPin } =>
   JSON.parse(readFileSync(join(ROOT, 'upstream.json'), 'utf8'));
+export const TRANSLATIONS = join(ROOT, 'upstream/translations');
 
 /**
  * A tracked upstream: LibreOffice (`core`), and LanguageTool with the libraries of it that are
@@ -35,7 +38,8 @@ export interface Upstream {
 export const LT_ROOT = join(ROOT, 'src/languagetool');
 
 export function upstreams(): Upstream[] {
-  const core: Upstream = { id: 'core', ...pin(), checkout: CORE, portRoot: PORT_ROOT, lock: LOCK };
+  const { repository, tag, commit } = pin();
+  const core: Upstream = { id: 'core', repository, tag, commit, checkout: CORE, portRoot: PORT_ROOT, lock: LOCK };
   const lt = JSON.parse(readFileSync(join(LT_ROOT, 'upstream.json'), 'utf8')) as Record<string, Omit<Upstream, 'id' | 'checkout' | 'portRoot' | 'lock'>>;
   return [core, ...Object.entries(lt).filter(([id]) => !id.startsWith('$')).map(([id, u]) => ({
     id, ...u,

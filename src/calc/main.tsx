@@ -5,6 +5,7 @@ import { dispatch } from './commands.ts';
 import { suiteUrl } from '@shell/paths.ts';
 import { APPS } from '@shell/apps.ts';
 import { loadDefaultSettings } from '@shell/settings.ts';
+import { loadUiLanguage } from '@shell/i18n.ts';
 import { setAppRegistry } from '@shell/ui/registry.ts';
 import { CALC_REGISTRY } from './ui/registry.tsx';
 import '@shell/ui/shell.css';
@@ -19,6 +20,8 @@ setAppRegistry(CALC_REGISTRY);
 
 // The defaults of defaultSettings.json (settings.ts), before the controller reads the settings.
 await loadDefaultSettings(suiteUrl('defaultSettings.json'), 'calc', APPS.map((a) => a.id));
+// The user interface's language, which defaultSettings.json may set (uiLanguage).
+await loadUiLanguage();
 
 const controller = new Controller();
 // Canvas content is invisible to the DOM, so end-to-end tests and debugging read the model here.

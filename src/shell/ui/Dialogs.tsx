@@ -4,7 +4,7 @@
 // About and Help > Search Commands. ShellDialogs shows the open one of them.
 import { ICON_THEMES, type IconTheme } from '../icons.ts';
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { t } from '../i18n.ts';
+import { UI_LANGUAGE_AUTO, languageName, setUiLanguageSetting, t, uiLanguage, uiLanguageFor, uiLanguageSetting, uiLanguages } from '../i18n.ts';
 import { KeyboardSettings } from './KeyboardSettings.tsx';
 import { CommandPopup } from './CommandPopup.tsx';
 import { LOCAL_LANGUAGETOOL_URL, dateOf, type AnyController as Controller } from '../appcontroller.ts';
@@ -116,8 +116,8 @@ export function MessageQuery({ c }: { c: Controller }) {
     <Modal c={c} title={q.title}>
       <p><strong>{q.text}</strong></p>
       <footer>
-        <button type="button" onClick={() => c.answerQuery(false)}>{t('common.no')}</button>
-        <button type="button" className="primary" autoFocus onClick={() => c.answerQuery(true)}>{t('common.yes')}</button>
+        <button type="button" onClick={() => c.answerQuery(false)}>{q.no ?? t('common.no')}</button>
+        <button type="button" className="primary" autoFocus onClick={() => c.answerQuery(true)}>{q.yes ?? t('common.yes')}</button>
       </footer>
     </Modal>
   );
@@ -314,13 +314,17 @@ export function Options({ c }: { c: Controller }) {
     c.setLanguageToolCfg({ IsEnabled: f.get('ltactivate') === 'on', BaseURL: ltServer ? baseURL : LOCAL_LANGUAGETOOL_URL, ServerURL: baseURL, Username: username, ApiKey: apiKey, RestProtocol: String(f.get('ltrest') ?? '').trim() });
     const theme = String(f.get('icontheme'));
     if (theme !== c.iconTheme && (ICON_THEMES as readonly string[]).includes(theme)) c.setIconTheme(theme as IconTheme);
+    const uiLang = String(f.get('uilanguage') ?? uiLanguageSetting());
+    if (uiLang !== uiLanguageSetting()) setUiLanguageSetting(uiLang);
     c.setDialog(null);
     c.notify();
+    // OfaLanguagesTabPage::FillItemSet: a language other than the one shown asks to restart.
+    if (uiLanguageFor(uiLang) !== uiLanguage()) void c.queryRestartForLanguage();
   };
   // The shared pages, with the app's after the page each names.
-  const pages = ['user', 'view', 'fonts', 'languagetool', 'keyboard'];
+  const pages = ['user', 'view', 'fonts', 'languages', 'languagetool', 'keyboard'];
   for (const p of own) pages.splice(p.after && pages.includes(p.after) ? pages.indexOf(p.after) + 1 : pages.length, 0, p.id);
-  const labels: Record<string, string> = { user: t('options.user'), view: t('options.view'), fonts: t('fonts.title'), languagetool: t('lt.title'), keyboard: t('keys.title') };
+  const labels: Record<string, string> = { user: t('options.user'), view: t('options.view'), fonts: t('fonts.title'), languages: t('options.languages'), languagetool: t('lt.title'), keyboard: t('keys.title') };
   for (const p of own) labels[p.id] = p.label();
   return (
     <Modal c={c} title={t('options.title')} wide>
@@ -344,12 +348,40 @@ export function Options({ c }: { c: Controller }) {
           </Panel>
           <Panel id="fonts" current={page}><FontSettings c={c} /></Panel>
           {own.map((p) => <Panel key={p.id} id={p.id} current={page}>{p.render(c)}</Panel>)}
+          <Panel id="languages" current={page}><LanguageSettings /></Panel>
           <Panel id="languagetool" current={page}><LanguageToolSettings c={c} /></Panel>
           <Panel id="keyboard" current={page}><KeyboardSettings c={c} /></Panel>
         </div>
         <Actions c={c} />
       </form>
     </Modal>
+  );
+}
+
+/**
+ * Tools > Options > Language Settings > Languages (cui/uiconfig/ui/optlanguagespage.ui), its
+ * user interface language: Default (the browser's language, as LibreOffice's is the system's)
+ * and the languages LibreOffice is translated into, sorted by name.
+ */
+export function LanguageSettings() {
+  const options = useMemo(() => {
+    const collator = new Intl.Collator(uiLanguage());
+    return uiLanguages().map((l) => ({ l, name: languageName(l) })).sort((a, b) => collator.compare(a.name, b.name));
+  }, []);
+  return (
+    <>
+      <h3>{t('options.languages')}</h3>
+      <fieldset>
+        <legend>{t('options.languageOf')}</legend>
+        <Field label={t('options.uiLanguage')}>
+          <select name="uilanguage" defaultValue={uiLanguageSetting()}>
+            <option value={UI_LANGUAGE_AUTO}>{`${t('options.languageDefault')} - ${languageName(uiLanguageFor(UI_LANGUAGE_AUTO))}`}</option>
+            {options.map(({ l, name }) => <option key={l} value={l}>{name}</option>)}
+          </select>
+        </Field>
+      </fieldset>
+      <p className="muted">{t('options.uiLanguageHint')}</p>
+    </>
   );
 }
 

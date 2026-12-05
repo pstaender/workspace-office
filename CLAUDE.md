@@ -16,11 +16,12 @@ in the same repository. See README.md for status and limitations.
   the LibreOffice release the port is based on (26 for 26.2).
 - `npm run collab:server`: the collaboration server (`workspace-collab-server/`, port 8787) for
   File > Share; see its README for the protocol
-- `npm run upstream:fetch`: materialise the pinned source in `upstream/core` (git-ignored)
+- `npm run upstream:fetch`: materialise the pinned source in `upstream/core` and LibreOffice's translations
+  (sparse: the `.po` files `upstream.json` lists) in `upstream/translations` (git-ignored)
 - `npm run upstream:gen`: regenerate each app's `src/<app>/generated/upstream-ui.json` (Writer's, Calc's;
   the modules are described in `tools/upstream/gen-ui.ts`) and `src/shell/generated/` from upstream UI
   definitions (and LibreOffice's Writer templates, packed from `extras/source/templates` into
-  `src/writer/generated/templates/`)
+  `src/writer/generated/templates/`), and `src/shell/generated/l10n/` from LibreOffice's translations
 - `npm run upstream:check`: validate `@upstream` headers and rewrite `ports.lock.json`
 - `npm run upstream:report`: measure port coverage
 - `npm run upstream:migrate -- <tag> [--diff]`: list ports affected by another release
@@ -113,7 +114,8 @@ coverage is measured from that table.
    ones `<app>:<name>`. Writer-only code stays in `src/writer/`; move code to `src/shell/` once
    another app needs it.
 3. Register it in `src/shell/apps.ts` (the build, the Start Center and Playwright's projects follow), add
-   `app.<id>` and `app.<id>.description` to every i18n catalogue, and `public/<app>/manifest.webmanifest`.
+   `app.<id>` and `app.<id>.description` to the i18n catalogues (see Translations below), add the app to
+   `MODULES` in `tools/upstream/gen-l10n.ts` (its commands `.xcu`, `messages.po` and notebookbar), and `public/<app>/manifest.webmanifest`.
 4. Put its browser tests in `tests/e2e/<app>/` and its reference documents in `specs/<app>/`.
 
 ## Differences from LibreOffice
@@ -124,11 +126,29 @@ in `DIFFERENCES.md` in the same commit: what LibreOffice does, what this applica
 Not-yet-ported features belong in the README instead.
 Shared editing (File > Share and the collaboration server) is documented in `COLLAB.md` instead.
 
+## Translations
+
+The user interface language (Tools > Options > Languages, `officetab:ui-language`, default `auto`: the
+browser's) applies to every app. Upstream labels (menus, toolbars, ribbon) come from LibreOffice's
+translations through `src/shell/generated/l10n/<lang>.json` (`tools/upstream/gen-l10n.ts`, never edit).
+The shell's own texts (`t()`) are looked up in the hand-written catalogues in `src/shell/l10n/`, then
+in the generated `shell` part (LibreOffice's translation of the same English text), then in English.
+
+- A new key goes in `en.ts` and `de.ts`, and in `fr.ts` and `es.ts` unless LibreOffice's translations
+  already have its English text (`npm test` lists the missing ones). Translate them yourself.
+- A web-only wording of an upstream command goes through `t()` (`APP_LABELS` or an app's `labels`
+  in `createAppUi`, keys `menu.<Command>` and `button.<Command>`), so it is translated the same way.
+- When an existing key's English wording changes, update `de`, `fr` and `es`, and ask the user whether
+  to translate it into all supported languages too (default: no). A hand-written entry in another
+  language's file in `src/shell/l10n/` (registered in `CATALOGUES`) wins over the generated one.
+
 ## Upgrading to a new LibreOffice release
 
 1. `npm run upstream:migrate -- <tag> --diff` lists each affected TypeScript file with its C++ diff.
 2. Apply those diffs to the matching ports.
-3. Update `tag` and `commit` in `upstream.json`, then run `upstream:fetch`, `upstream:gen`, `upstream:check`.
+3. Update `tag` and `commit` in `upstream.json`, and `translations.commit` to the translations repository's
+   commit of the same tag (`git ls-remote https://github.com/LibreOffice/translations.git 'refs/tags/<tag>^{}'`),
+   then run `upstream:fetch`, `upstream:gen`, `upstream:check`.
 4. Run the tests and add an entry to `changelog.md`.
 
 ## Gotchas
@@ -173,6 +193,6 @@ Shared editing (File > Share and the collaboration server) is documented in `COL
   in the importer as upstream's writerfilter does, and keep them through ODT `settings.xml`.
 - Reference rendering: `/Applications/LibreOffice.app/Contents/MacOS/soffice --headless --convert-to pdf`
   (with `-env:UserInstallation=file://<tmp>`) gives LibreOffice's own PDF of a spec document.
-- The shell's own texts go through `t()` in `src/shell/i18n.ts`, with every key in every catalogue.
+- The shell's own texts go through `t()` in `src/shell/i18n.ts`; see Translations.
 - An app lives one directory below the suite's root: `./fonts/…` from its page is `writer/fonts/…`. Use
   `suiteUrl()` (`src/shell/paths.ts`) for anything in `public/`.
