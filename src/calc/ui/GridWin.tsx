@@ -20,7 +20,8 @@ import { ScMF } from '@lo/sc/inc/scitems.ts';
 import { FillDir, ScSizeMode } from '@lo/sc/inc/global.ts';
 import { IsFormulaText } from '@lo/sc/source/ui/app/inputhdl.ts';
 import { useFormulaAssist } from './FormulaAssist.tsx';
-import { commandForKeyEvent, isMac } from './labels.ts';
+import { isMac } from './labels.ts';
+import { commandForKeyEvent } from '@shell/ui/registry.ts';
 import { dispatch } from '../commands.ts';
 import { ContextMenu } from '@shell/ui/Bars.tsx';
 import { t } from '@shell/i18n.ts';
@@ -881,7 +882,7 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     if (c.noteOverlay?.bKeyboard) { c.noteOverlay = null; schedule(); }
     // Clipboard shortcuts must stay native: only they carry the permission to touch the clipboard.
     if (mod && !e.altKey && ['KeyC', 'KeyX', 'KeyV'].includes(e.code) && !(e.shiftKey && e.code === 'KeyV')) return;
-    const cmd = commandForKeyEvent(e.nativeEvent)?.cmd;
+    const cmd = commandForKeyEvent(e.nativeEvent, c)?.cmd;
     if (cmd && dispatch(c, cmd)) e.preventDefault();
     else if (cmd === '.uno:Save') e.preventDefault();
   };

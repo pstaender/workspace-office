@@ -63,7 +63,7 @@ export function CommandPopup({ c }: { c: Controller }) {
                 <span className="cp-icon">{url && <img src={url} className={iconClass(e.m_aCommandURL)} alt="" draggable={false} />}</span>
                 <span className="cp-label">{e.m_aMenuLabel}</span>
                 <span className="cp-path">{e.m_aMenuPath}</span>
-                <span className="cp-key">{shortcutText(e.m_aCommandURL)}</span>
+                <span className="cp-key">{shortcutText(e.m_aCommandURL, c)}</span>
               </li>
             );
           })}

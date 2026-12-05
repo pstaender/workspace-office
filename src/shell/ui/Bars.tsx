@@ -69,7 +69,7 @@ export function MenuItems({ c, items, close, style, label, listRef }: { c: Contr
             onClick={() => { if (enabled) { c.endCommandPreview(); close(); dispatch(c, cmd); c.focusEditor(); } }}>
             <span className="menu-check">{checked ? '✓' : ''}</span>
             <span className="menu-label">{menuLabel(cmd)}</span>
-            <span className="menu-key">{shortcutText(cmd)}</span>
+            <span className="menu-key">{shortcutText(cmd, c)}</span>
           </li>
         );
       })}
@@ -190,10 +190,11 @@ export function MenuBar({ c }: { c: Controller }) {
 
 export function ToolButton({ c, cmd, labeled = false }: { c: Controller; cmd: string; labeled?: boolean }) {
   const k = commandOf(cmd)!;
+  if (k.hidden?.(c)) return null;
   const url = iconUrl(cmd);
   const pressed = k.checked?.(c) ?? false;
   const text = tooltip(cmd);
-  const key = shortcutText(cmd);
+  const key = shortcutText(cmd, c);
   return (
     <button className={`tool${pressed ? ' on' : ''}${labeled && url ? ' labeled' : ''}`} aria-label={text} aria-pressed={k.checked ? pressed : undefined} title={key ? `${text} (${key})` : text}
       disabled={!isEnabled(c, cmd)} onMouseDown={(e) => e.preventDefault()} onClick={() => dispatch(c, cmd)}>
