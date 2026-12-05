@@ -432,6 +432,9 @@ dialog.command-popup {
 @layer print {
   @media print {
     html, body, #root { height: auto; overflow: visible; }
+    /* No window background on paper: a sheet scaled down in the print dialog leaves the rest blank. */
+    :root { color-scheme: light; }
+    html, body { background: none; }
     #root { display: none; }
     .print-host { display: block; & .print-page { overflow: hidden; break-inside: avoid; &:not(:last-child) { break-after: page; } & svg { display: block; width: 100%; height: 100%; } } }
   }
