@@ -73,7 +73,8 @@ labels, global and sheet-local names, with undo, in ODS and XLSX); conditional f
 (General, View, Calculate, Formula) and Excel keyboard templates; printing (the browser's print dialog
 with the pages as SVG) and PDF export, with Format > Page Style (paper, margins, centring, scaling and
 fitting to pages, page order, headers and footers with their fields, grid and headers), print ranges and
-repeated rows and columns, manual page breaks and View > Page Break.
+repeated rows and columns, manual page breaks and View > Page Break; View > Value Highlighting,
+Data > Calculate > Formula to Value, Edit > Select > Select Visible Rows and Columns, Tools > Goal Seek.
 
 | Calc: not ported yet | |
 | --- | --- |
@@ -81,7 +82,7 @@ repeated rows and columns, manual page breaks and View > Page Break.
 | Cells | Rich text within a cell, rotated and stacked text, shrink to fit, hyperlinks; moving, resizing and formatting comment captions; in validity, macros on errors; in conditional formatting, colour scales, data bars, icon sets and date conditions (reported as lost when a file has them) and the easy-condition submenu |
 | Data | Pivot tables (and their grouping through Group and Show Details), Data > More Filters > Advanced Filter, filtering by colour and the date tree in the AutoFilter, Refresh Range (RepeatDB), the output of a filter elsewhere keeping the formats and sizing the range, sort and import settings of database ranges in ODS |
 | Sheet | Define Label Range (and labels in formulas), Insert External Data, Sheet Events (macros); Insert Sheet from File cannot link the sheets to the file; Fill Sheets without its operations and Skip empty cells |
-| View | Split windows that are not frozen, dragging page breaks in the page break view, page break lines in the normal view, print preview, charts and drawing objects, value highlighting, the Navigator and the sidebar, the Function Wizard |
+| View | Split windows that are not frozen, dragging page breaks in the page break view, page break lines in the normal view, print preview, charts and drawing objects, the Navigator and the sidebar, the Function Wizard |
 | Formula options | Other separators than Calc's own (the formula syntax can be chosen) |
 
 **Opening a file with unsupported content:** the missing content is listed in a notice, and the

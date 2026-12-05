@@ -179,6 +179,8 @@ class ScDrawStringsVars {
     this.maLastCell = null;
   }
 
+  GetLastCell(): ScRefCellValue | null { return this.maLastCell; }
+
   SetText(rCell: ScRefCellValue): boolean {
     if (!rCell.isEmpty()) {
       if (rCell !== this.maLastCell) {
@@ -379,6 +381,10 @@ export class ScOutputData {
   maCommentLineColor = '#cccccc';
   mbShowNullValues = true;
   mbShowFormulas = false;
+  mbSyntaxMode = false;
+  private mxValueColor: string | null = null;
+  private mxTextColor: string | null = null;
+  private mxFormulaColor: string | null = null;
   mbMarkClipped = false;
   mbAnyClipped = false;
   mbTabProtected: boolean;
@@ -458,6 +464,27 @@ export class ScOutputData {
   SetMarkClipped(bSet: boolean): void { this.mbMarkClipped = bSet; }
   SetShowNullValues(bSet: boolean): void { this.mbShowNullValues = bSet; }
   SetShowFormulas(bSet: boolean): void { this.mbShowFormulas = bSet; }
+  /** View > Value Highlighting; the colours are the default ones of svtools' ColorConfig
+      (CALCVALUE, CALCTEXT, CALCFORMULA; the second set for a dark document background). */
+  SetSyntaxMode(bNewMode: boolean): void {
+    this.mbSyntaxMode = bNewMode;
+    if (bNewMode && !this.mxValueColor) {
+      const bDark = IsDark(this.maDocColor);
+      this.mxValueColor = bDark ? '#729fcf' : '#0000ff';
+      this.mxTextColor = bDark ? '#eeeeee' : '#000000';
+      this.mxFormulaColor = bDark ? '#77bc65' : '#008000';
+    }
+  }
+  /** The colour of a cell's text in syntax mode (SetSyntaxColor and SetEditSyntaxColor), or null
+      for an empty cell. */
+  SetSyntaxColor(rCell: ScRefCellValue): string | null {
+    switch (rCell.getType()) {
+      case CELLTYPE_VALUE: return this.mxValueColor;
+      case CELLTYPE_STRING: case CELLTYPE_EDIT: return this.mxTextColor;
+      case CELLTYPE_FORMULA: return this.mxFormulaColor;
+      default: return null;
+    }
+  }
   SetEditCell(nCol: SCCOL, nRow: SCROW): void {
     this.mnEditCol = nCol;
     this.mnEditRow = nRow;
@@ -1316,6 +1343,12 @@ export class ScOutputData {
 
   /** The text colour: the format's, the font's, else automatic (white on a dark background). */
   private TextColor(aVars: ScDrawStringsVars, pPattern: ScPatternAttr): string {
+    // syntax mode
+    const pCell = aVars.GetLastCell();
+    if (this.mbSyntaxMode && pCell) {
+      const aColor = this.SetSyntaxColor(pCell);
+      if (aColor) return aColor;
+    }
     if (aVars.aFormatColor) return aVars.aFormatColor;
     if (aVars.aFontColor) return aVars.aFontColor;
     const back = pPattern.GetItem('ATTR_BACKGROUND') ?? this.maDocColor;

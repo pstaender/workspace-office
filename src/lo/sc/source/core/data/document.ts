@@ -22,9 +22,12 @@ import { EditTextObject } from '../../../../editeng/source/editeng/editobj.ts';
 import { FormulaError } from '../../../../include/formula/errorcodes.ts';
 import { FormulaGrammar } from '../../../../include/formula/grammar.ts';
 import { ocBad, ocColRowName, ocMatRef, ocName } from '../../../../include/formula/opcode.ts';
-import { GetStandardFormat as NFGetStandardFormat, type SvNumFormatType } from '../../../../svl/source/numbers/zforlist.ts';
+import { GetStandardFormat as NFGetStandardFormat, IsNumberFormat, type SvNumFormatType } from '../../../../svl/source/numbers/zforlist.ts';
+import { approxFloor } from '../../../../sal/rtl/math.ts';
 import { MAXTAB, SC_TABSTART_NONE, ScAddress, ScRange, ValidTab, type SCCOL, type SCROW, type SCSIZE, type SCTAB } from '../../../inc/address.ts';
-import { CELLTYPE_NONE, ScRefCellValue, type CellType, type ScCellData } from '../../../inc/cellvalue.ts';
+import { CELLTYPE_EDIT, CELLTYPE_FORMULA, CELLTYPE_NONE, CELLTYPE_STRING, CELLTYPE_VALUE, ScCellValue, ScRefCellValue, type CellType, type ScCellData } from '../../../inc/cellvalue.ts';
+import { TableValues } from '../../../inc/cellvalues.ts';
+import type { ScGoalSeekSettings } from '../../../inc/paramisc.ts';
 import { ScDocOptions } from '../../../inc/docoptio.ts';
 import { FillCmd, FillDateCmd, FillDir, HasAttrFlags, InsertDeleteFlags, ScBreakType, ScGlobal, ScPasteFunc, ScQueryConnect, type ScDirection } from '../../../inc/global.ts';
 import type { TextMeasurer } from '../../../../vcl/source/outdev/text.ts';
@@ -44,7 +47,7 @@ import { ScMF, type ScItemId, type ScItems, type ScItemSet } from '../../../inc/
 import { ScSheetLimits } from '../../../inc/sheetlimits.ts';
 import { ScStyleSheetPool } from '../../../inc/stlpool.ts';
 import { SfxStyleFamily, type ScStyleSheet } from '../../../inc/stlsheet.ts';
-import type { ScSetStringParam } from '../../../inc/stringutil.ts';
+import { ScSetStringParam, TextFormatPolicy } from '../../../inc/stringutil.ts';
 import { ScSingleRefData } from '../../../inc/refdata.ts';
 import { ScRangeName } from '../tool/rangenam.ts';
 import { ScTokenArray } from '../tool/token.ts';
@@ -798,6 +801,230 @@ export class ScDocument {
   }
 
   /** Delete one cell's content (SetEmptyCell). */
+  private maGoalSeekSettings: ScGoalSeekSettings = { bDefined: false, aFormulaCell: new ScAddress(), aVariableCell: new ScAddress(), sTargetValue: '' };
+  GetGoalSeekSettings(): ScGoalSeekSettings { return this.maGoalSeekSettings; }
+  SetGoalSeekSettings(rNewSettings: ScGoalSeekSettings): void { this.maGoalSeekSettings = rNewSettings; }
+
+  /** Goal Seek: the value of the variable cell for which the formula cell gives sValStr
+      (documen4.cxx). The variable cell is set through SetValue instead of a pointer to its value. */
+  Solver(nFCol: SCCOL, nFRow: SCROW, nFTab: SCTAB, nVCol: SCCOL, nVRow: SCROW, nVTab: SCTAB, sValStr: string): { bRet: boolean; nX: number } {
+    let bRet = false;
+    let nX = 0.0;
+    let pFormula: ScFormulaCell | null = null;
+    let fTargetVal = 0.0;
+    {
+      const eFType = this.GetCellType(nFCol, nFRow, nFTab);
+      // #i108005# convert target value to number using default format,
+      // as previously done in ScInterpreter::GetDouble
+      const aLang = this.GetDefPattern().GetItem('ATTR_LANGUAGE_FORMAT') || 'en-US';
+      const aNum = IsNumberFormat(sValStr, aLang);
+      if (eFType === CELLTYPE_FORMULA && this.FetchTable(nVTab) && this.ValidColRow(nVCol, nVRow) && aNum) {
+        fTargetVal = aNum.value;
+        const aFormulaAdr = new ScAddress(nFCol, nFRow, nFTab);
+        pFormula = this.GetFormulaCell(aFormulaAdr);
+      }
+    }
+    if (pFormula) {
+      let bDoneIteration = false;
+      const aValueAdr = new ScAddress(nVCol, nVRow, nVTab);
+      const aVRange = new ScRange(aValueAdr, aValueAdr); // for SetDirty
+
+      const nMaxIter = 100;
+      const fEps = 1e-10;
+      const fDelta = 1e-6;
+
+      let fXPrev = this.GetValue(aValueAdr);
+      let fBestX = fXPrev;
+
+      // Original value to be restored later if necessary
+      const aSaveVal = new ScCellValue(this.GetRefCellValue(aValueAdr));
+      const changeCellType = aSaveVal.getType() !== CELLTYPE_VALUE;
+      const setVCell = (f: number): void => { this.SetValue(aValueAdr, f); };
+      if (changeCellType) setVCell(fXPrev);
+      const interpret = (): void => { pFormula!.Interpret(); };
+
+      interpret();
+      let bError = pFormula.GetErrCode() !== FormulaError.NONE;
+      // bError always corresponds with fF
+
+      let fFPrev = pFormula.GetValue() - fTargetVal;
+
+      let fBestF = Math.abs(fFPrev);
+      if (fBestF < fDelta) bDoneIteration = true;
+
+      let fX = fXPrev + fEps;
+      let fF = fFPrev;
+      let fSlope: number;
+
+      let nIter = 0;
+
+      let bHorMoveError = false;
+      // Conform Regula Falsi Method
+      while (!bDoneIteration && nIter++ < nMaxIter) {
+        setVCell(fX);
+        this.SetDirty(aVRange, false);
+        interpret();
+        bError = pFormula.GetErrCode() !== FormulaError.NONE;
+        fF = pFormula.GetValue() - fTargetVal;
+
+        if (fF === fFPrev && !bError) {
+          // HORIZONTAL SEARCH: Keep moving x in both directions until the f(x)
+          // becomes different from the previous f(x).  This routine is needed
+          // when a given function is discrete, in which case the resulting slope
+          // may become zero which ultimately causes the goal seek operation
+          // to fail. #i28955#
+
+          let nHorIter = 0;
+          const fHorStepAngle = 5.0;
+          const fHorMaxAngle = 80.0;
+          const nHorMaxIter = Math.trunc(fHorMaxAngle / fHorStepAngle);
+          let bDoneHorMove = false;
+
+          while (!bDoneHorMove && !bHorMoveError && nHorIter++ < nHorMaxIter) {
+            const fHorAngle = fHorStepAngle * nHorIter;
+            const fHorTangent = Math.tan((fHorAngle * Math.PI) / 180);
+
+            let nIdx = 0;
+            while (nIdx++ < 2 && !bDoneHorMove) {
+              let fHorX: number;
+              if (nIdx === 1) fHorX = fX + Math.abs(fF) * fHorTangent;
+              else fHorX = fX - Math.abs(fF) * fHorTangent;
+
+              setVCell(fHorX);
+              this.SetDirty(aVRange, false);
+              interpret();
+              bHorMoveError = pFormula.GetErrCode() !== FormulaError.NONE;
+              if (bHorMoveError) break;
+
+              fF = pFormula.GetValue() - fTargetVal;
+              if (fF !== fFPrev) {
+                fX = fHorX;
+                bDoneHorMove = true;
+              }
+            }
+          }
+          if (!bDoneHorMove) bHorMoveError = true;
+        }
+
+        if (bError) {
+          // move closer to last valid value (fXPrev), keep fXPrev & fFPrev
+          let fDiff = (fXPrev - fX) / 2;
+          if (Math.abs(fDiff) < fEps) fDiff = fDiff < 0.0 ? -fEps : fEps;
+          fX += fDiff;
+        } else if (bHorMoveError) break;
+        else if (Math.abs(fF) < fDelta) {
+          // converged to root
+          fBestX = fX;
+          bDoneIteration = true;
+        } else {
+          if (Math.abs(fF) + fDelta < fBestF) {
+            fBestX = fX;
+            fBestF = Math.abs(fF);
+          }
+
+          if (fXPrev - fX !== 0) {
+            fSlope = (fFPrev - fF) / (fXPrev - fX);
+            if (Math.abs(fSlope) < fEps) fSlope = fSlope < 0.0 ? -fEps : fEps;
+          } else fSlope = fEps;
+
+          fXPrev = fX;
+          fFPrev = fF;
+          fX = fX - fF / fSlope;
+        }
+      }
+
+      // Try a nice rounded input value if possible.
+      const fNiceDelta = bDoneIteration && Math.abs(fBestX) >= 1e-3 ? 1e-3 : fDelta;
+      nX = approxFloor(fBestX / fNiceDelta + 0.5) * fNiceDelta;
+
+      if (bDoneIteration) {
+        setVCell(nX);
+        this.SetDirty(aVRange, false);
+        interpret();
+        if (Math.abs(pFormula.GetValue() - fTargetVal) > Math.abs(fF)) nX = fBestX;
+        bRet = true;
+      } else if (bError || bHorMoveError) {
+        nX = fBestX;
+      }
+      if (changeCellType) this.SetCellValueRaw(aValueAdr, aSaveVal);
+      else setVCell(aSaveVal.getDouble());
+      this.SetDirty(aVRange, false);
+      interpret();
+    }
+    return { bRet, nX };
+  }
+
+  HasFormulaCell(rRange: ScRange): boolean {
+    if (!rRange.IsValid()) return false;
+
+    for (let nTab = rRange.aStart.Tab(); nTab <= rRange.aEnd.Tab(); ++nTab) {
+      const pTab = this.FetchTable(nTab);
+      if (!pTab) continue;
+
+      // ScTable/ScColumn::HasFormulaCell
+      for (const f of pTab.FormulaCells()) if (rRange.Contains(f.aPos)) return true;
+    }
+
+    return false;
+  }
+
+  /** Data > Calculate > Formula to Value: the formulas of a range replaced by their results (an
+      error becomes an empty string), the formulas kept in pUndo (document10.cxx; ScColumn's
+      ConvertFormulaToValueHandler). */
+  ConvertFormulaToValue(rRange: ScRange, pUndo: TableValues | null): void {
+    for (let nTab = rRange.aStart.Tab(); nTab <= rRange.aEnd.Tab(); ++nTab) {
+      const pTab = this.FetchTable(nTab);
+      if (!pTab) continue;
+
+      for (let nCol = rRange.aStart.Col(); nCol <= rRange.aEnd.Col(); ++nCol) {
+        // Parse all formulas within the range and store their results into temporary storage.
+        const aRes: { aPos: ScAddress; pCell: ScFormulaCell; aVal: number | string }[] = [];
+        for (let nRow = rRange.aStart.Row(); nRow <= rRange.aEnd.Row(); ++nRow) {
+          const aPos = new ScAddress(nCol, nRow, nTab);
+          const pCell = this.GetFormulaCell(aPos);
+          if (!pCell) continue;
+          const r = pCell.GetResult();
+          aRes.push({ aPos, pCell, aVal: r.meType === 'Value' ? r.mfValue : r.meType === 'String' ? r.maString : '' });
+        }
+        // No formula cells encountered.
+        if (!aRes.length) continue;
+        for (const { aPos, pCell, aVal } of aRes) {
+          if (pUndo) pUndo.set(aPos, new ScCellValue(pCell));
+          this.SetCellValueRaw(aPos, typeof aVal === 'number' ? new ScCellValue(aVal) : new ScCellValue(aVal));
+        }
+      }
+    }
+  }
+
+  /** Swap the cells kept in rValues with the document's (SwapNonEmpty). */
+  SwapNonEmpty(rValues: TableValues): void {
+    const rRange = rValues.getRange();
+    if (!rRange.IsValid()) return;
+    const aOld = new TableValues(rRange);
+    for (const { aPos, aVal } of rValues.maCells.values()) {
+      aOld.set(aPos, new ScCellValue(this.GetRefCellValue(aPos)));
+      this.SetCellValueRaw(aPos, aVal);
+    }
+    rValues.swap(aOld);
+  }
+
+  /** Put a kept cell value into the document (a string as text, a formula as a copy). */
+  private SetCellValueRaw(aPos: ScAddress, rVal: ScCellValue): void {
+    switch (rVal.getType()) {
+      case CELLTYPE_VALUE: this.SetValue(aPos, rVal.getDouble()); break;
+      case CELLTYPE_STRING: {
+        const aParam = new ScSetStringParam();
+        aParam.setTextInput();
+        aParam.meSetTextNumFormat = TextFormatPolicy.Keep;
+        this.SetString(aPos, rVal.getString(), aParam);
+        break;
+      }
+      case CELLTYPE_EDIT: this.SetEditText(aPos, rVal.getEditText()!.Clone()); break;
+      case CELLTYPE_FORMULA: this.SetFormulaCell(aPos, rVal.getFormula()!.Clone(aPos.clone(), this)); break;
+      default: this.SetEmptyCell(aPos);
+    }
+  }
+
   SetEmptyCell(rPos: ScAddress): void {
     this.FetchTable(rPos.Tab())?.SetCell(rPos.Col(), rPos.Row(), undefined);
     this.SetModified();
@@ -1169,8 +1396,32 @@ export class ScDocument {
   ShowCol(nCol: SCCOL, nTab: SCTAB, bShow: boolean): void { this.FetchTable(nTab)?.ShowCol(nCol, bShow); this.SetModified(); }
   ShowRow(nRow: SCROW, nTab: SCTAB, bShow: boolean): void { this.FetchTable(nTab)?.ShowRow(nRow, bShow); this.SetModified(); }
   ShowRows(nRow1: SCROW, nRow2: SCROW, nTab: SCTAB, bShow: boolean): void { this.FetchTable(nTab)?.ShowRows(nRow1, nRow2, bShow); this.SetModified(); }
-  RowHidden(nRow: SCROW, nTab: SCTAB): boolean { return this.FetchTable(nTab)?.RowHidden(nRow) ?? false; }
-  ColHidden(nCol: SCCOL, nTab: SCTAB): boolean { return this.FetchTable(nTab)?.ColHidden(nCol) ?? false; }
+  RowHidden(nRow: SCROW, nTab: SCTAB, pFirstRow?: { value: SCROW } | null, pLastRow?: { value: SCROW } | null): boolean {
+    const pTab = this.FetchTable(nTab);
+    if (!pTab) {
+      if (pFirstRow) pFirstRow.value = nRow;
+      if (pLastRow) pLastRow.value = nRow;
+      return false;
+    }
+    if (!pFirstRow && !pLastRow) return pTab.RowHidden(nRow);
+    const r = pTab.RowHiddenRange(nRow);
+    if (pFirstRow) pFirstRow.value = r.nFirstRow;
+    if (pLastRow) pLastRow.value = r.nLastRow;
+    return r.bHidden;
+  }
+  ColHidden(nCol: SCCOL, nTab: SCTAB, pFirstCol?: { value: SCCOL } | null, pLastCol?: { value: SCCOL } | null): boolean {
+    const pTab = this.FetchTable(nTab);
+    if (!pTab) {
+      if (pFirstCol) pFirstCol.value = nCol;
+      if (pLastCol) pLastCol.value = nCol;
+      return false;
+    }
+    if (!pFirstCol && !pLastCol) return pTab.ColHidden(nCol);
+    const r = pTab.ColHiddenRange(nCol);
+    if (pFirstCol) pFirstCol.value = r.nFirstCol;
+    if (pLastCol) pLastCol.value = r.nLastCol;
+    return r.bHidden;
+  }
   SetRowHidden(nStartRow: SCROW, nEndRow: SCROW, nTab: SCTAB, bHidden: boolean): void { this.FetchTable(nTab)?.SetRowHidden(nStartRow, nEndRow, bHidden); this.SetModified(); }
   SetColHidden(nStartCol: SCCOL, nEndCol: SCCOL, nTab: SCTAB, bHidden: boolean): void { this.FetchTable(nTab)?.SetColHidden(nStartCol, nEndCol, bHidden); this.SetModified(); }
   /** RowFiltered(nRow, nTab, pFirstRow, pLastRow): whether filtered, with the rows of the same state. */

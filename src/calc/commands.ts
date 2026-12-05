@@ -24,6 +24,7 @@ import { SfxStyleFamily } from '@lo/sc/inc/stlsheet.ts';
 import { DATA_COMMANDS } from './datacommands.ts';
 import { NAME_COMMANDS } from './namecommands.ts';
 import { NOTE_COMMANDS } from './notecommands.ts';
+import { SMALL_COMMANDS } from './smallcommands.ts';
 
 export type Command = ShellCommand<Controller>;
 
@@ -438,6 +439,7 @@ export const COMMANDS: CommandTable<Controller> = {
   ...DATA_COMMANDS,
   ...NAME_COMMANDS,
   ...NOTE_COMMANDS,
+  ...SMALL_COMMANDS,
   // View
   '.uno:ToggleSheetGrid': {
     exec: (c) => { const v = c.view.GetViewData(); v.SetShowGrid(!v.IsGridMode()); c.notify(); },

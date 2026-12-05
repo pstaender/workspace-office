@@ -34,7 +34,7 @@ export type DialogId = ShellDialogId | 'formatcells' | 'insertcells' | 'deletece
   | 'optimalrowheight' | 'optimalcolwidth' | 'insertsheet' | 'renamesheet' | 'movesheet' | 'tabcolor' | 'sort' | 'find' | 'pastespecial'
   | 'fillseries' | 'definename' | 'managenames' | 'insertname' | 'createnames' | 'gotocell' | 'print' | 'exportpdf' | 'pagestyle' | 'headerfooter' | 'printranges'
   | 'standardfilter' | 'definedb' | 'selectdb' | 'subtotals' | 'validation' | 'condformat' | 'condformatmanager' | 'validityerror'
-  | 'group' | 'ungroup' | 'appendsheet' | 'gototab' | 'filltable' | 'randomnumber' | 'insertsheetfile';
+  | 'group' | 'ungroup' | 'appendsheet' | 'gototab' | 'filltable' | 'randomnumber' | 'insertsheetfile' | 'goalseek';
 
 /** Where a spreadsheet was left: the shown sheet, and per sheet the cursor, scroll position, zoom and frozen panes. */
 export interface ViewPosition {
@@ -320,6 +320,7 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
     out.ShowGrid = o.GetOption(ViewOption.GRID);
     out.HasColumnRowHeaders = o.GetOption(ViewOption.HEADER);
     out.IsOutlineSymbolsSet = o.GetOption(ViewOption.OUTLINER);
+    out.IsValueHighlightingEnabled = o.GetOption(ViewOption.SYNTAX);
     out.GridColor = o.GetGridColor();
     for (let i = 0; i < rDoc.GetTableCount(); i++) {
       const d = v.GetTabData(i);

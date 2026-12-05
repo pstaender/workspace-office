@@ -19,6 +19,7 @@ import { ExportPDFDialog, HeaderFooterDialog, PageStyleDialog, PrintDialog, Prin
 import { DataDialogs } from './DataDialogs.tsx';
 import { NameDialogs } from './NameDialogs.tsx';
 import { SheetDialogs } from './SheetDialogs.tsx';
+import { GoalSeekDialog } from './GoalSeekDialog.tsx';
 
 /** Twips as centimetres for the dialogs' fields (Calc's metric default), and back. */
 const toCm = (twips: number) => Math.round((twips / 1440) * 2.54 * 100) / 100;
@@ -552,6 +553,7 @@ export function Dialogs({ c }: { c: Controller }) {
     case 'printranges': return <PrintRangesDialog c={c} />;
     case 'standardfilter': case 'definedb': case 'selectdb': case 'subtotals': case 'validation': case 'condformat': case 'condformatmanager': case 'validityerror': case 'group': case 'ungroup': return <DataDialogs c={c} />;
     case 'managenames': case 'definename': case 'insertname': case 'createnames': return <NameDialogs c={c} />;
+    case 'goalseek': return <GoalSeekDialog c={c} />;
     default: return <ShellDialogs c={c} />;
   }
 }
