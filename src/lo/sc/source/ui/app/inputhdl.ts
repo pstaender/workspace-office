@@ -15,7 +15,9 @@
 import { ScAddress, ScAddressDetails, ScRange, ScRefFlags, type SCCOL, type SCROW, type SCTAB } from '../../../inc/address.ts';
 import { FormulaGrammar } from '../../../../include/formula/grammar.ts';
 import type { ScDocument } from '../../core/data/document.ts';
-import { ScFunctionMgr, type ScFuncDesc } from '../../core/data/funcdesc.ts';
+import { FormulaCompiler } from '../../../../formula/source/core/api/FormulaCompiler.ts';
+import { ocSep } from '../../../../include/formula/opcode.ts';
+import { PAIRED_VAR_ARGS, ScFunctionMgr, VAR_ARGS, type ScFuncDesc } from '../../core/data/funcdesc.ts';
 
 /** SC_RANGECOLORS: the colours of the range finder (aColNames, and aDarkColNames on a dark background). */
 const aColNames = ['#0000ff', '#ff0000', '#ff00ff', '#008000', '#000080', '#800000', '#800080', '#808000'];
@@ -192,16 +194,47 @@ export function GetFunctionAtCaret(rText: string, nCaret: number): { pDesc: ScFu
   return null;
 }
 
-/** The argument tip: the signature with the current argument's name (ShowArgumentsTip). */
-export function GetArgumentsTip(pDesc: ScFuncDesc, nArg: number): { aSig: string; aParam: string; nParam: number } {
-  let nParam = nArg;
-  const nCount = pDesc.getParameterCount();
-  const nVarStart = pDesc.getVarArgsStart();
-  if (nCount > 0 && nParam >= nCount) {
-    // repeated arguments (VAR_ARGS): the last ones repeat
-    nParam = nVarStart < nCount ? nVarStart + ((nParam - nVarStart) % Math.max(1, nCount - nVarStart)) : nCount - 1;
+/**
+ * The argument tip (ShowArgumentsTip): the function's signature, where the current argument is in
+ * it (nStart, nEnd: upstream marks it with "►" there) and that argument's description (after
+ * " : "). Past the arguments the signature lists, its "..." is marked, and the description is
+ * the repeated argument's.
+ */
+export function GetArgumentsTip(pDesc: ScFuncDesc, nArg: number): { aSig: string; nStart: number; nEnd: number; aDesc: string } {
+  const aNew = pDesc.getSignature().replace(/\u00a0/g, ' ');
+  const cSep = FormulaCompiler.GetNativeSymbol(ocSep);
+  let nActive = nArg + 1;
+
+  let nStartPosition = 0;
+  let nEndPosition = 0;
+  let nCount = 0;
+  for (let i = 0; i < aNew.length; ++i) {
+    const cNext = aNew[i];
+    if (cNext === '(') nStartPosition = i + 1;
+    else if (cNext === cSep) {
+      nCount++;
+      nEndPosition = i;
+      if (nCount === nActive) break;
+      nStartPosition = nEndPosition + 1;
+    }
   }
-  return { aSig: pDesc.getSignature().replace(/ /g, ' '), aParam: pDesc.getParameterName(nParam), nParam };
+  if (nCount < nActive) nEndPosition = aNew.lastIndexOf(')');
+  // the blanks around the argument's name are not part of it
+  while (nStartPosition < nEndPosition && aNew[nStartPosition] === ' ') nStartPosition++;
+  while (nEndPosition > nStartPosition && aNew[nEndPosition - 1] === ' ') nEndPosition--;
+
+  // the description of the argument: repeated arguments share their last ones'
+  let nArgs = pDesc.getParameterCount();
+  let nVarArgsSet = 0;
+  if (nArgs >= PAIRED_VAR_ARGS) {
+    nVarArgsSet = 2;
+    nArgs -= PAIRED_VAR_ARGS - nVarArgsSet;
+  } else if (nArgs >= VAR_ARGS) {
+    nVarArgsSet = 1;
+    nArgs -= VAR_ARGS - nVarArgsSet;
+  }
+  if (nVarArgsSet > 0 && nActive > nArgs) nActive = nArgs - ((nActive - nArgs) % nVarArgsSet);
+  return { aSig: aNew, nStart: nStartPosition, nEnd: nEndPosition, aDesc: nActive > 0 && nActive <= nArgs ? pDesc.getParameterDescription(nActive - 1) : '' };
 }
 
 /**

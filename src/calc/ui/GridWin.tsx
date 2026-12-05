@@ -18,7 +18,8 @@ import type { NoteEntry } from '@lo/sc/source/core/data/postit.ts';
 import { ViewOption } from '@lo/sc/inc/viewopti.ts';
 import { ScMF } from '@lo/sc/inc/scitems.ts';
 import { FillDir, ScSizeMode } from '@lo/sc/inc/global.ts';
-import { GetArgumentsTip, GetFunctionAtCaret, IsFormulaText, UseFormulaData } from '@lo/sc/source/ui/app/inputhdl.ts';
+import { IsFormulaText } from '@lo/sc/source/ui/app/inputhdl.ts';
+import { useFormulaAssist } from './FormulaAssist.tsx';
 import { commandForKeyEvent, isMac } from './labels.ts';
 import { dispatch } from '../commands.ts';
 import { ContextMenu } from '@shell/ui/Bars.tsx';
@@ -82,7 +83,7 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
   const [ctxMenu, setCtxMenu] = useState<{ name: string; x: number; y: number } | null>(null);
   const [cursorStyle, setCursorStyle] = useState('cell');
   const [valList, setValList] = useState<{ nCol: number; nRow: number; x: number; y: number; w: number; items: string[]; sel: number } | null>(null);
-  const [funcList, setFuncList] = useState<{ names: string[]; sel: number; nStart: number; aStart: string } | null>(null);
+  const assist = useFormulaAssist(c, 'cell');
   const drag = useRef<
     | { kind: 'select'; anchorX: number; anchorY: number; started: boolean }
     | { kind: 'ref' }
@@ -426,7 +427,7 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     if (e.button === 2) return;
     e.preventDefault();
     inputRef.current?.focus({ preventScroll: true });
-    setFuncList(null);
+    assist.close();
     const vd = v();
     const nTab = vd.GetTabNo();
     const { nCol, nRow, ePos, x, y } = cellAt(e.clientX, e.clientY);
@@ -769,19 +770,6 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
 
   // --- keyboard ---
 
-  const updateFuncList = (text: string, caret: number) => {
-    const f = UseFormulaData(text, caret);
-    setFuncList(f ? { names: f.aNames.slice(0, 12), sel: 0, nStart: f.nStart, aStart: f.aStart } : null);
-  };
-  const acceptFunc = (name: string) => {
-    const e = c.edit;
-    const fl = funcList;
-    if (!e || !fl) return;
-    const s = e.text.slice(0, fl.nStart) + name + '(' + e.text.slice(e.selStart);
-    setFuncList(null);
-    c.setEditText(s, fl.nStart + name.length + 1);
-  };
-
   const onKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     if (composing.current || e.nativeEvent.isComposing) return;
     const mod = isMac ? e.metaKey : e.ctrlKey;
@@ -814,16 +802,7 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     }
     if (ed) {
       // function autocompletion
-      if (funcList) {
-        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-          e.preventDefault();
-          const n = funcList.names.length;
-          setFuncList({ ...funcList, sel: (funcList.sel + (e.key === 'ArrowDown' ? 1 : n - 1)) % n });
-          return;
-        }
-        if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); acceptFunc(funcList.names[funcList.sel]!); return; }
-        if (e.key === 'Escape') { e.preventDefault(); setFuncList(null); return; }
-      }
+      if (assist.onKeyDown(e)) return;
       if (e.key === 'Enter') {
         e.preventDefault();
         if (e.altKey || (mod && !e.shiftKey)) {
@@ -835,12 +814,12 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
           c.setEditText(s, a + 1);
           return;
         }
-        setFuncList(null);
+        assist.close();
         c.commitEdit(e.shiftKey ? 'shift-enter' : 'enter');
         return;
       }
-      if (e.key === 'Tab') { e.preventDefault(); setFuncList(null); c.commitEdit(e.shiftKey ? 'shift-tab' : 'tab'); return; }
-      if (e.key === 'Escape') { e.preventDefault(); setFuncList(null); c.cancelEdit(); return; }
+      if (e.key === 'Tab') { e.preventDefault(); assist.close(); c.commitEdit(e.shiftKey ? 'shift-tab' : 'tab'); return; }
+      if (e.key === 'Escape') { e.preventDefault(); assist.close(); c.cancelEdit(); return; }
       if (e.key === 'F4' || (isMac && mod && e.key === 't')) {
         e.preventDefault();
         dispatch(c, '.uno:ToggleRelative');
@@ -865,7 +844,7 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
         }
         if (ed.bByTyping && !e.shiftKey && !mod) {
           e.preventDefault();
-          setFuncList(null);
+          assist.close();
           c.commitEdit(({ ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' } as const)[e.key as 'ArrowLeft']);
           return;
         }
@@ -911,15 +890,15 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
       // typing starts the input with what was typed (ScGridWindow::KeyInput → the input handler)
       if (!el.value) return;
       c.startEdit(el.value, 'cell', el.selectionStart);
-      if (IsFormulaText(el.value)) updateFuncList(el.value, el.selectionStart);
+      if (IsFormulaText(el.value)) assist.update(el.value, el.selectionStart);
       return;
     }
     const native = e.nativeEvent as InputEvent;
     const typed = native.inputType === 'insertText' || native.inputType === 'insertCompositionText';
     // the AutoInput completion was in the editor as selected text: the edit replaced it
     c.setEditText(el.value, el.selectionStart, el.selectionEnd, typed);
-    if (IsFormulaText(el.value)) updateFuncList(el.value, el.selectionStart);
-    else setFuncList(null);
+    if (IsFormulaText(el.value)) assist.update(el.value, el.selectionStart);
+    else assist.close();
   };
 
   const onSelect = (e: React.SyntheticEvent<HTMLTextAreaElement>) => {
@@ -940,16 +919,6 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
   };
   const vd = v;
 
-  // the argument tip of the function the caret is in
-  const tip = (() => {
-    const ed = c.edit;
-    if (!ed || ed.where !== 'cell' || funcList) return null;
-    const f = GetFunctionAtCaret(ed.text, ed.selStart);
-    if (!f) return null;
-    return GetArgumentsTip(f.pDesc, f.nArg);
-  })();
-  const editorBox = inputRef.current?.getBoundingClientRect();
-  const rootBox = rootRef.current?.getBoundingClientRect();
 
   return (
     <div className="calc-grid" ref={rootRef} style={{ cursor: cursorStyle }}>
@@ -968,26 +937,14 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
         onInput={onInput}
         onSelect={onSelect}
         onFocus={() => { focused.current = true; }}
-        onBlur={() => { focused.current = false; setFuncList(null); }}
+        onBlur={() => { focused.current = false; assist.close(); }}
         onCompositionStart={() => { composing.current = true; }}
         onCompositionEnd={(e) => { composing.current = false; onInput(e as unknown as React.FormEvent<HTMLTextAreaElement>); }}
         onCopy={(e) => { if (c.edit) return; e.preventDefault(); copySelection(c, e.clipboardData, false); }}
         onCut={(e) => { if (c.edit) return; e.preventDefault(); copySelection(c, e.clipboardData, true); }}
         onPaste={(e) => { if (c.edit) return; e.preventDefault(); pasteClipboard(c, e.clipboardData); }}
       />
-      {funcList && editorBox && rootBox && (
-        <ul className="func-list" role="listbox" aria-label={t('calc.functions')} style={{ left: editorBox.left - rootBox.left, top: editorBox.bottom - rootBox.top + 2 }}>
-          {funcList.names.map((n, i) => (
-            <li key={n} role="option" aria-selected={i === funcList.sel} className={i === funcList.sel ? 'on' : undefined}
-              onMouseDown={(ev) => { ev.preventDefault(); acceptFunc(n); }}>{n}</li>
-          ))}
-        </ul>
-      )}
-      {tip && editorBox && rootBox && (
-        <div className="func-tip" role="tooltip" style={{ left: editorBox.left - rootBox.left, top: editorBox.bottom - rootBox.top + 2 }}>
-          {tip.aSig.split(tip.aParam).map((part, i, all) => <span key={i}>{part}{i < all.length - 1 && tip.aParam ? <strong>{tip.aParam}</strong> : null}</span>)}
-        </div>
-      )}
+      {assist.popup(inputRef.current)}
       {c.autoFilter && <AutoFilterPopup c={c} />}
       {valList && (
         <ul className="validity-list" role="listbox" aria-label={t('calc.validityList')} data-testid="validity-list" style={{ left: valList.x, top: valList.y, minWidth: valList.w }}>

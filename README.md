@@ -57,7 +57,7 @@ selections, whole rows and columns, Ctrl+arrows to data edges, Home/End, Page Up
 Up/Down, Enter and Tab as the input options say, the Name Box); ODS (with its view settings), OTS, flat FODS and CSV open and save, autosave and versions as in Writer;
 cell input in the cell and the formula
 bar (formula references in colour, pointing at cells to insert references, function name completion
-and argument tips, AutoInput, AutoSum and the sum menu, F4 for absolute references); clipboard (text
+with each function's syntax and description, and argument tips with the current argument's description, in the cell and the formula bar, AutoInput, AutoSum and the sum menu, F4 for absolute references); clipboard (text
 and HTML tables; within the app with formulas and formats), Paste Special basics; insert and delete
 cells, rows and columns; fill down/right/up/left and the AutoFill handle; merging; formatting from the
 toolbar, ribbon and Format Cells dialog (numbers, font, effects, alignment, borders, background); cell
