@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: MPL-2.0
 // @upstream sc/source/ui/inc/undodat.hxx partial
 // @upstream sc/source/ui/undo/undodat.cxx partial
-// Undo of the database functions: subtotals (ScUndoSubTotals), a filter (ScUndoQuery), showing or hiding the AutoFilter
+// Undo of the database functions: the outline groups (ScUndoDoOutline, ScUndoMakeOutline,
+// ScUndoOutlineLevel, ScUndoOutlineBlock, ScUndoRemoveAllOutlines, ScUndoAutoOutline; their redo
+// calls ScOutlineDocFunc for the block instead of the view, which upstream selects first and
+// switches to the sheet), subtotals (ScUndoSubTotals), a filter (ScUndoQuery), showing or hiding the AutoFilter
 // buttons (ScUndoAutoFilter) and changes of the database ranges (ScUndoDBData). Reduced: an
 // in-place filter keeps the sheet's hidden and filtered row states instead of an undo document
 // with the row flags; a filter's redo runs ScDBDocFunc::Query (upstream runs the view's Query,
 // which does the same and updates the view); the drawing layer undo is left out.
-import { ScRange, type SCTAB } from '../../../inc/address.ts';
+import { ScAddress, ScRange, type SCCOL, type SCCOLROW, type SCROW, type SCTAB } from '../../../inc/address.ts';
+import type { ScOutlineTable } from '../../core/data/olinetab.ts';
+import { ScOutlineDocFunc } from '../docshell/olinefun.ts';
 import { InsertDeleteFlags } from '../../../inc/global.ts';
 import { ScQueryParam } from '../../../inc/queryparam.ts';
 import { ScSubTotalParam } from '../../../inc/subtotalparam.ts';
@@ -19,6 +24,340 @@ import { ScDBFuncUndo, ScSimpleUndo } from './undobase.ts';
 
 const STR_UNDO_QUERY = 'Filter';
 const STR_UNDO_DBDATA = 'Change Database Range';
+const STR_UNDO_DOOUTLINE = 'Show outline';
+const STR_UNDO_REDOOUTLINE = 'Hide outline';
+const STR_UNDO_MAKEOUTLINE = 'Group';
+const STR_UNDO_REMAKEOUTLINE = 'Ungroup';
+const STR_UNDO_OUTLINELEVEL = 'Select outline level';
+const STR_UNDO_DOOUTLINEBLK = 'Show Detail';
+const STR_UNDO_REDOOUTLINEBLK = 'Hide details';
+const STR_UNDO_REMOVEALLOTLNS = 'Remove outlines';
+const STR_UNDO_AUTOOUTLINE = 'AutoOutline';
+
+/** Copy the column states nCol1..nCol2 and the row states nRow1..nRow2 back from an undo document. */
+function CopyColRowState(xUndoDoc: ScDocument, rDoc: ScDocument, nTab: SCTAB, nCol1: SCCOLROW | null, nCol2: SCCOLROW, nRow1: SCCOLROW | null, nRow2: SCCOLROW): void {
+  if (nCol1 !== null) xUndoDoc.CopyToDocument(new ScRange(nCol1, 0, nTab, nCol2, rDoc.MaxRow(), nTab), InsertDeleteFlags.NONE, false, rDoc);
+  if (nRow1 !== null) xUndoDoc.CopyToDocument(new ScRange(0, nRow1, nTab, rDoc.MaxCol(), nRow2, nTab), InsertDeleteFlags.NONE, false, rDoc);
+}
+
+// Show or hide outline groups
+
+export class ScUndoDoOutline extends ScSimpleUndo {
+  private nStart: SCCOLROW;
+  private nEnd: SCCOLROW;
+  private nTab: SCTAB;
+  private pUndoDoc: ScDocument;
+  private bColumns: boolean;
+  private nLevel: number;
+  private nEntry: number;
+  private bShow: boolean;
+
+  constructor(rNewDocShell: ScDocShell, nNewStart: SCCOLROW, nNewEnd: SCCOLROW, nNewTab: SCTAB, pNewUndoDoc: ScDocument, bNewColumns: boolean, nNewLevel: number, nNewEntry: number, bNewShow: boolean) {
+    super(rNewDocShell);
+    this.nStart = nNewStart;
+    this.nEnd = nNewEnd;
+    this.nTab = nNewTab;
+    this.pUndoDoc = pNewUndoDoc;
+    this.bColumns = bNewColumns;
+    this.nLevel = nNewLevel;
+    this.nEntry = nNewEntry;
+    this.bShow = bNewShow;
+  }
+
+  // Show outline" "Hide outline"
+  override GetComment(): string { return this.bShow ? STR_UNDO_DOOUTLINE : STR_UNDO_REDOOUTLINE; }
+
+  override Undo(): void {
+    this.BeginUndo();
+
+    const rDoc = this.rDocShell.GetDocument();
+    const aFunc = new ScOutlineDocFunc(this.rDocShell);
+
+    // perform the inverse function
+
+    if (this.bShow) aFunc.HideOutline(this.nTab, this.bColumns, this.nLevel, this.nEntry, false, false);
+    else aFunc.ShowOutline(this.nTab, this.bColumns, this.nLevel, this.nEntry, false, false);
+
+    //  Original column/row status
+    if (this.bColumns) CopyColRowState(this.pUndoDoc, rDoc, this.nTab, this.nStart, this.nEnd, null, 0);
+    else CopyColRowState(this.pUndoDoc, rDoc, this.nTab, null, 0, this.nStart, this.nEnd);
+
+    this.rDocShell.PostPaint(0, 0, this.nTab, rDoc.MaxCol(), rDoc.MaxRow(), this.nTab, PaintPartFlags.Grid | PaintPartFlags.Left | PaintPartFlags.Top);
+
+    this.EndUndo();
+  }
+
+  override Redo(): void {
+    this.BeginRedo();
+
+    const aFunc = new ScOutlineDocFunc(this.rDocShell);
+    if (this.bShow) aFunc.ShowOutline(this.nTab, this.bColumns, this.nLevel, this.nEntry, false, true);
+    else aFunc.HideOutline(this.nTab, this.bColumns, this.nLevel, this.nEntry, false, true);
+
+    this.EndRedo();
+  }
+}
+
+/** Make or delete outline groups */
+export class ScUndoMakeOutline extends ScSimpleUndo {
+  private aBlockStart: ScAddress;
+  private aBlockEnd: ScAddress;
+  private pUndoTable: ScOutlineTable;
+  private bColumns: boolean;
+  private bMake: boolean;
+
+  constructor(rNewDocShell: ScDocShell, nStartX: SCCOL, nStartY: SCROW, nStartZ: SCTAB, nEndX: SCCOL, nEndY: SCROW, nEndZ: SCTAB, pNewUndoTab: ScOutlineTable, bNewColumns: boolean, bNewMake: boolean) {
+    super(rNewDocShell);
+    this.aBlockStart = new ScAddress(nStartX, nStartY, nStartZ);
+    this.aBlockEnd = new ScAddress(nEndX, nEndY, nEndZ);
+    this.pUndoTable = pNewUndoTab;
+    this.bColumns = bNewColumns;
+    this.bMake = bNewMake;
+  }
+
+  // "Grouping" "Undo grouping"
+  override GetComment(): string { return this.bMake ? STR_UNDO_MAKEOUTLINE : STR_UNDO_REMAKEOUTLINE; }
+
+  override Undo(): void {
+    this.BeginUndo();
+
+    const rDoc = this.rDocShell.GetDocument();
+    const nTab = this.aBlockStart.Tab();
+
+    rDoc.SetOutlineTable(nTab, this.pUndoTable);
+
+    this.rDocShell.PostPaint(0, 0, nTab, rDoc.MaxCol(), rDoc.MaxRow(), nTab, PaintPartFlags.Grid | PaintPartFlags.Left | PaintPartFlags.Top | PaintPartFlags.Size);
+
+    this.EndUndo();
+  }
+
+  override Redo(): void {
+    this.BeginRedo();
+
+    const rDoc = this.rDocShell.GetDocument();
+    const aRange = new ScRange(this.aBlockStart, this.aBlockEnd);
+    const aFunc = new ScOutlineDocFunc(this.rDocShell);
+
+    if (this.bMake) aFunc.MakeOutline(aRange, this.bColumns, false, true);
+    else aFunc.RemoveOutline(aRange, this.bColumns, false, true);
+
+    this.rDocShell.PostPaint(0, 0, this.aBlockStart.Tab(), rDoc.MaxCol(), rDoc.MaxRow(), this.aBlockEnd.Tab(), PaintPartFlags.Grid);
+
+    this.EndRedo();
+  }
+}
+
+export class ScUndoOutlineLevel extends ScSimpleUndo {
+  private nStart: SCCOLROW;
+  private nEnd: SCCOLROW;
+  private nTab: SCTAB;
+  private xUndoDoc: ScDocument;
+  private xUndoTable: ScOutlineTable;
+  private bColumns: boolean;
+  private nLevel: number;
+
+  constructor(rNewDocShell: ScDocShell, nNewStart: SCCOLROW, nNewEnd: SCCOLROW, nNewTab: SCTAB, pNewUndoDoc: ScDocument, pNewUndoTab: ScOutlineTable, bNewColumns: boolean, nNewLevel: number) {
+    super(rNewDocShell);
+    this.nStart = nNewStart;
+    this.nEnd = nNewEnd;
+    this.nTab = nNewTab;
+    this.xUndoDoc = pNewUndoDoc;
+    this.xUndoTable = pNewUndoTab;
+    this.bColumns = bNewColumns;
+    this.nLevel = nNewLevel;
+  }
+
+  // "Select outline level"
+  override GetComment(): string { return STR_UNDO_OUTLINELEVEL; }
+
+  override Undo(): void {
+    this.BeginUndo();
+
+    const rDoc = this.rDocShell.GetDocument();
+
+    //  Original Outline table
+
+    rDoc.SetOutlineTable(this.nTab, this.xUndoTable);
+
+    //  Original column/row status
+
+    if (this.bColumns) CopyColRowState(this.xUndoDoc, rDoc, this.nTab, this.nStart, this.nEnd, null, 0);
+    else CopyColRowState(this.xUndoDoc, rDoc, this.nTab, null, 0, this.nStart, this.nEnd);
+
+    rDoc.UpdatePageBreaks(this.nTab);
+
+    this.rDocShell.PostPaint(0, 0, this.nTab, rDoc.MaxCol(), rDoc.MaxRow(), this.nTab, PaintPartFlags.Grid | PaintPartFlags.Left | PaintPartFlags.Top);
+
+    this.EndUndo();
+  }
+
+  override Redo(): void {
+    this.BeginRedo();
+
+    new ScOutlineDocFunc(this.rDocShell).SelectLevel(this.nTab, this.bColumns, this.nLevel, false, true);
+
+    this.EndRedo();
+  }
+}
+
+/** show/hide outline over block marks */
+export class ScUndoOutlineBlock extends ScSimpleUndo {
+  private aBlockStart: ScAddress;
+  private aBlockEnd: ScAddress;
+  private xUndoDoc: ScDocument;
+  private xUndoTable: ScOutlineTable;
+  private bShow: boolean;
+
+  constructor(rNewDocShell: ScDocShell, nStartX: SCCOL, nStartY: SCROW, nStartZ: SCTAB, nEndX: SCCOL, nEndY: SCROW, nEndZ: SCTAB, pNewUndoDoc: ScDocument, pNewUndoTab: ScOutlineTable, bNewShow: boolean) {
+    super(rNewDocShell);
+    this.aBlockStart = new ScAddress(nStartX, nStartY, nStartZ);
+    this.aBlockEnd = new ScAddress(nEndX, nEndY, nEndZ);
+    this.xUndoDoc = pNewUndoDoc;
+    this.xUndoTable = pNewUndoTab;
+    this.bShow = bNewShow;
+  }
+
+  // "Show outline" "Hide outline"
+  override GetComment(): string { return this.bShow ? STR_UNDO_DOOUTLINEBLK : STR_UNDO_REDOOUTLINEBLK; }
+
+  override Undo(): void {
+    this.BeginUndo();
+
+    const rDoc = this.rDocShell.GetDocument();
+    const nTab = this.aBlockStart.Tab();
+
+    //  Original Outline table
+    rDoc.SetOutlineTable(nTab, this.xUndoTable);
+
+    //  Original column/row status
+    let nStartCol: SCCOLROW = this.aBlockStart.Col();
+    let nEndCol: SCCOLROW = this.aBlockEnd.Col();
+    let nStartRow: SCCOLROW = this.aBlockStart.Row();
+    let nEndRow: SCCOLROW = this.aBlockEnd.Row();
+
+    if (!this.bShow) {
+      // Size of the hidden blocks
+      let nLevel = this.xUndoTable.GetColArray().FindTouchedLevel(nStartCol, nEndCol).rFindLevel;
+      ({ rBlkStart: nStartCol, rBlkEnd: nEndCol } = this.xUndoTable.GetColArray().ExtendBlock(nLevel, nStartCol, nEndCol));
+      nLevel = this.xUndoTable.GetRowArray().FindTouchedLevel(nStartRow, nEndRow).rFindLevel;
+      ({ rBlkStart: nStartRow, rBlkEnd: nEndRow } = this.xUndoTable.GetRowArray().ExtendBlock(nLevel, nStartRow, nEndRow));
+    }
+
+    CopyColRowState(this.xUndoDoc, rDoc, nTab, nStartCol, nEndCol, nStartRow, nEndRow);
+
+    rDoc.UpdatePageBreaks(nTab);
+
+    this.rDocShell.PostPaint(0, 0, nTab, rDoc.MaxCol(), rDoc.MaxRow(), nTab, PaintPartFlags.Grid | PaintPartFlags.Left | PaintPartFlags.Top);
+
+    this.EndUndo();
+  }
+
+  override Redo(): void {
+    this.BeginRedo();
+
+    const aRange = new ScRange(this.aBlockStart, this.aBlockEnd);
+    const aFunc = new ScOutlineDocFunc(this.rDocShell);
+    if (this.bShow) aFunc.ShowMarkedOutlines(aRange, false);
+    else aFunc.HideMarkedOutlines(aRange, false);
+
+    this.EndRedo();
+  }
+}
+
+export class ScUndoRemoveAllOutlines extends ScSimpleUndo {
+  private aBlockStart: ScAddress;
+  private aBlockEnd: ScAddress;
+  private xUndoDoc: ScDocument;
+  private xUndoTable: ScOutlineTable;
+
+  constructor(rNewDocShell: ScDocShell, nStartX: SCCOL, nStartY: SCROW, nStartZ: SCTAB, nEndX: SCCOL, nEndY: SCROW, nEndZ: SCTAB, pNewUndoDoc: ScDocument, pNewUndoTab: ScOutlineTable) {
+    super(rNewDocShell);
+    this.aBlockStart = new ScAddress(nStartX, nStartY, nStartZ);
+    this.aBlockEnd = new ScAddress(nEndX, nEndY, nEndZ);
+    this.xUndoDoc = pNewUndoDoc;
+    this.xUndoTable = pNewUndoTab;
+  }
+
+  // "Remove outlines"
+  override GetComment(): string { return STR_UNDO_REMOVEALLOTLNS; }
+
+  override Undo(): void {
+    this.BeginUndo();
+
+    const rDoc = this.rDocShell.GetDocument();
+    const nTab = this.aBlockStart.Tab();
+
+    //  Original Outline table
+    rDoc.SetOutlineTable(nTab, this.xUndoTable);
+
+    //  Original column/row status
+    CopyColRowState(this.xUndoDoc, rDoc, nTab, this.aBlockStart.Col(), this.aBlockEnd.Col(), this.aBlockStart.Row(), this.aBlockEnd.Row());
+
+    rDoc.UpdatePageBreaks(nTab);
+
+    this.rDocShell.PostPaint(0, 0, nTab, rDoc.MaxCol(), rDoc.MaxRow(), nTab, PaintPartFlags.Grid | PaintPartFlags.Left | PaintPartFlags.Top | PaintPartFlags.Size);
+
+    this.EndUndo();
+  }
+
+  override Redo(): void {
+    this.BeginRedo();
+
+    new ScOutlineDocFunc(this.rDocShell).RemoveAllOutlines(this.aBlockStart.Tab(), false);
+
+    this.EndRedo();
+  }
+}
+
+export class ScUndoAutoOutline extends ScSimpleUndo {
+  private aBlockStart: ScAddress;
+  private aBlockEnd: ScAddress;
+  private xUndoDoc: ScDocument | null;
+  private xUndoTable: ScOutlineTable | null;
+
+  constructor(rNewDocShell: ScDocShell, nStartX: SCCOL, nStartY: SCROW, nStartZ: SCTAB, nEndX: SCCOL, nEndY: SCROW, nEndZ: SCTAB, pNewUndoDoc: ScDocument | null, pNewUndoTab: ScOutlineTable | null) {
+    super(rNewDocShell);
+    this.aBlockStart = new ScAddress(nStartX, nStartY, nStartZ);
+    this.aBlockEnd = new ScAddress(nEndX, nEndY, nEndZ);
+    this.xUndoDoc = pNewUndoDoc;
+    this.xUndoTable = pNewUndoTab;
+  }
+
+  override GetComment(): string { return STR_UNDO_AUTOOUTLINE; }
+
+  override Undo(): void {
+    this.BeginUndo();
+
+    const rDoc = this.rDocShell.GetDocument();
+    const nTab = this.aBlockStart.Tab();
+
+    // Original outline table
+    rDoc.SetOutlineTable(nTab, this.xUndoTable);
+
+    // Original column/row status
+    if (this.xUndoDoc && this.xUndoTable) {
+      const { rStart: nStartCol, rEnd: nEndCol } = this.xUndoTable.GetColArray().GetRange();
+      const { rStart: nStartRow, rEnd: nEndRow } = this.xUndoTable.GetRowArray().GetRange();
+
+      CopyColRowState(this.xUndoDoc, rDoc, nTab, nStartCol, nEndCol, nStartRow, nEndRow);
+    }
+
+    this.rDocShell.PostPaint(0, 0, nTab, rDoc.MaxCol(), rDoc.MaxRow(), nTab, PaintPartFlags.Grid | PaintPartFlags.Left | PaintPartFlags.Top | PaintPartFlags.Size);
+
+    this.EndUndo();
+  }
+
+  override Redo(): void {
+    this.BeginRedo();
+
+    const nTab = this.aBlockStart.Tab();
+    const aRange = new ScRange(this.aBlockStart.Col(), this.aBlockStart.Row(), nTab, this.aBlockEnd.Col(), this.aBlockEnd.Row(), nTab);
+    const aFunc = new ScOutlineDocFunc(this.rDocShell);
+    aFunc.AutoOutline(aRange, false);
+
+    this.EndRedo();
+  }
+}
 
 /** The hidden and filtered rows of a sheet. */
 export interface ScRowFilterState { hidden: unknown; filtered: unknown }
@@ -198,8 +537,8 @@ export class ScUndoDBData extends ScSimpleUndo {
   }
 }
 
-/** Undo of Data - Subtotals (ScUndoSubTotals, reduced: the whole sheet and the database ranges
-    are kept, as there are no outlines to restore). */
+/** Undo of Data - Subtotals (ScUndoSubTotals, reduced: the whole sheet, with its outline
+    table and column and row states, and the database ranges are kept). */
 export class ScUndoSubTotals extends ScDBFuncUndo {
   private nTab: SCTAB;
   private aParam: ScSubTotalParam;

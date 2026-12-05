@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 // @upstream sc/source/core/data/table3.cxx partial
-// Subtotals (DoSubTotals and RemoveSubTotals, without the outline groups), filtering (Query with TopTenQuery and PrepareQuery, the AutoFilter's column entries, the header
+// Subtotals (DoSubTotals, which makes the outline groups with DoAutoOutline, and RemoveSubTotals), filtering (Query with TopTenQuery and PrepareQuery, the AutoFilter's column entries, the header
 // detection HasColHeader, the query parameters of a criteria range: CreateQueryParam with
 // CreateStarQuery and CreateExcelQuery, and GetUpperCellString of table2.cxx; upstream's
 // ScColumn::GetInputString and VisibleCount are local functions there) and sorting (ScTable::Sort, Reorder, CompareCell, QuickSort and the reordering of rows and
@@ -1379,7 +1379,9 @@ ScTable.prototype.DoSubTotals = function (this: ScTable, rParam: ScSubTotalParam
 
   //TODO: according to setting, shift intermediate-sum rows up?
 
-  // (DoAutoOutline: outlines are not ported)
+  //TODO: create Outlines directly?
+
+  if (bSpaceLeft) this.DoAutoOutline(nStartCol, nStartRow, nEndCol, nEndRow);
 
   rParam.nRow2 = nEndRow; // new end
   return bSpaceLeft;

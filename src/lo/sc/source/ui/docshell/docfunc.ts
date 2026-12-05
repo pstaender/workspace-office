@@ -34,6 +34,7 @@ import { SfxStyleFamily } from '../../../inc/stlsheet.ts';
 import { ScSetStringParam, ScStringUtil } from '../../../inc/stringutil.ts';
 import { ScDocument, ScDocumentMode } from '../../core/data/document.ts';
 import { ScFormulaCell, ScMatrixMode } from '../../core/data/formulacell.ts';
+import { ScOutlineTable } from '../../core/data/olinetab.ts';
 import { MAXDOUBLE } from '../../core/data/table4.ts';
 import { ExtendedErrorDetection, ScCompiler } from '../../core/tool/compiler.ts';
 import type { ScTokenArray } from '../../core/tool/token.ts';
@@ -1488,6 +1489,7 @@ export class ScDocFunc {
 
     let pUndoDoc: ScDocument | null = null;
     let aUndoRanges: ColRowSpan[] = [];
+    let pUndoTab: ScOutlineTable | null = null;
 
     if (bRecord) {
       pUndoDoc = new ScDocument(ScDocumentMode.SCDOCMODE_UNDO);
@@ -1500,9 +1502,13 @@ export class ScDocFunc {
       }
 
       aUndoRanges = rRanges.map((r) => ({ ...r }));
+
+      const pTable = rDoc.GetOutlineTable(nTab);
+      if (pTable) pUndoTab = new ScOutlineTable(pTable);
     }
 
     const bShow = nSizeTwips > 0 || eMode !== ScSizeMode.SC_SIZE_DIRECT;
+    let bOutline = false;
 
     for (const rRange of rRanges) {
       const nStartNo = rRange.mnStart;
@@ -1547,12 +1553,21 @@ export class ScDocFunc {
           }
         }
       }
+
+      //  adjust outlines
+
+      if (eMode !== ScSizeMode.SC_SIZE_ORIGINAL) {
+        if (bWidth) bOutline = bOutline || rDoc.UpdateOutlineCol(nStartNo, nEndNo, nTab, bShow);
+        else bOutline = bOutline || rDoc.UpdateOutlineRow(nStartNo, nEndNo, nTab, bShow);
+      }
     }
+
+    if (!bOutline) pUndoTab = null;
 
     if (bRecord) {
       const aMark = new ScMarkData(rDoc.GetSheetLimits());
       aMark.SelectOneTable(nTab);
-      this.rDocShell.GetUndoManager().AddUndoAction(new ScUndoWidthOrHeight(this.rDocShell, aMark, nStart, nTab, nEnd, nTab, pUndoDoc!, aUndoRanges, eMode, nSizeTwips, bWidth));
+      this.rDocShell.GetUndoManager().AddUndoAction(new ScUndoWidthOrHeight(this.rDocShell, aMark, nStart, nTab, nEnd, nTab, pUndoDoc!, aUndoRanges, pUndoTab, eMode, nSizeTwips, bWidth));
     }
 
     this.rDocShell.PostPaint(0, 0, nTab, rDoc.MaxCol(), rDoc.MaxRow(), nTab, PaintPartFlags.All);

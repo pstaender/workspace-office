@@ -573,7 +573,7 @@ export function Dialogs({ c }: { c: Controller }) {
     case 'pagestyle': return <PageStyleDialog c={c} />;
     case 'headerfooter': return <HeaderFooterDialog c={c} />;
     case 'printranges': return <PrintRangesDialog c={c} />;
-    case 'standardfilter': case 'definedb': case 'selectdb': case 'subtotals': case 'validation': case 'condformat': case 'condformatmanager': case 'validityerror': return <DataDialogs c={c} />;
+    case 'standardfilter': case 'definedb': case 'selectdb': case 'subtotals': case 'validation': case 'condformat': case 'condformatmanager': case 'validityerror': case 'group': case 'ungroup': return <DataDialogs c={c} />;
     default: return <ShellDialogs c={c} />;
   }
 }

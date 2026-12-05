@@ -50,6 +50,7 @@ import { ScTokenArray } from '../tool/token.ts';
 import { ScBroadcastAreaSlotMachine, type ScListener } from './bcaslot.ts';
 import { CommentCaptionState, ScPostIt, type NoteEntry } from './postit.ts';
 import { ScFormulaCell, ScMatrixMode, ScRecursionHelper } from './formulacell.ts';
+import type { ScOutlineTable } from './olinetab.ts';
 import { ScTable } from './table.ts';
 import './table3.ts';
 import './table4.ts';
@@ -935,6 +936,48 @@ export class ScDocument {
   IsManualRowHeight(nRow: SCROW, nTab: SCTAB): boolean { return this.FetchTable(nTab)?.IsManualRowHeight(nRow) ?? false; }
   SetOptimalHeight(nStartRow: SCROW, nEndRow: SCROW, nTab: SCTAB, bApi = false): boolean { return this.FetchTable(nTab)?.SetOptimalHeight(nStartRow, nEndRow, bApi) ?? false; }
   GetOptimalColWidth(nCol: SCCOL, nTab: SCTAB, bFormula = false): number { return this.FetchTable(nTab)?.GetOptimalColWidth(nCol, bFormula) ?? 0; }
+  // --- outlines (documen3.cxx) ---------------------------------------------------------------------
+
+  GetOutlineTable(nTab: SCTAB, bCreate = false): ScOutlineTable | null {
+    let pVal: ScOutlineTable | null = null;
+
+    const pTable = this.FetchTable(nTab);
+    if (pTable) {
+      pVal = pTable.GetOutlineTable();
+      if (!pVal && bCreate) {
+        pTable.StartOutlineTable();
+        pVal = pTable.GetOutlineTable();
+      }
+    }
+
+    return pVal;
+  }
+
+  SetOutlineTable(nTab: SCTAB, pNewOutline: ScOutlineTable | null): boolean {
+    const pTable = this.FetchTable(nTab);
+    return !!pTable && pTable.SetOutlineTable(pNewOutline);
+  }
+
+  DoAutoOutline(nStartCol: SCCOL, nStartRow: SCROW, nEndCol: SCCOL, nEndRow: SCROW, nTab: SCTAB): void {
+    const pTable = this.FetchTable(nTab);
+    if (pTable) pTable.DoAutoOutline(nStartCol, nStartRow, nEndCol, nEndRow);
+  }
+
+  /**
+   * Adapt Outline
+   */
+  UpdateOutlineCol(nStartCol: SCCOL, nEndCol: SCCOL, nTab: SCTAB, bShow: boolean): boolean {
+    const pTable = this.FetchTable(nTab);
+    if (pTable) return pTable.UpdateOutlineCol(nStartCol, nEndCol, bShow);
+    return false;
+  }
+
+  UpdateOutlineRow(nStartRow: SCROW, nEndRow: SCROW, nTab: SCTAB, bShow: boolean): boolean {
+    const pTable = this.FetchTable(nTab);
+    if (pTable) return pTable.UpdateOutlineRow(nStartRow, nEndRow, bShow);
+    return false;
+  }
+
   ShowCol(nCol: SCCOL, nTab: SCTAB, bShow: boolean): void { this.FetchTable(nTab)?.ShowCol(nCol, bShow); this.SetModified(); }
   ShowRow(nRow: SCROW, nTab: SCTAB, bShow: boolean): void { this.FetchTable(nTab)?.ShowRow(nRow, bShow); this.SetModified(); }
   ShowRows(nRow1: SCROW, nRow2: SCROW, nTab: SCTAB, bShow: boolean): void { this.FetchTable(nTab)?.ShowRows(nRow1, nRow2, bShow); this.SetModified(); }
@@ -942,6 +985,10 @@ export class ScDocument {
   ColHidden(nCol: SCCOL, nTab: SCTAB): boolean { return this.FetchTable(nTab)?.ColHidden(nCol) ?? false; }
   SetRowHidden(nStartRow: SCROW, nEndRow: SCROW, nTab: SCTAB, bHidden: boolean): void { this.FetchTable(nTab)?.SetRowHidden(nStartRow, nEndRow, bHidden); this.SetModified(); }
   SetColHidden(nStartCol: SCCOL, nEndCol: SCCOL, nTab: SCTAB, bHidden: boolean): void { this.FetchTable(nTab)?.SetColHidden(nStartCol, nEndCol, bHidden); this.SetModified(); }
+  /** RowFiltered(nRow, nTab, pFirstRow, pLastRow): whether filtered, with the rows of the same state. */
+  RowFilteredRange(nRow: SCROW, nTab: SCTAB): { bFiltered: boolean; nFirstRow: SCROW; nLastRow: SCROW } {
+    return this.FetchTable(nTab)?.RowFilteredRange(nRow) ?? { bFiltered: false, nFirstRow: nRow, nLastRow: nRow };
+  }
   RowFiltered(nRow: SCROW, nTab: SCTAB): boolean { return this.FetchTable(nTab)?.RowFiltered(nRow) ?? false; }
   SetRowFiltered(nStartRow: SCROW, nEndRow: SCROW, nTab: SCTAB, bFiltered: boolean): void { this.FetchTable(nTab)?.SetRowFiltered(nStartRow, nEndRow, bFiltered); }
 

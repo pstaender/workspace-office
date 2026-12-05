@@ -809,6 +809,14 @@ export class ScViewData {
 
   // --- selection ---
 
+  IsMultiMarked(): boolean {
+    // Test for "real" multi selection, calling MarkToSimple on a local copy,
+    // and taking filtered in simple area marks into account.
+
+    const eType = this.GetSimpleArea().eMarkType;
+    return (eType & ScMarkType.SC_MARK_SIMPLE) !== ScMarkType.SC_MARK_SIMPLE;
+  }
+
   /** The selection as one range: a simple mark, else the cursor's cell (or its merged area). */
   GetSimpleArea(): { eMarkType: ScMarkType; rRange: ScRange } {
     const rNewMark = this.maMarkData.clone(); // use a local copy for MarkToSimple

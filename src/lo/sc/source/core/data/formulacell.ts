@@ -635,6 +635,22 @@ export class ScFormulaCell {
     }
   }
 
+  /**
+   * HasRefListExpressibleAsOneReference, reduced: the range of the formula's only reference
+   * (upstream's HasOneReference, =SUM(A1:A5) or =SUBTOTAL(9;A1:A5)); several references that
+   * together form one range (=SUM(A1;A2:A5)) are not joined.
+   */
+  HasRefListExpressibleAsOneReference(): ScRange | null {
+    const aIter = new FormulaTokenArrayPlainIterator(this.pCode);
+    const p = aIter.GetNextReferenceRPN();
+    if (p && !aIter.GetNextReferenceRPN()) { // only one!
+      const lim = this.rDocument.GetSheetLimits();
+      if (p.GetType() === svSingleRef) return new ScRange((p.GetSingleRef() as ScSingleRefData).toAbs(lim, this.aPos));
+      if (p.GetType() === svDoubleRef) return (p.GetDoubleRef() as ScComplexRefData).toAbs(lim, this.aPos);
+    }
+    return null;
+  }
+
   /** The one reference of a formula that is only a reference (=A1 or =A1:B2). */
   HasOneReference(): ScRange | null {
     return this.pCode.IsReference(this.aPos);

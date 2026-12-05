@@ -17,8 +17,9 @@
 // (compiled in the OOXML grammar) instead of token sequences; cached error results are
 // recalculated; boolean cells and boolean formula results without a number format get the
 // BOOLEAN format (the port shows a formula's result type through the cell format only); a row
-// format is applied to the used columns only (beyond them it is reported); outline groups,
-// conditional formatting, data validation, autofilters, tables, drawings, charts, controls,
+// format is applied to the used columns only (beyond them it is reported); the outline groups of
+// rows and columns are made on the outline array directly (groupColumnsOrRows, upstream through
+// XSheetOutline); conditional formatting, data validation, autofilters, tables, drawings, charts, controls,
 // sparklines and other unsupported parts are reported through `lost`; the BIFF12 records are not
 // read.
 import { FormulaGrammar } from '../../../../include/formula/grammar.ts';
@@ -60,7 +61,7 @@ export interface WorkbookContext {
 }
 
 interface ColumnModel { mnFirst: number; mnLast: number; mfWidth: number; mnXfId: number; mnLevel: number; mbHidden: boolean; mbCollapsed: boolean }
-interface RowModel { mnRow: number; mfHeight: number; mnXfId: number; mnLevel: number; mbCustomHeight: boolean; mbCustomFormat: boolean; mbHidden: boolean }
+interface RowModel { mnRow: number; mfHeight: number; mnXfId: number; mnLevel: number; mbCustomHeight: boolean; mbCustomFormat: boolean; mbHidden: boolean; mbCollapsed: boolean }
 
 /** A buffered cell format: rows of a column with one XF. */
 interface XfRun { nRow1: number; nRow2: number; nXfId: number }
@@ -88,7 +89,7 @@ export class WorksheetFragment {
   private readonly maPart: string;
   private maDefColModel: ColumnModel = { mnFirst: 0, mnLast: 0, mfWidth: 8.5, mnXfId: -1, mnLevel: 0, mbHidden: false, mbCollapsed: false };
   private mbHasDefWidth = false;
-  private maDefRowModel: RowModel = { mnRow: 0, mfHeight: 0, mnXfId: -1, mnLevel: 0, mbCustomHeight: false, mbCustomFormat: false, mbHidden: false };
+  private maDefRowModel: RowModel = { mnRow: 0, mfHeight: 0, mnXfId: -1, mnLevel: 0, mbCustomHeight: false, mbCustomFormat: false, mbHidden: false, mbCollapsed: false };
   private maColModels: ColumnModel[] = [];
   private maRowModels: RowModel[] = [];
   private maXfRuns = new Map<number, XfRun[]>();
@@ -303,7 +304,6 @@ export class WorksheetFragment {
     this.maColModels.push({ ...aModel, mnFirst: nFirstCol, mnLast: nLastCol });
     // set column formatting
     if (aModel.mnXfId >= 0) this.maColXfs.push({ nCol1: nFirstCol, nCol2: nLastCol, nXfId: aModel.mnXfId });
-    if (aModel.mnLevel > 0) this.lose('Outline (grouped rows and columns)');
   }
 
   // --- sheetData ---------------------------------------------------------------------------
@@ -320,9 +320,9 @@ export class WorksheetFragment {
       const aModel: RowModel = {
         mnRow: this.mnRow, mfHeight: a.getDouble('ht', -1.0), mnXfId: a.getInteger('s', 0), mnLevel: a.getInteger('outlineLevel', 0),
         mbCustomHeight: a.getBool('customHeight', false), mbCustomFormat: a.getBool('customFormat', false), mbHidden: a.getBool('hidden', false),
+        mbCollapsed: a.getBool('collapsed', false),
       };
       if (aModel.mfHeight > 0 && this.mrCtx.bMSODocument) aModel.mfHeight -= aModel.mfHeight % 0.75; //round down to 0.75pt
-      if (aModel.mnLevel > 0) this.lose('Outline (grouped rows and columns)');
       this.maRowModels.push(aModel);
       // set row formatting
       if (aModel.mbCustomFormat) this.maRowXfs.push({ nRow: this.mnRow, nXfId: aModel.mnXfId });
@@ -601,22 +601,26 @@ export class WorksheetFragment {
     const nMaxCol = this.mrCtx.doc.MaxCol();
     const sorted = [...this.maColModels].sort((a, b) => a.mnFirst - b.mnFirst);
     let nNextCol = 0;
+    // stores first grouped column index for each level
+    const aColLevels: number[] = [];
     for (const colModel of sorted) {
       // column indexes are stored 0-based in maColModels
       const nFirst = Math.max(colModel.mnFirst, nNextCol), nLast = Math.min(colModel.mnLast, nMaxCol);
       if (nFirst > nLast) continue;
       // process gap between two column models, use default column model
-      if (nNextCol < nFirst) this.convertColumnRange(nNextCol, nFirst - 1, this.maDefColModel);
+      if (nNextCol < nFirst) this.convertColumnRange(aColLevels, nNextCol, nFirst - 1, this.maDefColModel);
       // process the column model
-      this.convertColumnRange(nFirst, nLast, colModel);
+      this.convertColumnRange(aColLevels, nFirst, nLast, colModel);
       // cache next column to be processed
       nNextCol = nLast + 1;
     }
     // remaining default columns to end of sheet
-    if (nNextCol <= nMaxCol) this.convertColumnRange(nNextCol, nMaxCol, this.maDefColModel);
+    if (nNextCol <= nMaxCol) this.convertColumnRange(aColLevels, nNextCol, nMaxCol, this.maDefColModel);
+    // close remaining column outlines spanning to end of sheet
+    this.convertOutlines(aColLevels, nMaxCol + 1, 0, false, false);
   }
 
-  private convertColumnRange(nStartCol: number, nEndCol: number, rModel: ColumnModel): void {
+  private convertColumnRange(orColLevels: number[], nStartCol: number, nEndCol: number, rModel: ColumnModel): void {
     // column width: convert 'number of characters' to column width in twips
     const nWidth = Math.round(this.mrCtx.unitConverter.scaleValue(rModel.mfWidth, Unit.Digit, Unit.Twip));
     const rDoc = this.mrCtx.doc;
@@ -624,25 +628,32 @@ export class WorksheetFragment {
     if (nWidth > 0 && pTab) for (let nCol = nStartCol; nCol <= nEndCol; ++nCol) pTab.SetColWidthOnly(nCol, nWidth);
     // hidden columns: TODO: #108683# hide columns later?
     if (rModel.mbHidden) rDoc.SetColHidden(nStartCol, nEndCol, this.mnTab, true);
+
+    // outline settings for this column range
+    this.convertOutlines(orColLevels, nStartCol, rModel.mnLevel, rModel.mbCollapsed, false);
   }
 
   private convertRows(): void {
     const nMaxRow = this.mrCtx.doc.MaxRow();
     let nNextRow = 0;
+    // stores first grouped row index for each level
+    const aRowLevels: number[] = [];
     for (const rowModel of this.maRowModels.sort((a, b) => a.mnRow - b.mnRow)) {
       const nRow = rowModel.mnRow;
       if (nRow < nNextRow) continue;
       // process gap between two row models, use default row model
-      if (nNextRow < nRow) this.convertRowRange(nNextRow, nRow - 1, this.maDefRowModel, -1);
+      if (nNextRow < nRow) this.convertRowRange(aRowLevels, nNextRow, nRow - 1, this.maDefRowModel, -1);
       // process the row model
-      this.convertRowRange(nRow, nRow, rowModel, this.maDefRowModel.mfHeight);
+      this.convertRowRange(aRowLevels, nRow, nRow, rowModel, this.maDefRowModel.mfHeight);
       nNextRow = nRow + 1;
     }
     // remaining default rows to end of sheet
-    if (nNextRow <= nMaxRow) this.convertRowRange(nNextRow, nMaxRow, this.maDefRowModel, -1);
+    if (nNextRow <= nMaxRow) this.convertRowRange(aRowLevels, nNextRow, nMaxRow, this.maDefRowModel, -1);
+    // close remaining row outlines spanning to end of sheet
+    this.convertOutlines(aRowLevels, nMaxRow + 1, 0, false, true);
   }
 
-  private convertRowRange(nStartRow: number, nEndRow: number, rModel: RowModel, fDefHeight: number): void {
+  private convertRowRange(orRowLevels: number[], nStartRow: number, nEndRow: number, rModel: RowModel, fDefHeight: number): void {
     // row height: convert points to row height in twips
     const fHeight = (rModel.mfHeight >= 0.0) ? rModel.mfHeight : fDefHeight;
     const nHeight = Math.round(fHeight * 20);
@@ -654,5 +665,47 @@ export class WorksheetFragment {
     }
     // hidden rows: TODO: #108683# hide rows later?
     if (rModel.mbHidden) rDoc.SetRowHidden(nStartRow, nEndRow, this.mnTab, true);
+
+    // outline settings for this row range
+    this.convertOutlines(orRowLevels, nStartRow, rModel.mnLevel, rModel.mbCollapsed, true);
+  }
+
+  private convertOutlines(orLevels: number[], nColRow: number, nLevel: number, bCollapsed: boolean, bRows: boolean): void {
+    /*  It is ensured from caller functions, that this function is called
+        without any gaps between the processed column or row ranges. */
+
+    nLevel = Math.max(nLevel, 0);
+
+    const nSize = orLevels.length;
+    if (nSize < nLevel) {
+      // Outline level increased. Push the begin column position.
+      for (let i = nSize; i < nLevel; i++) orLevels.push(nColRow);
+    } else if (nLevel < nSize) {
+      // Outline level decreased. Pop them all out.
+      for (let nIndex = nLevel; nIndex < nSize; ++nIndex) {
+        const nFirstInLevel = orLevels.pop()!;
+        this.groupColumnsOrRows(nFirstInLevel, nColRow - 1, bCollapsed, bRows);
+        bCollapsed = false; // collapse only once
+      }
+    }
+  }
+
+  /** XSheetOutline's group (ScOutlineDocFunc::MakeOutline) and hideDetail (HideMarkedOutlines,
+      reduced to the flags of the touched level's groups: the rows or columns are hidden already). */
+  private groupColumnsOrRows(nFirstColRow: number, nLastColRow: number, bCollapse: boolean, bRows: boolean): void {
+    const rDoc = this.mrCtx.doc;
+    const pTable = rDoc.GetOutlineTable(this.mnTab, true)!;
+    const rArray = bRows ? pTable.GetRowArray() : pTable.GetColArray();
+    if (!rArray.Insert(nFirstColRow, nLastColRow).bRet || !bCollapse) return;
+    const { rFindLevel: nLevel } = rArray.FindTouchedLevel(nFirstColRow, nLastColRow);
+    for (let i = 0; i < rArray.GetCount(nLevel); i++) {
+      const pEntry = rArray.GetEntry(nLevel, i)!;
+      if (nFirstColRow <= pEntry.GetEnd() && nLastColRow >= pEntry.GetStart()) {
+        pEntry.SetHidden(true);
+        if (bRows) rDoc.ShowRows(pEntry.GetStart(), pEntry.GetEnd(), this.mnTab, false);
+        else for (let c = pEntry.GetStart(); c <= pEntry.GetEnd(); c++) rDoc.ShowCol(c, this.mnTab, false);
+        rArray.SetVisibleBelow(nLevel, i, false);
+      }
+    }
   }
 }

@@ -24,9 +24,10 @@
 // expressions (global and sheet-local), table:calculation-settings, the document properties
 // (meta.xml), the view settings (settings.xml, ScViewData's names) and the database ranges with
 // their AutoFilter and filter (xmldrani.ts), validity (xmlcvali.ts), conditional formats of cell
-// value and formula conditions (xmlcondformat.ts). Not supported and reported
+// value and formula conditions (xmlcondformat.ts), and the outline groups of rows and columns
+// (table:table-row-group, table:table-column-group). Not supported and reported
 // in `lost`: charts, images, drawing objects, form controls, colour scales, data bars and icon sets,
-// pivot tables, scenarios, outlines, tracked
+// pivot tables, scenarios, tracked
 // changes, linked sheets and DDE links, label ranges, sparklines, macros and document protection.
 // The column default cell styles are applied to the cells, the export writes each cell's style
 // (no column default styles); the configuration settings beyond the view are not read.
@@ -51,6 +52,7 @@ import { SC_ITEM_IDS, SC_PAGE_ITEM_IDS, ScMF, type ScItemId, type ScItems, type 
 import { STR_STYLENAME_STANDARD } from '../../../inc/stlpool.ts';
 import { SfxStyleFamily, type ScStyleSheet } from '../../../inc/stlsheet.ts';
 import { ScDocument } from '../../core/data/document.ts';
+import type { ScOutlineArray } from '../../core/data/olinetab.ts';
 import { ScDocumentImport } from '../../core/data/documentimport.ts';
 import { ScNoteUtil } from '../../core/data/postit.ts';
 import { ScMatrixMode, type ScFormulaCell } from '../../core/data/formulacell.ts';
@@ -271,21 +273,77 @@ function ErrorOf(s: string): FormulaError | undefined {
 interface AutoStyle { items: ScItemSet; parent: string | undefined; dataStyle: string | undefined }
 interface CellXml { el: XmlElement; nCol: SCCOL; nRow: SCROW; nColRep: number; nRowRep: number }
 
+/**
+ * The columns or rows a..b with the outline groups of level nLevel and below as
+ * table:table-column-group / table:table-row-group elements, table:display="false" for a hidden
+ * group (ScXMLExport's ScMyOpenCloseColumnRowGroup); fnPart writes the parts between them.
+ */
+function GroupsXml(rArray: ScOutlineArray, sElement: string, fnPart: (a: number, b: number) => string, a: number, b: number, nLevel = 0): string {
+  let out = '';
+  let nPos = a;
+  const nCount = rArray.GetCount(nLevel);
+  for (let i = 0; i < nCount; i++) {
+    const pEntry = rArray.GetEntry(nLevel, i)!;
+    const nStart = Math.max(a, pEntry.GetStart()), nEnd = Math.min(b, pEntry.GetEnd());
+    if (nStart > nEnd || nStart < nPos) continue;
+    if (nStart > nPos) out += fnPart(nPos, nStart - 1);
+    out += `<${sElement}${pEntry.IsHidden() ? ' table:display="false"' : ''}>${GroupsXml(rArray, sElement, fnPart, nStart, nEnd, nLevel + 1)}</${sElement}>`;
+    nPos = nEnd + 1;
+  }
+  if (nPos <= b) out += fnPart(nPos, b);
+  return out;
+}
+
+/** A table:table-row-group or table:table-column-group: its first and last flattened element
+    (in the order the groups end, as ScXMLTableRowsContext / ScXMLTableColsContext insert them). */
+interface XmlGroup { nFirst: number; nLast: number; bDisplay: boolean }
+
 /** The children of an element, groups (table:table-row-group, header rows, …) flattened. */
-function flattenRows(e: XmlElement, out: { el: XmlElement; header: boolean; group: boolean }[], header = false, group = false): void {
+function flattenRows(e: XmlElement, out: { el: XmlElement; header: boolean }[], groups: XmlGroup[], header = false): void {
   for (const c of childElements(e)) {
-    if (c.name === 'table:table-row') out.push({ el: c, header, group });
-    else if (c.name === 'table:table-rows') flattenRows(c, out, header, group);
-    else if (c.name === 'table:table-header-rows') flattenRows(c, out, true, group);
-    else if (c.name === 'table:table-row-group') flattenRows(c, out, header, true);
+    if (c.name === 'table:table-row') out.push({ el: c, header });
+    else if (c.name === 'table:table-rows') flattenRows(c, out, groups, header);
+    else if (c.name === 'table:table-header-rows') flattenRows(c, out, groups, true);
+    else if (c.name === 'table:table-row-group') {
+      const nFirst = out.length;
+      flattenRows(c, out, groups, header);
+      groups.push({ nFirst, nLast: out.length - 1, bDisplay: c.attrs.get('table:display') !== 'false' });
+    }
   }
 }
-function flattenCols(e: XmlElement, out: { el: XmlElement; header: boolean; group: boolean }[], header = false, group = false): void {
+function flattenCols(e: XmlElement, out: { el: XmlElement; header: boolean }[], groups: XmlGroup[], header = false): void {
   for (const c of childElements(e)) {
-    if (c.name === 'table:table-column') out.push({ el: c, header, group });
-    else if (c.name === 'table:table-columns') flattenCols(c, out, header, group);
-    else if (c.name === 'table:table-header-columns') flattenCols(c, out, true, group);
-    else if (c.name === 'table:table-column-group') flattenCols(c, out, header, true);
+    if (c.name === 'table:table-column') out.push({ el: c, header });
+    else if (c.name === 'table:table-columns') flattenCols(c, out, groups, header);
+    else if (c.name === 'table:table-header-columns') flattenCols(c, out, groups, true);
+    else if (c.name === 'table:table-column-group') {
+      const nFirst = out.length;
+      flattenCols(c, out, groups, header);
+      groups.push({ nFirst, nLast: out.length - 1, bDisplay: c.attrs.get('table:display') !== 'false' });
+    }
+  }
+}
+
+/** Insert the groups of flattened elements whose first positions are aStart (and one past the end
+    of the last) into an outline array (ScXMLTableRowsContext / ScXMLTableColsContext's end). */
+function insertXmlGroups(rArray: ScOutlineArray, groups: XmlGroup[], aStart: number[], nMax: number): void {
+  for (const g of groups) {
+    if (g.nLast < g.nFirst || g.nFirst >= aStart.length - 1) continue;
+    const nGroupStart = aStart[g.nFirst]!;
+    const nGroupEnd = Math.min(nMax, aStart[Math.min(g.nLast + 1, aStart.length - 1)]! - 1);
+    if (nGroupStart <= nGroupEnd) rArray.Insert(nGroupStart, nGroupEnd, !g.bDisplay);
+  }
+}
+
+/** The groups' hidden flags make the groups below invisible (ScXMLTableContext::endFastElement). */
+function finishXmlOutline(rArray: ScOutlineArray): void {
+  const nDepth = rArray.GetDepth();
+  for (let i = 0; i < nDepth; ++i) {
+    const nCount = rArray.GetCount(i);
+    for (let j = 0; j < nCount; ++j) {
+      const pEntry = rArray.GetEntry(i, j)!;
+      if (pEntry.IsHidden()) rArray.SetVisibleBelow(i, j, false);
+    }
   }
 }
 
@@ -529,14 +587,16 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
       for (const r of ScRangeStringConverter.GetRangeListFromString(pr, doc)) doc.AddPrintRange(nTab, r);
     }
     // Columns (ScXMLTableColContext): widths, visibility, default cell styles.
-    const cols: { el: XmlElement; header: boolean; group: boolean }[] = [];
-    flattenCols(t, cols);
+    const cols: { el: XmlElement; header: boolean }[] = [];
+    const colGroups: XmlGroup[] = [];
+    flattenCols(t, cols, colGroups);
+    const aColStart: number[] = [];
     let nCol = 0, nHeaderStart = -1, nHeaderEnd = -1;
     for (const c of cols) {
+      aColStart.push(nCol);
       const nRep = Math.max(1, Number(c.el.attrs.get('table:number-columns-repeated') ?? 1));
       const nLast = Math.min(nMaxCol, nCol + nRep - 1);
       if (nCol > nMaxCol) break;
-      if (c.group) lost.add('Outlines (grouped rows and columns)');
       const cs = colWidth.get(c.el.attrs.get('table:style-name') ?? '');
       if (cs?.breakBefore) for (let i = nCol; i <= Math.min(nLast, nCol + 1023); i++) doc.SetColBreak(i, nTab, false, true);
       if (cs?.width !== undefined && nLast - nCol < 1024) for (let i = nCol; i <= nLast; i++) doc.SetColWidth(i, nTab, cs.width);
@@ -549,18 +609,22 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
       if (c.header) { if (nHeaderStart < 0) nHeaderStart = nCol; nHeaderEnd = nLast; }
       nCol += nRep;
     }
+    aColStart.push(nCol);
+    if (colGroups.length) insertXmlGroups(doc.GetOutlineTable(nTab, true)!.GetColArray(), colGroups, aColStart, nMaxCol);
     if (nHeaderStart >= 0) doc.SetRepeatColRange(nTab, new ScRange(nHeaderStart, 0, nTab, nHeaderEnd, nMaxRow, nTab));
     // Rows and cells (ScXMLTableRowContext, ScXMLTableRowCellContext).
-    const rows: { el: XmlElement; header: boolean; group: boolean }[] = [];
-    flattenRows(t, rows);
+    const rows: { el: XmlElement; header: boolean }[] = [];
+    const rowGroups: XmlGroup[] = [];
+    flattenRows(t, rows, rowGroups);
+    const aRowStart: number[] = [];
     let nRow = 0;
     let nRowHeaderStart = -1, nRowHeaderEnd = -1;
     const pTable = doc.FetchTable(nTab)!;
     for (const r of rows) {
+      aRowStart.push(nRow);
       if (nRow > nMaxRow) break;
       const nRowRep = Math.max(1, Number(r.el.attrs.get('table:number-rows-repeated') ?? 1));
       const nRowLast = Math.min(nMaxRow, nRow + nRowRep - 1);
-      if (r.group) lost.add('Outlines (grouped rows and columns)');
       const rs = rowStyle.get(r.el.attrs.get('table:style-name') ?? '');
       if (rs?.breakBefore) for (let i = nRow; i <= Math.min(nRowLast, nRow + 1023); i++) pTable.SetRowBreak(i, false, true);
       if (rs?.height !== undefined) {
@@ -586,6 +650,13 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
         nC += nColRep;
       }
       nRow += nRowRep;
+    }
+    aRowStart.push(nRow);
+    if (rowGroups.length) insertXmlGroups(doc.GetOutlineTable(nTab, true)!.GetRowArray(), rowGroups, aRowStart, nMaxRow);
+    const pOutlineTable = doc.GetOutlineTable(nTab);
+    if (pOutlineTable) {
+      finishXmlOutline(pOutlineTable.GetColArray());
+      finishXmlOutline(pOutlineTable.GetRowArray());
     }
     if (nRowHeaderStart >= 0) doc.SetRepeatRowRange(nTab, new ScRange(0, nRowHeaderStart, nTab, nMaxCol, nRowHeaderEnd, nTab));
     for (const e of childElements(t)) {
@@ -1087,10 +1158,14 @@ function ExportDocument(sh: ScDocShell, bTemplate: boolean, viewSettings: ScView
       return out;
     };
     const nColEnd = nMaxCol;
-    if (repCols) {
-      const h1 = repCols.aStart.Col(), h2 = repCols.aEnd.Col();
-      s += (h1 > 0 ? colXml(0, h1 - 1) : '') + `<table:table-header-columns>${colXml(h1, h2)}</table:table-header-columns>` + (h2 < nColEnd ? colXml(h2 + 1, nColEnd) : '');
-    } else s += colXml(0, nColEnd);
+    const pOutline = doc.GetOutlineTable(nTab);
+    const colPart = (c1: SCCOL, c2: SCCOL): string => {
+      if (!repCols) return colXml(c1, c2);
+      const h1 = Math.max(c1, repCols.aStart.Col()), h2 = Math.min(c2, repCols.aEnd.Col());
+      if (h1 > h2) return colXml(c1, c2);
+      return (h1 > c1 ? colXml(c1, h1 - 1) : '') + `<table:table-header-columns>${colXml(h1, h2)}</table:table-header-columns>` + (h2 < c2 ? colXml(h2 + 1, c2) : '');
+    };
+    s += pOutline ? GroupsXml(pOutline.GetColArray(), 'table:table-column-group', colPart, 0, nColEnd) : colPart(0, nColEnd);
     // Rows (ScXMLExport::WriteRowStartTag and the cells, ScXMLExport::WriteCell).
     const nCellCols = Math.max(nLastCol, -1);
     const rowXml = (r1: SCROW, r2: SCROW): string => {
@@ -1137,10 +1212,13 @@ function ExportDocument(sh: ScDocShell, bTemplate: boolean, viewSettings: ScView
       return out;
     };
     const repRows = doc.GetRepeatRowRange(nTab);
-    if (repRows) {
-      const h1 = repRows.aStart.Row(), h2 = repRows.aEnd.Row();
-      s += (h1 > 0 ? rowXml(0, h1 - 1) : '') + `<table:table-header-rows>${rowXml(h1, h2)}</table:table-header-rows>` + (h2 < nMaxRow ? rowXml(h2 + 1, nMaxRow) : '');
-    } else s += rowXml(0, nMaxRow);
+    const rowPart = (r1: SCROW, r2: SCROW): string => {
+      if (!repRows) return rowXml(r1, r2);
+      const h1 = Math.max(r1, repRows.aStart.Row()), h2 = Math.min(r2, repRows.aEnd.Row());
+      if (h1 > h2) return rowXml(r1, r2);
+      return (h1 > r1 ? rowXml(r1, h1 - 1) : '') + `<table:table-header-rows>${rowXml(h1, h2)}</table:table-header-rows>` + (h2 < r2 ? rowXml(h2 + 1, r2) : '');
+    };
+    s += pOutline ? GroupsXml(pOutline.GetRowArray(), 'table:table-row-group', rowPart, 0, nMaxRow) : rowPart(0, nMaxRow);
     const local = doc.GetRangeName(nTab);
     if (local && !local.empty()) s += WriteNamedRange(local);
     s += ExportConditionalFormat(doc, nTab, styleId);

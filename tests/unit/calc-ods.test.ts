@@ -153,7 +153,7 @@ describe('assertions of subsequent_filters_test*.cxx', () => {
   });
   test('content upstream does not support yet is reported', async () => {
     expect((await load('dataValidity.ods')).lost).toEqual([]); // validity is supported now
-    expect((await load('outline.ods')).lost).toContain('Outlines (grouped rows and columns)');
+    expect((await load('outline.ods')).lost).toEqual([]); // outlines are read (calc-outline.test.ts)
     expect((await load('chart-import-basic.ods')).lost).toContain('Charts and embedded objects');
   });
   test('cached matrix results and error results (testCachedMatrixFormulaResultsODS)', async () => {
