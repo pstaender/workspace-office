@@ -52,6 +52,7 @@ import { STR_STYLENAME_STANDARD } from '../../../inc/stlpool.ts';
 import { SfxStyleFamily, type ScStyleSheet } from '../../../inc/stlsheet.ts';
 import { ScDocument } from '../../core/data/document.ts';
 import { ScDocumentImport } from '../../core/data/documentimport.ts';
+import { ScNoteUtil } from '../../core/data/postit.ts';
 import { ScMatrixMode, type ScFormulaCell } from '../../core/data/formulacell.ts';
 import { ScRangeData, ScRangeDataType, ScRangeName } from '../../core/tool/rangenam.ts';
 import { ScRangeStringConverter } from '../../core/tool/rangeutl.ts';
@@ -697,9 +698,15 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
           if (!ok) pTableOf(nTab).CreateColumnIfNotExists(aPos.Col()).ApplyPatternArea(aPos.Row(), aPos.Row(), { ATTR_VALUE_FORMAT: GetStandardFormat(typeForFormat as SvNumFormatType, 'en-US') });
         }
         if (annotation) {
-          const creator = child(annotation, 'dc:creator'), date = child(annotation, 'dc:date');
+          // ScXMLAnnotationContext and ScXMLTableRowCellContext::SetAnnotation: a note from the simple text
+          const creator = child(annotation, 'dc:creator'), date = child(annotation, 'dc:date') ?? child(annotation, 'meta:date-string');
           const text = childElements(annotation).filter((k) => k.name === 'text:p').map(textOf).join('\n');
-          doc.SetNote(aPos, { maText: text, maAuthor: creator ? textOf(creator) : '', maDate: date ? textOf(date) : '', mbShown: annotation.attrs.get('office:display') === 'true' });
+          const pNote = ScNoteUtil.CreateNoteFromString(doc, aPos, text, annotation.attrs.get('office:display') === 'true', false);
+          if (pNote) {
+            // the date as written (upstream formats it with the system's date format)
+            pNote.SetDate(date ? textOf(date) : '');
+            pNote.SetAuthor(creator ? textOf(creator) : '');
+          }
         }
       }
     }
@@ -1175,7 +1182,10 @@ function ExportDocument(sh: ScDocShell, bTemplate: boolean, viewSettings: ScView
       let inner = '';
       const note = doc.GetNote(aPos);
       if (note) {
-        inner += `<office:annotation${note.mbShown ? ' office:display="true"' : ''}>${note.maAuthor ? `<dc:creator>${escapeXml(note.maAuthor)}</dc:creator>` : ''}${note.maDate ? `<dc:date>${escapeXml(note.maDate)}</dc:date>` : ''}${note.maText.split('\n').map((l) => `<text:p>${escapeXml(l)}</text:p>`).join('')}</office:annotation>`;
+        // ScXMLExport::WriteAnnotation: an ISO 8601 date as dc:date, any other as meta:date-string
+        const aDate = note.GetDate();
+        const sDate = !aDate ? '' : /^\d{4}-\d{2}-\d{2}(T[\d:.]+)?$/.test(aDate) ? `<dc:date>${escapeXml(aDate)}</dc:date>` : `<meta:date-string>${escapeXml(aDate)}</meta:date-string>`;
+        inner += `<office:annotation${note.IsCaptionShown() ? ' office:display="true"' : ''}>${note.GetAuthor() ? `<dc:creator>${escapeXml(note.GetAuthor())}</dc:creator>` : ''}${sDate}${note.GetText().split('\n').map((l) => `<text:p>${escapeXml(l)}</text:p>`).join('')}</office:annotation>`;
       }
       const eType = doc.GetCellType(aPos);
       if (eType === CELLTYPE_NONE) return `<${tag}${attrs}>${inner}</${tag}>`.replace(`<${tag}${attrs}></${tag}>`, `<${tag}${attrs}/>`);

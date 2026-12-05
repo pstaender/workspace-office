@@ -387,6 +387,10 @@
       "sc/inc/funcdesc.hxx": "8fec801d3b9ed027a93daa00bab5b6747825b4fd",
       "sc/source/core/data/funcdesc.cxx": "556c6ba72c6f42e752c0c65d58b8f938c2c01a4d"
     },
+    "src/lo/sc/source/core/data/postit.ts": {
+      "sc/inc/postit.hxx": "2e54e64c44b56b74c448e2a96cb39db6e0e1cb38",
+      "sc/source/core/data/postit.cxx": "817c33566ba317bc839bdc8bbf5e91441477674d"
+    },
     "src/lo/sc/source/core/data/queryevaluator.ts": {
       "sc/inc/queryevaluator.hxx": "d522a766f45519d6a67eef8823b985817181d078",
       "sc/source/core/data/queryevaluator.cxx": "4fc793b4d73e9558a2288ead48c8c6becf9c4005"
@@ -763,6 +767,7 @@
       "sc/source/ui/inc/viewfunc.hxx": "85fb6af0e3d36da1a405d4a913326687b439a01c",
       "sc/source/ui/view/viewfun2.cxx": "64071bd55d90261eb147d30c985b7ef0780fd285",
       "sc/source/ui/view/viewfun3.cxx": "229065372850b137f2c70acb8e4e78eaa3e255c6",
+      "sc/source/ui/view/viewfun6.cxx": "69d1c5524623e5523f231e5994a88b2278631cec",
       "sc/source/ui/view/viewfunc.cxx": "86ad9add625633600331bb8637d56ac1f8e0c3e5"
     },
     "src/lo/scaddins/idl/com/sun/star/sheet/addin/XAnalysis.ts": {

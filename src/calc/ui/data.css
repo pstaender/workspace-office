@@ -27,6 +27,11 @@
     background: light-dark(#ffffe1, oklch(32% 0.02 90)); border: 1px solid light-dark(#c8c8a0, oklch(45% 0.02 90)); border-radius: 4px;
     & strong { display: block; }
   }
+  /* a note's caption in text edit, over the caption painted on the canvas */
+  .note-editor {
+    position: absolute; z-index: 26; box-sizing: border-box; margin: 0; resize: none; overflow: hidden;
+    color: #000; border: 1px solid #000; outline: none; white-space: pre-wrap; overflow-wrap: anywhere;
+  }
 }
 
 /* Format > Conditional > Condition and Manage */

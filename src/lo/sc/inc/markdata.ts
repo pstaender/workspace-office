@@ -86,6 +86,26 @@ export class ScMarkData {
   }
 
   /** Converts the simple mark to a multi mark. */
+  MarkFromRangeList(rList: ScRangeList, bReset: boolean): void {
+    if (bReset) {
+      this.maTabMarked.clear();
+      this.ResetMark();
+    }
+
+    const nCount = rList.size();
+    if (nCount === 1 && !this.bMarked && !this.bMultiMarked) {
+      const rRange = rList.at(0);
+      this.SetMarkArea(rRange);
+      this.SelectTable(rRange.aStart.Tab(), true);
+    } else {
+      for (let i = 0; i < nCount; i++) {
+        const rRange = rList.at(i);
+        this.SetMultiMarkArea(rRange);
+        this.SelectTable(rRange.aStart.Tab(), true);
+      }
+    }
+  }
+
   MarkToMulti(): void {
     if (this.bMarked && !this.bMarking) {
       this.SetMultiMarkArea(this.aMarkRange, !this.bMarkIsNeg);

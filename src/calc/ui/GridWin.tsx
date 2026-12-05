@@ -5,14 +5,15 @@
 // textarea is the keyboard's target and becomes the cell editor when typing starts.
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { Controller } from '../controller.ts';
-import { DrawPane, SC_AUTOFILL_HANDLE, GetListValButtonRect, GetRangePixelRect } from '@lo/sc/source/ui/view/gridwin4.ts';
+import { DrawPane, SC_AUTOFILL_HANDLE, GetListValButtonRect, GetNoteCaption, GetRangePixelRect, NOTE_COLORS } from '@lo/sc/source/ui/view/gridwin4.ts';
 import { ScHeaderControl, DEFAULT_HEADER_COLORS, type ScHeaderColors } from '@lo/sc/source/ui/view/hdrcont.ts';
 import {
   SC_SPLIT_BOTTOM, SC_SPLIT_BOTTOMLEFT, SC_SPLIT_BOTTOMRIGHT, SC_SPLIT_LEFT, SC_SPLIT_RIGHT, SC_SPLIT_TOP, SC_SPLIT_TOPLEFT, SC_SPLIT_TOPRIGHT,
   ScFollowMode, ScRefType, ScSplitMode, WhichH, WhichV, type ScSplitPos,
 } from '@lo/sc/source/ui/view/viewdata.ts';
 import { KEY_MOD1, KEY_SHIFT } from '@lo/sc/source/ui/view/tabview.ts';
-import { ScRange } from '@lo/sc/inc/address.ts';
+import { ScAddress, ScRange } from '@lo/sc/inc/address.ts';
+import type { NoteEntry } from '@lo/sc/source/core/data/postit.ts';
 import { ViewOption } from '@lo/sc/inc/viewopti.ts';
 import { ScMF } from '@lo/sc/inc/scitems.ts';
 import { FillDir, ScSizeMode } from '@lo/sc/inc/global.ts';
@@ -36,6 +37,14 @@ interface Geometry {
   gx: number; gy: number; gw: number; gh: number;
   splitX: number; splitY: number;
   bH: boolean; bV: boolean;
+}
+
+/** A note's date for its temporary caption: an ISO 8601 date in the browser's locale, others as they are. */
+export function formatNoteDate(rDate: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2}))?)?/.exec(rDate);
+  if (!m) return rDate;
+  const d = new Date(+m[1]!, +m[2]! - 1, +m[3]!, +(m[4] ?? 0), +(m[5] ?? 0), +(m[6] ?? 0));
+  return m[4] ? d.toLocaleString() : d.toLocaleDateString();
 }
 
 /** The colours of the window, light or dark. */
@@ -150,7 +159,10 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     const pageBreakMode = vd.IsPagebreakMode() ? { pPageData: c.view.GetPageBreakData(), aPageStr: t('calc.pagebreak.page') } : null;
     for (const ePos of parts) {
       const r = paneRect(ePos);
-      DrawPane(ctx, vd, ePos, r.x, r.y, r.w, r.h, c.measurer, { editCell, rangeFinder: c.rangeFinder?.maEntries, copySource: c.copySource, colors, pageBreakMode, listValPos: listValPos() });
+      DrawPane(ctx, vd, ePos, r.x, r.y, r.w, r.h, c.measurer, {
+        editCell, rangeFinder: c.rangeFinder?.maEntries, copySource: c.copySource, colors, pageBreakMode, listValPos: listValPos(),
+        noteOverlay: c.noteOverlay?.aPos ?? null, noteEdit: c.noteEdit?.aPos ?? null, noteEditText: c.noteEdit?.text, formatNoteDate,
+      });
     }
     // the frozen panes' separating lines
     ctx.fillStyle = dark ? '#8a8d93' : '#6b6b6b';
@@ -308,6 +320,23 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     return Math.abs(x - hx) <= SC_AUTOFILL_HANDLE && Math.abs(y - hy) <= SC_AUTOFILL_HANDLE ? rRange : null;
   };
 
+  /** The shown note whose caption is at a point of a pane. */
+  const captionAt = (ePos: ScSplitPos, x: number, y: number): ScAddress | null => {
+    const vd = v();
+    const rDoc = c.sh.GetDocument();
+    const nTab = vd.CurrentTabForData();
+    if (!rDoc.HasTabNotes(nTab) || !vd.GetOptions().GetOption(ViewOption.NOTES)) return null;
+    const r = paneRect(ePos);
+    const aNotes: NoteEntry[] = [];
+    rDoc.GetAllNoteEntries(nTab, aNotes);
+    for (const n of aNotes.reverse()) {
+      if (!n.mpNote.IsCaptionShown()) continue;
+      const cap = GetNoteCaption(vd, ePos, n.maPos, r.w, r.h, c.measurer, false);
+      if (cap && x >= cap.x && x < cap.x + cap.w && y >= cap.y && y < cap.y + cap.h) return n.maPos;
+    }
+    return null;
+  };
+
   /** The cursor's cell when it has a validity selection list (aListValPos, bListValButton). */
   const listValPos = () => {
     const vd = v();
@@ -353,6 +382,16 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     const vd = v();
     const nTab = vd.GetTabNo();
     const { nCol, nRow, ePos, x, y } = cellAt(e.clientX, e.clientY);
+    if (c.noteOverlay) { c.noteOverlay = null; schedule(); }
+    // a shown note's caption: a double-click edits it (FuSelection::TestComment)
+    const hitNote = captionAt(ePos, x, y);
+    if (hitNote) {
+      if (e.detail === 2 && !c.edit) {
+        c.view.MoveCursorAbs(hitNote.Col(), hitNote.Row(), ScFollowMode.SC_FOLLOW_NONE, false, false);
+        c.EditNote();
+      }
+      return;
+    }
     // the AutoFilter button of a header cell (DoAutoFilterButton)
     if (!c.edit && DoAutoFilterButton(vd, nCol, nRow, ePos, x, y)) {
       openAutoFilter(nCol, nRow, ePos);
@@ -503,6 +542,15 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
           cur = h?.bBorder ? (py < g.gy ? 'col-resize' : 'row-resize') : 'default';
         } else if (onFillHandle(e.clientX, e.clientY)) cur = 'crosshair';
         if (cur !== cursorStyle) setCursorStyle(cur);
+        // a note under the mouse shows its caption (ScGridWindow::RequestHelp, ShowNoteMarker)
+        const bCells = px >= g.gx && py >= g.gy && !c.noteEdit;
+        const at = bCells ? cellAt(e.clientX, e.clientY) : null;
+        const aPos = at ? new ScAddress(at.nCol, at.nRow, nTab) : null;
+        const pNote = aPos && vd.GetOptions().GetOption(ViewOption.NOTES) ? c.sh.GetDocument().GetNote(aPos) : null;
+        const ov = c.noteOverlay;
+        if (pNote && !pNote.IsCaptionShown()) {
+          if (!ov || (!ov.aPos.equals(aPos!) && !ov.bKeyboard)) { c.noteOverlay = { aPos: aPos!, bKeyboard: false }; schedule(); }
+        } else if (ov && !ov.bKeyboard) { c.noteOverlay = null; schedule(); }
         return;
       }
       if (d.kind === 'resize') {
@@ -761,6 +809,16 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
       return;
     }
     if (e.key === 'F2' && !e.shiftKey && !mod && !e.altKey) { e.preventDefault(); c.startEdit(undefined, 'cell'); return; }
+    // Ctrl+F1: the cursor's note shown until the next key (ScGridWindow::KeyInput, ShowNoteMarker by keyboard)
+    if (e.key === 'F1' && mod && !e.shiftKey && !e.altKey) {
+      e.preventDefault();
+      const aPos = new ScAddress(vd.GetCurX(), vd.GetCurY(), vd.CurrentTabForData());
+      const pNote = c.sh.GetDocument().GetNote(aPos);
+      c.noteOverlay = pNote && !pNote.IsCaptionShown() ? { aPos, bKeyboard: true } : null;
+      schedule();
+      return;
+    }
+    if (c.noteOverlay?.bKeyboard) { c.noteOverlay = null; schedule(); }
     // Clipboard shortcuts must stay native: only they carry the permission to touch the clipboard.
     if (mod && !e.altKey && ['KeyC', 'KeyX', 'KeyV'].includes(e.code) && !(e.shiftKey && e.code === 'KeyV')) return;
     const cmd = commandForKeyEvent(e.nativeEvent)?.cmd;
@@ -876,6 +934,29 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
           <div className="validity-help" role="tooltip" data-testid="validity-help" style={{ left: r.x + p.X + rSizeXPix + 4, top: r.y + p.Y + rSizeYPix + 4 }}>
             {inp.aTitle && <strong>{inp.aTitle}</strong>}{inp.aMsg}
           </div>
+        );
+      })()}
+      {c.noteEdit && (() => {
+        // the note's caption in text edit (FuText on the caption object)
+        const vd = v();
+        const ne = c.noteEdit;
+        if (ne.aPos.Tab() !== vd.CurrentTabForData()) return null;
+        const ePos = vd.GetActivePart();
+        const r = paneRect(ePos);
+        const cap = GetNoteCaption(vd, ePos, ne.aPos, r.w, r.h, c.measurer, false, ne.text);
+        if (!cap) return null;
+        return (
+          <textarea
+            className="note-editor" data-testid="note-editor" aria-label={t('calc.noteEditor')} autoFocus spellCheck={false}
+            style={{
+              left: r.x + cap.x, top: r.y + cap.y, width: cap.w, height: cap.h, padding: cap.nTextDist, background: NOTE_COLORS.fill,
+              font: `${cap.nFontPx}px "Liberation Sans", sans-serif`, lineHeight: `${cap.nLineHeight}px`,
+            }}
+            value={ne.text}
+            onChange={(ev) => { ne.text = ev.currentTarget.value; c.notify(); }}
+            onBlur={() => c.StopNoteEdit()}
+            onKeyDown={(ev) => { if (ev.key === 'Escape') { ev.preventDefault(); c.StopNoteEdit(); c.focusEditor(); } }}
+          />
         );
       })()}
       {ctxMenu && <ContextMenu c={c} name={ctxMenu.name} x={ctxMenu.x} y={ctxMenu.y} close={() => { setCtxMenu(null); c.focusEditor(); }} />}

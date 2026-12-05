@@ -113,6 +113,8 @@ export class ScRangeList {
   }
 
   /** The bounding range of all ranges (Combine). */
+  /** The first range containing an address (Find). */
+  Find(rAdr: ScAddress): ScRange | null { return this.maRanges.find((r) => r.Contains(rAdr)) ?? null; }
   Combine(): ScRange {
     if (!this.maRanges.length) return ScRange.Invalid();
     const r = this.maRanges[0]!.clone();

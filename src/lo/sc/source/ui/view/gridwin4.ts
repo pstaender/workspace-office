@@ -9,17 +9,22 @@
 // AutoFill and of a reference being picked (UpdateDragRectOverlay), the formula's references in
 // their colours (the range finder, PaintRangeFinder) and the marquee of copied cells
 // (UpdateCopySourceOverlay), in the page break mode the print ranges with their page breaks and
-// page numbers (DrawPagePreview), and the AutoFilter and validity list buttons (DrawButtons, with
-// ScDPFieldButton's popup button from sc/source/ui/cctrl/dpcontrol.cxx). Left out: drawing
-// objects, the page break lines of the normal view, notes, the visible formula marks, the pivot
-// table buttons and the LibreOfficeKit tile painting.
-import { ScRange, type SCCOL, type SCROW } from '../../../inc/address.ts';
+// page numbers (DrawPagePreview), the AutoFilter and validity list buttons (DrawButtons, with
+// ScDPFieldButton's popup button from sc/source/ui/cctrl/dpcontrol.cxx), the note marks
+// (ScOutputData::DrawNoteMarks), and in place of the drawing layer the note captions: those of
+// shown notes and the temporary one of the note under the mouse (ScNoteOverlay, with the author
+// and date as ScNoteUtil::CreateTempCaption puts them). Left out: other drawing objects, the page
+// break lines of the normal view, the visible formula marks, the pivot table buttons and the
+// LibreOfficeKit tile painting.
+import { ScRange, type ScAddress, type SCCOL, type SCROW } from '../../../inc/address.ts';
+import { ScCaptionCreator, SC_NOTECAPTION_BORDERDIST_TEMP, SC_NOTECAPTION_HEIGHT, SC_NOTECAPTION_MAXWIDTH_TEMP, SC_NOTECAPTION_SHADOWDIST, SC_NOTECAPTION_TEXTDIST, SC_NOTECAPTION_WIDTH, type NoteEntry } from '../../core/data/postit.ts';
 import { ScTableInfo } from '../../../inc/fillinfo.ts';
 import { ScQueryParam } from '../../../inc/queryparam.ts';
 import { ScDBDataPortion, type ScDBData } from '../../core/tool/dbdata.ts';
 import { ViewOption } from '../../../inc/viewopti.ts';
 import { FillInfo } from '../../core/data/fillinfo.ts';
-import { cssFont, type TextMeasurer } from '../../../../vcl/source/outdev/text.ts';
+import { cssFont, type FontDesc, type TextMeasurer } from '../../../../vcl/source/outdev/text.ts';
+import { ScRangeList } from '../../../inc/rangelst.ts';
 import { ScBreakType } from '../../../inc/global.ts';
 import type { ScPageBreakData } from '../docshell/pagedata.ts';
 import { ScOutputData, ScOutputType, type ScRenderContext } from './output.ts';
@@ -44,6 +49,13 @@ export interface ScGridWindowOverlays {
   pageBreakMode?: { pPageData: ScPageBreakData | null; aPageStr: string } | null;
   /** The cell showing the validity list's button (aListValPos while bListValButton). */
   listValPos?: { nCol: SCCOL; nRow: SCROW } | null;
+  /** The note shown temporarily (ScGridWindow's mpNoteOverlay, under the mouse or Ctrl+F1). */
+  noteOverlay?: ScAddress | null;
+  /** The note being edited: its caption is painted without text (the editor shows it), sized for noteEditText. */
+  noteEdit?: ScAddress | null;
+  noteEditText?: string;
+  /** Formats a note's date for the temporary caption (the stored date is ISO 8601). */
+  formatNoteDate?: (rDate: string) => string;
 }
 
 export interface ScGridColors { doc: string; grid: string; selection: string; selectionBorder: string; cursor: string; handle: string; buttonFace: string; buttonLine: string; buttonText: string }
@@ -135,6 +147,15 @@ export function DrawPane(ctx: ScRenderContext, rViewData: ScViewData, eWhich: Sc
 
   if (o.pageBreakMode?.pPageData) DrawPagePreview(ctx, rViewData, eWhich, nX1, nY1, nX2, nY2, nPaneX, nPaneY, nPaneW, nPaneH, o.pageBreakMode.pPageData, o.pageBreakMode.aPageStr, pMeasurer);
   DrawButtons(ctx, rViewData, eWhich, nX1, nX2, aTabInfo, nPaneX, nPaneY, colors, o.listValPos ?? null);
+
+  // Show Note Mark
+  if (rOpts.GetOption(ViewOption.NOTES)) {
+    aOutputData.maZoomX = rViewData.GetZoomX();
+    aOutputData.DrawNoteMarks();
+  }
+
+  // the note captions (the drawing layer's)
+  DrawNoteCaptions(ctx, rViewData, eWhich, nX1, nY1, nX2, nY2, nPaneX, nPaneY, nPaneW, nPaneH, pMeasurer, o);
 
   // --- overlays ---
   const rect = (r: ScRange) => { const p = GetRangePixelRect(rViewData, r, eWhich); return { x: p.x + nPaneX, y: p.y + nPaneY, w: p.w, h: p.h }; };
@@ -490,4 +511,188 @@ function NullContext(): ScRenderContext {
     save: nop, restore: nop, beginPath: nop, closePath: nop, rect: nop, clip: nop, fill: nop, stroke: nop, moveTo: nop, lineTo: nop,
     fillRect: nop, fillText: nop, translate: nop, scale: nop, setLineDash: nop,
   };
+}
+
+/** The colours of note captions: the fill (svtools::CALCNOTESBACKGROUND), the line and the shadow (COL_GRAY). */
+export const NOTE_COLORS = { fill: '#ffffc0', line: '#000000', shadow: '#808080', text: '#000000' };
+/** The font of note captions: the default cell font (the Note drawing style takes it). */
+const NOTE_FONT: FontDesc = { family: 'Liberation Sans', size: 200, bold: false, italic: false };
+/** 1/100 mm in twips. */
+const HMM_TO_TWIPS = 1440 / 2540;
+
+/** A note caption in a pane's pixels: its text rectangle, its tail, and its lines of text. */
+export interface ScNoteCaption {
+  x: number; y: number; w: number; h: number;
+  nTailX: number; nTailY: number;
+  /** The text's distance to the rectangle's edges. */
+  nTextDist: number;
+  /** The lines (bold for the author and date of a temporary caption) and their height. */
+  aLines: { text: string; bold: boolean }[];
+  nLineHeight: number;
+  nAscent: number;
+  /** The font size in pixels. */
+  nFontPx: number;
+}
+
+/** Breaks a paragraph into lines that fit nWidth twips, at spaces where possible. */
+function WrapText(rText: string, aFont: FontDesc, nWidth: number, pMeasurer: TextMeasurer): string[] {
+  const aLines: string[] = [];
+  for (const aPara of rText.split('\n')) {
+    let aLine = '';
+    for (const aWord of aPara.split(/(?<= )/)) {
+      if (!aLine || pMeasurer.GetTextWidth(aFont, aLine + aWord) <= nWidth) { aLine += aWord; continue; }
+      aLines.push(aLine.trimEnd());
+      aLine = aWord;
+      // a word wider than the line breaks anywhere
+      while (aLine.length > 1 && pMeasurer.GetTextWidth(aFont, aLine) > nWidth) {
+        let n = aLine.length - 1;
+        while (n > 1 && pMeasurer.GetTextWidth(aFont, aLine.slice(0, n)) > nWidth) n--;
+        aLines.push(aLine.slice(0, n));
+        aLine = aLine.slice(n);
+      }
+    }
+    aLines.push(aLine.trimEnd());
+  }
+  return aLines;
+}
+
+/**
+ * The caption of a cell's note in a pane (nPaneW × nPaneH pixels): a shown note's (bTemp false) is
+ * SC_NOTECAPTION_WIDTH wide with its height growing with the text, placed next to the cell in the
+ * sheet (ScPostIt::CreateCaptionFromInitData with the default position); a temporary one
+ * (ScNoteUtil::CreateTempCaption) grows in width too, starts with the author and date, and is kept
+ * inside the pane. rText replaces the note's text (the text being edited).
+ */
+export function GetNoteCaption(rViewData: ScViewData, eWhich: ScSplitPos, rPos: ScAddress, nPaneW: number, nPaneH: number, pMeasurer: TextMeasurer, bTemp: boolean, rText?: string, formatDate?: (rDate: string) => string): ScNoteCaption | null {
+  const rDoc = rViewData.GetDocument();
+  const pNote = rDoc.GetNote(rPos);
+  if (!pNote && rText === undefined) return null;
+  const nPPTX = rViewData.GetPPTX(), nPPTY = rViewData.GetPPTY();
+  const fScale = HMM_TO_TWIPS * nPPTX;
+  const hmm = (n: number) => Math.round(n * fScale);
+
+  // the cell's rectangle (ScDrawLayer::GetCellRect with the merged area)
+  const p = rViewData.GetScrPos(rPos.Col(), rPos.Row(), eWhich, true);
+  const { rSizeXPix, rSizeYPix } = rViewData.GetMergeSizePixel(rPos.Col(), rPos.Row());
+  const aCellRect = { Left: p.X, Top: p.Y, Right: p.X + rSizeXPix - 1, Bottom: p.Y + rSizeYPix - 1 };
+
+  // the text
+  const aLines: { text: string; bold: boolean }[] = [];
+  let aText = rText ?? pNote!.GetText();
+  const nTextDist = hmm(SC_NOTECAPTION_TEXTDIST);
+  let nWidth: number;
+  const aBoldFont = { ...NOTE_FONT, bold: true };
+  if (bTemp) {
+    // adjust caption size to text size
+    const nVisW = nPaneW - 2 * hmm(SC_NOTECAPTION_BORDERDIST_TEMP);
+    const nMaxWidth = Math.min(nVisW * 2 / 3, hmm(SC_NOTECAPTION_MAXWIDTH_TEMP));
+    const nMaxText = Math.max(1, (nMaxWidth - 2 * nTextDist) / nPPTX);
+    // Office.Calc/Content/Display/NoteAuthor: the author and date in bold, then a rule
+    const aUser = pNote ? pNote.GetAuthor() + (pNote.GetDate() ? ', ' + (formatDate ? formatDate(pNote.GetDate()) : pNote.GetDate()) : '') : '';
+    const aUserLines = aUser ? WrapText(aUser, aBoldFont, nMaxText, pMeasurer) : [];
+    if (aUser) aText = '--------\n' + aText;
+    const aTextLines = WrapText(aText, NOTE_FONT, nMaxText, pMeasurer);
+    let nMax = 0;
+    for (const l of aUserLines) nMax = Math.max(nMax, pMeasurer.GetTextWidth(aBoldFont, l));
+    for (const l of aTextLines) nMax = Math.max(nMax, pMeasurer.GetTextWidth(NOTE_FONT, l));
+    nWidth = Math.min(nMaxWidth, Math.max(hmm(SC_NOTECAPTION_WIDTH), Math.ceil(nMax * nPPTX) + 2 * nTextDist + 1));
+    for (const l of aUserLines) aLines.push({ text: l, bold: true });
+    for (const l of aTextLines) aLines.push({ text: l, bold: false });
+  } else {
+    nWidth = hmm(SC_NOTECAPTION_WIDTH);
+    for (const l of WrapText(aText, NOTE_FONT, Math.max(1, (nWidth - 2 * nTextDist) / nPPTX), pMeasurer)) aLines.push({ text: l, bold: false });
+  }
+  const m = pMeasurer.GetFontMetric(NOTE_FONT);
+  const nLineHeight = Math.ceil((m.ascent + m.descent) * nPPTY);
+  const nTextHeight = aLines.length * nLineHeight + 2 * nTextDist;
+  const nHeight = bTemp ? nTextHeight : Math.max(hmm(SC_NOTECAPTION_HEIGHT), nTextHeight);
+
+  const aCreator = new ScCaptionCreator(aCellRect, rDoc.IsLayoutRTL(rPos.Tab()), nWidth, nHeight, false, fScale);
+  if (bTemp) {
+    // move caption into visible area
+    const d = hmm(SC_NOTECAPTION_BORDERDIST_TEMP);
+    aCreator.AutoPlaceCaption({ Left: d, Top: d, Right: nPaneW - 1 - d, Bottom: nPaneH - 1 - d });
+  } else {
+    // the page: from the sheet's first cell
+    const nLeft = -rViewData.GetColPixelOffset(rViewData.GetPosX(WhichH(eWhich))), nTop = -rViewData.GetRowPixelOffset(rViewData.GetPosY(WhichV(eWhich)));
+    aCreator.AutoPlaceCaption({ Left: nLeft, Top: nTop, Right: nLeft + 0x3fffffff, Bottom: nTop + 0x3fffffff });
+  }
+  const r = aCreator.maCaptRect;
+  return {
+    x: r.Left, y: r.Top, w: r.Right - r.Left + 1, h: r.Bottom - r.Top + 1, nTailX: aCreator.maTailPos.X, nTailY: aCreator.maTailPos.Y,
+    nTextDist, aLines, nLineHeight, nAscent: Math.round(m.ascent * nPPTY), nFontPx: NOTE_FONT.size * nPPTY,
+  };
+}
+
+/** Paints a caption: its tail line with the arrow at the cell, the shadow, the box and the text. */
+export function PaintNoteCaption(ctx: ScRenderContext, c: ScNoteCaption, nOffX: number, nOffY: number, fScale: number, bText = true): void {
+  const x = c.x + nOffX, y = c.y + nOffY;
+  const tx = c.nTailX + nOffX, ty = c.nTailY + nOffY;
+  // the tail from the nearest point of the box (SdrCaptionEscDir::BestFit)
+  const sx = Math.min(Math.max(tx, x), x + c.w - 1), sy = Math.min(Math.max(ty, y + Math.min(c.h / 2, 10)), y + c.h - 1);
+  ctx.save();
+  ctx.strokeStyle = NOTE_COLORS.line;
+  ctx.fillStyle = NOTE_COLORS.line;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(sx + 0.5, sy + 0.5);
+  ctx.lineTo(tx + 0.5, ty + 0.5);
+  ctx.stroke();
+  // the line start: a triangle 200 (1/100 mm) wide at the tail
+  const nArrow = Math.max(4, 200 * fScale);
+  const a = Math.atan2(sy - ty, sx - tx);
+  ctx.beginPath();
+  ctx.moveTo(tx + 0.5, ty + 0.5);
+  ctx.lineTo(tx + 0.5 + Math.cos(a + 0.33) * nArrow * 1.5, ty + 0.5 + Math.sin(a + 0.33) * nArrow * 1.5);
+  ctx.lineTo(tx + 0.5 + Math.cos(a - 0.33) * nArrow * 1.5, ty + 0.5 + Math.sin(a - 0.33) * nArrow * 1.5);
+  ctx.closePath();
+  ctx.fill();
+  // the shadow and the box
+  const nShadow = Math.max(1, Math.round(SC_NOTECAPTION_SHADOWDIST * fScale));
+  ctx.fillStyle = NOTE_COLORS.shadow;
+  ctx.fillRect(x + nShadow, y + nShadow, c.w, c.h);
+  ctx.fillStyle = NOTE_COLORS.fill;
+  ctx.fillRect(x, y, c.w, c.h);
+  ctx.beginPath();
+  ctx.rect(x + 0.5, y + 0.5, c.w - 1, c.h - 1);
+  ctx.stroke();
+  if (bText) {
+    ctx.beginPath();
+    ctx.rect(x, y, c.w, c.h);
+    ctx.clip();
+    ctx.fillStyle = NOTE_COLORS.text;
+    let nBase = y + c.nTextDist + c.nAscent;
+    for (const l of c.aLines) {
+      ctx.font = cssFont({ ...NOTE_FONT, size: c.nFontPx, bold: l.bold });
+      ctx.fillText(l.text, x + c.nTextDist, nBase);
+      nBase += c.nLineHeight;
+    }
+  }
+  ctx.restore();
+}
+
+/** The captions of the shown notes near the pane's cells, and the temporary caption. */
+function DrawNoteCaptions(ctx: ScRenderContext, rViewData: ScViewData, eWhich: ScSplitPos, nX1: SCCOL, nY1: SCROW, nX2: SCCOL, nY2: SCROW,
+  nPaneX: number, nPaneY: number, nPaneW: number, nPaneH: number, pMeasurer: TextMeasurer, o: ScGridWindowOverlays): void {
+  const rDoc = rViewData.GetDocument();
+  const nTab = rViewData.CurrentTabForData();
+  const fScale = HMM_TO_TWIPS * rViewData.GetPPTX();
+  if (!rDoc.HasTabNotes(nTab) && !o.noteEdit) return;
+  const aNotes: NoteEntry[] = [];
+  // the notes whose captions may reach into the pane (a caption is next to its cell)
+  rDoc.GetNotesInRange(new ScRangeList(new ScRange(Math.max(0, nX1 - 8), Math.max(0, nY1 - 30), nTab, nX2, nY2, nTab)), aNotes);
+  for (const e of aNotes) {
+    if (!e.mpNote.IsCaptionShown() || (o.noteEdit && o.noteEdit.equals(e.maPos)) || rDoc.ColHidden(e.maPos.Col(), nTab) || rDoc.RowHidden(e.maPos.Row(), nTab)) continue;
+    const c = GetNoteCaption(rViewData, eWhich, e.maPos, nPaneW, nPaneH, pMeasurer, false);
+    if (c) PaintNoteCaption(ctx, c, nPaneX, nPaneY, fScale);
+  }
+  if (o.noteEdit && o.noteEdit.Tab() === nTab) {
+    const c = GetNoteCaption(rViewData, eWhich, o.noteEdit, nPaneW, nPaneH, pMeasurer, false, o.noteEditText ?? '');
+    if (c) PaintNoteCaption(ctx, c, nPaneX, nPaneY, fScale, false);
+  }
+  const t = o.noteOverlay;
+  if (t && t.Tab() === nTab && !(o.noteEdit && o.noteEdit.equals(t)) && !rDoc.GetNote(t)?.IsCaptionShown()) {
+    const c = GetNoteCaption(rViewData, eWhich, t, nPaneW, nPaneH, pMeasurer, true, undefined, o.formatNoteDate);
+    if (c) PaintNoteCaption(ctx, c, nPaneX, nPaneY, fScale);
+  }
 }

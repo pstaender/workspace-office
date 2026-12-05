@@ -2,6 +2,7 @@
 // testSortSingleRow, testSortWithCellFormats) and extended with ScDBDocFunc::Sort with undo and
 // redo, several keys, case sensitivity, sort lists and sorting by columns.
 import { describe, expect, it } from 'vitest';
+import { ScNoteData, ScPostIt } from '../../src/lo/sc/source/core/data/postit.ts';
 import { ScAddress } from '../../src/lo/sc/inc/address.ts';
 import { CELLTYPE_NONE } from '../../src/lo/sc/inc/cellvalue.ts';
 import { ReorderParam, ScSortParam } from '../../src/lo/sc/inc/sortparam.ts';
@@ -37,13 +38,13 @@ describe('Calc sort (table3.cxx, dbdocfun.cxx)', () => {
     const doc = newDoc();
     putAll(doc, { A1: 2, B1: 4, A2: 4, B2: 1, A3: 1, B3: 2, A4: 1, B4: 23 });
     // Insert note in cell B2.
-    doc.SetNote(new ScAddress(1, 1, 0), { maText: 'Hello', maAuthor: 'Jim Bob', maDate: '', mbShown: false });
+    doc.SetNote(new ScAddress(1, 1, 0), note('Hello', 'Jim Bob', '', false));
 
     const aSortData = param(1, 0, 1, 2, [{ nField: 1 }]);
     doc.Sort(0, aSortData, false, true);
     expect(doc.GetValue(1, 0, 0)).toBe(1);
     // check that note is also moved after sorting
-    expect(doc.GetNote(new ScAddress(1, 0, 0))?.maText).toBe('Hello');
+    expect(doc.GetNote(new ScAddress(1, 0, 0))?.GetText()).toBe('Hello');
 
     doc.DeleteAreaTab(0, 0, 1, 9, 0, 0x1ff);
     putAll(doc, { A1: 'Title', A4: 12, A5: 'b', A6: 1, A7: 9, A8: 123 });
@@ -216,3 +217,10 @@ describe('Calc sort (table3.cxx, dbdocfun.cxx)', () => {
     void addr;
   });
 });
+
+/** A note from its text, author, date and shown state. */
+function note(maText: string, maAuthor: string, maDate: string, mbShown: boolean): ScPostIt {
+  const d = new ScNoteData(mbShown);
+  Object.assign(d, { maText, maAuthor, maDate });
+  return new ScPostIt(null, null, d, false);
+}

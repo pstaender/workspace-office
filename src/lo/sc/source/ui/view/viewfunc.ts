@@ -3,6 +3,7 @@
 // @upstream sc/source/ui/view/viewfunc.cxx partial
 // @upstream sc/source/ui/view/viewfun2.cxx partial
 // @upstream sc/source/ui/view/viewfun3.cxx partial
+// @upstream sc/source/ui/view/viewfun6.cxx partial
 // ScViewFunc: the view's editing functions on the selection, which hand the work to ScDocFunc
 // (with undo): entering data, deleting contents, applying attributes and cell styles, number
 // formats, inserting and deleting cells, rows and columns, column widths and row heights, and
@@ -14,7 +15,9 @@
 // its undo), without drawing objects, links, transposed or skipped-empty pastes of filtered
 // rows, and the paste mode's insert/shift options. From viewfun2.cxx also the manual page breaks
 // (InsertPageBreak, DeletePageBreak, RemoveManualBreaks) and the print ranges (SetPrintRanges,
-// without the print named ranges and the LibreOfficeKit callback).
+// without the print named ranges and the LibreOfficeKit callback). The notes' functions of
+// viewfunc.cxx and viewfun6.cxx (SetNoteText, ReplaceNote, ShowNote); EditNote is the web shell's
+// note editor.
 import type { ScValidationData } from '../../core/data/validat.ts';
 import { ScAddress, ScAddressDetails, ScRange, ScRefFlags, type SCCOL, type SCROW, type SCTAB } from '../../../inc/address.ts';
 import { ScRangeList } from '../../../inc/rangelst.ts';
@@ -124,6 +127,22 @@ export class ScViewFunc extends ScTabView {
   // --- number formats (viewfunc.cxx) ---
 
   /** SetNumberFormat: the standard format of a type for the selection. */
+  SetNoteText(rPos: ScAddress, rNoteText: string): void {
+    this.aViewData.GetDocShell().GetDocFunc().SetNoteText(rPos, rNoteText, false);
+  }
+
+  ReplaceNote(rPos: ScAddress, rNoteText: string, pAuthor: string | null, pDate: string | null): void {
+    this.aViewData.GetDocShell().GetDocFunc().ReplaceNote(rPos, rNoteText, pAuthor, pDate, false);
+  }
+
+  /** ScViewFunc::ShowNote (viewfun6.cxx): the cursor's note shown or hidden. */
+  ShowNote(bShow: boolean): void {
+    const rViewData = this.aViewData;
+    const aPos = new ScAddress(rViewData.GetCurX(), rViewData.GetCurY(), rViewData.CurrentTabForData());
+    // show note moved to ScDocFunc, to be able to use it in notesuno.cxx
+    rViewData.GetDocShell().GetDocFunc().ShowNote(aPos, bShow);
+  }
+
   SetNumberFormat(nFormatType: SvNumFormatType): void {
     this.SetNumFmtByStr(GetStandardFormat(nFormatType, 'en-US'));
   }

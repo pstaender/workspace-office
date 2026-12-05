@@ -14,7 +14,7 @@
 // without rich text runs, hyphenation or rotated, stacked and asian vertical text; DrawFrame
 // draws each cell's own border lines (no svx::frame::Array, so line joins and the priority of
 // adjacent borders are simplified, diagonal lines are drawn plainly); conditional formatting,
-// data bars, icon sets, sparklines, shadows, change tracking marks, note marks, the page break
+// data bars, icon sets, sparklines, shadows, change tracking marks, the page break
 // lines of the normal view (the page break mode's gray cells outside the print ranges are kept),
 // the syntax highlighting mode, spell check marks, shrink to fit and tagged PDF are left out.
 import { ScAddress, type SCCOL, type SCROW, type SCSIZE, type SCTAB } from '../../../inc/address.ts';
@@ -372,6 +372,11 @@ export class ScOutputData {
   mnOneY = 1;
   /** The document's background (svtools DOCCOLOR). */
   maDocColor = '#ffffff';
+  /** The view's zoom (maZoomX), for the size of the note marks. */
+  maZoomX = 1;
+  /** The comment indicator's colour (svtools::CALCCOMMENTS) and the grid colour around it (svtools::CALCGRID). */
+  maCommentColor = '#bf819e';
+  maCommentLineColor = '#cccccc';
   mbShowNullValues = true;
   mbShowFormulas = false;
   mbMarkClipped = false;
@@ -698,6 +703,71 @@ export class ScOutputData {
           if (pInfo.mpBLTRLine) diag(pInfo.mpBLTRLine, xL, yB, xR, yT);
         }
         nPosX += nWidth * nLayoutSign;
+      }
+      nPosY += pThisRowInfo.nHeight;
+    }
+  }
+
+  //TODO: moggi Need to check if this can't be written simpler
+  DrawNoteMarks(): void {
+    const ctx = this.mpDev;
+    let nInitPosX = this.mnScrX;
+    if (this.mbLayoutRTL) nInitPosX += this.mnScrW - 1; // always in pixels
+    const nLayoutSign = this.mbLayoutRTL ? -1 : 1;
+
+    let nPosY = this.mnScrY - 1;
+    for (let nArrY = 1; nArrY + 1 < this.mnArrCount; nArrY++) {
+      const pThisRowInfo = this.mpRowInfo[nArrY]!;
+      if (pThisRowInfo.bChanged) {
+        let nPosX = nInitPosX;
+        for (let nX = this.mnX1; nX <= this.mnX2; nX++) {
+          const pInfo = pThisRowInfo.cellInfo(nX);
+          let bIsMerged = false;
+
+          if (nX === this.mnX1 && pInfo.bHOverlapped && !pInfo.bVOverlapped) {
+            // find start of merged cell (upstream's ExtendOverlapped, whose result is not used)
+            bIsMerged = true;
+          }
+
+          if (!this.mpDoc.ColHidden(nX, this.mnTab) && this.mpDoc.GetNote(nX, this.mpRowInfo[nArrY]!.nRowNo, this.mnTab)
+            && (bIsMerged || (!pInfo.bHOverlapped && !pInfo.bVOverlapped))) {
+            ctx.strokeStyle = this.maCommentLineColor;
+            ctx.fillStyle = this.maCommentColor;
+
+            let nMarkX = nPosX + (this.mpRowInfo[0]!.basicCellInfo(nX).nWidth - 1) * nLayoutSign;
+            if (bIsMerged || pInfo.bMerged) {
+              //  if merged, add widths of all cells
+              let nNextX = nX + 1;
+              while (nNextX <= this.mnX2 + 1 && pThisRowInfo.cellInfo(nNextX).bHOverlapped) {
+                nMarkX += this.mpRowInfo[0]!.basicCellInfo(nNextX).nWidth * nLayoutSign;
+                ++nNextX;
+              }
+            }
+            // DPI/ZOOM 100/100 => 6, 100/50 => 4.5, 100/150 => 7.5
+            // DPI/ZOOM 150/100 => 7.5, 150/50 => 6, 150/150 => 9
+            // (Office.Calc/Content/Display/NoteIndicator is 0: the size is calculated dynamically)
+            const fSize = this.maZoomX * 3 + 3;
+            const nSize = Math.trunc(fSize);
+            const aPoints = [
+              { X: this.mbLayoutRTL ? nMarkX + nSize : nMarkX - nSize, Y: nPosY },
+              { X: nMarkX, Y: nPosY },
+              { X: nMarkX, Y: nPosY + nSize },
+            ];
+
+            if (this.mbLayoutRTL ? (nMarkX >= 0) : (nMarkX < this.mnScrX + this.mnScrW)) {
+              ctx.beginPath();
+              ctx.moveTo(aPoints[0]!.X + 0.5, aPoints[0]!.Y + 0.5);
+              ctx.lineTo(aPoints[1]!.X + 0.5, aPoints[1]!.Y + 0.5);
+              ctx.lineTo(aPoints[2]!.X + 0.5, aPoints[2]!.Y + 0.5);
+              ctx.closePath();
+              ctx.fill();
+              ctx.lineWidth = 1;
+              ctx.stroke();
+            }
+          }
+
+          nPosX += this.mpRowInfo[0]!.basicCellInfo(nX).nWidth * nLayoutSign;
+        }
       }
       nPosY += pThisRowInfo.nHeight;
     }

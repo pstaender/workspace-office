@@ -2,15 +2,18 @@
 // @upstream sc/source/ui/inc/undocell.hxx partial
 // @upstream sc/source/ui/undo/undocell.cxx partial
 // The undo actions of single-cell input: ScUndoEnterData (typed input on the selected sheets),
-// ScUndoEnterValue (a value from the API), ScUndoSetCell (any cell content) and ScUndoPageBreak
-// (a manual page break inserted or deleted). Change tracking, the cursor movement of the view,
-// Repeat and the LOK notifications are left out; the other actions of undocell.cxx (cursor
-// attributes, print zoom, thesaurus, notes, detective, range names) are not ported.
+// ScUndoEnterValue (a value from the API), ScUndoSetCell (any cell content), ScUndoPageBreak
+// (a manual page break inserted or deleted), and of cell notes: ScUndoReplaceNote (a note
+// inserted, edited or deleted) and ScUndoShowHideNote. Change tracking, the cursor movement of the
+// view, Repeat, the drawing undo actions of note captions (notes have no caption objects here) and
+// the LOK notifications are left out; the other actions of undocell.cxx (cursor attributes, print
+// zoom, thesaurus, detective, range names) are not ported.
 import { EditTextObject } from '../../../../editeng/source/editeng/editobj.ts';
 import { ScAddress, ScRange } from '../../../inc/address.ts';
 import { CELLTYPE_EDIT, CELLTYPE_FORMULA, CELLTYPE_NONE, CELLTYPE_STRING, CELLTYPE_VALUE, ScCellValue } from '../../../inc/cellvalue.ts';
 import { ScSetStringParam, TextFormatPolicy } from '../../../inc/stringutil.ts';
 import { ScFormulaCell } from '../../core/data/formulacell.ts';
+import { ScPostIt, type ScNoteData } from '../../core/data/postit.ts';
 import type { ScDocShell } from '../docshell/docsh.ts';
 import { ScSimpleUndo } from './undobase.ts';
 
@@ -245,5 +248,109 @@ export class ScUndoPageBreak extends ScSimpleUndo {
     this.BeginRedo();
     this.DoChange(this.bInsert);
     this.EndRedo();
+  }
+}
+
+const STR_UNDO_INSERTNOTE = 'Insert Comment';
+const STR_UNDO_DELETENOTE = 'Delete Comment';
+const STR_UNDO_SHOWNOTE = 'Show Comment';
+const STR_UNDO_HIDENOTE = 'Hide Comment';
+const STR_UNDO_EDITNOTE = 'Edit Comment';
+
+/**
+ * Undo action for inserting, removing, and replacing a cell note. A note's data is null where
+ * upstream's ScNoteData has no caption (no note).
+ */
+export class ScUndoReplaceNote extends ScSimpleUndo {
+  private readonly maPos: ScAddress;
+  private readonly maOldData: ScNoteData | null = null;
+  private readonly maNewData: ScNoteData | null = null;
+
+  /**
+   * ScUndoReplaceNote( rDocSh, rPos, rNoteData, bInsert ): a note inserted or removed;
+   * ScUndoReplaceNote( rDocSh, rPos, aOldData, aNewData ): a note replaced.
+   */
+  constructor(rDocSh: ScDocShell, rPos: ScAddress, rNoteData: ScNoteData | null, bInsert: boolean | ScNoteData | null) {
+    super(rDocSh);
+    this.maPos = rPos;
+    if (typeof bInsert === 'boolean') {
+      if (bInsert) this.maNewData = rNoteData;
+      else this.maOldData = rNoteData;
+    } else {
+      this.maOldData = rNoteData;
+      this.maNewData = bInsert;
+    }
+  }
+
+  override Undo(): void {
+    this.BeginUndo();
+    /*  Undo insert -> remove new note.
+        Undo remove -> insert old note.
+        Undo replace -> remove new note, insert old note. */
+    this.DoRemoveNote(this.maNewData);
+    this.DoInsertNote(this.maOldData);
+    this.rDocShell.PostPaintCell(this.maPos);
+    this.EndUndo();
+  }
+
+  override Redo(): void {
+    this.BeginRedo();
+    /*  Redo insert -> insert new note.
+        Redo remove -> remove old note.
+        Redo replace -> remove old note, insert new note. */
+    this.DoRemoveNote(this.maOldData);
+    this.DoInsertNote(this.maNewData);
+    this.rDocShell.PostPaintCell(this.maPos);
+    this.EndRedo();
+  }
+
+  override GetComment(): string {
+    return this.maNewData ? (this.maOldData ? STR_UNDO_EDITNOTE : STR_UNDO_INSERTNOTE) : STR_UNDO_DELETENOTE;
+  }
+
+  private DoInsertNote(rNoteData: ScNoteData | null): void {
+    if (rNoteData) {
+      const rDoc = this.rDocShell.GetDocument();
+      const pNote = new ScPostIt(rDoc, this.maPos, rNoteData.Clone(), false);
+      rDoc.SetNote(this.maPos, pNote);
+    }
+  }
+
+  private DoRemoveNote(rNoteData: ScNoteData | null): void {
+    if (!rNoteData) return;
+    const rDoc = this.rDocShell.GetDocument();
+    rDoc.ReleaseNote(this.maPos);
+  }
+}
+
+/** Undo action for showing or hiding a cell note caption. */
+export class ScUndoShowHideNote extends ScSimpleUndo {
+  private readonly maPos: ScAddress;
+  private readonly mbShown: boolean;
+
+  constructor(rDocSh: ScDocShell, rPos: ScAddress, bShow: boolean) {
+    super(rDocSh);
+    this.maPos = rPos;
+    this.mbShown = bShow;
+  }
+
+  override Undo(): void {
+    this.BeginUndo();
+    const pNote = this.rDocShell.GetDocument().GetNote(this.maPos);
+    if (pNote) pNote.ShowCaption(this.maPos, !this.mbShown);
+    this.rDocShell.PostPaintCell(this.maPos);
+    this.EndUndo();
+  }
+
+  override Redo(): void {
+    this.BeginRedo();
+    const pNote = this.rDocShell.GetDocument().GetNote(this.maPos);
+    if (pNote) pNote.ShowCaption(this.maPos, this.mbShown);
+    this.rDocShell.PostPaintCell(this.maPos);
+    this.EndRedo();
+  }
+
+  override GetComment(): string {
+    return this.mbShown ? STR_UNDO_SHOWNOTE : STR_UNDO_HIDENOTE;
   }
 }

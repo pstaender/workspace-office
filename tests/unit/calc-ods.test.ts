@@ -1,6 +1,7 @@
 // ODS import and export: round trips and upstream's test documents (sc/qa/unit/data/ods).
 import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
+import { ScNoteData, ScPostIt } from '../../src/lo/sc/source/core/data/postit.ts';
 import { ScAddress, ScRange } from '../../src/lo/sc/inc/address.ts';
 import { HFText } from '../../src/lo/sc/inc/stlpool.ts';
 import { SfxStyleFamily } from '../../src/lo/sc/inc/stlsheet.ts';
@@ -35,7 +36,7 @@ function sample(): ScDocShell {
   doc.SetManualHeight(4, 4, 0, true);
   doc.SetColHidden(5, 5, 0, true);
   doc.SetTabBgColor(1, '#ff0000');
-  doc.SetNote(A(0, 0), { maText: 'a note', maAuthor: 'me', maDate: '2024-01-01', mbShown: false });
+  doc.SetNote(A(0, 0), note('a note', 'me', '2024-01-01', false));
   doc.GetRangeName()!.insert(new ScRangeData(doc, 'MyRange', '$Sheet1.$A$1:$A$2', A(0, 0), undefined, FormulaGrammar.GRAM_NATIVE));
   const page = doc.GetStyleSheetPool().Find('Default', SfxStyleFamily.Page)!;
   page.SetItemSet({ ...page.GetItemSet(), ATTR_PAGE: { bLandscape: true, eUse: 'All', eNumType: '1' }, ATTR_PAGE_SIZE: { nWidth: 16838, nHeight: 11906 }, ATTR_PAGE_GRID: true, ATTR_PAGE_SCALETO: { nWidth: 1, nHeight: 2 }, ATTR_PAGE_HORCENTER: true });
@@ -68,7 +69,7 @@ describe('ODS round trip', () => {
     expect(doc.GetRowHeight(4, 0)).toBe(600);
     expect(doc.ColHidden(5, 0)).toBe(true);
     expect(doc.GetTabBgColor(1)).toBe('#ff0000');
-    expect(doc.GetNote(A(0, 0))).toEqual({ maText: 'a note', maAuthor: 'me', maDate: '2024-01-01', mbShown: false });
+    expect(doc.GetNote(A(0, 0))?.GetNoteData()).toEqual({ maText: 'a note', maAuthor: 'me', maDate: '2024-01-01', mbShown: false });
     expect(doc.GetRangeName()!.findByUpperName('MYRANGE')!.GetSymbol(FormulaGrammar.GRAM_NATIVE)).toBe('$Sheet1.$A$1:$A$2');
     const page = doc.GetStyleSheetPool().Find('Default', SfxStyleFamily.Page)!;
     expect(page.GetItem('ATTR_PAGE').bLandscape).toBe(true);
@@ -161,3 +162,10 @@ describe('assertions of subsequent_filters_test*.cxx', () => {
     expect(doc.GetString(0, 2, 2)).toBe('#DIV/0!');
   });
 });
+
+/** A note from its text, author, date and shown state. */
+function note(maText: string, maAuthor: string, maDate: string, mbShown: boolean): ScPostIt {
+  const d = new ScNoteData(mbShown);
+  Object.assign(d, { maText, maAuthor, maDate });
+  return new ScPostIt(null, null, d, false);
+}

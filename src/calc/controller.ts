@@ -24,6 +24,7 @@ import { ExportXLSX, ImportXLSX } from '@lo/sc/source/filter/oox/xlsx.ts';
 import { ResetFromTemplate } from '@lo/sfx2/source/doc/objcont.ts';
 import type { AutoFilterData } from '@lo/sc/source/ui/view/gridwin.ts';
 import type { ScValidationError } from '@lo/sc/source/core/data/validat.ts';
+import { SetUserFullName } from '@lo/sc/source/core/data/postit.ts';
 import { CheckValidity } from './datacommands.ts';
 
 export type DialogId = ShellDialogId | 'formatcells' | 'insertcells' | 'deletecells' | 'deletecontents' | 'rowheight' | 'colwidth'
@@ -100,6 +101,10 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
   /** The conditional format the Condition dialog edits (0 for a new one). */
   condFormatKey = 0;
   validityError: { err: ScValidationError; resolve: (bOk: boolean) => void } | null = null;
+  /** The note shown temporarily (ScGridWindow's note overlay): under the mouse, or by Ctrl+F1. */
+  noteOverlay: { aPos: ScAddress; bKeyboard: boolean } | null = null;
+  /** The note being edited (ScViewFunc::EditNote, FuText's text edit of the caption) and its text. */
+  noteEdit: { aPos: ScAddress; text: string; bNew: boolean } | null = null;
   /** The AutoFilter popup: its data and where it opens (the button's cell, in the grid's pixels). */
   autoFilter: { data: AutoFilterData; x: number; y: number; w: number } | null = null;
   /** Set by the grid window: opens the AutoFilter popup of a cell (Alt+Down on a button cell). */
@@ -117,6 +122,7 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
 
   constructor() {
     super(CALC);
+    SetUserFullName(this.userFullName);
     this.viewOptions = ScViewOptions.fromJSON(this.readSetting(LS_VIEW));
     this.inputOptions = Object.assign(new ScInputOptions(), this.readSetting(LS_INPUT) ?? {});
     this.appOptions = Object.assign(new ScAppOptions(), this.readSetting(LS_APP) ?? {});
@@ -159,7 +165,43 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
 
   get document(): ScDocShell { return this.sh; }
 
+  protected override authorChanged(): void { SetUserFullName(this.userFullName); }
+
+  // --- notes ---
+
+  /**
+   * ScViewFunc::EditNote: the cursor's note (a new one if it has none) opens in its caption for
+   * editing; StopNoteEdit ends it.
+   */
+  EditNote(): void {
+    if (this.edit) this.commitEdit('none');
+    const vd = this.view.GetViewData();
+    const aPos = new ScAddress(vd.GetCurX(), vd.GetCurY(), vd.CurrentTabForData());
+    const pNote = this.sh.GetDocument().GetNote(aPos);
+    // hide temporary note caption
+    this.noteOverlay = null;
+    this.noteEdit = { aPos, text: pNote?.GetText() ?? '', bNew: !pNote };
+    this.notify();
+  }
+
+  /**
+   * FuText::StopEditMode for a note: the text replaces the note's (an empty text removes it), with
+   * the date stamped anew and the author kept (ScPostIt::AutoStamp); nothing changes if the text
+   * did not (bCancel drops the edit).
+   */
+  StopNoteEdit(bCancel = false): void {
+    const e = this.noteEdit;
+    if (!e) return;
+    this.noteEdit = null;
+    const pNote = this.sh.GetDocument().GetNote(e.aPos);
+    const aOld = pNote?.GetText() ?? '';
+    if (!bCancel && e.text !== aOld) this.view.ReplaceNote(e.aPos, e.text, pNote ? pNote.GetAuthor() : null, null);
+    this.notify();
+  }
+
   protected installDocument(doc: ScDocShell): void {
+    this.noteEdit = null;
+    this.noteOverlay = null;
     this.edit = null;
     this.rangeFinder = null;
     this.copySource = null;
