@@ -28,6 +28,7 @@ import { ScRangeList } from '../../../inc/rangelst.ts';
 import { ScBreakType } from '../../../inc/global.ts';
 import type { ScPageBreakData } from '../docshell/pagedata.ts';
 import { ScOutputData, ScOutputType, type ScRenderContext } from './output.ts';
+import type { SpellCheckContext } from './spellcheckcontext.ts';
 import { ScFillMode, ScRefType, WhichH, WhichV, type ScSplitPos, type ScViewData } from './viewdata.ts';
 
 /** A range shown in a colour (the range finder's references, ScRangeFindData). */
@@ -56,6 +57,8 @@ export interface ScGridWindowOverlays {
   noteEditText?: string;
   /** Formats a note's date for the temporary caption (the stored date is ISO 8601). */
   formatNoteDate?: (rDate: string) => string;
+  /** The automatic spell checking's misspelled words (mpSpellCheckCxt; null: off). */
+  spellCheckCxt?: SpellCheckContext | null;
 }
 
 export interface ScGridColors { doc: string; grid: string; selection: string; selectionBorder: string; cursor: string; handle: string; buttonFace: string; buttonLine: string; buttonText: string }
@@ -130,6 +133,7 @@ export function DrawPane(ctx: ScRenderContext, rViewData: ScViewData, eWhich: Sc
   aOutputData.SetSyntaxMode(rOpts.GetOption(ViewOption.SYNTAX));
   aOutputData.SetMarkClipped(true); // Office.Calc/Content/Display/ClipMarks
   if (o.editCell) aOutputData.SetEditCell(o.editCell.nCol, o.editCell.nRow);
+  aOutputData.SetSpellCheckContext(o.spellCheckCxt ?? null);
   // SetPagebreakMode also initializes bPrinted Flags
   if (o.pageBreakMode) aOutputData.SetPagebreakMode(o.pageBreakMode.pPageData);
 

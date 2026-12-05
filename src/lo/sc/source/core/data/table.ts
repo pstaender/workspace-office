@@ -181,6 +181,35 @@ export class ScTable {
 
   GetAllocatedColumnsCount(): number { return this.aCol.length; }
 
+  /**
+   * GetNextSpellingCell (table4.cxx): the next text cell after (rCol, rRow), column by column;
+   * (MaxRow()+2) restarts at A1. True also at the end of the allocated columns (rCol beyond them).
+   */
+  GetNextSpellingCell(rCol: SCCOL, rRow: SCROW, bInSel: boolean, rMark: ScMarkData): { bFound: boolean; rCol: SCCOL; rRow: SCROW } {
+    if (rRow === this.rDocument.MaxRow() + 2) {
+      // end of table
+      rRow = 0;
+      rCol = 0;
+    } else {
+      rRow++;
+      if (rRow === this.rDocument.MaxRow() + 1) {
+        rCol++;
+        rRow = 0;
+      }
+    }
+    if (rCol === this.rDocument.MaxCol() + 1) return { bFound: true, rCol, rRow };
+    for (;;) {
+      if (!this.ValidCol(rCol)) return { bFound: true, rCol, rRow };
+      if (rCol >= this.GetAllocatedColumnsCount()) return { bFound: true, rCol, rRow };
+      const r = this.aCol[rCol]!.GetNextSpellingCell(rRow, bInSel, rMark);
+      rRow = r.nRow;
+      if (r.bFound) return { bFound: true, rCol, rRow };
+      /*else (rRow == rDocument.MaxRow()+1) */
+      rCol++;
+      rRow = 0;
+    }
+  }
+
   CreateColumnIfNotExists(nScCol: SCCOL): ScColumn {
     while (this.aCol.length <= nScCol) this.aCol.push(new ScColumn(this.rDocument, this.aCol.length, this.nTab));
     return this.aCol[nScCol]!;

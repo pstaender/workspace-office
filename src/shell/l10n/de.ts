@@ -1396,6 +1396,7 @@ const de: Catalogue = {
   "calc.opt.separatorsHint": "Es werden die Trennzeichen von Calc verwendet; andere sind noch nicht verfügbar.",
   "calc.print.title": "Drucken",
   "calc.pagebreak.page": "Seite %1",
+  "calc.spell.complete": "Die Rechtschreibprüfung dieser Tabelle ist abgeschlossen.",
   "calc.print.print": "Drucken",
   "calc.print.content": "Inhalt drucken",
   "calc.print.allSheets": "Alle Tabellen",

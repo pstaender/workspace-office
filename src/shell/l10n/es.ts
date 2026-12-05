@@ -246,6 +246,7 @@ const es: Catalogue = {
   "calc.page.scale.pages": "Ajustar los intervalos de impresión al número de páginas", "calc.page.scaleFactor": "Factor de escala (%)",
   "calc.hf.title": "Cabeceras/Pies de página: {style}", "calc.hf.variant.HEADERFIRST": "Cabecera de primera página", "calc.hf.variant.FOOTERFIRST": "Pie de primera página",
   "calc.pr.printRangeMode": "Tipo de intervalo de impresión", "calc.pr.invalid": "Intervalo no válido: {range}",
+  "calc.spell.complete": "Se completó la revisión ortográfica de esta hoja.",
   "keys.template.excelWindows": "MS Excel para Windows", "keys.template.excelMac": "MS Excel para Mac",
   "keys.hint.excelWindows": "Los atajos de Microsoft Excel para Windows para las órdenes que tiene Calc; las demás teclas mantienen su valor predeterminado.",
   "keys.hint.excelMac": "Los atajos de Microsoft Excel para Mac para las órdenes que tiene Calc; las demás teclas mantienen su valor predeterminado.",

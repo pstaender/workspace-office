@@ -22,6 +22,12 @@ export function findDictionary(lang: string): DictionaryInfo | undefined {
   return same.find((d) => d.locale.toLowerCase() === `${primary}-${primary}`) ?? same.find((d) => d.locale === 'en-US') ?? same[0];
 }
 
+/** The language of a new document's text: the browser's, as the locale of its dictionary when there is one. */
+export function userLanguage(): string {
+  const lang = (typeof navigator !== 'undefined' && navigator.language) || 'en-US';
+  return findDictionary(lang)?.locale ?? lang;
+}
+
 /** A language's name in the user's language, e.g. "German (Germany)". */
 export function languageName(locale: string): string {
   try {

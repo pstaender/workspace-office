@@ -810,6 +810,14 @@
       "sc/source/ui/inc/printfun.hxx": "2fa314daed79aae9c68bdc256c003d339751f12c",
       "sc/source/ui/view/printfun.cxx": "db6386cba08ee0e9b86966547f50e96547801fa0"
     },
+    "src/lo/sc/source/ui/view/spellcheckcontext.ts": {
+      "sc/inc/spellcheckcontext.hxx": "9d69c44c1e7b52c6f2ca087810c93925da72e360",
+      "sc/source/ui/view/spellcheckcontext.cxx": "a82c113488a164950d4644dc44fa72cd5d0d183b"
+    },
+    "src/lo/sc/source/ui/view/spelleng.ts": {
+      "sc/source/ui/inc/spelleng.hxx": "98baa5c8e46a839e848760a3ddffc2a3a9efacd4",
+      "sc/source/ui/view/spelleng.cxx": "dc926b726e0ca000fc67b103cfaff3f1a159d710"
+    },
     "src/lo/sc/source/ui/view/tabview.ts": {
       "sc/source/ui/inc/tabview.hxx": "a90096bc6799c31b5f14cd88fdd19e14eb4b93e9",
       "sc/source/ui/view/tabview.cxx": "ea6ee8b43e54922dc82358f58977a2ed9a105d2b",

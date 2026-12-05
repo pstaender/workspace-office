@@ -4,7 +4,7 @@ import {
   AppController, LOCAL_LANGUAGETOOL_URL, NOTICE_TIMEOUT, newId, type AppDescription, type AppFileType, type FileHandle, type LanguageToolSettings,
   type PackageImport, type PickerWindow,
 } from '@shell/appcontroller.ts';
-import { readSetting, suiteKey } from '@shell/settings.ts';
+import { readSetting } from '@shell/settings.ts';
 import type { SwTextNode } from '@lo/sw/inc/ndtxt.ts';
 import type { SwTextFormatColl } from '@lo/sw/inc/format.ts';
 import type { SwAttrSet } from '@lo/sw/inc/hintids.ts';
@@ -32,8 +32,8 @@ import { getDefaultTemplate, isBuiltIn, listTemplates, renderThumbnail, setDefau
 import { LoadStylesFromFile, ReaderOptions, type SfxTemplateFlags } from '@lo/sw/source/uibase/app/docsh2.ts';
 import type { ZipEntry } from '@lo/package/source/zipapi/zip.ts';
 import { readZip } from '@lo/package/source/zipapi/zip.ts';
-import { SpellChecker, LANGUAGE_NONE } from '@lo/lingucomponent/source/spellcheck/spell/sspellimp.ts';
-import { findDictionary, isDictionaryCached, languageName, loadDictionary } from '@shell/spell.ts';
+import { LANGUAGE_NONE } from '@lo/lingucomponent/source/spellcheck/spell/sspellimp.ts';
+import { findDictionary, languageName } from '@shell/spell.ts';
 import { findHyphenation, languageToolCompounds, loadHyphenation } from '@shell/hyphenation.ts';
 import { Hyphenator, type HyphenDict } from '@lo/lingucomponent/source/hyphenator/hyphen/hyphenimp.ts';
 import { LANGUAGETOOL_DEFAULT_URL, LanguageToolGrammarChecker } from '@lo/lingucomponent/source/spellcheck/languagetool/languagetoolimp.ts';
@@ -146,9 +146,6 @@ export class Controller extends AppController<SwDoc, Exclude<DialogId, null>, Vi
   protected override authorChanged(): void {
     this.sh.m_pDoc.m_pDocumentRedlineManager.m_sAuthor = this.author;
   }
-  /** The spell checker shared by all documents, and the state of each dictionary by locale. */
-  readonly spell = new SpellChecker();
-  dictionaries = new Map<string, 'loading' | 'ready' | 'error'>();
   /** The hyphenator (LinguMgr::GetHyphenator): its patterns load when a hyphenated paragraph needs them. */
   readonly hyph = (() => {
     const h = new Hyphenator();
@@ -256,7 +253,6 @@ export class Controller extends AppController<SwDoc, Exclude<DialogId, null>, Vi
 
   constructor() {
     super(WRITER);
-    try { for (const w of JSON.parse(readSetting(suiteKey('userwords')) ?? '[]') as string[]) this.spell.AddWord(w); } catch { /* none */ }
     // SvxAutoCorrCfg: the options, the lists of the languages in use, and the spell checker that
     // keeps correctly spelt words from being "corrected" (FnCapitalStartWord).
     initAutoCorrect(navigator.language || 'en-US', (w, l) => (this.spell.hasLanguage(l) ? this.spell.isValid(w, l) ?? undefined : undefined), () => this.notify());
@@ -318,15 +314,18 @@ export class Controller extends AppController<SwDoc, Exclude<DialogId, null>, Vi
 
   // --- spelling (SwView::ExecLingu, the Tools > Language menus and the status bar's language) ---
 
-  /** Tools > Automatic Spell Checking, remembered across sessions. */
-  get onlineSpell(): boolean {
-    try { return readSetting(suiteKey('autospell')) !== 'false'; } catch { return true; }
-  }
-  set onlineSpell(on: boolean) {
-    try { localStorage.setItem(suiteKey('autospell'), String(on)); } catch { /* storage may be unavailable */ }
-    this.sh.m_bOnlineSpell = on;
-    if (on) void this.loadUsedDictionaries(true);
-    this.notify();
+  /** Tools > Automatic Spell Checking (the setting is the shell's). */
+  protected override onlineSpellChanged(on: boolean): void { this.sh.m_bOnlineSpell = on; }
+  /** LanguageTool checks the spelling of its languages instead of the dictionaries. */
+  protected override spellsElsewhere(lang: string): boolean { return !!this.grammar?.hasLocale(lang); }
+  protected override spellingChanged(): void { this.onEdit(); }
+  /** The languages of the document's paragraphs and character attributes. */
+  protected override *usedLanguages(): Iterable<string> {
+    const nodes = this.sh.m_pDoc.GetNodes();
+    for (let n = nodes.GoNext(0); n; n = nodes.GoNext(n.GetIndex())) {
+      yield n.GetAttr('RES_CHRATR_LANGUAGE');
+      for (const h of n.m_aHints) if (h.aAttrs.RES_CHRATR_LANGUAGE) yield h.aAttrs.RES_CHRATR_LANGUAGE;
+    }
   }
 
   /** Tools > Options > LanguageTool changed: the grammar checker starts again with the settings. */
@@ -369,44 +368,6 @@ export class Controller extends AppController<SwDoc, Exclude<DialogId, null>, Vi
     await gc.WhenIdle();
   }
 
-  /** Loads the dictionary for a language (downloading it once); the document is checked again. */
-  async ensureDictionary(lang: string): Promise<void> {
-    if (!lang || lang === LANGUAGE_NONE) return;
-    // LanguageTool checks the spelling of its languages instead.
-    if (this.grammar?.hasLocale(lang)) return;
-    const d = findDictionary(lang);
-    if (!d || this.dictionaries.has(d.locale)) return;
-    this.dictionaries.set(d.locale, 'loading');
-    this.notify();
-    try {
-      this.spell.SetDictionary(d.locale, await loadDictionary(d));
-      this.dictionaries.set(d.locale, 'ready');
-    } catch (e) {
-      this.dictionaries.set(d.locale, 'error');
-      this.setMessage(`The ${d.locale} dictionary could not be loaded: ${(e as Error).message}`);
-    }
-    this.onEdit();
-    this.notify();
-  }
-
-  /**
-   * The dictionaries of the languages the document uses: those already in the browser load by
-   * themselves; others only when asked (`download`), as they may be several megabytes.
-   */
-  async loadUsedDictionaries(download = false): Promise<void> {
-    if (!this.onlineSpell && !download) return;
-    const langs = new Set<string>();
-    const nodes = this.sh.m_pDoc.GetNodes();
-    for (let n = nodes.GoNext(0); n; n = nodes.GoNext(n.GetIndex())) {
-      langs.add(n.GetAttr('RES_CHRATR_LANGUAGE'));
-      for (const h of n.m_aHints) if (h.aAttrs.RES_CHRATR_LANGUAGE) langs.add(h.aAttrs.RES_CHRATR_LANGUAGE);
-    }
-    for (const lang of langs) {
-      const d = findDictionary(lang);
-      if (d && (download || await isDictionaryCached(d))) await this.ensureDictionary(lang);
-    }
-  }
-
   /** Loads the hyphenation patterns of a language (downloading them once); hyphenated text is laid out again. */
   async ensureHyphenation(lang: string): Promise<void> {
     const d = lang && lang !== LANGUAGE_NONE ? findHyphenation(lang) : undefined;
@@ -435,14 +396,6 @@ export class Controller extends AppController<SwDoc, Exclude<DialogId, null>, Vi
     this.sh.SetLanguage(lang, scope ?? (this.sh.HasSelection() ? 'selection' : 'all'));
     void this.ensureDictionary(lang);
     void ensureLists(lang);
-    this.notify();
-  }
-
-  /** Add to Dictionary: the word goes into the user dictionary, kept in this browser. */
-  addToDictionary(word: string): void {
-    this.spell.AddWord(word);
-    try { localStorage.setItem(suiteKey('userwords'), JSON.stringify([...this.spell.m_aUserWords])); } catch { /* storage may be unavailable */ }
-    this.onEdit();
     this.notify();
   }
 

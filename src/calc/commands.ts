@@ -25,6 +25,7 @@ import { DATA_COMMANDS } from './datacommands.ts';
 import { NAME_COMMANDS } from './namecommands.ts';
 import { NOTE_COMMANDS } from './notecommands.ts';
 import { SMALL_COMMANDS } from './smallcommands.ts';
+import { SPELL_COMMANDS } from './spellcommands.ts';
 
 export type Command = ShellCommand<Controller>;
 
@@ -440,6 +441,7 @@ export const COMMANDS: CommandTable<Controller> = {
   ...NAME_COMMANDS,
   ...NOTE_COMMANDS,
   ...SMALL_COMMANDS,
+  ...SPELL_COMMANDS,
   // View
   '.uno:ToggleSheetGrid': {
     exec: (c) => { const v = c.view.GetViewData(); v.SetShowGrid(!v.IsGridMode()); c.notify(); },

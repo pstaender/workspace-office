@@ -18,7 +18,8 @@ import { ScFilterEntries, ScTypedStrData, ScTypedStrDataType } from '../../../in
 import { FormulaGrammar } from '../../../../include/formula/grammar.ts';
 import { ScAddress, type SCCOL, type SCROW, type SCTAB } from '../../../inc/address.ts';
 import { CELLTYPE_EDIT, CELLTYPE_FORMULA, CELLTYPE_NONE, CELLTYPE_STRING, CELLTYPE_VALUE, GetCellType, ScRefCellValue, type CellType, type ScCellData } from '../../../inc/cellvalue.ts';
-import { InsertDeleteFlags, ScGlobal, type HasAttrFlags } from '../../../inc/global.ts';
+import { HasAttrFlags, InsertDeleteFlags, ScGlobal } from '../../../inc/global.ts';
+import type { ScMarkData } from '../../../inc/markdata.ts';
 import type { ScPatternAttr } from '../../../inc/patattr.ts';
 import type { ScItemId, ScItems, ScItemSet } from '../../../inc/scitems.ts';
 import type { ScStyleSheet } from '../../../inc/stlsheet.ts';
@@ -379,6 +380,36 @@ export class ScColumn {
     }
     const i = this.LowerBound(nRow) - 1;
     return i >= 0 ? this.maRows[i]! : -1;
+  }
+
+  /**
+   * GetNextSpellingCell (column2.cxx): nRow itself or the next row with a text cell (string or edit
+   * text) that is not protected on a protected sheet, within the marked cells with bInSel; false
+   * (and MaxRow()+1) when there is none.
+   */
+  GetNextSpellingCell(nRow: SCROW, bInSel: boolean, rData: ScMarkData): { bFound: boolean; nRow: SCROW } {
+    const rDocument = this.GetDoc();
+    const bSpellable = (r: SCROW): boolean => {
+      const eType = this.GetCellType(r);
+      return (eType === CELLTYPE_STRING || eType === CELLTYPE_EDIT) && !(this.HasAttrib(r, r, HasAttrFlags.Protected) && rDocument.IsTabProtected(this.nTab));
+    };
+    if (!bInSel && this.GetCellType(nRow) !== CELLTYPE_NONE) {
+      if (bSpellable(nRow)) return { bFound: true, nRow };
+    }
+    if (bInSel) {
+      const lastDataPos = this.GetLastDataPos();
+      for (;;) {
+        nRow = rData.GetNextMarked(this.nCol, nRow, false);
+        if (!rDocument.ValidRow(nRow) || nRow > lastDataPos) return { bFound: false, nRow: rDocument.MaxRow() + 1 };
+        else if (bSpellable(nRow)) return { bFound: true, nRow };
+        else nRow++;
+      }
+    } else {
+      for (let n = this.GetNextDataPos(nRow); n >= 0; n = this.GetNextDataPos(n)) {
+        if (bSpellable(n)) return { bFound: true, nRow: n };
+      }
+      return { bFound: false, nRow: rDocument.MaxRow() + 1 };
+    }
   }
 
   /** HasVisibleDataAt: whether the row has a cell (notes are not data). */

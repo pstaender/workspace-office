@@ -29,6 +29,7 @@ import { copySelection, pasteClipboard } from '../clipboard.ts';
 import { DoAutoFilterButton, GetListValidation, LaunchAutoFilterMenu, LaunchDataSelectMenu } from '@lo/sc/source/ui/view/gridwin.ts';
 import './data.css';
 import { AutoFilterPopup } from './AutoFilterPopup.tsx';
+import { CellParagraphs, type ShownMisspelling } from '@lo/sc/source/ui/view/spellcheckcontext.ts';
 
 /** The headers' size at 100%: the column header's height. */
 const HEADER_HEIGHT = 20;
@@ -68,6 +69,28 @@ const DARK_HEADERS: ScHeaderColors = {
   face: '#2b2d31', text: '#d0d0d0', line: '#45474c', selFace: '#33475f', selText: '#ffffff', fullFace: '#3f6aa5', fullText: '#ffffff', selLine: '#7aa7e6',
 };
 
+/** The spelling popup: the suggestions, Ignore All, Add to Dictionary and the Spelling dialog. */
+function SpellMenu({ x, y, sugg, close, replace, ignoreAll, add, dialog }: { x: number; y: number; sugg: string[]; close: () => void; replace: (s: string) => void; ignoreAll: () => void; add: () => void; dialog: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    ref.current?.querySelector<HTMLButtonElement>('button')?.focus();
+    const down = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) close(); };
+    window.addEventListener('mousedown', down);
+    return () => window.removeEventListener('mousedown', down);
+  });
+  const act = (f: () => void) => () => { close(); f(); };
+  return (
+    <div ref={ref} className="spell-menu" role="menu" aria-label={t('spell.spelling')} style={{ left: Math.min(x, window.innerWidth - 260), top: Math.min(y, window.innerHeight - 300) }}
+      onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } }}>
+      {sugg.length ? sugg.map((s) => <button key={s} role="menuitem" className="suggestion" onClick={act(() => replace(s))}>{s}</button>) : <div className="muted">{t('spell.noSuggestions')}</div>}
+      <hr />
+      <button role="menuitem" onClick={act(ignoreAll)}>{t('spell.ignoreAll')}</button>
+      <button role="menuitem" onClick={act(add)}>{t('spell.addToDictionary')}</button>
+      <button role="menuitem" onClick={act(dialog)}>{t('spell.dialog')}</button>
+    </div>
+  );
+}
+
 export function GridWin({ c, version }: { c: Controller; version: number }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -82,6 +105,8 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
   const focused = useRef(false);
   const dark = useDark();
   const [ctxMenu, setCtxMenu] = useState<{ name: string; x: number; y: number } | null>(null);
+  /** The spelling popup on a misspelled word (ScGridWindow::Command's spelling popup). */
+  const [spellMenu, setSpellMenu] = useState<{ x: number; y: number; w: ShownMisspelling; word: string; sugg: string[] } | null>(null);
   const [cursorStyle, setCursorStyle] = useState('cell');
   const [valList, setValList] = useState<{ nCol: number; nRow: number; x: number; y: number; w: number; items: string[]; sel: number } | null>(null);
   const assist = useFormulaAssist(c, 'cell');
@@ -167,9 +192,11 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     // View > Page Break: the print ranges and their pages
     if (vd.IsPagebreakMode() && !c.view.GetPageBreakData()) c.view.UpdatePageBreakData();
     const pageBreakMode = vd.IsPagebreakMode() ? { pPageData: c.view.GetPageBreakData(), aPageStr: t('calc.pagebreak.page') } : null;
+    c.spellCheckContext()?.clearShownWords();
     for (const ePos of parts) {
       const r = paneRect(ePos);
       DrawPane(ctx, vd, ePos, r.x, r.y, r.w, r.h, c.measurer, {
+        spellCheckCxt: c.spellCheckContext(),
         editCell, rangeFinder: c.rangeFinder?.maEntries, copySource: c.copySource, colors, pageBreakMode, listValPos: listValPos(),
         noteOverlay: c.noteOverlay?.aPos ?? null, noteEdit: c.noteEdit?.aPos ?? null, noteEditText: c.noteEdit?.text, formatNoteDate,
       });
@@ -763,6 +790,18 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
       return;
     }
     const { nCol, nRow } = cellAt(e.clientX, e.clientY);
+    // on a misspelled word: its suggestions instead of the cell's menu
+    const w = c.spellCheckContext()?.getShownWordAt(px, py);
+    if (w && w.nCol === nCol && w.nRow === nRow) {
+      const aCell = vd.GetDocument().GetRefCellValue(new ScAddress(nCol, nRow, vd.GetTabNo()));
+      const word = CellParagraphs(aCell)[w.nPara]?.slice(w.nStart, w.nEnd) ?? '';
+      const lang = vd.GetDocument().GetPattern(nCol, nRow, vd.GetTabNo()).GetItem('ATTR_FONT_LANGUAGE') || c.defaultLanguage();
+      c.view.MoveCursorAbs(nCol, nRow, ScFollowMode.SC_FOLLOW_NONE, false, false);
+      setCtxMenu(null);
+      setSpellMenu({ x: e.clientX, y: e.clientY, w, word, sugg: c.spell.getSuggestions(word, lang).slice(0, 8) });
+      return;
+    }
+    setSpellMenu(null);
     const rMark = vd.GetMarkData();
     if (!rMark.IsCellMarked(nCol, nRow)) {
       c.view.DoneBlockMode();
@@ -1000,6 +1039,13 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
         );
       })()}
       {ctxMenu && <ContextMenu c={c} name={ctxMenu.name} x={ctxMenu.x} y={ctxMenu.y} close={() => { setCtxMenu(null); c.focusEditor(); }} />}
+      {spellMenu && (
+        <SpellMenu x={spellMenu.x} y={spellMenu.y} sugg={spellMenu.sugg} close={() => { setSpellMenu(null); c.focusEditor(); }}
+          replace={(s) => c.replaceMisspelling(spellMenu.w, s)}
+          ignoreAll={() => c.ignoreAllSpelling(spellMenu.word)}
+          add={() => c.addToDictionary(spellMenu.word)}
+          dialog={() => c.startSpelling()} />
+      )}
     </div>
   );
 }

@@ -5,6 +5,9 @@ import {
 } from '@shell/appcontroller.ts';
 import { appKey, readSetting } from '@shell/settings.ts';
 import { t } from '@shell/i18n.ts';
+import { userLanguage } from '@shell/spell.ts';
+import { SpellCheckContext, type ShownMisspelling } from '@lo/sc/source/ui/view/spellcheckcontext.ts';
+import { ReplaceSpellingWord, ScSpellingEngine } from '@lo/sc/source/ui/view/spelleng.ts';
 import type { ZipEntry } from '@lo/package/source/zipapi/zip.ts';
 import { DateTimeNow } from '@lo/sfx2/source/doc/SfxDocumentMetaData.ts';
 import { CanvasTextMeasurer, GetFontStacksGeneration, cssFont } from '@lo/vcl/source/outdev/text.ts';
@@ -34,7 +37,7 @@ export type DialogId = ShellDialogId | 'formatcells' | 'insertcells' | 'deletece
   | 'optimalrowheight' | 'optimalcolwidth' | 'insertsheet' | 'renamesheet' | 'movesheet' | 'tabcolor' | 'sort' | 'find' | 'pastespecial'
   | 'fillseries' | 'definename' | 'managenames' | 'insertname' | 'createnames' | 'gotocell' | 'print' | 'exportpdf' | 'pagestyle' | 'headerfooter' | 'printranges'
   | 'standardfilter' | 'definedb' | 'selectdb' | 'subtotals' | 'validation' | 'condformat' | 'condformatmanager' | 'validityerror'
-  | 'group' | 'ungroup' | 'appendsheet' | 'gototab' | 'filltable' | 'randomnumber' | 'insertsheetfile' | 'goalseek';
+  | 'group' | 'ungroup' | 'appendsheet' | 'gototab' | 'filltable' | 'randomnumber' | 'insertsheetfile' | 'goalseek' | 'spelling';
 
 /** Where a spreadsheet was left: the shown sheet, and per sheet the cursor, scroll position, zoom and frozen panes. */
 export interface ViewPosition {
@@ -164,7 +167,60 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
     const sh = new ScDocShell();
     sh.m_xDocProps.setAuthor(this.userFullName);
     sh.m_xDocProps.setCreationDate(DateTimeNow());
+    // A new document's text is in the user's language, so that spelling uses their dictionary.
+    const pStandard = sh.GetDocument().GetStyleSheetPool().GetStandardStyle();
+    pStandard.SetItemSet({ ...pStandard.GetItemSet(), ATTR_FONT_LANGUAGE: userLanguage() });
     return sh;
+  }
+
+  // --- spelling (sc::SpellCheckContext of the grid windows; the dictionaries are the shell's) ---
+
+  /** The misspelled words of the shown sheet's cells, while automatic spell checking is on. */
+  private spellCxt: SpellCheckContext | null = null;
+  private spellCxtDoc: ScDocShell | null = null;
+
+  /** The language of cells without one (ScGlobal::GetEditDefaultLanguage): the Default style's. */
+  defaultLanguage(): string {
+    return this.sh.GetDocument().GetStyleSheetPool().GetStandardStyle().GetItemSet().ATTR_FONT_LANGUAGE || userLanguage();
+  }
+
+  /** ScGridWindow's mpSpellCheckCxt: the context the grid paints with, null with spell checking off. */
+  spellCheckContext(): SpellCheckContext | null {
+    if (!this.onlineSpell) return null;
+    if (!this.spellCxt || this.spellCxtDoc !== this.sh) {
+      this.spellCxt = new SpellCheckContext(this.sh.GetDocument(), this.view.GetViewData().GetTabNo(), this.spell, () => this.defaultLanguage());
+      this.spellCxtDoc = this.sh;
+    }
+    this.spellCxt.setTabNo(this.view.GetViewData().GetTabNo());
+    return this.spellCxt;
+  }
+
+  /** Tools > Spelling's engine (ScSpellingEngine of the ScSpellDialogChildWindow), while it is open. */
+  spellEngine: ScSpellingEngine | null = null;
+
+  /** Tools > Spelling (SID_SPELL_DIALOG): from the cursor, or through the selected cells. */
+  startSpelling(): void {
+    if (this.edit) this.commitEdit('none');
+    void this.loadUsedDictionaries(true).then(() => {
+      this.spellEngine = new ScSpellingEngine(this.view, this.sh, this.spell, () => this.defaultLanguage());
+      this.setDialog('spelling');
+    });
+  }
+
+  /** The spelling popup's suggestion: the word replaced in its cell. */
+  replaceMisspelling(w: ShownMisspelling, rNew: string): void {
+    ReplaceSpellingWord(this.sh, new ScAddress(w.nCol, w.nRow, this.view.GetViewData().GetTabNo()), w.nPara, w.nStart, w.nEnd, rNew);
+  }
+
+  protected override onlineSpellChanged(): void { this.onRepaint(); }
+  protected override spellingChanged(): void { this.onRepaint(); }
+  /** The languages of the cell styles (the Default style's is that of cells without their own). */
+  protected override *usedLanguages(): Iterable<string> {
+    yield this.defaultLanguage();
+    for (const st of this.sh.GetDocument().GetStyleSheetPool().GetStyles(SfxStyleFamily.Para)) {
+      const l = st.GetItemSet().ATTR_FONT_LANGUAGE;
+      if (l) yield l;
+    }
   }
 
   get document(): ScDocShell { return this.sh; }
@@ -235,6 +291,7 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
     });
     this.restoreViewPosition(this.docId);
     this.applyViewPosition();
+    void this.loadUsedDictionaries();
   }
 
   // --- files: ODS (the own format), its template OTS, flat FODS, XLSX and CSV ---

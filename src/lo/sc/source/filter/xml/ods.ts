@@ -958,7 +958,9 @@ function ExportDocument(sh: ScDocShell, bTemplate: boolean, viewSettings: ScView
     namedStyles += `<style:style style:name="${styleId(name)}"${styleId(name) !== name ? ` style:display-name="${escapeXml(name)}"` : ''} style:family="table-cell"${parent && name !== STR_STYLENAME_STANDARD ? ` style:parent-style-name="${styleId(parent)}"` : ''}${ds ? ` style:data-style-name="${ds}"` : ''}>${ExportCellProperties(cellOnly(items), fonts)}</style:style>`;
   }
   // The pool defaults (XMLTableStylesContext's default style).
-  const defaultStyle = `<style:default-style style:family="table-cell"><style:paragraph-properties style:tab-stop-distance="0.5in"/>${ExportTextProperties({ ATTR_FONT: fonts.Add('Liberation Sans'), ATTR_FONT_HEIGHT: 200, ATTR_FONT_LANGUAGE: 'en-US' }, fonts)}</style:default-style>`;
+  // The text language is the Default style's (a new document's is the user's), en-US without one.
+  const sDefaultLang = pool.GetStandardStyle().GetItemSet().ATTR_FONT_LANGUAGE || 'en-US';
+  const defaultStyle = `<style:default-style style:family="table-cell"><style:paragraph-properties style:tab-stop-distance="0.5in"/>${ExportTextProperties({ ATTR_FONT: fonts.Add('Liberation Sans'), ATTR_FONT_HEIGHT: 200, ATTR_FONT_LANGUAGE: sDefaultLang }, fonts)}</style:default-style>`;
 
   // Automatic cell styles of the patterns used ("ce1", …), keyed by the pattern.
   const cellAuto = new Map<ScPatternAttr, string>();

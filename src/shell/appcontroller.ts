@@ -23,6 +23,8 @@ import type { EncryptionData } from '@lo/comphelper/source/misc/storagehelper.ts
 import { CreateEncryptionData, SetPassword } from '@lo/sfx2/source/dialog/filedlghelper.ts';
 import { IsStorageFile } from '@lo/sot/source/sdstor/storage.ts';
 import type { LanguageToolCfg } from '@lo/lingucomponent/source/spellcheck/languagetool/languagetoolimp.ts';
+import { LANGUAGE_NONE, SpellChecker } from '@lo/lingucomponent/source/spellcheck/spell/sspellimp.ts';
+import { findDictionary, isDictionaryCached, loadDictionary } from './spell.ts';
 import { inviteLink, SHARED_URL_PARAM, shareDocument, type CollabAccess, type CollabSession } from './collab.ts';
 
 /**
@@ -134,6 +136,78 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
   /** The user's name changed: the app passes it on (the author of new tracked changes). */
   protected authorChanged(): void {}
 
+  // --- spelling (every app: the spell checker, its dictionaries, the user dictionary and
+  // Tools > Automatic Spell Checking) ---
+
+  /** The spell checker shared by all documents, and the state of each dictionary by locale. */
+  readonly spell = new SpellChecker();
+  dictionaries = new Map<string, 'loading' | 'ready' | 'error'>();
+
+  /** Tools > Automatic Spell Checking, remembered across sessions and shared by the apps. */
+  get onlineSpell(): boolean {
+    try { return readSetting(suiteKey('autospell')) !== 'false'; } catch { return true; }
+  }
+  set onlineSpell(on: boolean) {
+    try { localStorage.setItem(suiteKey('autospell'), String(on)); } catch { /* storage may be unavailable */ }
+    this.onlineSpellChanged(on);
+    if (on) void this.loadUsedDictionaries(true);
+    this.notify();
+  }
+  /** Automatic spell checking was switched on or off. */
+  protected onlineSpellChanged(_on: boolean): void {}
+  /** The languages of the document's text, whose dictionaries spelling needs. */
+  protected usedLanguages(): Iterable<string> { return []; }
+  /** Whether another checker (Writer's grammar checker) checks a language's spelling instead. */
+  protected spellsElsewhere(_lang: string): boolean { return false; }
+  /** A dictionary was loaded or a word accepted: the document's text is checked again. */
+  protected spellingChanged(): void {}
+
+  /** Loads the dictionary for a language (downloading it once); the document is checked again. */
+  async ensureDictionary(lang: string): Promise<void> {
+    if (!lang || lang === LANGUAGE_NONE) return;
+    if (this.spellsElsewhere(lang)) return;
+    const d = findDictionary(lang);
+    if (!d || this.dictionaries.has(d.locale)) return;
+    this.dictionaries.set(d.locale, 'loading');
+    this.notify();
+    try {
+      this.spell.SetDictionary(d.locale, await loadDictionary(d));
+      this.dictionaries.set(d.locale, 'ready');
+    } catch (e) {
+      this.dictionaries.set(d.locale, 'error');
+      this.setMessage(`The ${d.locale} dictionary could not be loaded: ${(e as Error).message}`);
+    }
+    this.spellingChanged();
+    this.notify();
+  }
+
+  /**
+   * The dictionaries of the languages the document uses: those already in the browser load by
+   * themselves; others only when asked (`download`), as they may be several megabytes.
+   */
+  async loadUsedDictionaries(download = false): Promise<void> {
+    if (!this.onlineSpell && !download) return;
+    for (const lang of new Set(this.usedLanguages())) {
+      const d = findDictionary(lang);
+      if (d && (download || await isDictionaryCached(d))) await this.ensureDictionary(lang);
+    }
+  }
+
+  /** Add to Dictionary: the word goes into the user dictionary, kept in this browser. */
+  addToDictionary(word: string): void {
+    this.spell.AddWord(word);
+    try { localStorage.setItem(suiteKey('userwords'), JSON.stringify([...this.spell.m_aUserWords])); } catch { /* storage may be unavailable */ }
+    this.spellingChanged();
+    this.notify();
+  }
+
+  /** Ignore All: the word is accepted for the rest of the session. */
+  ignoreAllSpelling(word: string): void {
+    this.spell.IgnoreAll(word);
+    this.spellingChanged();
+    this.notify();
+  }
+
   dialog: D | ShellDialogId | null = null;
   message: string | null = null;
   /** Bumped on any change; React reads it through useSyncExternalStore. */
@@ -200,6 +274,7 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
     this.app = app;
     this.storage = appStorage(app.id);
     this.uiMode = readSetting(appKey(app.id, LS_UI_MODE)) === 'classic' ? 'classic' : 'ribbon';
+    try { for (const w of JSON.parse(readSetting(suiteKey('userwords')) ?? '[]') as string[]) this.spell.AddWord(w); } catch { /* none */ }
     // The font mapping must be in place before the first layout measures text.
     this.fonts.install();
     this.fonts.watchLoading();

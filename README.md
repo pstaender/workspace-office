@@ -75,7 +75,9 @@ labels, global and sheet-local names, with undo, in ODS and XLSX); conditional f
 with the pages as SVG) and PDF export, with Format > Page Style (paper, margins, centring, scaling and
 fitting to pages, page order, headers and footers with their fields, grid and headers), print ranges and
 repeated rows and columns, manual page breaks and View > Page Break; View > Value Highlighting,
-Data > Calculate > Formula to Value, Edit > Select > Select Visible Rows and Columns, Tools > Goal Seek.
+Data > Calculate > Formula to Value, Edit > Select > Select Visible Rows and Columns, Tools > Goal Seek;
+spelling (automatic spell checking with the misspelled words marked in the cells and their suggestions on a
+right-click, Tools > Spelling through the sheet or the selection), with Writer's dictionaries and user dictionary.
 
 | Calc: not ported yet | |
 | --- | --- |
@@ -85,6 +87,7 @@ Data > Calculate > Formula to Value, Edit > Select > Select Visible Rows and Col
 | Sheet | Define Label Range (and labels in formulas), Insert External Data, Sheet Events (macros); Insert Sheet from File cannot link the sheets to the file; Fill Sheets without its operations and Skip empty cells |
 | View | Split windows that are not frozen, dragging page breaks in the page break view, page break lines in the normal view, print preview, charts and drawing objects, the Navigator and the sidebar, the Function Wizard |
 | Formula options | Other separators than Calc's own (the formula syntax can be chosen) |
+| Spelling | Spell checking while a cell is edited (the browser's own applies there), Tools > Thesaurus, Hangul/Hanja and Chinese conversion, the cell language in the status bar |
 
 **Opening a file with unsupported content:** the missing content is listed in a notice, and the
 document opens as a copy, so saving can never overwrite your original file. Word documents always
