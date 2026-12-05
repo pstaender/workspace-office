@@ -7,6 +7,7 @@ import { autoFunc, dispatch, BORDER_PRESETS, LINE_WIDTHS } from '../commands.ts'
 import { ToolButton, ToolColor, ToolPopup, isImplemented } from '@shell/ui/Bars.tsx';
 import { FontNameBox as ShellFontNameBox, FontSizeBox as ShellFontSizeBox } from '@shell/ui/FontBoxes.tsx';
 import { ColorControl as ShellColorControl } from '@shell/ui/ColorWindow.tsx';
+import { StyleBox } from '@shell/ui/StyleBox.tsx';
 import { t } from '@shell/i18n.ts';
 import { GetFilterStatus } from '../datacommands.ts';
 import { toolbars, tooltip } from './labels.ts';
@@ -50,15 +51,18 @@ export function BackgroundColorPick({ c }: { c: Controller }) {
     command={{ cmd: '.uno:BackgroundColor', arg: 'BackgroundColor' }} />;
 }
 
-/** The cell style list (StyleApply's box of the formatting bar). */
+/**
+ * The cell style box (StyleApply's box of the formatting bar), its list previewing the style under
+ * the pointer or the keyboard in the selected cells, as the Styles menu does.
+ */
 export function CellStyleBox({ c }: { c: Controller }) {
   const styles = c.sh.GetDocument().GetStyleSheetPool().GetStyles(SfxStyleFamily.Para).map((s) => s.GetName());
   const cur = c.view.GetSelectionPattern().GetStyleName() ?? 'Default';
   return (
-    <select className="cell-style-box" aria-label={tooltip('.uno:StyleApply')} title={tooltip('.uno:StyleApply')} value={cur}
-      onChange={(e) => { c.view.SetStyleSheetToMarked(e.target.value); c.focusEditor(); }}>
-      {styles.map((s) => <option key={s} value={s}>{s}</option>)}
-    </select>
+    <StyleBox className="cell-style-box" label={tooltip('.uno:StyleApply')} title={tooltip('.uno:StyleApply')} listLabel={t('cellstyle.list')}
+      testId="cell-style-select" names={styles} current={cur}
+      apply={(name) => c.view.SetStyleSheetToMarked(name)} preview={(name) => c.previewCellStyle(name)}
+      endPreview={() => c.endCellStylePreview()} focusDocument={() => c.focusEditor()} />
   );
 }
 

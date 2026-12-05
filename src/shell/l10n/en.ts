@@ -139,7 +139,7 @@ const en: Catalogue = {
   'link.click': 'Click to open hyperlink: {link}',
   'fontsize.list': 'Font sizes',
   'fontname.list': 'Fonts',
-  'parastyle.list': 'Paragraph styles',
+  'parastyle.list': 'Paragraph styles', 'cellstyle.list': 'Cell styles',
   'contextmenu.label': 'Context menu',
   'options.ctrlClick': 'Ctrl-click required to open hyperlinks',
   'keys.title': "Keyboard Shortcuts",
