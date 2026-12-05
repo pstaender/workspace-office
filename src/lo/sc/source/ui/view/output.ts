@@ -16,7 +16,9 @@
 // adjacent borders are simplified, diagonal lines are drawn plainly); conditional formatting,
 // data bars, icon sets, sparklines, shadows, change tracking marks, the page break
 // lines of the normal view (the page break mode's gray cells outside the print ranges are kept),
-// the syntax highlighting mode, spell check marks, shrink to fit and tagged PDF are left out.
+// the syntax highlighting mode, shrink to fit and tagged PDF are left out. The spell check marks
+// (the edit engine's wavy lines under misspelled words) are drawn under the words the
+// SpellCheckContext reports, in both text paths.
 import { ScAddress, type SCCOL, type SCROW, type SCSIZE, type SCTAB } from '../../../inc/address.ts';
 import { CELLTYPE_EDIT, CELLTYPE_FORMULA, CELLTYPE_STRING, CELLTYPE_VALUE, ScRefCellValue } from '../../../inc/cellvalue.ts';
 import { ScClipMark, type RowInfo, type ScTableInfo } from '../../../inc/fillinfo.ts';
@@ -30,6 +32,7 @@ import { GetType, SvNumFormatType } from '../../../../svl/source/numbers/zforlis
 import type { FontDesc, TextMeasurer } from '../../../../vcl/source/outdev/text.ts';
 import { cssFont } from '../../../../vcl/source/outdev/text.ts';
 import type { ScPageBreakData } from '../docshell/pagedata.ts';
+import type { SpellCheckContext } from './spellcheckcontext.ts';
 
 /** The drawing calls ScOutputData makes: a CanvasRenderingContext2D's (SVGContext and PDFWriterImpl emulate them). */
 export interface ScRenderContext {
@@ -466,6 +469,48 @@ export class ScOutputData {
   SetShowFormulas(bSet: boolean): void { this.mbShowFormulas = bSet; }
   /** View > Value Highlighting; the colours are the default ones of svtools' ColorConfig
       (CALCVALUE, CALCTEXT, CALCFORMULA; the second set for a dark document background). */
+  /** The misspelled words of the cells, for automatic spell checking (null: none shown). */
+  mpSpellCheckCxt: SpellCheckContext | null = null;
+  SetSpellCheckContext(pCxt: SpellCheckContext | null): void { this.mpSpellCheckCxt = pCxt; }
+
+  /**
+   * The wavy lines under a line's misspelled words (the edit engine's DrawWavyLine in
+   * COL_LIGHTRED): `nOffset` is the line's start in its paragraph, the ranges are the paragraph's.
+   */
+  private PaintMisspellings(nCellX: SCCOL, nCellY: SCROW, nPara: number, rLine: string, nOffset: number, aRanges: readonly { mnStart: number; mnEnd: number }[], aFont: FontDesc, nX: number, nBaseY: number): void {
+    const ctx = this.mpDev;
+    const m = this.mpMeasurer.GetFontMetric(aFont);
+    // the wave just below the baseline, within the descent (a cell's row is barely higher than its text)
+    const nAmp = Math.max(2, Math.round(this.mnPPTY * 30)); // the wave's height: 1.5 points, two pixels at least
+    const nY = Math.round(nBaseY) + Math.max(1, Math.min(Math.round(m.descent * this.mnPPTY) - nAmp, 2));
+    ctx.save();
+    ctx.strokeStyle = '#ff0000';
+    ctx.lineWidth = 1;
+    for (const r of aRanges) {
+      const nStart = Math.max(0, r.mnStart - nOffset), nEnd = Math.min(rLine.length, r.mnEnd - nOffset);
+      if (nEnd <= nStart) continue;
+      const x1 = nX + this.mpMeasurer.GetTextWidth(aFont, rLine.slice(0, nStart)) * this.mnPPTX;
+      const x2 = nX + this.mpMeasurer.GetTextWidth(aFont, rLine.slice(0, nEnd)) * this.mnPPTX;
+      // where the word is, for the spelling popup's hit test
+      this.mpSpellCheckCxt?.addShownWord({ nCol: nCellX, nRow: nCellY, nPara, nStart: r.mnStart, nEnd: r.mnEnd, nLeft: x1, nRight: x2, nTop: nBaseY - m.ascent * this.mnPPTY, nBottom: nY + nAmp });
+      ctx.beginPath();
+      ctx.moveTo(x1, nY);
+      for (let x = x1, i = 0; x < x2; i++) {
+        x = Math.min(x2, x + nAmp);
+        ctx.lineTo(x, nY + (i % 2 === 0 ? nAmp : 0));
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  /** The misspelled words of a paragraph of a cell (empty when spell checking is off). */
+  private MisspellRangesOf(nCellX: SCCOL, nCellY: SCROW, nPara: number): readonly { mnStart: number; mnEnd: number }[] {
+    if (!this.mpSpellCheckCxt || this.meType !== ScOutputType.OUTTYPE_WINDOW) return [];
+    const pRanges = this.mpSpellCheckCxt.getMisspellRanges(nCellX, nCellY).mpRanges;
+    return pRanges?.find((r) => r.mnParagraph === nPara)?.maRanges ?? [];
+  }
+
   SetSyntaxMode(bNewMode: boolean): void {
     this.mbSyntaxMode = bNewMode;
     if (bNewMode && !this.mxValueColor) {
@@ -1332,7 +1377,7 @@ export class ScOutputData {
               }
             }
 
-            this.DrawText(aVars, aAreaParam, eOutHorJust, pPattern!, nCellY);
+            this.DrawText(aVars, aAreaParam, eOutHorJust, pPattern!, nCellY, aCell.getType() === CELLTYPE_STRING || aCell.getType() === CELLTYPE_EDIT ? nCellX : -1);
           }
           nPosX += this.mpRowInfo[0]!.basicCellInfo(nX).nWidth * nLayoutSign;
         }
@@ -1356,7 +1401,7 @@ export class ScOutputData {
   }
 
   /** The part of the inner loop of LayoutStrings that positions, clips and draws the text. */
-  private DrawText(aVars: ScDrawStringsVars, aAreaParam: OutputAreaParam, eOutHorJust: SvxCellHorJustify, pPattern: ScPatternAttr, nCellY: SCROW): void {
+  private DrawText(aVars: ScDrawStringsVars, aAreaParam: OutputAreaParam, eOutHorJust: SvxCellHorJustify, pPattern: ScPatternAttr, nCellY: SCROW, nTextCellX: SCCOL = -1): void {
     let nJustPosX = aAreaParam.maAlignRect.Left(); // "justified" - effect of alignment will be added
     let nJustPosY = aAreaParam.maAlignRect.Top();
     const nAvailWidth = aAreaParam.maAlignRect.GetWidth();
@@ -1428,6 +1473,11 @@ export class ScOutputData {
     // Standard orientation: the baseline
     nJustPosY += aVars.nAscentPixel;
     this.PaintText(aVars.GetString(), aVars.aFont, this.TextColor(aVars, pPattern), pPattern, nJustPosX, nJustPosY, aVars.GetTextSize().Width);
+    // a text cell's misspelled words (its text, not a "###" or number)
+    if (nTextCellX >= 0) {
+      const aRanges = this.MisspellRangesOf(nTextCellX, nCellY, 0);
+      if (aRanges.length) this.PaintMisspellings(nTextCellX, nCellY, 0, aVars.GetString(), 0, aRanges, aVars.aFont, nJustPosX, nJustPosY);
+    }
     ctx.restore();
   }
 
@@ -1483,13 +1533,21 @@ export class ScOutputData {
       if (!bBreak) for (const p of aParas) nNeeded = Math.max(nNeeded, Math.ceil(this.mpMeasurer.GetTextWidth(aVars.aFont, p) * this.mnPPTX));
       const aArea = this.GetOutputArea(nX, nArrY, nPosX, nPosY, nCellX, nCellY, nNeeded + nLeft + nRight, pPattern, eOutHorJust, bCellIsValue, bBreak, false);
 
-      // the lines (in twips widths)
+      // the lines (in twips widths), with their paragraph and start in it for the spell check marks
       const nAvailTwips = Math.max(1, (aArea.maAlignRect.GetWidth() - nLeft - nRight) / this.mnPPTX);
       const aLines: string[] = [];
-      for (const p of aParas) {
-        if (!bBreak) { aLines.push(p); continue; }
-        for (const l of BreakLines(p, nAvailTwips, (s) => this.mpMeasurer.GetTextWidth(aVars.aFont, s))) aLines.push(l);
-      }
+      const aLinePos: { nPara: number; nStart: number }[] = [];
+      aParas.forEach((p, nPara) => {
+        if (!bBreak) { aLines.push(p); aLinePos.push({ nPara, nStart: 0 }); return; }
+        let nPos = 0;
+        for (const l of BreakLines(p, nAvailTwips, (s) => this.mpMeasurer.GetTextWidth(aVars.aFont, s))) {
+          const nStart = Math.max(nPos, p.indexOf(l, nPos));
+          aLines.push(l);
+          aLinePos.push({ nPara, nStart });
+          nPos = nStart + l.length;
+        }
+      });
+      const bTextCell = aCell.getType() === CELLTYPE_EDIT || aCell.getType() === CELLTYPE_STRING;
       const m = this.mpMeasurer.GetFontMetric(aVars.aFont);
       const nLineH = (m.ascent + m.descent) * this.mnPPTY;
       const nTextH = nLineH * aLines.length;
@@ -1508,14 +1566,18 @@ export class ScOutputData {
       ctx.rect(r.Left(), r.Top(), r.GetWidth(), r.GetHeight());
       ctx.clip();
       const color = (() => { aVars.SetText(aCell); return this.TextColor(aVars, pPattern); })();
-      for (const l of aLines) {
+      aLines.forEach((l, i) => {
         const w = this.mpMeasurer.GetTextWidth(aVars.aFont, l) * this.mnPPTX;
         let x = rAlign.Left() + nLeft;
         if (eOutHorJust === 'Right') x = rAlign.Right() + 1 - nRight - w;
         else if (eOutHorJust === 'Center') x = rAlign.Left() + (rAlign.GetWidth() - w + nLeft - nRight) / 2;
         this.PaintText(l, aVars.aFont, color, pPattern, x, nY + m.ascent * this.mnPPTY, w);
+        if (bTextCell) {
+          const aRanges = this.MisspellRangesOf(nCellX, nCellY, aLinePos[i]!.nPara);
+          if (aRanges.length) this.PaintMisspellings(nCellX, nCellY, aLinePos[i]!.nPara, l, aLinePos[i]!.nStart, aRanges, aVars.aFont, x, nY + m.ascent * this.mnPPTY);
+        }
         nY += nLineH;
-      }
+      });
       ctx.restore();
     }
   }

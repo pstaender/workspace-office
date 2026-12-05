@@ -21,6 +21,7 @@ import { NameDialogs } from './NameDialogs.tsx';
 import { SheetDialogs } from './SheetDialogs.tsx';
 import { GoalSeekDialog } from './GoalSeekDialog.tsx';
 import { ProtectPasswordDialog, ProtectSheetDialog } from './ProtectionDialogs.tsx';
+import { SpellingDialog } from './SpellingDialog.tsx';
 
 /** Twips as centimetres for the dialogs' fields (Calc's metric default), and back. */
 const toCm = (twips: number) => Math.round((twips / 1440) * 2.54 * 100) / 100;
@@ -578,6 +579,7 @@ export function Dialogs({ c }: { c: Controller }) {
     case 'goalseek': return <GoalSeekDialog c={c} />;
     case 'protectsheet': return <ProtectSheetDialog c={c} />;
     case 'protectpassword': return <ProtectPasswordDialog c={c} />;
+    case 'spelling': return <SpellingDialog c={c} />;
     default: return <ShellDialogs c={c} />;
   }
 }

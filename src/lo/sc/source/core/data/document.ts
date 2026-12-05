@@ -1145,6 +1145,13 @@ export class ScDocument {
   }
 
   /** A view of the cell (ScRefCellValue(rDoc, rPos)). */
+  /** GetNextSpellingCell (documen4.cxx): the next cell the spelling dialog checks. */
+  GetNextSpellingCell(nCol: SCCOL, nRow: SCROW, nTab: SCTAB, bInSel: boolean, rMark: ScMarkData): { bFound: boolean; rCol: SCCOL; rRow: SCROW } {
+    const pTable = this.FetchTable(nTab);
+    if (pTable) return pTable.GetNextSpellingCell(nCol, nRow, bInSel, rMark);
+    return { bFound: false, rCol: nCol, rRow: nRow };
+  }
+
   GetRefCellValue(rPos: ScAddress): ScRefCellValue { return this.FetchTable(rPos.Tab())?.GetCellValue(rPos.Col(), rPos.Row()) ?? new ScRefCellValue(); }
   GetCellData(rPos: ScAddress): ScCellData | undefined { return this.FetchTable(rPos.Tab())?.GetCellData(rPos.Col(), rPos.Row()); }
 

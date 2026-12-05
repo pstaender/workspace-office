@@ -89,7 +89,8 @@ export function ImportTextProperties(tp: XmlElement | undefined, fonts: Map<stri
   if (a('style:use-window-font-color') === 'true') out.ATTR_FONT_COLOR = null;
   else if (a('fo:color')) out.ATTR_FONT_COLOR = a('fo:color')!.toLowerCase();
   const lang = a('fo:language');
-  if (lang) out.ATTR_FONT_LANGUAGE = lang === 'none' ? '' : [lang, a('fo:country')].filter((x) => x && x !== 'none').join('-');
+  // no language (zxx, or none) is LANGUAGE_NONE: the text is not spell checked
+  if (lang) out.ATTR_FONT_LANGUAGE = lang === 'none' || lang === 'zxx' ? 'zxx' : [lang, a('fo:country')].filter((x) => x && x !== 'none').join('-');
   const mode = a('style:text-underline-mode');
   if (mode) out.ATTR_FONT_WORDLINE = mode === 'skip-white-space';
   const pos = a('style:text-position');
@@ -113,9 +114,10 @@ export function ExportTextProperties(s: ReturnType<typeof ImportTextProperties>,
   if (s.ATTR_FONT_CONTOUR !== undefined) t += ` style:text-outline="${s.ATTR_FONT_CONTOUR}"`;
   if (s.ATTR_FONT_SHADOWED !== undefined) t += ` fo:text-shadow="${s.ATTR_FONT_SHADOWED ? '1pt 1pt' : 'none'}"`;
   if (s.ATTR_FONT_COLOR !== undefined) t += s.ATTR_FONT_COLOR === null ? ' style:use-window-font-color="true"' : ` fo:color="${s.ATTR_FONT_COLOR}"`;
-  if (s.ATTR_FONT_LANGUAGE !== undefined) {
+  // '' (LANGUAGE_SYSTEM) is the default language: nothing is written
+  if (s.ATTR_FONT_LANGUAGE) {
     const [l, c] = s.ATTR_FONT_LANGUAGE.split('-');
-    t += s.ATTR_FONT_LANGUAGE ? ` fo:language="${l}"${c ? ` fo:country="${c}"` : ' fo:country="none"'}` : ' fo:language="zxx" fo:country="none"';
+    t += ` fo:language="${l}"${c ? ` fo:country="${c}"` : ' fo:country="none"'}`;
   }
   if (s.ATTR_FONT_WORDLINE !== undefined) t += ` style:text-underline-mode="${s.ATTR_FONT_WORDLINE ? 'skip-white-space' : 'continuous'}"`;
   if (s.ESCAPEMENT) t += ` style:text-position="${s.ESCAPEMENT === 33 ? 'super' : s.ESCAPEMENT === -33 ? 'sub' : `${s.ESCAPEMENT}%`} 58%"`;

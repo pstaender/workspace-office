@@ -246,6 +246,7 @@ const fr: Catalogue = {
   "calc.page.scale.pages": "Adapter la ou les plages d'impression au nombre de pages", "calc.page.scaleFactor": "Facteur d'échelle (%)",
   "calc.hf.title": "En-têtes/Pieds de page : {style}", "calc.hf.variant.HEADERFIRST": "En-tête de première page", "calc.hf.variant.FOOTERFIRST": "Pied de première page",
   "calc.pr.printRangeMode": "Type de plage d'impression", "calc.pr.invalid": "Plage non valide : {range}",
+  "calc.spell.complete": "La vérification de l'orthographe de cette feuille est terminée.",
   "keys.template.excelWindows": "MS Excel pour Windows", "keys.template.excelMac": "MS Excel pour Mac",
   "keys.hint.excelWindows": "Les raccourcis de Microsoft Excel pour Windows pour les commandes de Calc ; les autres touches gardent leur valeur par défaut.",
   "keys.hint.excelMac": "Les raccourcis de Microsoft Excel pour Mac pour les commandes de Calc ; les autres touches gardent leur valeur par défaut.",

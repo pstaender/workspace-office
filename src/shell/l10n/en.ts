@@ -1399,6 +1399,7 @@ const en: Catalogue = {
   "calc.opt.separatorsHint": "Calc’s own separators are used; other separators are not available yet.",
   "calc.print.title": "Print",
   "calc.pagebreak.page": "Page %1",
+  "calc.spell.complete": "The spellcheck of this sheet has been completed.",
   "calc.print.print": "Print",
   "calc.print.content": "Print content",
   "calc.print.allSheets": "All sheets",

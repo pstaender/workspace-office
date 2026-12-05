@@ -79,7 +79,9 @@ Data > Calculate > Formula to Value, Edit > Select > Select Visible Rows and Col
 sheet and document protection (Tools > Protect Sheet with its password and options, Protect
 Spreadsheet Structure, Format Cells > Cell Protection and the Cell Protection toggle, Edit > Select >
 Select Unprotected Cells; protected cells refuse editing, the cursor skips cells the options do not
-allow selecting, hidden formulas stay out of the formula bar; in ODS and XLSX).
+allow selecting, hidden formulas stay out of the formula bar; in ODS and XLSX);
+spelling (automatic spell checking with the misspelled words marked in the cells and their suggestions on a
+right-click, Tools > Spelling through the sheet or the selection), with Writer's dictionaries and user dictionary.
 
 | Calc: not ported yet | |
 | --- | --- |
@@ -90,6 +92,7 @@ allow selecting, hidden formulas stay out of the formula bar; in ODS and XLSX).
 | Sheet | Define Label Range (and labels in formulas), Insert External Data, Sheet Events (macros); Insert Sheet from File cannot link the sheets to the file; Fill Sheets without its operations and Skip empty cells |
 | View | Split windows that are not frozen, dragging page breaks in the page break view, page break lines in the normal view, print preview, charts and drawing objects, the Navigator and the sidebar, the Function Wizard |
 | Formula options | Other separators than Calc's own (the formula syntax can be chosen) |
+| Spelling | Spell checking while a cell is edited (the browser's own applies there), Tools > Thesaurus, Hangul/Hanja and Chinese conversion, the cell language in the status bar |
 
 **Opening a file with unsupported content:** the missing content is listed in a notice, and the
 document opens as a copy, so saving can never overwrite your original file. Word documents always
