@@ -1716,22 +1716,23 @@ test('File > Autosave turns storing every change off and on, for later documents
   expect(errors).toEqual([]);
 });
 
-test('File > Download and Download As download a copy; with autosave, Save saves a version', async ({ page }) => {
+test('File > Download and Download As download a copy; with autosave, Save is off and Ctrl+S saves a version', async ({ page }) => {
   const errors = await fresh(page);
   await page.keyboard.type('copy me');
   const name = await model<string>(page, 'c.name');
   await page.getByRole('menuitem', { name: 'File', exact: true }).click();
-  // Autosave is on: everything is in the browser already, and Save keeps a version.
-  await expect(page.getByRole('menuitem', { name: /^Save(\s+(⌘|Ctrl)\S*)?$/ })).not.toHaveAttribute('aria-disabled', 'true');
+  // Autosave is on: everything is in the browser already. Save is disabled, without its key, which
+  // Save Version shows instead.
+  await expect(page.getByRole('menuitem', { name: 'Save', exact: true })).toHaveAttribute('aria-disabled', 'true');
+  await expect(page.getByRole('menuitem', { name: /^Save Version\.\.\.\s*(⌘S|Ctrl\+S)$/ })).toBeVisible();
   // Download: at once, in the document's own format.
   let download = page.waitForEvent('download');
   await page.getByRole('menuitem', { name: 'Download', exact: true }).click();
   expect((await download).suggestedFilename()).toBe(`${name}.odt`);
   // Download As: another name and format.
   await page.getByRole('menuitem', { name: 'File', exact: true }).click();
-  // Download As replaces Save As, with its shortcut; Save New Version has Ctrl+Alt+V.
+  // Download As replaces Save As, with its shortcut.
   await expect(page.getByRole('menuitem', { name: /^Save As/ })).toHaveCount(0);
-  await expect(page.getByRole('menuitem', { name: /^Save New Version\.\.\.\s*(⌘⌥V|Ctrl\+Alt\+V)$/ })).toBeVisible();
   await expect(page.getByRole('menuitem', { name: /^Download As\.\.\.\s*(⇧⌘S|Ctrl\+Shift\+S)$/ })).toBeVisible();
   await page.keyboard.press('Escape');
   await page.getByTestId('document-input').focus();
@@ -1746,15 +1747,34 @@ test('File > Download and Download As download a copy; with autosave, Save saves
   expect((await download).suggestedFilename()).toBe('Copy.txt');
   // A copy: the document keeps its name.
   expect(await model<string>(page, 'c.name')).toBe(name);
-  // The ribbon's quick access toolbox: Open, Save, Download.
+  // Ctrl+S runs Save Version, which asks for a comment.
+  await page.getByTestId('document-input').focus();
+  await page.keyboard.press(`${mod}+s`);
+  const comment = page.getByRole('dialog', { name: 'Insert Version Comment' });
+  await expect(comment).toBeVisible();
+  await comment.getByRole('button', { name: 'Cancel' }).click();
+  // The ribbon's quick access toolbox: Open, Download; no Save button with autosave on.
   await page.getByRole('menuitem', { name: 'Menu', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Ribbon' }).click();
-  const quick = page.getByRole('toolbar', { name: 'Quick access' }).getByRole('button');
-  const names = await quick.evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label')));
-  const open = names.findIndex((n) => /^Open/.test(n ?? ''));
-  expect(names.slice(open, open + 3).map((n) => n?.replace(/\.+$/, ''))).toEqual([names[open]!.replace(/\.+$/, ''), 'Save', 'Download']);
-  const save = page.getByRole('toolbar', { name: 'Quick access' }).getByRole('button', { name: 'Save', exact: true });
-  await expect(save).toBeEnabled();
+  const quickNames = () => page.getByRole('toolbar', { name: 'Quick access' }).getByRole('button').evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label')?.replace(/\.+$/, '')));
+  let names = await quickNames();
+  let open = names.findIndex((n) => /^Open/.test(n ?? ''));
+  expect(names.slice(open + 1, open + 2)).toEqual(['Download']);
+  // Autosave off: Save is back, with Ctrl+S, and Save Version has its own key (Ctrl+Alt+V).
+  await page.evaluate(() => (globalThis as unknown as { __dispatch: (cmd: string) => boolean }).__dispatch('app:AutoSave'));
+  expect(await model<boolean>(page, 'c.autoSave')).toBe(false);
+  names = await quickNames();
+  open = names.findIndex((n) => /^Open/.test(n ?? ''));
+  expect(names.slice(open + 1, open + 3)).toEqual(['Save', 'Download']);
+  await page.evaluate(() => (globalThis as unknown as { __dispatch: (cmd: string) => boolean }).__dispatch('app:MenuClassic'));
+  await page.getByRole('menuitem', { name: 'File', exact: true }).click();
+  await expect(page.getByRole('menuitem', { name: /^Save\s*(⌘S|Ctrl\+S)$/ })).not.toHaveAttribute('aria-disabled', 'true');
+  await expect(page.getByRole('menuitem', { name: /^Save Version\.\.\.\s*(⌘⌥V|Ctrl\+Alt\+V)$/ })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByTestId('document-input').focus();
+  await page.keyboard.press(`${mod}+s`);
+  await expect.poll(() => model<boolean>(page, 'c.unsaved')).toBe(false);
+  await expect(comment).toBeHidden();
   expect(errors).toEqual([]);
 });
 
@@ -1779,10 +1799,10 @@ test('File > Save to Computer saves to a file that Save writes back to', async (
   await expect.poll(() => page.evaluate(() => (window as unknown as { __written: number[] }).__written.length)).toBe(1);
   expect(await page.evaluate(() => (window as unknown as { __suggested: string }).__suggested)).toBe(`${name}.odt`);
   expect(await model<string>(page, 'c.name')).toBe('Report');
-  // With a file on disk, Save writes to it even with autosave on.
+  // With a file on disk and autosave on, Ctrl+S (Save Version) writes to it.
   await page.keyboard.type(' again');
-  await page.getByRole('menuitem', { name: 'File', exact: true }).click();
-  await page.getByRole('menuitem', { name: /^Save(\s+(⌘|Ctrl)\S*)?$/ }).click();
+  await page.keyboard.press(`${mod}+s`);
+  await page.getByRole('dialog', { name: 'Insert Version Comment' }).getByRole('button', { name: 'OK' }).click();
   await expect.poll(() => page.evaluate(() => (window as unknown as { __written: number[] }).__written.length)).toBe(2);
   expect(errors).toEqual([]);
 });
@@ -1822,28 +1842,22 @@ test('File > Versions saves, shows, opens and deletes versions, and autosave kee
   await page.getByRole('button', { name: 'Back to the document' }).click();
   await expect.poll(() => texts(page)).toEqual(['First more']);
   expect(await comments()).toEqual(['the first']);
-  // With autosave, Save (Ctrl+S) keeps a changed state as a version without asking for a comment,
-  // and no second one of the same state. (The pointer leaves the notices' place: hovering pauses them.)
+  // With autosave, Ctrl+S is Save Version: it keeps the state as a version, with the comment
+  // asked for (here none). (The pointer leaves the notices' place: hovering pauses them.)
   await page.mouse.move(700, 700);
   await page.getByTestId('document-input').focus();
-  await page.keyboard.press(`${mod}+s`);
-  await page.waitForTimeout(300);
-  expect(await comments()).toEqual(['the first']);
   await page.keyboard.press('End');
   await page.keyboard.type(' too');
   const canvasTop = () => page.getByTestId('document-canvas').evaluate((e) => e.getBoundingClientRect().top);
   const top = await canvasTop();
   await page.keyboard.press(`${mod}+s`);
+  await page.getByRole('dialog', { name: 'Insert Version Comment' }).getByRole('button', { name: 'OK' }).click();
   await expect.poll(() => comments()).toEqual(['the first', '']);
   // Each version Save makes is announced by a passing notice: it floats over the document, which
   // stays put, and goes by itself.
   await expect(page.getByText('Saved as new version.')).toBeVisible();
   expect(await canvasTop()).toBe(top);
   await expect(page.getByText('Saved as new version.')).toBeHidden({ timeout: 6000 });
-  await page.keyboard.press(`${mod}+s`);
-  await page.waitForTimeout(300);
-  expect(await comments()).toEqual(['the first', '']);
-  await expect(page.locator('.message')).toHaveCount(0);
   // Delete: with autosave the list is stored at once.
   dlg = await versions();
   await dlg.getByRole('button', { name: 'Delete', exact: true }).click();
@@ -1858,11 +1872,7 @@ test('File > Versions saves, shows, opens and deletes versions, and autosave kee
   await page.reload();
   await expect(page.locator('#splash')).toBeHidden();
   expect(await comments()).toEqual([]);
-  // Save without a change since the document was opened makes no version.
   await page.getByTestId('document-input').focus();
-  await page.keyboard.press(`${mod}+s`);
-  await page.waitForTimeout(300);
-  expect(await comments()).toEqual([]);
   await page.keyboard.press('End');
   await page.keyboard.type('!');
   await expect.poll(() => comments()).toEqual(['Automatically saved version']);

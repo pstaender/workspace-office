@@ -42,7 +42,7 @@ export function useAppWindow(c: Controller): void {
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      const cmd = commandForKeyEvent(e)?.cmd;
+      const cmd = commandForKeyEvent(e, c)?.cmd;
       // Search Commands' shortcuts work wherever the focus is (the ribbon, a toolbar), not only in
       // the document, but not over a dialog.
       if (cmd === '.uno:CommandPopup') {

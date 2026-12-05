@@ -16,6 +16,13 @@ export interface Command<C = AnyController> {
    * document; the app's `endCommandPreview` takes it back.
    */
   preview?(c: C): void;
+  /** Not upstream: while true, the command has no toolbar or ribbon button (its menu entry stays, disabled or not). */
+  hidden?(c: C): boolean;
+  /**
+   * Not upstream: while it gives a command, this command's shortcuts run that one instead, and its
+   * menu entry shows them (Save's Ctrl+S runs Save Version while autosave is on).
+   */
+  keysTo?(c: C): string | undefined;
 }
 
 export type CommandTable<C = AnyController> = Record<string, Command<C>>;
@@ -40,9 +47,12 @@ export const SHELL_COMMANDS: CommandTable = {
   // SID_COMMAND_POPUP: Help > Search Commands (Shift+Esc, and Ctrl+/ here), sfx2's CommandPopup.
   '.uno:CommandPopup': { exec: (c) => c.setDialog('commandpopup') },
   '.uno:Open': { exec: (c) => c.setDialog('documents') },
-  // With autosave, every change is in the browser already: Save keeps the state as a version
-  // (and writes the file on disk, if one is attached).
-  '.uno:Save': { exec: (c) => c.saveCommand() },
+  // With autosave, every change is in the browser already: Save is disabled and has no button, and
+  // its shortcut (Ctrl+S) saves a version (File > Save Version) instead.
+  '.uno:Save': {
+    exec: (c) => c.saveCommand(), enabled: (c) => !c.autoSave, hidden: (c) => c.autoSave,
+    keysTo: (c) => (c.autoSave ? 'app:SaveVersion' : undefined),
+  },
   // Save a Copy and Export are, in a browser, downloads: the web shell names them File > Download
   // as File (the document's own format, at once) and Download As (another format, from a dialog).
   '.uno:SaveACopy': { exec: (c) => c.download(c.name, c.fileFormat()) },
@@ -51,7 +61,8 @@ export const SHELL_COMMANDS: CommandTable = {
   '.uno:SaveAs': { exec: (c) => c.saveToComputer() },
   // SID_VERSION: File > Versions (SfxObjectShell::ExecFile_Impl, SfxVersionDialog).
   '.uno:VersionDialog': { exec: (c) => c.setDialog('versions') },
-  // The web shell's File > Save New Version (Ctrl+Alt+V): Versions' Save New Version, with its comment dialog.
+  // The web shell's File > Save Version (Ctrl+Alt+V, and Ctrl+S with autosave on): Versions' Save New
+  // Version, with its comment dialog.
   'app:SaveVersion': { exec: (c) => c.setDialog('saveversion') },
   // The web shell's File > Create Copy: store a copy of the document in the browser under a new name.
   'app:CreateCopy': { exec: (c) => c.setDialog('createcopy') },

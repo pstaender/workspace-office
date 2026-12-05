@@ -931,19 +931,15 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
   }
 
   /**
-   * .uno:Save (File > Save, Ctrl+S). Without autosave it stores the document. With autosave every
-   * change is stored already, so Save keeps the current state as a version, without asking for a
-   * comment (Versions' Save New Version asks for one); unchanged since the last version, it only
-   * writes the attached file, if any.
+   * .uno:Save (File > Save, Ctrl+S), with autosave off: stores the document (and writes the attached
+   * file, if any). With autosave on, every change is stored already: Save is disabled, and its
+   * shortcut runs File > Save Version (SHELL_COMMANDS).
    */
   async saveCommand(): Promise<void> {
-    if (!this.autoSave) { await this.save(); return; }
-    if (this.edits === this.versionEdits) { await this.save(); return; }
-    await this.saveNewVersion('');
-    this.versionSavedNotice();
+    await this.save();
   }
 
-  /** File > Save New Version (Ctrl+Alt+V), once its comment is given: always a new version. */
+  /** File > Save Version (Ctrl+Alt+V; Ctrl+S with autosave on), once its comment is given: always a new version. */
   async saveVersionCommand(comment: string): Promise<void> {
     await this.saveNewVersion(comment);
     this.versionSavedNotice();

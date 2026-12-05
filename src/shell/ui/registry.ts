@@ -68,8 +68,26 @@ export const dispatch = (c: AnyController, name: string, args?: Record<string, n
 export const menuLabel = (cmd: string): string => appRegistry().ui.menuLabel(cmd);
 export const buttonLabel = (cmd: string): string => appRegistry().ui.buttonLabel(cmd);
 export const tooltip = (cmd: string): string => appRegistry().ui.tooltip(cmd);
-export const shortcutText = (cmd: string): string => appRegistry().ui.shortcutText(cmd);
-export const commandForKeyEvent = (e: KeyboardEvent) => appRegistry().ui.commandForKeyEvent(e);
+/**
+ * The key a command's menu entry shows. With the controller, a command whose keys run another one
+ * (Command.keysTo) shows none, and that other one shows them.
+ */
+export function shortcutText(cmd: string, c?: AnyController): string {
+  const ui = appRegistry().ui;
+  if (!c) return ui.shortcutText(cmd);
+  const name = cmd.split('?')[0]!;
+  if (commandOf(name)?.keysTo?.(c)) return '';
+  for (const [from, k] of Object.entries(appRegistry().commands)) {
+    if (k.keysTo?.(c) === name) { const key = ui.shortcutText(from); if (key) return key; }
+  }
+  return ui.shortcutText(cmd);
+}
+/** The command a key runs, and the key name it matched; with the controller, after Command.keysTo. */
+export function commandForKeyEvent(e: KeyboardEvent, c?: AnyController): { key: string; cmd: string } | undefined {
+  const r = appRegistry().ui.commandForKeyEvent(e);
+  const to = r && c ? commandOf(r.cmd)?.keysTo?.(c) : undefined;
+  return to ? { key: r!.key, cmd: to } : r;
+}
 export const menubar = (): MenuEntry[] => appRegistry().ui.menubar;
 export const popupmenus = (): Record<string, MenuEntry[]> => appRegistry().ui.popupmenus;
 export const toolbars = (): Record<string, ToolEntry[]> => appRegistry().ui.toolbars;
