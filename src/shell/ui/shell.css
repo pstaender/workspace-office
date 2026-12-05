@@ -3,6 +3,10 @@
    window (.app's grid). */
 @layer base, app, print;
 
+/* A submenu's last resorts (.menu-item > .menu-popup): on the window's bottom edge, beside its entry. */
+@position-try --menu-sub-fit { top: auto; bottom: 4px; left: anchor(right); right: auto; }
+@position-try --menu-sub-fit-left { top: auto; bottom: 4px; left: auto; right: anchor(left); margin-inline: 0 2px; }
+
 @layer base {
   :root {
     color-scheme: light dark;
@@ -65,10 +69,14 @@
     &.has-sub::after { content: '›'; grid-column: 3; }
     /* Fixed plus anchor positioning lets submenus escape the parent popup's scroll clipping. */
     &.has-sub { anchor-name: --menu-sub; anchor-scope: --menu-sub; }
+    /* Beside the entry, else on its other side, else growing upwards from it; a submenu that fits
+       neither way (Tools in a low window) sits on the window's bottom edge, and one taller than
+       the window scrolls. */
     & > .menu-popup {
       display: none; position: fixed; position-anchor: --menu-sub;
       top: anchor(top); left: anchor(right); margin-inline-start: 2px;
-      position-try-fallbacks: flip-inline, flip-block;
+      max-height: calc(100dvh - 8px);
+      position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline, --menu-sub-fit, --menu-sub-fit-left;
     }
     &.has-sub:hover > .menu-popup, &.has-sub.open > .menu-popup, &.has-sub:focus-within > .menu-popup { display: block; }
     /* An invisible bridge from the item over its menu's padding on both sides (a submenu may open
