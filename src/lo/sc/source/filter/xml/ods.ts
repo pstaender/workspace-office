@@ -36,6 +36,8 @@
 // (no column default styles); the configuration settings beyond the view are not read.
 import { child, childElements, escapeXml, parseXml, type XmlElement } from '../../../../xmloff/source/core/xmlparse.ts';
 import { ExportDatabaseRanges, ImportDatabaseRanges } from './xmldrani.ts';
+import { ImportDataPilotTables } from './xmldpimp.ts';
+import { ExportDataPilotTables } from './XMLExportDataPilot.ts';
 import { ExportValidations, ImportValidations, ValidationName } from './xmlcvali.ts';
 import { ExportConditionalFormat, ImportConditionalFormats } from './xmlcondformat.ts';
 import { readZip, writeZip, type ZipEntry } from '../../../../package/source/zipapi/zip.ts';
@@ -536,6 +538,7 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
   doc.SetDocOptions(aOpt);
 
   let databaseRanges: XmlElement | undefined;
+  let dataPilotTables: XmlElement | undefined;
   let contentValidations: XmlElement | undefined;
   /** The cells naming a validation (table:content-validation-name), applied after the sheets. */
   const validationCells: { name: string; nCol: SCCOL; nRow: SCROW; nColRep: number; nRowRep: number; nTab: SCTAB }[] = [];
@@ -544,7 +547,7 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
       case 'table:content-validations': contentValidations = e; break;
       case 'table:label-ranges': if (childElements(e).length) lost.add('Label ranges'); break;
       case 'table:database-ranges': databaseRanges = e; break;
-      case 'table:data-pilot-tables': lost.add('Pivot tables'); break;
+      case 'table:data-pilot-tables': dataPilotTables = e; break;
       case 'table:consolidation': lost.add('Consolidation settings'); break;
       case 'table:dde-links': lost.add('DDE links'); break;
       case 'table:tracked-changes': if (childElements(e).length) lost.add('Tracked changes'); break;
@@ -895,6 +898,9 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
   ImportDocProtection(doc, spreadsheet);
   // The loaded results are kept: "Recalculation on File Load" defaults to "Never recalculate".
   imp.finalize(false);
+  // Pivot tables (ScXMLDataPilotTablesContext), their sources processed at the end of the document
+  // (sc::PivotTableSources::process), when the source cells and their formula results are in place
+  if (dataPilotTables) ImportDataPilotTables(doc, dataPilotTables, lost);
   doc.EnableUndo(true);
   const viewSettings = ReadViewSettings(settings);
   return { sh, viewSettings };
@@ -1162,7 +1168,7 @@ function ExportDocument(sh: ScDocShell, bTemplate: boolean, viewSettings: ScView
   const fontDecls = fonts.Export();
   const head = '<?xml version="1.0" encoding="UTF-8"?>';
   const mime = bTemplate ? MIME_TEMPLATE : MIME;
-  const bodyXml = `<office:body><office:spreadsheet${DocProtectionXml(doc)}>${calcSettings}${ExportValidations(doc)}${body}${namesXml}${ExportDatabaseRanges(doc)}</office:spreadsheet></office:body>`;
+  const bodyXml = `<office:body><office:spreadsheet${DocProtectionXml(doc)}>${calcSettings}${ExportValidations(doc)}${body}${namesXml}${ExportDatabaseRanges(doc)}${ExportDataPilotTables(doc)}</office:spreadsheet></office:body>`;
   const content = `${head}<office:document-content ${NS}>${fontDecls}<office:automatic-styles>${contentAutoAll}</office:automatic-styles>${bodyXml}</office:document-content>`;
   const styles = `${head}<office:document-styles ${NS}>${fontDecls}<office:styles>${stylesBody}</office:styles><office:automatic-styles>${stylesAuto}</office:automatic-styles><office:master-styles>${masterPages}</office:master-styles></office:document-styles>`;
   sh.m_xDocProps.setGenerator(GetGeneratorString());

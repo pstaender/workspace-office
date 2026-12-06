@@ -498,6 +498,10 @@
       "sc/inc/pivot/DPOutLevelData.hxx": "01f06d990655ff4dafb1ae446c2fc91809857008",
       "sc/source/core/data/dpoutput.cxx": "3db976df0e52255b48dcf841b159da418e13402c"
     },
+    "src/lo/sc/source/core/data/dpoutputgeometry.ts": {
+      "sc/inc/dpoutputgeometry.hxx": "bf6c4377a351ddc89794e89252677b17167baf49",
+      "sc/source/core/data/dpoutputgeometry.cxx": "d9dd87217341920ee6c612ceae9f66e6e38ee97f"
+    },
     "src/lo/sc/source/core/data/dpresfilter.ts": {
       "sc/inc/dpresfilter.hxx": "ff8d28de939f439f09503c62e211e859bc0c69d3",
       "sc/source/core/data/dpresfilter.cxx": "ade7ad8a16855296f70c2a0b5e81f462fe85b28f"
@@ -811,10 +815,20 @@
       "sc/source/filter/xml/xmlcvali.cxx": "ec7a1ea70b3d852759e1a445a2ebddc5c5d6bfa6",
       "sc/source/filter/xml/XMLStylesExportHelper.cxx": "4daac20f73dfecacc3f5156452109ae96e1e1938"
     },
+    "src/lo/sc/source/filter/xml/xmldpimp.ts": {
+      "sc/source/filter/xml/pivotsource.cxx": "6c488b194050deab0f66a9b43dceb04611711c3f",
+      "sc/source/filter/xml/XMLConverter.cxx": "fd7dcb472847916b2afa2322a8e21ad9ac32fd12",
+      "sc/source/filter/xml/xmldpimp.cxx": "3d97756b7ea3a1c776564f5d42e98dc8bc24923c",
+      "sc/source/filter/xml/xmlfilti.cxx": "61f7cfe4a3495650272926e93f3c9e977a6e1be0"
+    },
     "src/lo/sc/source/filter/xml/xmldrani.ts": {
       "sc/source/filter/xml/xmldrani.cxx": "8a91e8d44959d30bfc4639b1521d8618370d13b2",
       "sc/source/filter/xml/XMLExportDatabaseRanges.cxx": "b93d54be867e2e6bd3b96d7dc8493e84580adbc4",
       "sc/source/filter/xml/xmlfilti.cxx": "61f7cfe4a3495650272926e93f3c9e977a6e1be0"
+    },
+    "src/lo/sc/source/filter/xml/XMLExportDataPilot.ts": {
+      "sc/source/filter/xml/XMLConverter.cxx": "fd7dcb472847916b2afa2322a8e21ad9ac32fd12",
+      "sc/source/filter/xml/XMLExportDataPilot.cxx": "4eb7ddefa82cde9ee894bf541ca78214c723e7ff"
     },
     "src/lo/sc/source/filter/xml/xmlstyle.ts": {
       "sc/source/filter/xml/xmlstyle.cxx": "7f98e13be3f99bb23d3020b42f2e3789f65d442b",
