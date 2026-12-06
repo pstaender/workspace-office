@@ -79,4 +79,17 @@ export const SMALL_COMMANDS: CommandTable<Controller> = {
     enabled: (c) => !c.edit,
   },
   '.uno:GoalSeekDialog': { exec: (c) => { if (c.edit) c.commitEdit('none'); c.setDialog('goalseek'); } },
+  // SID_OPENDLG_FUNCTION: the Function Wizard; the pending input is entered first (ScFormulaDlg's
+  // InputEnterHandler). Disabled where the selection or the cell may not be edited (ScCellShell::GetState).
+  '.uno:FunctionDialog': {
+    exec: (c) => { if (c.edit) c.commitEdit('none'); c.setDialog('functionwizard'); },
+    enabled: (c) => {
+      const vd = c.view.GetViewData();
+      const aMarkData = vd.GetMarkData().clone();
+      aMarkData.MarkToSimple();
+      const aRange = aMarkData.GetMarkArea();
+      if (aMarkData.IsMarked()) return c.sh.GetDocument().IsBlockEditable(vd.GetTabNo(), aRange.aStart.Col(), aRange.aStart.Row(), aRange.aEnd.Col(), aRange.aEnd.Row());
+      return c.sh.GetDocument().IsBlockEditable(vd.GetTabNo(), vd.GetCurX(), vd.GetCurY(), vd.GetCurX(), vd.GetCurY());
+    },
+  },
 };

@@ -712,6 +712,11 @@ export class FormulaTokenArrayPlainIterator {
     return null;
   }
 
+  LastRPN(): FormulaToken | null {
+    this.mnIndex = this.mpFTA.GetCode().length;
+    return this.PrevRPN();
+  }
+
   PrevRPN(): FormulaToken | null {
     const a = this.mpFTA.GetCode();
     if (this.mnIndex) return a[--this.mnIndex]!;

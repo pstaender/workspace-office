@@ -216,6 +216,8 @@ export function FormulaBar({ c }: { c: Controller }) {
     <div className="formula-bar" role="toolbar" aria-label={t('calc.formulaBar')}>
       <NameBox c={c} />
       <div className="formula-buttons">
+        <button className="tool fx-button" data-testid="function-wizard-button" title={tooltip('.uno:FunctionDialog')} aria-label={tooltip('.uno:FunctionDialog')} disabled={!isEnabled(c, '.uno:FunctionDialog')}
+          onMouseDown={(ev) => ev.preventDefault()} onClick={() => dispatch(c, '.uno:FunctionDialog')}>𝑓x</button>
         <div className="sum-button">
           <button className="tool" title={tooltip('.uno:AutoSum')} aria-label={tooltip('.uno:AutoSum')} onMouseDown={(ev) => ev.preventDefault()} onClick={() => sum('SUM')}>Σ</button>
           <button className="tool sum-caret" aria-label={t('calc.functions')} aria-haspopup="menu" aria-expanded={sumOpen} onMouseDown={(ev) => ev.preventDefault()} onClick={() => setSumOpen(!sumOpen)}>▾</button>
@@ -248,7 +250,8 @@ export function FormulaBar({ c }: { c: Controller }) {
         onSelect={(ev) => { const el = ev.currentTarget; if (c.edit && c.edit.where === 'bar' && el.value === c.edit.text) { c.edit.selStart = el.selectionStart; c.edit.selEnd = el.selectionEnd; c.edit.refSel = null; } }}
         onKeyDown={(ev) => {
           if (assist.onKeyDown(ev)) return;
-          if (ev.key === 'Enter' && !ev.altKey && !ev.ctrlKey) { ev.preventDefault(); c.commitEdit(ev.shiftKey ? 'shift-enter' : 'enter'); }
+          if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey) && ev.shiftKey && !ev.altKey) { ev.preventDefault(); c.commitEdit('none', 'matrix'); } // an array formula
+          else if (ev.key === 'Enter' && !ev.altKey && !ev.ctrlKey) { ev.preventDefault(); c.commitEdit(ev.shiftKey ? 'shift-enter' : 'enter'); }
           else if (ev.key === 'Enter') {
             ev.preventDefault();
             const el = ev.currentTarget;

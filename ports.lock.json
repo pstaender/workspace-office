@@ -141,6 +141,28 @@
       "include/formula/token.hxx": "7ffa64b194b566f065de3b2c16169de58f6c870c",
       "include/formula/tokenarray.hxx": "e4e5f8d6d182063647a84a020650d59716b5c913"
     },
+    "src/lo/formula/source/ui/dlg/formula.ts": {
+      "formula/source/ui/dlg/formula.cxx": "127c276145620413836178028e3cc08f9db951e7",
+      "include/formula/formdata.hxx": "3fd4842dbe4ee0fc66cc5749b099d3ff2eb92c0e",
+      "include/formula/formula.hxx": "116ea782907c2846b38fe98b4802b2abbedf982e",
+      "include/formula/IFunctionDescription.hxx": "f24a4195cf83c35666e9d2061b304fff740351c4"
+    },
+    "src/lo/formula/source/ui/dlg/FormulaHelper.ts": {
+      "formula/source/ui/dlg/FormulaHelper.cxx": "bf6a142da9f5c03ea930f042ba734fbd0d7d35df",
+      "include/formula/formulahelper.hxx": "ed746509a465ce1d8ab3f2b4531435942062dfa4"
+    },
+    "src/lo/formula/source/ui/dlg/funcpage.ts": {
+      "formula/source/ui/dlg/funcpage.cxx": "f6ce824c0e496f48b80ce777d1bb670fa822d53c",
+      "formula/source/ui/dlg/funcpage.hxx": "4007706d3764b8139ccbbb3ee86334f0d06ac67c"
+    },
+    "src/lo/formula/source/ui/dlg/parawin.ts": {
+      "formula/source/ui/dlg/parawin.cxx": "0b509f69a0d0daa1adc350acd03accdfa4edbf08",
+      "formula/source/ui/dlg/parawin.hxx": "b2fe7ece621e93ff0ba18f3c5e805ec5b96b18c5"
+    },
+    "src/lo/formula/source/ui/dlg/structpg.ts": {
+      "formula/source/ui/dlg/structpg.cxx": "7683a9cb8229edbbf9d9fc89864e6d9521913451",
+      "formula/source/ui/dlg/structpg.hxx": "9c5f836823ed14666abc005ff1cfc944e625387c"
+    },
     "src/lo/i18npool/source/defaultnumberingprovider/defaultnumberingprovider.ts": {
       "i18npool/inc/bullet.h": "6f2fd5f702ae31a29e22fc1a39c31b22c2af90e3",
       "i18npool/source/defaultnumberingprovider/defaultnumberingprovider.cxx": "b29689145b91aebbf266b238a90ed4cc379d9bf8"
@@ -587,6 +609,10 @@
       "sc/inc/segmenttree.hxx": "c980f9db56a02bbfa2d805e3ab5f63602f07701d",
       "sc/source/core/data/segmenttree.cxx": "e3962aa510fc4a344e2c6f80910e2c9fe1ba72c2"
     },
+    "src/lo/sc/source/core/data/simpleformulacalc.ts": {
+      "sc/inc/simpleformulacalc.hxx": "f51a635622ed43ee81ec9b3c550c6231321f4f23",
+      "sc/source/core/data/simpleformulacalc.cxx": "cd2559e9f22f65bf0629ea021a3d21dbb541913d"
+    },
     "src/lo/sc/source/core/data/table.ts": {
       "sc/inc/table.hxx": "4b8bfc1706ecbf39307ba72544a171451eecebb5",
       "sc/source/core/data/table1.cxx": "e453bc4b40d079efe053aadc9271754a58b2aea3",
@@ -920,6 +946,11 @@
     "src/lo/sc/source/ui/docshell/pagedata.ts": {
       "sc/source/ui/docshell/pagedata.cxx": "4ab70ed9fea721d3dbba6f122a5028fe64db7f0b",
       "sc/source/ui/inc/pagedata.hxx": "265a8574321933953084cdcec3d8602a032cc547"
+    },
+    "src/lo/sc/source/ui/formdlg/formula.ts": {
+      "sc/source/ui/app/scmod.cxx": "d9d11e1a07e6023153e5863851406d720b3f819d",
+      "sc/source/ui/formdlg/formula.cxx": "e3fe698791972fdea8d1e7ff177f209e571098c7",
+      "sc/source/ui/inc/formula.hxx": "8af7c0f4d18b347e8a423d50dbc25504a821244d"
     },
     "src/lo/sc/source/ui/inc/scui_def.ts": {
       "sc/source/ui/inc/scui_def.hxx": "af4252ba4abe8b9b53aebe3e3a9ad7c7572e98c6"

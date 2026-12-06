@@ -1483,6 +1483,10 @@ export class ScInterpreter {
   GetResultType(): StackVar { return this.xResult ? this.xResult.GetType() : svUnknown; }
   GetStringResult(): string { return this.xResult ? this.xResult.GetString() : ''; }
   GetNumResult(): number { return this.xResult ? this.xResult.GetDouble() : 0; }
+  AssertFormulaMatrix(): void {
+    this.bMatrixFormula = true;
+  }
+
   GetRetFormatType(): SvNumFormatType { return this.nRetFmtType; }
   GetRetFormatIndex(): string { return this.nRetFmtIndex; }
 
