@@ -360,6 +360,8 @@ export class ScDrawView {
   }
 
   /** Whether the marked objects are all graphics (the graphic object bar, the graphic popup). */
+  /** Whether only charts are marked (ScDrawView::GetMarkedNoTextObj with OLE objects: ScOleObjectShell). */
+  HasMarkedCharts(): boolean { return this.maMarkList.length > 0 && this.maMarkList.every((o) => o.IsChart()); }
   HasMarkedGraphics(): boolean { return this.maMarkList.length > 0 && this.maMarkList.every((o) => o.GetObjIdentifier() === SdrObjKind.Graphic); }
 
   static readonly convertMm100ToTwip = convertMm100ToTwip;

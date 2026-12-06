@@ -19,6 +19,47 @@
       "basegfx/source/tools/gradienttools.cxx": "bf5060708eaff648c9b95d0f0059024fb4063743",
       "drawinglayer/source/texture/texture.cxx": "48f60738677c627cb8faa75a0b82abf16f7e7d86"
     },
+    "src/lo/chart2/source/model/main/ChartModel.ts": {
+      "chart2/inc/ChartModel.hxx": "88f208e70bec204ec99f5837c02bc44e64737f3d",
+      "chart2/source/model/main/Axis.cxx": "f8f0068fb1fe41966d94f8120d16901febca164f",
+      "chart2/source/model/main/ChartModel_Persistence.cxx": "db66318834fffd1c99e54bf26f11819575efaa7f",
+      "chart2/source/model/main/ChartModel.cxx": "409132b48e5ca4944a944146a0ea1db3bab9cf8f",
+      "chart2/source/model/main/DataSeries.cxx": "0b746104381014b4dd53cb1533d3d7e984e11516",
+      "chart2/source/model/main/Diagram.cxx": "2cc3ede89d1e31f78182adf4d7a551c20ff1a4ac",
+      "chart2/source/model/main/Legend.cxx": "5f6ee67ccaa0efb2f4b3b914bb5a133b261f483c",
+      "chart2/source/model/main/Title.cxx": "d882304d43d36dd1ee87c7b11d96fbc586cf6617"
+    },
+    "src/lo/chart2/source/model/template/ChartTypeManager.ts": {
+      "chart2/source/model/template/ChartTypeManager.cxx": "89cb3518ff3f62fea39e13b319697111479006b1",
+      "chart2/source/model/template/ChartTypeTemplate.cxx": "6549f26f02da995fdafa328b5e267b97e5e23a0c",
+      "chart2/source/model/template/DataInterpreter.cxx": "0b60c03c2a1f9f8f2b1e21916b6905644744e042",
+      "chart2/source/model/template/XYDataInterpreter.cxx": "d6daa2a5b1d9eb6055965cc44639c731f5cf2a83"
+    },
+    "src/lo/chart2/source/tools/ConfigColorScheme.ts": {
+      "chart2/source/tools/ConfigColorScheme.cxx": "e060f4be189ef61237c0c4536e50e0700dba9b2d"
+    },
+    "src/lo/chart2/source/tools/InternalDataProvider.ts": {
+      "chart2/source/tools/CachedDataSequence.cxx": "5aa39175c32723547a326f1ad308b8386b32ea35",
+      "chart2/source/tools/InternalDataProvider.cxx": "f432a430b275eeed7c305b776c370a1944f61f3a"
+    },
+    "src/lo/chart2/source/view/axes/ScaleAutomatism.ts": {
+      "chart2/source/view/axes/ScaleAutomatism.cxx": "a9b3d4630342be6d31d38c1613aa7120b2666ab5",
+      "chart2/source/view/axes/Tickmarks_Equidistant.cxx": "663d4581984273d8d046614711c543a2bbda1930"
+    },
+    "src/lo/chart2/source/view/charttypes/CategoryPositionHelper.ts": {
+      "chart2/source/view/charttypes/CategoryPositionHelper.cxx": "d7412d3cbe855a16d52e3c3a86fc1e9c63d73e13"
+    },
+    "src/lo/chart2/source/view/main/ChartView.ts": {
+      "chart2/source/view/axes/VCartesianAxis.cxx": "c4d418f0517c25e7409a7019c3cb953cd56722ff",
+      "chart2/source/view/axes/VCartesianGrid.cxx": "cd53057163839f434b302b8fce01a16e070fda06",
+      "chart2/source/view/charttypes/AreaChart.cxx": "ff923b46ec4cb2364b7064b994e54b5b6b22a9c1",
+      "chart2/source/view/charttypes/BarChart.cxx": "f3c4b9eada3837c0b886fbae4e93ce33dd363ac7",
+      "chart2/source/view/charttypes/PieChart.cxx": "fdf49388044a645923d0365cdffe53b94e9284af",
+      "chart2/source/view/charttypes/VSeriesPlotter.cxx": "70b7ab465136b7d73c4b3cda0f1ef6d8aa5fe214",
+      "chart2/source/view/main/ChartView.cxx": "43eb0c7d46f787402e485844393f3465d2dd23aa",
+      "chart2/source/view/main/VLegend.cxx": "37f43031d2d2030d8c9642d148e862c8ad19f412",
+      "chart2/source/view/main/VTitle.cxx": "83979fef3a78ba117573afdd24a592f7400ea5d7"
+    },
     "src/lo/comphelper/source/crypto/Crypto.ts": {
       "comphelper/source/crypto/Crypto.cxx": "711f2c8453daa5765789f00de37000bb60d406b9"
     },
@@ -451,6 +492,9 @@
       "sc/inc/cellform.hxx": "f5585a87da864ef3860c72e8c6dabdf05d5aaa5c",
       "sc/source/core/tool/cellform.cxx": "c598d0dad509c1a2a26af835a818395116212008"
     },
+    "src/lo/sc/source/core/tool/chartpos.ts": {
+      "sc/source/core/tool/chartpos.cxx": "c3bb069be92c5b944bf5d80c5262d0856fb38b96"
+    },
     "src/lo/sc/source/core/tool/compiler.ts": {
       "sc/inc/compiler.hxx": "21393f9c563104e6e0691d1b30d197be6d05ab9b",
       "sc/source/core/tool/compiler.cxx": "4f5e059a56270ec43177839df2a3d5c6c1d87b6a"
@@ -798,6 +842,9 @@
       "sc/source/ui/inc/undotab.hxx": "1d3979ee3ccc2b8c51fe71da534a457c3464b339",
       "sc/source/ui/undo/undotab.cxx": "c8d3db94059900199cbc8f792fe5d6f8440bfd3d"
     },
+    "src/lo/sc/source/ui/unoobj/chart2uno.ts": {
+      "sc/source/ui/unoobj/chart2uno.cxx": "224dcb33bbdb0dea77b7aacaae5920a5914c993f"
+    },
     "src/lo/sc/source/ui/unoobj/docuno.ts": {
       "sc/source/ui/unoobj/docuno.cxx": "2924e0615b6069525dc730923d4c770fd61ef423"
     },
@@ -1070,7 +1117,8 @@
     "src/lo/svx/source/svdraw/svdobj.ts": {
       "include/svx/svdobj.hxx": "4c249b8a1048c4bcbbafe398c23292d9f210f1c4",
       "include/svx/svdobjkind.hxx": "1517bbeba4aa9999b709d5f0c6dcc6f1318623c2",
-      "svx/source/svdraw/svdobj.cxx": "88b72034f559288ac855b6ea2e8a7d7dc51335ea"
+      "svx/source/svdraw/svdobj.cxx": "88b72034f559288ac855b6ea2e8a7d7dc51335ea",
+      "svx/source/svdraw/svdoole2.cxx": "466b6eeb9ccc72ab2298aa08b81efc5be9899df2"
     },
     "src/lo/svx/source/xoutdev/xtablend.ts": {
       "svx/source/svdraw/constructhelper.cxx": "dfa170a717c5b21a2444445b58ce72b98d07672f",

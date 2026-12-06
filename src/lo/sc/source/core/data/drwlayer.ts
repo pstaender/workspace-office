@@ -11,7 +11,7 @@
 // width or height). Reduced: only the snap rectangle's anchor is kept (upstream also keeps the
 // unrotated logic rectangle's, which ODF stores: here it is computed from the logic rectangle when
 // saving); objects in a hidden start row or column are not shown rather than set invisible; note
-// captions, the detective's arrows and validation circles, OLE objects and charts, groups, the
+// captions, the detective's arrows and validation circles, OLE objects other than charts, groups, the
 // item pool, styles and the link manager are not ported; right-to-left sheets are not mirrored.
 // Undo snapshots the pages (BeginCalcUndo and GetCalcUndo) instead of collecting SdrUndo actions.
 import { ScAddress, ScRange, type SCCOL, type SCROW, type SCTAB } from '../../../inc/address.ts';
@@ -38,6 +38,8 @@ export const SC_LAYER_HIDDEN = 4;
 
 /** STR_GRAPHICNAME */
 const STR_GRAPHICNAME = 'Image';
+/** STR_CHARTNAME, the name of an inserted chart (ScDrawLayer::GetNewGraphicName's base for charts) */
+const STR_CHARTNAME = 'Chart';
 
 /** o3tl::convert(twip, mm100) */
 export function convertTwipToMm100(n: number): number { return Math.round((n * 127) / 72); }
@@ -496,8 +498,8 @@ export class ScDrawLayer {
     return null;
   }
 
-  GetNewGraphicName(pnCounter?: { value: number }): string {
-    const aBase = STR_GRAPHICNAME + ' ';
+  GetNewGraphicName(pnCounter?: { value: number }, bChart = false): string {
+    const aBase = (bChart ? STR_CHARTNAME : STR_GRAPHICNAME) + ' ';
 
     let bThere = true;
     let aGraphicName = '';
@@ -511,6 +513,19 @@ export class ScDrawLayer {
     if (pnCounter) pnCounter.value = nId;
 
     return aGraphicName;
+  }
+
+  /** The charts of all sheets with their sheets. */
+  *GetCharts(): Generator<{ pObj: SdrObject; nTab: SCTAB }> {
+    for (let nTab = 0; nTab < this.GetPageCount(); nTab++) for (const pObj of this.GetPage(nTab) ?? []) if (pObj.IsChart()) yield { pObj, nTab };
+  }
+
+  /** A persist name no object uses yet ("Object 1", EmbeddedObjectContainer::CreateUniqueObjectName). */
+  GetNewPersistName(): string {
+    const aUsed = new Set([...this.GetCharts()].map((c) => c.pObj.maPersistName));
+    let n = 1;
+    while (aUsed.has(`Object ${n}`)) n++;
+    return `Object ${n}`;
   }
 
   /** make sure all graphic objects have names (after Excel import etc.) */

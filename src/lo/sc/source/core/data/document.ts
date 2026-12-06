@@ -20,6 +20,7 @@
 // tracking, scenarios, external links, DDE, sheet protection passwords, the
 // edit engine and the threaded/grouped calculation.
 import { EditTextObject } from '../../../../editeng/source/editeng/editobj.ts';
+import { ScChart2DataSequence } from '../../ui/unoobj/chart2uno.ts';
 import { FormulaError } from '../../../../include/formula/errorcodes.ts';
 import { FormulaGrammar } from '../../../../include/formula/grammar.ts';
 import { ocBad, ocColRowName, ocMatRef, ocName } from '../../../../include/formula/opcode.ts';
@@ -1830,6 +1831,23 @@ export class ScDocument {
       const r = rCxt.maRange;
       for (let t = r.aStart.Tab(); t <= r.aEnd.Tab(); t++) this.mpDrawLayer.MoveArea(t, r.aStart.Col() - rCxt.mnColDelta, r.aStart.Row() - rCxt.mnRowDelta, r.aEnd.Col() - rCxt.mnColDelta, r.aEnd.Row() - rCxt.mnRowDelta, rCxt.mnColDelta, rCxt.mnRowDelta);
     }
+    // the charts' data sequences (ScChart2DataSequence::Notify with ScUpdateRefHint): a chart whose
+    // ranges change gets a new model, so that undo's snapshot keeps the old one
+    if (this.mpDrawLayer && rCxt.meMode !== UpdateRefMode.URM_REORDER) {
+      for (const { pObj } of this.mpDrawLayer.GetCharts()) {
+        pObj.mpChart = pObj.mpChart!.MapDataSequences((q) => (q instanceof ScChart2DataSequence ? q.UpdateReference(rCxt.meMode, rCxt.maRange, rCxt.mnColDelta, rCxt.mnRowDelta, rCxt.mnTabDelta) : q));
+      }
+    }
+  }
+
+  /** LimitChartArea (ScTable::LimitChartArea): a chart's range shrunk to the cells with data. */
+  LimitChartArea(nTab: SCTAB, r: { nStartCol: SCCOL; nStartRow: SCROW; nEndCol: SCCOL; nEndRow: SCROW }): void {
+    if (!this.FetchTable(nTab)) return;
+    while (r.nStartCol < r.nEndCol && this.IsBlockEmpty(r.nStartCol, r.nStartRow, r.nStartCol, r.nEndRow, nTab)) ++r.nStartCol;
+    while (r.nStartCol < r.nEndCol && this.IsBlockEmpty(r.nEndCol, r.nStartRow, r.nEndCol, r.nEndRow, nTab)) --r.nEndCol;
+    while (r.nStartRow < r.nEndRow && this.IsBlockEmpty(r.nStartCol, r.nStartRow, r.nEndCol, r.nStartRow, nTab)) ++r.nStartRow;
+    // reduce EndRow to the last row with data, but make sure EndRow is >= StartRow
+    while (r.nEndRow > r.nStartRow && this.IsBlockEmpty(r.nStartCol, r.nEndRow, r.nEndCol, r.nEndRow, nTab)) --r.nEndRow;
   }
 
   /**

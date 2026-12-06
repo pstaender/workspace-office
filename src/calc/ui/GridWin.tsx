@@ -8,6 +8,7 @@ import type { Controller } from '../controller.ts';
 import { DrawPane, SC_AUTOFILL_HANDLE, GetCellPixelRect, GetListValButtonRect, GetNoteCaption, GetRangePixelRect, NOTE_COLORS } from '@lo/sc/source/ui/view/gridwin4.ts';
 import { ScHeaderControl, DEFAULT_HEADER_COLORS, type ScHeaderColors } from '@lo/sc/source/ui/view/hdrcont.ts';
 import { ScOutlineWindow, ScOutlineMode } from '@lo/sc/source/ui/view/olinewin.ts';
+import { editChart } from '../chart.ts';
 import {
   SC_SPLIT_BOTTOM, SC_SPLIT_BOTTOMLEFT, SC_SPLIT_BOTTOMRIGHT, SC_SPLIT_LEFT, SC_SPLIT_RIGHT, SC_SPLIT_TOP, SC_SPLIT_TOPLEFT, SC_SPLIT_TOPRIGHT,
   ScFollowMode, ScRefType, ScSplitMode, WhichH, WhichV, type ScSplitPos,
@@ -507,6 +508,8 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
       if (pObj) {
         if (c.edit) c.commitEdit('none');
         setValList(null);
+        // a double-click on a chart edits it (the OLE object's activation)
+        if (!pHdl && e.detail === 2 && pObj.IsChart()) { pView.UnmarkAll(); pView.MarkObj(pObj); editChart(c, pObj); return; }
         if (!pHdl) {
           if (e.shiftKey) pView.MarkObj(pObj, pView.GetObjectIsMarked(pObj), true);
           else if (!pView.GetObjectIsMarked(pObj)) { pView.UnmarkAll(); pView.MarkObj(pObj); }
@@ -916,7 +919,7 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     if (pObj) {
       if (!pView.GetObjectIsMarked(pObj)) { pView.UnmarkAll(); pView.MarkObj(pObj); }
       setSpellMenu(null);
-      setCtxMenu({ name: pView.HasMarkedGraphics() ? 'graphic' : 'draw', x: e.clientX, y: e.clientY });
+      setCtxMenu({ name: pView.HasMarkedGraphics() ? 'graphic' : pView.HasMarkedCharts() ? 'oleobject' : 'draw', x: e.clientX, y: e.clientY });
       c.notify();
       schedule();
       return;
@@ -976,7 +979,7 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
       const pObj = !ed ? pView.GetMarkedObj() : null;
       if (pObj) {
         const q = pView.LogicRectToPixel(pObj.GetSnapRect(), vd.GetActivePart());
-        setCtxMenu({ name: pView.HasMarkedGraphics() ? 'graphic' : 'draw', x: b.left + r.x + q.x + 10, y: b.top + r.y + q.y + 10 });
+        setCtxMenu({ name: pView.HasMarkedGraphics() ? 'graphic' : pView.HasMarkedCharts() ? 'oleobject' : 'draw', x: b.left + r.x + q.x + 10, y: b.top + r.y + q.y + 10 });
         return;
       }
       setCtxMenu({ name: 'cell', x: b.left + r.x + p.X + 10, y: b.top + r.y + p.Y + 10 });
@@ -990,6 +993,9 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
       const bEditable = !c.sh.GetDocument().IsTabProtected(vd.GetTabNo());
       const step: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
       if (e.key === 'Escape') { e.preventDefault(); pDrawView.UnmarkAll(); c.notify(); schedule(); return; }
+      // Enter activates the marked OLE object (a chart: its dialog)
+      const pChart = pDrawView.GetMarkedObj();
+      if (e.key === 'Enter' && !mod && pChart?.IsChart()) { e.preventDefault(); if (bEditable) editChart(c, pChart); return; }
       if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
         if (bEditable) pDrawView.DeleteMarked();

@@ -27,6 +27,7 @@ import type { ScDocShell } from '../docshell/docsh.ts';
 import { ScPageBreakData } from '../docshell/pagedata.ts';
 import { ScPrintFunc } from './printfun.ts';
 import { ScDrawView } from './drawview.ts';
+import { Point, Rectangle } from '../../../../tools/source/generic/gen.ts';
 import {
   SC_SPLIT_BOTTOM, SC_SPLIT_BOTTOMLEFT, SC_SPLIT_BOTTOMRIGHT, SC_SPLIT_LEFT, SC_SPLIT_RIGHT, SC_SPLIT_TOP, SC_SPLIT_TOPLEFT, SC_SPLIT_TOPRIGHT,
   ScFollowMode, ScRefType, ScSplitMode, ScViewData, WhichH, WhichV, type ScHSplitPos, type ScSplitPos, type ScVSplitPos,
@@ -1245,6 +1246,79 @@ export class ScTabView {
       this.MarkCursor(rDoc.MaxCol(), nEnd, nTab);
     }
     this.SelectionChanged();
+  }
+
+  /**
+   * GetChartInsertPos: where a chart of rSize (1/100 mm) goes, beside the cells it shows: left or
+   * right of them if it fits the visible area aVisible (1/100 mm), else above or below, else to
+   * the right and moved into the visible area; 1 mm from its border. The caller gives the visible
+   * area (upstream asks the grid window).
+   */
+  GetChartInsertPos(rSize: { Width: number; Height: number }, rCellRange: ScRange, aVisible: Rectangle): Point {
+    const aInsertPos = new Point();
+    const nBorder = 100; // leave 1mm for border
+    const nNeededWidth = rSize.Width + 2 * nBorder;
+    const nNeededHeight = rSize.Height + 2 * nBorder;
+
+    const rDoc = this.aViewData.GetDocument();
+    const nTab = this.aViewData.CurrentTabForData();
+    const bLayoutRTL = rDoc.IsLayoutRTL(nTab);
+
+    //  get the logic position of the selection
+
+    const aSelection = rDoc.GetMMRect(rCellRange.aStart.Col(), rCellRange.aStart.Row(), rCellRange.aEnd.Col(), rCellRange.aEnd.Row(), nTab);
+
+    const nLeftSpace = aSelection.Left() - aVisible.Left();
+    const nRightSpace = aVisible.Right() - aSelection.Right();
+    const nTopSpace = aSelection.Top() - aVisible.Top();
+    const nBottomSpace = aVisible.Bottom() - aSelection.Bottom();
+
+    const bFitLeft = nLeftSpace >= nNeededWidth;
+    const bFitRight = nRightSpace >= nNeededWidth;
+
+    if (bFitLeft || bFitRight) {
+      // first preference: completely left or right of the selection
+
+      // if both fit, prefer left in RTL mode, right otherwise
+      const bPutLeft = bFitLeft && (bLayoutRTL || !bFitRight);
+
+      if (bPutLeft) aInsertPos.setX(aSelection.Left() - nNeededWidth);
+      else aInsertPos.setX(aSelection.Right() + 1);
+
+      // align with top of selection (is moved again if it doesn't fit)
+      aInsertPos.setY(Math.max(aSelection.Top(), aVisible.Top()));
+    } else if (nTopSpace >= nNeededHeight || nBottomSpace >= nNeededHeight) {
+      // second preference: completely above or below the selection
+      if (nBottomSpace > nNeededHeight) // bottom is preferred
+        aInsertPos.setY(aSelection.Bottom() + 1);
+      else aInsertPos.setY(aSelection.Top() - nNeededHeight);
+
+      // align with (logic) left edge of selection (moved again if it doesn't fit)
+      if (bLayoutRTL) aInsertPos.setX(Math.min(aSelection.Right(), aVisible.Right()) - nNeededWidth + 1);
+      else aInsertPos.setX(Math.max(aSelection.Left(), aVisible.Left()));
+    } else {
+      // place to the (logic) right of the selection and move so it fits
+
+      if (bLayoutRTL) aInsertPos.setX(aSelection.Left() - nNeededWidth);
+      else aInsertPos.setX(aSelection.Right() + 1);
+      aInsertPos.setY(Math.max(aSelection.Top(), aVisible.Top()));
+    }
+
+    // move the position if the object doesn't fit in the screen
+
+    const aCompareRect = new Rectangle(aInsertPos.X(), aInsertPos.Y(), aInsertPos.X() + nNeededWidth - 1, aInsertPos.Y() + nNeededHeight - 1);
+    if (aCompareRect.Right() > aVisible.Right()) aInsertPos.AdjustX(-(aCompareRect.Right() - aVisible.Right()));
+    if (aCompareRect.Bottom() > aVisible.Bottom()) aInsertPos.AdjustY(-(aCompareRect.Bottom() - aVisible.Bottom()));
+
+    if (aInsertPos.X() < aVisible.Left()) aInsertPos.setX(aVisible.Left());
+    if (aInsertPos.Y() < aVisible.Top()) aInsertPos.setY(aVisible.Top());
+
+    // nNeededWidth / nNeededHeight includes all borders - move aInsertPos to the
+    // object position, inside the border
+
+    aInsertPos.AdjustX(nBorder);
+    aInsertPos.AdjustY(nBorder);
+    return aInsertPos;
   }
 
   MarkDataArea(bIncludeCursor = true): void {

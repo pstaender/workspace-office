@@ -36,6 +36,9 @@ import { SDR_HDL_SIZE, type ScDrawView } from './drawview.ts';
 import { SC_LAYER_BACK, SC_LAYER_FRONT, ScDrawLayer, convertMm100ToTwip } from '../../core/data/drwlayer.ts';
 import { SdrObjKind, type SdrGraphic, type SdrObject } from '../../../../svx/source/svdraw/svdobj.ts';
 import { PaintShape } from '../../../../svx/source/sdr/primitive2d/sdrcustomshapeprimitive2d.ts';
+import { PaintChart, type ChartRenderContext, type ChartViewEnvironment } from '../../../../chart2/source/view/main/ChartView.ts';
+import { GetOutputString } from '../../../../svl/source/numbers/zforlist.ts';
+import type { ScDocument } from '../../core/data/document.ts';
 import { ScFillMode, ScRefType, WhichH, WhichV, type ScSplitPos, type ScViewData } from './viewdata.ts';
 
 /** A range shown in a colour (the range finder's references, ScRangeFindData). */
@@ -739,6 +742,15 @@ function DrawNoteCaptions(ctx: ScRenderContext, rViewData: ScViewData, eWhich: S
   }
 }
 
+/** What a chart of the document needs to be painted: the measurer and the document's number formatter. */
+export function ScChartEnvironment(rDoc: ScDocument, pMeasurer: TextMeasurer): ChartViewEnvironment {
+  const lang = rDoc.GetDefPattern().GetItem('ATTR_LANGUAGE_FORMAT') || 'en-US';
+  return {
+    pMeasurer,
+    fnFormat: (v, sFormat) => GetOutputString(v, sFormat === 'percent' ? '0%' : sFormat || 'General', lang).text,
+  };
+}
+
 /** A shape's text font: the drawing layer's default (12pt, ScDrawLayer's pool default). */
 const SHAPE_TEXT_FONT: FontDesc = { family: 'Liberation Sans', size: 240, bold: false, italic: false };
 
@@ -752,7 +764,7 @@ export function DrawRedraw(ctx: ScRenderContext, rDrawView: ScDrawView, eWhich: 
     const bBack = pObj.GetLayer() === SC_LAYER_BACK;
     if ((nLayer === SC_LAYER_BACK) !== bBack || !rDrawView.IsObjectShown(pObj)) continue;
     const r = rDrawView.LogicRectToPixel(pObj.GetLogicRect(), eWhich);
-    PaintSdrObject(ctx, pObj, nPaneX + r.x, nPaneY + r.y, r.w, r.h, rViewData.GetPPTX(), pMeasurer, fnGraphic);
+    PaintSdrObject(ctx, pObj, nPaneX + r.x, nPaneY + r.y, r.w, r.h, rViewData.GetPPTX(), pMeasurer, fnGraphic, rViewData.GetDocument());
   }
 }
 
@@ -761,8 +773,14 @@ export function DrawRedraw(ctx: ScRenderContext, rDrawView: ScDrawView, eWhich: 
  * primitives, sized in twips so that its line widths follow the zoom) with its text centred.
  */
 export function PaintSdrObject(ctx: ScRenderContext, pObj: SdrObject, x: number, y: number, w: number, h: number, nPPTX: number, pMeasurer: TextMeasurer | null,
-  fnGraphic?: (g: SdrGraphic) => CanvasImageSource | null): void {
+  fnGraphic?: (g: SdrGraphic) => CanvasImageSource | null, rDoc?: ScDocument): void {
   const c2d = ctx as unknown as CanvasRenderingContext2D;
+  if (pObj.IsChart()) {
+    // SdrOle2Obj: the chart laid out for the object's size (its visual area follows the object)
+    const r = pObj.GetLogicRect();
+    if (pMeasurer && rDoc) PaintChart(ctx as unknown as ChartRenderContext, pObj.mpChart!, x, y, w, h, { Width: r.GetWidth(), Height: r.GetHeight() }, ScChartEnvironment(rDoc, pMeasurer));
+    return;
+  }
   if (pObj.GetObjIdentifier() === SdrObjKind.Graphic && pObj.mpGraphic) {
     const img = fnGraphic?.(pObj.mpGraphic) ?? null;
     if (img && typeof c2d.drawImage === 'function') c2d.drawImage(img, x, y, w, h);

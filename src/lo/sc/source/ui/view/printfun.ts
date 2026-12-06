@@ -14,7 +14,7 @@
 // out without an edit engine (HFLayout below: each paragraph is one line of runs in the cell
 // fonts, without wrapping). The drawing layer's images and shapes are printed
 // (ScOutputData::PrintDrawingLayer) through the grid window's painter, their images through the
-// caller's fnGraphic. Left out: notes pages (CountNotePages, PrintNotes), charts and form
+// caller's fnGraphic, and the charts. Left out: notes pages (CountNotePages, PrintNotes), form
 // controls, the page shadow, background graphics, the preview
 // location data, the printer's page offset, tagged PDF, the print dialog's paper size override
 // and DrawToDev.
@@ -1454,13 +1454,14 @@ export class ScPrintFunc {
     for (const pObj of pPage) {
       if ((pObj.GetLayer() === SC_LAYER_BACK) !== bBack || pObj.GetLayer() === SC_LAYER_HIDDEN || !pObj.IsVisible()) continue;
       const bGraphic = pObj.GetObjIdentifier() === SdrObjKind.Graphic;
-      if (bGraphic ? !this.aTableParam.bObjects : !this.aTableParam.bDrawings) continue;
+      // charts with "Charts", graphics with "Objects/Images", the others with "Drawing Objects"
+      if (pObj.IsChart() ? !this.aTableParam.bCharts : bGraphic ? !this.aTableParam.bObjects : !this.aTableParam.bDrawings) continue;
       const r = pObj.GetLogicRect();
       const x = nScrX + (convertMm100ToTwip(r.Left()) - nOffX) * this.nScaleX, y = nScrY + (convertMm100ToTwip(r.Top()) - nOffY) * this.nScaleY;
       const w = convertMm100ToTwip(r.GetWidth()) * this.nScaleX, h = convertMm100ToTwip(r.GetHeight()) * this.nScaleY;
       // only those in the area
       if (x > nScrX + nW * this.nScaleX || y > nScrY + nH * this.nScaleY || x + w < nScrX || y + h < nScrY) continue;
-      PaintSdrObject(ctx, pObj, x, y, w, h, this.nScaleX, this.pMeasurer, this.fnGraphic);
+      PaintSdrObject(ctx, pObj, x, y, w, h, this.nScaleX, this.pMeasurer, this.fnGraphic, rDoc);
     }
     ctx.restore();
   }
