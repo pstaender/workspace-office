@@ -60,7 +60,7 @@ export type DialogId = ShellDialogId | 'formatcells' | 'insertcells' | 'deletece
   | 'fillseries' | 'definename' | 'managenames' | 'insertname' | 'createnames' | 'gotocell' | 'print' | 'exportpdf' | 'pagestyle' | 'headerfooter' | 'printranges'
   | 'standardfilter' | 'definedb' | 'selectdb' | 'subtotals' | 'validation' | 'condformat' | 'condformatmanager' | 'validityerror'
   | 'chart' | 'group' | 'ungroup' | 'appendsheet' | 'gototab' | 'filltable' | 'randomnumber' | 'insertsheetfile' | 'goalseek'
-  | 'protectsheet' | 'protectpassword' | 'spelling' | 'hyperlink' | 'pivotsource' | 'pivotlayout';
+  | 'protectsheet' | 'protectpassword' | 'spelling' | 'hyperlink' | 'pivotsource' | 'pivotlayout' | 'functionwizard';
 
 /** Where a spreadsheet was left: the shown sheet, and per sheet the cursor, scroll position, zoom and frozen panes. */
 export interface ViewPosition {
@@ -880,7 +880,7 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
    * Ends the input (ScInputHandler::EnterHandler): the text goes into the cell (or the selection,
    * with Alt+Enter) through ScDocFunc, and the cursor moves as Enter's options say.
    */
-  commitEdit(move: 'enter' | 'shift-enter' | 'tab' | 'shift-tab' | 'none' | 'left' | 'right' | 'up' | 'down' = 'enter', bBlock = false, bValidated = false): void {
+  commitEdit(move: 'enter' | 'shift-enter' | 'tab' | 'shift-tab' | 'none' | 'left' | 'right' | 'up' | 'down' = 'enter', bBlock: boolean | 'matrix' = false, bValidated = false): void {
     const e = this.edit;
     if (!e) return;
     // Validity (ScInputHandler::EnterHandler): invalid input shows the error alert and is
@@ -908,7 +908,11 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
     }
     // back to the edited cell's sheet
     if (v.GetTabNo() !== e.nTab) this.view.SetTabNo(e.nTab);
-    if (bBlock) this.view.EnterBlock(text);
+    if (bBlock === 'matrix') {
+      // ScEnterMode::MATRIX (Ctrl+Shift+Enter): an array formula over the selection or its result's size
+      if (IsFormulaText(text)) this.view.EnterMatrix(text);
+      else this.view.EnterData(e.nCol, e.nRow, e.nTab, text);
+    } else if (bBlock) this.view.EnterBlock(text);
     else if (e.runs.length && !IsFormulaText(text)) this.view.EnterData(e.nCol, e.nRow, e.nTab, EditTextOf(text, e.completion ? RemapRuns(e.runs, e.text, text) : e.runs), true);
     else if (text !== this.inputLineText(e.nCol, e.nRow, e.nTab) || !e.bByTyping || e.bRunsChanged) this.view.EnterData(e.nCol, e.nRow, e.nTab, text);
     switch (move) {

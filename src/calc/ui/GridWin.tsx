@@ -1044,6 +1044,8 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
       if (assist.onKeyDown(e)) return;
       if (e.key === 'Enter') {
         e.preventDefault();
+        // Ctrl+Shift+Enter: an array formula (ScEnterMode::MATRIX)
+        if (mod && e.shiftKey && !e.altKey) { assist.close(); c.commitEdit('none', 'matrix'); return; }
         if (e.altKey || (mod && !e.shiftKey)) {
           if (e.altKey && e.shiftKey) { c.commitEdit('none', true); return; }
           // a line break in the cell
