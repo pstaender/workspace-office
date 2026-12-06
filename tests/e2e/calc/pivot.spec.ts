@@ -87,3 +87,40 @@ test('pivot table: insert on a new sheet through the layout dialog, edit, refres
   expect(await model<number>(page, 'd.GetDPCollection().GetCount()')).toBe(1);
   expect(errors).toEqual([]);
 });
+
+/** Clicks the popup arrow at the bottom right of a cell. */
+async function clickButton(page: Page, nCol: number, nRow: number) {
+  const box = (await page.getByTestId('grid-scroller').boundingBox())!;
+  const [x, y] = await model<[number, number]>(page, `[v.GetScrPos(${nCol + 1}, ${nRow + 1}, v.GetActivePart(), true).X, v.GetScrPos(${nCol + 1}, ${nRow + 1}, v.GetActivePart(), true).Y]`);
+  await page.mouse.click(box.x + x - 6, box.y + y - 5);
+}
+
+test('pivot table: the field popup filters and sorts the members', async ({ page }) => {
+  const errors = await fresh(page);
+  await typeRows(page, [['Name', 'Group', 'Score'], ['Andy', 'A', '30'], ['Bruce', 'B', '20'], ['Charlie', 'C', '45']]);
+  await page.getByTestId('name-box').fill('A1');
+  await page.keyboard.press('Enter');
+  await run(page, '.uno:DataDataPilotRun');
+  await page.getByRole('dialog', { name: 'Select Source' }).getByRole('button', { name: 'OK' }).click();
+  const dlg = page.getByRole('dialog', { name: 'Pivot Table Layout' });
+  await dlg.getByTestId('pivot-label').getByRole('option', { name: 'Group' }).dragTo(dlg.getByTestId('pivot-row'));
+  await dlg.getByTestId('pivot-label').getByRole('option', { name: 'Score' }).dragTo(dlg.getByTestId('pivot-data'));
+  await dlg.getByRole('button', { name: 'OK' }).click();
+  await expect(dlg).toBeHidden();
+  expect(await cells(page, 1, 5, 2)).toEqual([['Group', 'Sum - Score'], ['A', '30'], ['B', '20'], ['C', '45'], ['Total Result', '95']]);
+
+  // the field button's popup: the members to show
+  await clickButton(page, 0, 0);
+  const popup = page.getByTestId('pivot-field-popup');
+  await expect(popup).toBeVisible();
+  await popup.getByRole('checkbox', { name: 'B' }).uncheck();
+  await popup.getByTestId('dp-ok').click();
+  await expect(popup).toBeHidden();
+  expect(await cells(page, 1, 4, 2)).toEqual([['Group', 'Sum - Score'], ['A', '30'], ['C', '45'], ['Total Result', '75']]);
+
+  await clickButton(page, 0, 0);
+  await expect(popup.getByRole('checkbox', { name: 'B' })).not.toBeChecked();
+  await popup.getByTestId('dp-sort-desc').click();
+  expect(await cells(page, 1, 4, 2)).toEqual([['Group', 'Sum - Score'], ['C', '45'], ['A', '30'], ['Total Result', '75']]);
+  expect(errors).toEqual([]);
+});

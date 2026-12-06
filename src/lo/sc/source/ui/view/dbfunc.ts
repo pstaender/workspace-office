@@ -8,7 +8,8 @@
 // and the "no data" message are handed to the caller (fnQueryHeader, ErrorMessage) instead of
 // message boxes. From dbfunc3.cxx the outline functions (MakeOutline to HideMarkedOutlines), without
 // the LibreOfficeKit notifications. The pivot table functions (MakePivotTable, DeletePivotTable,
-// RecalcPivotTable) ask whether to overwrite cells through fnQueryNotEmpty; a new sheet for a pivot
+// RecalcPivotTable) ask whether to overwrite cells through fnQueryNotEmpty, and DataPilotSort sorts a
+// field's members (the field popup's sort entries); a new sheet for a pivot
 // table is named with the English STR_PIVOT_TABLE. Database import is left out.
 import { ScRange, type SCROW, type SCTAB } from '../../../inc/address.ts';
 import { ScGetDBMode, ScGetDBSelection } from '../../../inc/global.ts';
@@ -25,6 +26,10 @@ import { ScDPObject } from '../../core/data/dpobject.ts';
 import type { ScDPSaveData } from '../../core/data/dpsave.ts';
 import { ScUndoInsertTab } from '../undo/undotab.ts';
 import { STR_PIVOT_NODATA, STR_PIVOT_NOTFOUND, STR_PIVOT_TABLE } from '../../core/data/dpstrings.ts';
+import { ScDPSaveData as ScDPSaveDataClass, ScDPSaveMember } from '../../core/data/dpsave.ts';
+import { GetUserList } from '../../core/tool/userlist.ts';
+import { GetCollator } from '../../core/data/queryevaluator.ts';
+import { DataPilotFieldSortMode, type DataPilotFieldSortInfo } from '../../../../offapi/com/sun/star/sheet/datapilot.ts';
 import { ScOutlineDocFunc } from '../docshell/olinefun.ts';
 import { ScSubOutlineIterator, type ScOutlineEntry } from '../../core/data/olinetab.ts';
 import type { ScDocShell } from '../docshell/docsh.ts';
@@ -407,6 +412,106 @@ export class ScDBFunc extends ScViewFunc {
 
       this.CursorPosChanged(); // shells may be switched
     } else pDocSh.ErrorMessage(STR_PIVOT_NOTFOUND);
+  }
+
+  /** Sorts the members of a field by name, or in the order of a sort list (pUserListId). */
+  DataPilotSort(pDPObj: ScDPObject | null, nDimIndex: number, bAscending: boolean, pUserListId?: number): void {
+    if (!pDPObj) return;
+
+    // We need to run this to get all members later.
+    if (pUserListId !== undefined) pDPObj.BuildAllDimensionMembers();
+
+    if (nDimIndex < 0)
+      // Invalid dimension index.  Bail out.
+      return;
+
+    const pSaveData = pDPObj.GetSaveData();
+    if (!pSaveData) return;
+
+    const aNewSaveData = new ScDPSaveDataClass(pSaveData);
+    const aDimName = pDPObj.GetDimName(nDimIndex).name;
+    const pSaveDim = aNewSaveData.GetDimensionByName(aDimName);
+    if (!pSaveDim) return;
+
+    // manual evaluation of sort order is only needed if a user list id is given
+    if (pUserListId !== undefined) {
+      const rDimMembers = pSaveDim.GetMembers();
+      const aMembers: string[] = [];
+      const aMemberSet = new Set<string>();
+      let nMemberCount = 0;
+      for (const pMem of rDimMembers) {
+        aMembers.push(pMem.GetName());
+        aMemberSet.add(pMem.GetName());
+        ++nMemberCount;
+      }
+
+      // Sort the member list in ascending order.
+      const rCollator = GetCollator();
+      aMembers.sort((a, b) => rCollator.compareString(a, b)); // stable
+
+      // Collect and rank those custom sort strings that also exist in the member name list.
+
+      const aSubStrs = new Map<string, number>();
+      let nSubCount = 0;
+      const rUserList = GetUserList();
+      const nUserListSize = rUserList.size();
+      if (!nUserListSize || pUserListId >= nUserListSize) return;
+
+      const rData = rUserList.at(pUserListId);
+      const n = rData.GetSubCount();
+      for (let i = 0; i < n; ++i) {
+        const aSub = rData.GetSubStr(i);
+        if (!aMemberSet.has(aSub))
+          // This string doesn't exist in the member name set.  Don't add this.
+          continue;
+
+        aSubStrs.set(aSub, nSubCount++);
+      }
+
+      // Rank all members.
+
+      const aRankedNames: string[] = new Array<string>(nMemberCount).fill('');
+      let nCurStrId = 0;
+      for (const aMemberName of aMembers) {
+        let nRank = 0;
+        const itrSub = aSubStrs.get(aMemberName);
+        if (itrSub === undefined) nRank = nSubCount + nCurStrId++;
+        else nRank = itrSub;
+
+        if (!bAscending) nRank = nMemberCount - nRank - 1;
+
+        aRankedNames[nRank] = aMemberName;
+      }
+
+      // Re-order ScDPSaveMember instances with the new ranks.
+      for (const aRankedName of aRankedNames) {
+        const pOldMem = pSaveDim.GetExistingMemberByName(aRankedName);
+        if (!pOldMem)
+          // All members are supposed to be present.
+          continue;
+
+        pSaveDim.AddMember(new ScDPSaveMember(pOldMem));
+      }
+
+      // Set the sorting mode to manual for now.  We may introduce a new sorting
+      // mode later on.
+
+      const aSortInfo: DataPilotFieldSortInfo = { Field: '', IsAscending: false, Mode: DataPilotFieldSortMode.MANUAL };
+      pSaveDim.SetSortInfo(aSortInfo);
+    } else {
+      // without user list id, just apply sorting mode
+
+      const aSortInfo: DataPilotFieldSortInfo = { Field: '', IsAscending: bAscending, Mode: DataPilotFieldSortMode.NAME };
+      pSaveDim.SetSortInfo(aSortInfo);
+    }
+
+    // Update the datapilot with the newly sorted field members.
+
+    const pNewObj = new ScDPObject(pDPObj);
+    pNewObj.SetSaveData(aNewSaveData);
+    const aFunc = new ScDBDocFunc(this.GetViewData().GetDocShell());
+
+    void aFunc.DataPilotUpdate(pDPObj, pNewObj, true, false);
   }
 
   MakeOutline(bColumns: boolean, bRecord = true): void {

@@ -1640,6 +1640,7 @@ const en: Catalogue = {
   "calc.pivotVar": "Var",
   "calc.pivotUserDefined": "User-defined",
   "calc.pivotShowAll": "Show items without data",
+  "calc.pivotCustomSort": "Custom Sort",
 };
 
 export default en;

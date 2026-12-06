@@ -377,6 +377,7 @@ const fr: Catalogue = {
   "calc.pivotVar": "Var",
   "calc.pivotUserDefined": "Défini par l'utilisateur",
   "calc.pivotShowAll": "Afficher les éléments sans données",
+  "calc.pivotCustomSort": "Tri personnalisé",
 };
 
 export default fr;

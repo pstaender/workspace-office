@@ -1637,6 +1637,7 @@ const de: Catalogue = {
   "calc.pivotVar": "Varianz",
   "calc.pivotUserDefined": "Benutzerdefiniert",
   "calc.pivotShowAll": "Elemente ohne Daten anzeigen",
+  "calc.pivotCustomSort": "Benutzerdefinierte Sortierung",
 };
 
 export default de;

@@ -377,6 +377,7 @@ const es: Catalogue = {
   "calc.pivotVar": "Var",
   "calc.pivotUserDefined": "Definido por el usuario",
   "calc.pivotShowAll": "Mostrar elementos sin datos",
+  "calc.pivotCustomSort": "Ordenación personalizada",
 };
 
 export default es;

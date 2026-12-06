@@ -11,6 +11,8 @@ import { DataPilotFieldOrientation, DataPilotFieldReferenceItemType, DataPilotFi
 import { PivotLayout } from '../../src/calc/pivotlayout.ts';
 import { ScDBDocFunc } from '../../src/lo/sc/source/ui/docshell/dbdocfun.ts';
 import { output } from './calcpivot.ts';
+import { lcl_FillDPFieldPopupData, UpdateDPFromFieldPopupMenu } from '../../src/lo/sc/source/ui/view/gridwin.ts';
+import type { ScViewData } from '../../src/lo/sc/source/ui/view/viewdata.ts';
 
 function setup() {
   const pDoc = new ScDocument();
@@ -129,5 +131,31 @@ describe('Pivot Table Layout dialog state', () => {
     expect(names(l, 'label')).toEqual(['Name', 'Group']);
     l.sourceText = 'nonsense';
     expect(l.UpdateSourceRange()).toBe(false);
+  });
+
+  it('the field popup lists the members and hides the unchecked ones', async () => {
+    const { pDoc, sh, pNew } = setup();
+    pDoc.SetString(1, 5, 0, ''); pDoc.SetString(0, 5, 0, 'Eve'); pDoc.SetString(2, 5, 0, '5'); // a row without group
+    const aDesc = pNew.GetSheetDesc()!.clone();
+    aDesc.SetSourceRange(new ScRange(0, 0, 0, 2, 5, 0));
+    pNew.SetSheetDesc(aDesc);
+    const l = new PivotLayout(pDoc, pNew, true);
+    l.InsertEntryForSourceTarget('label', 1, 'row');
+    l.InsertEntryForSourceTarget('label', 2, 'data');
+    const aObj = new ScDPObject(l.maPivotTableObject);
+    aObj.SetSaveData(l.SaveData());
+    await new ScDBDocFunc(sh).DataPilotUpdate(null, aObj, true, false);
+    const pTab = pDoc.GetDPCollection().at(0);
+
+    const data = lcl_FillDPFieldPopupData(1, pTab)!;
+    expect(data.bDimOrientNotPage).toBe(true);
+    expect(data.maMembers.map((m) => [m.maName, m.maRealName, m.mbVisible])).toEqual([['A', 'A', true], ['B', 'B', true], ['', '(empty)', true]]);
+    const rViewData = { GetDocShell: () => sh } as unknown as ScViewData;
+    UpdateDPFromFieldPopupMenu(rViewData, data, data.maMembers.map((m) => ({ ...m, mbVisible: m.maName !== 'B' })));
+    expect(output(pDoc, pTab.GetOutRange())).toEqual([['Group', 'Sum - Score'], ['A', '50'], ['(empty)', '5'], ['Total Result', '55']]);
+    // shown again, and undo
+    expect(lcl_FillDPFieldPopupData(1, pTab)!.maMembers.map((m) => m.mbVisible)).toEqual([true, false, true]);
+    sh.GetUndoManager().Undo();
+    expect(output(pDoc, pDoc.GetDPCollection().at(0).GetOutRange())[2]).toEqual(['B', '57']);
   });
 });

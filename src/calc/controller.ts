@@ -34,7 +34,7 @@ import { DefaultViewSettings, DefaultViewSettingsTable, ExportFODS, ExportODS, I
 import { ExportCSV, ImportCSV } from '@lo/sc/source/ui/docshell/impex.ts';
 import { ExportXLSX, ImportXLSX } from '@lo/sc/source/filter/oox/xlsx.ts';
 import { ResetFromTemplate } from '@lo/sfx2/source/doc/objcont.ts';
-import type { AutoFilterData } from '@lo/sc/source/ui/view/gridwin.ts';
+import type { AutoFilterData, DPFieldPopupData } from '@lo/sc/source/ui/view/gridwin.ts';
 import type { ScValidationError } from '@lo/sc/source/core/data/validat.ts';
 import { SetUserFullName } from '@lo/sc/source/core/data/postit.ts';
 import { CheckValidity } from './datacommands.ts';
@@ -147,6 +147,8 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
   noteEdit: { aPos: ScAddress; text: string; bNew: boolean } | null = null;
   /** The AutoFilter popup: its data and where it opens (the button's cell, in the grid's pixels). */
   autoFilter: { data: AutoFilterData; x: number; y: number; w: number } | null = null;
+  /** The open field popup of a pivot table (ScGridWindow's mpDPFieldPopup). */
+  pivotPopup: { data: DPFieldPopupData; x: number; y: number; w: number } | null = null;
   /** Set by the grid window: opens the AutoFilter popup of a cell (Alt+Down on a button cell). */
   openAutoFilterAt: (nCol: SCCOL, nRow: SCROW) => void = () => {};
   /** Set by the grid window: paints again. */
