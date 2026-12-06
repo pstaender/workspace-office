@@ -9,9 +9,10 @@
 // (ScInterpreter.maOpCodeFuncs), and ScFunctionList/ScFunctionMgr take bOnlyImplemented to offer
 // only those; upstream lists every function it describes.
 import { FormulaCompiler } from '../../../../formula/source/core/api/FormulaCompiler.ts';
-import { ocClose, ocOpen, ocSep, SC_OPCODE_LAST_OPCODE_ID, type OpCode } from '../../../../include/formula/opcode.ts';
+import { ocArrayClose, ocArrayOpen, ocClose, ocOpen, ocSep, ocTableRefClose, ocTableRefOpen, SC_OPCODE_LAST_OPCODE_ID, type OpCode } from '../../../../include/formula/opcode.ts';
 import { aDescs, ID_FUNCTION_GRP_ADDINS, RID_FUNCTION_CATEGORIES, type ScFuncDescCore } from '../../../inc/scfuncs.ts';
 import { ScInterpreter } from '../tool/interpr4.ts';
+import type { ScAppOptions } from '../../../inc/appoptio.ts';
 import './formulacell.ts'; // registers the opcode implementations (interpr*.ts)
 
 // include/formula/funcvarargs.h
@@ -20,6 +21,7 @@ export const PAIRED_VAR_ARGS = VAR_ARGS + VAR_ARGS;
 
 export const SC_FUNCGROUP_COUNT = ID_FUNCTION_GRP_ADDINS;
 export const MAX_FUNCCAT = 12; /* maximum number of categories for functions */
+export const LRU_MAX = 10; /* maximal number of last recently used functions */
 
 export class ScFuncDesc {
   maDefArgNames: string[] = [];
@@ -104,6 +106,18 @@ export class ScFuncDesc {
   isParameterOptional(_nPos: number): boolean { return this.pDefArgFlags?.[_nPos]?.bOptional ?? false; }
 
   /** Not upstream: whether this port's interpreter implements the function. */
+  fillVisibleArgumentMapping(_rArguments: number[]): void {
+    _rArguments.length = 0;
+    for (let value = 0; value < this.nArgCount; value++) _rArguments.push(value);
+
+    let nArgs = this.nArgCount;
+    if (nArgs >= PAIRED_VAR_ARGS) nArgs -= PAIRED_VAR_ARGS - 2;
+    else if (nArgs >= VAR_ARGS) nArgs -= VAR_ARGS - 1;
+    for (let i = 0; i < nArgs; ++i) {
+      _rArguments.push(i);
+    }
+  }
+
   IsImplemented(): boolean { return ScInterpreter.maOpCodeFuncs.has(this.nFIndex as OpCode); }
 
   static compareByName(a: ScFuncDesc, b: ScFuncDesc): number {
@@ -237,6 +251,22 @@ export class ScFunctionMgr {
     return (ScFunctionMgr.s_pAll ??= new ScFunctionMgr(new ScFunctionList(false)));
   }
 
+  Get(nFIndex: number): ScFuncDesc | null { return this.GetByOpCode(nFIndex); }
+
+  /** ScModule's application options are given (rAppOpt). */
+  fillLastRecentlyUsedFunctions(_rLastRUFunctions: (ScFuncDesc | null)[], rAppOpt: ScAppOptions): void {
+    const nLRUFuncCount = Math.min(rAppOpt.GetLRUFuncListCount(), LRU_MAX);
+    const pLRUListIds = rAppOpt.GetLRUFuncList();
+    _rLastRUFunctions.length = 0;
+
+    for (let i = 0; i < nLRUFuncCount; ++i) _rLastRUFunctions.push(this.Get(pLRUListIds[i]!));
+  }
+
+  fillFavouriteFunctions(rFavouriteFunctions: Set<number>, rAppOpt: ScAppOptions): void {
+    rFavouriteFunctions.clear();
+    for (const n of rAppOpt.GetFavouritesList()) rFavouriteFunctions.add(n);
+  }
+
   /** Get(nFIndex): the description of an opcode, or by (case-insensitive) name. */
   GetByOpCode(nFIndex: number): ScFuncDesc | null { return this.aCatLists[0]!.find((p) => p.nFIndex === nFIndex) ?? null; }
   GetByName(rName: string): ScFuncDesc | null { return this.maByName.get(rName.toUpperCase()) ?? null; }
@@ -262,11 +292,15 @@ export class ScFunctionMgr {
     return RID_FUNCTION_CATEGORIES[_nCategoryNumber]!;
   }
 
-  getSingleToken(eToken: 'eOk' | 'eClose' | 'eSep'): string {
+  getSingleToken(eToken: 'eOk' | 'eClose' | 'eSep' | 'eArrayOpen' | 'eArrayClose' | 'eTableRefOpen' | 'eTableRefClose'): string {
     switch (eToken) {
       case 'eOk': return FormulaCompiler.GetNativeSymbolChar(ocOpen);
       case 'eClose': return FormulaCompiler.GetNativeSymbolChar(ocClose);
       case 'eSep': return FormulaCompiler.GetNativeSymbolChar(ocSep);
+      case 'eArrayOpen': return FormulaCompiler.GetNativeSymbolChar(ocArrayOpen);
+      case 'eArrayClose': return FormulaCompiler.GetNativeSymbolChar(ocArrayClose);
+      case 'eTableRefOpen': return FormulaCompiler.GetNativeSymbolChar(ocTableRefOpen);
+      case 'eTableRefClose': return FormulaCompiler.GetNativeSymbolChar(ocTableRefClose);
     }
   }
 }

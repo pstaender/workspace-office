@@ -38,6 +38,8 @@ import type { ScDocShell } from '../docshell/docsh.ts';
 import { ScTabView } from './tabview.ts';
 import { ScMarkType, ScFollowMode } from './viewdata.ts';
 import { ScClipParam, ScDocument, ScDocumentMode } from '../../core/data/document.ts';
+import { ScFormulaCell, ScMatrixMode } from '../../core/data/formulacell.ts';
+import { FormulaGrammar } from '../../../../include/formula/grammar.ts';
 import { ScUndoPaste } from '../undo/undoblk.ts';
 import { ScUndoFillTable } from '../undo/undoblk3.ts';
 import { PaintPartFlags, ScDocShellModificator } from '../docshell/docsh.ts';
@@ -51,6 +53,7 @@ import type { EditTextObject } from '../../../../editeng/source/editeng/editobj.
 import { ScEditableTester } from '../docshell/editable.ts';
 
 /** STR_CREATENAME_MARKERR */
+const STR_NOMULTISELECT = 'This function cannot be used with multiple selections.';
 const STR_CREATENAME_MARKERR = 'Invalid selection for range names';
 
 const STR_MSSG_SOLVE_0 = 'Goal Seek succeeded. Result: ';
@@ -159,6 +162,34 @@ export class ScViewFunc extends ScTabView {
     aModificator.SetDocumentModified();
     this.CellContentChanged();
     return true;
+  }
+
+  EnterMatrix(rString: string, eGram: FormulaGrammar.Grammar = FormulaGrammar.GRAM_DEFAULT): void {
+    const rData = this.GetViewData();
+    const nCol = rData.GetCurX();
+    const nRow = rData.GetCurY();
+    const rMark = rData.GetMarkData();
+    if (!rMark.IsMarked() && !rMark.IsMultiMarked()) {
+      //  nothing marked -> temporarily calculate block
+      //  with size of result formula to get the size
+
+      const rDoc = rData.GetDocument();
+      const nTab = rData.GetTabNo();
+      const aFormCell = new ScFormulaCell(rDoc, new ScAddress(nCol, nRow, nTab), rString, eGram, ScMatrixMode.Formula);
+
+      const { nCols: nSizeX, nRows: nSizeY } = aFormCell.GetResultDimensions();
+      if (nSizeX !== 0 && nSizeY !== 0 && nCol + nSizeX - 1 <= rDoc.MaxCol() && nRow + nSizeY - 1 <= rDoc.MaxRow()) {
+        const aResult = new ScRange(nCol, nRow, nTab, nCol + nSizeX - 1, nRow + nSizeY - 1, nTab);
+        this.MarkRange(aResult, false);
+      }
+    }
+
+    const { eMarkType, rRange: aRange } = rData.GetSimpleArea();
+    if (eMarkType === ScMarkType.SC_MARK_SIMPLE) {
+      const pDocSh = rData.GetDocShell();
+      const bSuccess = pDocSh.GetDocFunc().EnterMatrix(aRange, rMark, null, rString, false, false, '', eGram);
+      if (bSuccess) this.CellContentChanged(); // (UpdateOle: the cells changed)
+    } else rData.GetDocShell().ErrorMessage(STR_NOMULTISELECT);
   }
 
   /** EnterBlock's simple case (Alt+Enter in the cell: Enter with the selection filled, Alt+Enter). */

@@ -99,5 +99,41 @@
     & .calc-fill-series { display: grid; grid-template-columns: repeat(3, auto); gap: 8px; @media (width < 560px) { grid-template-columns: 1fr; } }
     & footer .spacer { flex: 1; }
   }
+  /* The Function Wizard (formuladialog.ui): the Functions and Structure tabs beside the function's
+     description or its arguments, the formula and its result below. */
+  .calc-dialog.fw {
+    display: flex; flex-direction: column; gap: 6px;
+    & .fw-main { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(260px, 1.6fr); gap: 12px; @media (width < 640px) { grid-template-columns: 1fr; } }
+    & .fw-left, & .fw-right { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+    & .fw-left section:not([hidden]) { display: flex; flex-direction: column; gap: 4px; padding-top: 6px; }
+    & .fw-left .field { grid-template-columns: 80px 1fr; margin-block: 0; }
+    & .fw-label { font-size: 12px; }
+    & .fw-list { height: min(260px, 32vh); overflow: auto; margin: 0; padding: 2px 0; list-style: none; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font-size: 13px; }
+    & ul.fw-list > li { padding: 2px 8px; cursor: default; white-space: nowrap; &.fw-child { padding-inline-start: 26px; } &[aria-selected="true"] { background: var(--accent); color: var(--accent-fg, #fff); } }
+    & .fw-expander { display: inline-block; width: 16px; }
+    & .fw-struct ul { list-style: none; margin: 0; padding-inline-start: 16px; }
+    & .fw-struct > ul { padding-inline-start: 6px; }
+    & .fw-struct li > span { white-space: nowrap; }
+    & .fw-struct li.fw-folder > span::before { content: '▾ '; }
+    & .fw-struct li.fw-end > span::before { content: '• '; }
+    & .fw-struct li.fw-error > span { color: #c00; }
+    & .fw-desc, & .fw-params { flex: 1; display: flex; flex-direction: column; gap: 4px; min-height: min(260px, 32vh); & p { margin: 0; } }
+    & .fw-headline { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+    & .fw-favorite { border: 0; background: none; font-size: 18px; cursor: pointer; padding: 0 4px; }
+    & .fw-signature { font-family: var(--mono, monospace); font-size: 12px; overflow-wrap: anywhere; }
+    & .fw-editdesc { min-height: 3.6em; }
+    & .fw-argdesc { min-height: 2.4em; }
+    & .fw-args { display: flex; gap: 4px; margin-top: 6px; }
+    & .fw-arg-rows { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+    & .fw-arg { display: grid; grid-template-columns: minmax(80px, 35%) auto 1fr; align-items: center; gap: 4px; height: 32px; & label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } & input { min-width: 0; } }
+    & .fw-required { font-weight: 600; }
+    & .fw-fx { padding: 1px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); font-style: italic; }
+    & .fw-slider { width: 16px; overflow-y: scroll; overflow-x: hidden; }
+    & .fw-result { grid-template-columns: 130px 1fr; margin-block: 0; & input { font-variant-numeric: tabular-nums; } }
+    & .fw-formula { grid-template-columns: 1fr; gap: 2px; margin-block: 0; }
+    & .fw-formula textarea { width: 100%; box-sizing: border-box; font-family: var(--mono, monospace); resize: vertical; }
+  }
+  dialog.wide:has(.calc-dialog.fw) { width: min(840px, 94vw); }
+  .formula-buttons .fx-button { font-style: italic; }
   .tab-colors { display: grid; grid-template-columns: repeat(10, 28px); gap: 4px; margin-block: 8px; & .color-swatch { width: 28px; height: 28px; border-radius: 4px; border: 1px solid var(--line); &.on { outline: 2px solid var(--accent); } } }
 }
