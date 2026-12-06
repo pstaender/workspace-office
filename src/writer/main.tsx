@@ -7,6 +7,7 @@ import { APPS } from '@shell/apps.ts';
 import { loadDefaultSettings } from '@shell/settings.ts';
 import { loadUiLanguage } from '@shell/i18n.ts';
 import { setAppRegistry } from '@shell/ui/registry.ts';
+import { installMovableDialogs } from '@shell/ui/movable.ts';
 import { WRITER_REGISTRY } from './ui/registry.tsx';
 import { sharedUrlOf } from '@shell/collab.ts';
 import '@shell/ui/shell.css';
@@ -18,6 +19,7 @@ if (splashStatus) splashStatus.textContent = 'Opening document…';
 
 // The shared UI (src/shell/ui) shows Writer's commands, menus and pages.
 setAppRegistry(WRITER_REGISTRY);
+installMovableDialogs();
 
 // The defaults of defaultSettings.json (settings.ts), before the controller reads the settings.
 await loadDefaultSettings(suiteUrl('defaultSettings.json'), 'writer', APPS.map((a) => a.id));

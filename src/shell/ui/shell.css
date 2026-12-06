@@ -269,6 +269,8 @@
     &.wide { width: min(620px, 92vw); }
     &::backdrop { background: oklch(0% 0 0 / 0.3); }
     & h2 { margin: 0 0 12px; font-size: 16px; font-weight: 600; }
+    /* The title moves the dialog (movable.ts). */
+    & > h2 { cursor: move; user-select: none; touch-action: none; }
     & h3 { margin: 16px 0 6px; font-size: 13px; }
     & footer { display: flex; justify-content: end; gap: 8px; margin-top: 16px; }
     & button { padding: 5px 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); &:hover:not(:disabled) { background: var(--hover); } }
@@ -276,6 +278,8 @@
     & button.primary:hover:not(:disabled) { background: color-mix(in oklch, var(--accent) 85%, black); }
     & button.danger { margin-inline-end: auto; color: #b3261e; }
     & input:not([type='checkbox'], [type='radio'], [type='color']), & select { width: 100%; height: 28px; padding-inline: 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); }
+    /* A list box (a select with a size) shows its rows. */
+    & select[size], & select[multiple] { height: auto; padding-block: 2px; }
     /* insertfootnote.ui: the Character radio button, its entry and Choose… in one row; previous and next at the start */
     & .footnote-char { display: flex; align-items: center; gap: 8px; & input:not([type='radio']) { width: 5em; } }
     & footer .footnote-nav { margin-inline-end: auto; display: flex; gap: 8px; }

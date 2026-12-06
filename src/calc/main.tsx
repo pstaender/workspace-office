@@ -7,6 +7,7 @@ import { APPS } from '@shell/apps.ts';
 import { loadDefaultSettings } from '@shell/settings.ts';
 import { loadUiLanguage } from '@shell/i18n.ts';
 import { setAppRegistry } from '@shell/ui/registry.ts';
+import { installMovableDialogs } from '@shell/ui/movable.ts';
 import { CALC_REGISTRY } from './ui/registry.tsx';
 import '@shell/ui/shell.css';
 import './ui/app.css';
@@ -17,6 +18,7 @@ if (splashStatus) splashStatus.textContent = 'Opening spreadsheet…';
 
 // The shared UI (src/shell/ui) shows Calc's commands, menus and pages.
 setAppRegistry(CALC_REGISTRY);
+installMovableDialogs();
 
 // The defaults of defaultSettings.json (settings.ts), before the controller reads the settings.
 await loadDefaultSettings(suiteUrl('defaultSettings.json'), 'calc', APPS.map((a) => a.id));
