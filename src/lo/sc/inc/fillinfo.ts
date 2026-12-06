@@ -44,7 +44,15 @@ export class ScCellInfo {
   bHOverlapped = false;
   bVOverlapped = false;
   bAutoFilter = false;
+  bPivotButton = false;
+  bPivotPopupButton = false;
   bFilterActive = false;
+  /** dp compact layout collapse button */
+  bPivotCollapseButton = false;
+  /** dp compact layout expand button */
+  bPivotExpandButton = false;
+  /** dp button with popup arrow for multiple fields */
+  bPivotPopupButtonMulti = false;
   /** when required (pagebreak mode) */
   bPrinted = false;
   /** output-internal */

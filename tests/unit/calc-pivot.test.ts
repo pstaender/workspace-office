@@ -10,81 +10,9 @@ import { ScSheetSourceDesc } from '../../src/lo/sc/source/core/data/dpshttab.ts'
 import { ScMF } from '../../src/lo/sc/inc/scitems.ts';
 import { DataPilotFieldOrientation, DataPilotFieldReferenceItemType, DataPilotFieldReferenceType } from '../../src/lo/offapi/com/sun/star/sheet/datapilot.ts';
 
-interface DPFieldDef { aName: string; eOrient: DataPilotFieldOrientation; eFunc?: ScGeneralFunction; bRepeatItemLabels?: boolean }
-
-export function insertDPSourceData(pDoc: ScDocument, aFields: DPFieldDef[], aData: string[][]): ScRange {
-  aFields.forEach((f, i) => pDoc.SetString(i, 0, 0, f.aName));
-  aData.forEach((row, i) => row.forEach((v, j) => pDoc.SetString(j, i + 1, 0, v)));
-  return new ScRange(0, 0, 0, aFields.length - 1, aData.length, 0);
-}
-
-/** insertRangeData: the rows of strings at rPos; returns their range. */
-export function insertRangeData(pDoc: ScDocument, rPos: ScAddress, rData: string[][]): ScRange {
-  rData.forEach((row, i) => row.forEach((v, j) => { if (v) pDoc.SetString(rPos.Col() + j, rPos.Row() + i, rPos.Tab(), v); }));
-  return new ScRange(rPos.Col(), rPos.Row(), rPos.Tab(), rPos.Col() + Math.max(...rData.map((r) => r.length)) - 1, rPos.Row() + rData.length - 1, rPos.Tab());
-}
-
-export function createDPFromSourceDesc(pDoc: ScDocument, rDesc: ScSheetSourceDesc, aFields: DPFieldDef[], bFilterButton: boolean): ScDPObject {
-  const pDPObj = new ScDPObject(pDoc);
-  pDPObj.SetSheetDesc(rDesc);
-  pDPObj.SetOutRange(new ScRange(new ScAddress(0, 0, 1)));
-
-  const aSaveData = new ScDPSaveData();
-  aSaveData.SetIgnoreEmptyRows(false);
-  aSaveData.SetRepeatIfEmpty(false);
-  aSaveData.SetColumnGrand(true);
-  aSaveData.SetRowGrand(true);
-  aSaveData.SetFilterButton(bFilterButton);
-  aSaveData.SetDrillDown(true);
-
-  for (const rField of aFields) {
-    const pDim = aSaveData.GetNewDimensionByName(rField.aName)!;
-    pDim.SetOrientation(rField.eOrient);
-    pDim.SetUsedHierarchy(0);
-    if (rField.eOrient === DataPilotFieldOrientation.DATA) {
-      pDim.SetFunction(rField.eFunc ?? ScGeneralFunction.SUM);
-      pDim.SetReferenceValue(null);
-    } else {
-      pDim.SetSortInfo({ Field: '', IsAscending: true, Mode: 2 });
-      pDim.SetLayoutInfo({ LayoutMode: 0, AddEmptyLines: false });
-      pDim.SetAutoShowInfo({ IsEnabled: false, ShowItemsMode: 0, ItemCount: 0, DataField: '' });
-      pDim.SetRepeatItemLabels(!!rField.bRepeatItemLabels);
-    }
-  }
-
-  // Don't forget the data layout dimension.
-  const pDim = aSaveData.GetDataLayoutDimension();
-  pDim.SetOrientation(DataPilotFieldOrientation.ROW);
-  pDim.SetShowEmpty(true);
-
-  pDPObj.SetSaveData(aSaveData);
-  pDPObj.InvalidateData();
-  return pDPObj;
-}
-
-export function createDPFromRange(pDoc: ScDocument, rRange: ScRange, aFields: DPFieldDef[], bFilterButton = false): ScDPObject {
-  const aSheetDesc = new ScSheetSourceDesc(pDoc);
-  aSheetDesc.SetSourceRange(rRange);
-  return createDPFromSourceDesc(pDoc, aSheetDesc, aFields, bFilterButton);
-}
-
-export function refresh(pDPObj: ScDPObject): ScRange {
-  const { range, rOverflow } = pDPObj.GetNewOutputRange();
-  expect(rOverflow).toBe(false);
-  pDPObj.Output(range.aStart);
-  return pDPObj.GetOutRange();
-}
-
-/** checkOutput: the output as strings, null for empty cells. */
-export function output(pDoc: ScDocument, r: ScRange): (string | null)[][] {
-  const out: (string | null)[][] = [];
-  for (let row = r.aStart.Row(); row <= r.aEnd.Row(); row++) {
-    const line: (string | null)[] = [];
-    for (let col = r.aStart.Col(); col <= r.aEnd.Col(); col++) line.push(pDoc.GetString(col, row, r.aStart.Tab()) || null);
-    out.push(line);
-  }
-  return out;
-}
+import { ScDocShell } from '../../src/lo/sc/source/ui/docshell/docsh.ts';
+import { ScDBDocFunc, STR_PIVOT_NOTEMPTY } from '../../src/lo/sc/source/ui/docshell/dbdocfun.ts';
+import { type DPFieldDef, createDPFromRange, createDPFromSourceDesc, insertDPSourceData, insertRangeData, output, refresh } from './calcpivot.ts';
 
 const newDoc = (): ScDocument => {
   const d = new ScDocument();
@@ -518,5 +446,86 @@ describe('pivot tables (ucalc_pivottable)', () => {
     expect(m_pDoc.GetDPAtCursor(9, 9, 1)).toBeNull();
     // the outer frame
     expect(m_pDoc.GetAttr(0, 0, 1, 'ATTR_BORDER').top?.width).toBe(40);
+  });
+});
+
+describe('pivot tables: ScDBDocFunc with undo', () => {
+  const setup = () => {
+    const sh = new ScDocShell(newDoc());
+    const pDoc = sh.GetDocument();
+    pDoc.EnableUndo(true);
+    const aFields: DPFieldDef[] = [
+      { aName: 'Name', eOrient: DataPilotFieldOrientation.ROW },
+      { aName: 'Group', eOrient: DataPilotFieldOrientation.COLUMN },
+      { aName: 'Score', eOrient: DataPilotFieldOrientation.DATA },
+    ];
+    const aSrcRange = insertDPSourceData(pDoc, aFields, [['Andy', 'A', '30'], ['Bruce', 'A', '20'], ['Charlie', 'B', '45']]);
+    const pDPObj = createDPFromRange(pDoc, aSrcRange, aFields);
+    pDPObj.SetOutRange(new ScRange(new ScAddress(0, 0, 1)));
+    return { sh, pDoc, pDPObj, aFields, aSrcRange };
+  };
+
+  it('creates, changes and removes a table; undo and redo restore each step', async () => {
+    const { sh, pDoc, pDPObj } = setup();
+    const aFunc = new ScDBDocFunc(sh);
+    const pDPs = pDoc.GetDPCollection();
+    const rUndo = sh.GetUndoManager();
+
+    expect(await aFunc.CreatePivotTable(pDPObj, true, false)).toBe(true);
+    expect(pDPs.GetCount()).toBe(1);
+    const pTab = pDPs.at(0);
+    expect(pTab.GetName()).toBe('DataPilot1');
+    const aCreated = output(pDoc, pTab.GetOutRange());
+    expect(aCreated[0]).toEqual(['Sum - Score', 'Group', null, null]);
+    expect(aCreated.at(-1)).toEqual(['Total Result', '50', '45', '95']);
+
+    // change: the totals off
+    const pNew = new ScDPObject(pTab);
+    pNew.GetSaveData()!.SetColumnGrand(false);
+    pNew.GetSaveData()!.SetRowGrand(false);
+    expect(await aFunc.DataPilotUpdate(pTab, pNew, true, false)).toBe(true);
+    const aChanged = output(pDoc, pDPs.at(0).GetOutRange());
+    expect(aChanged.flat()).not.toContain('Total Result');
+    expect(pDoc.GetString(0, 6, 1)).toBe('');
+
+    expect(rUndo.Undo()).toBe(true);
+    expect(output(pDoc, pDPs.at(0).GetOutRange())).toEqual(aCreated);
+    expect(rUndo.Redo()).toBe(true);
+    expect(output(pDoc, pDPs.at(0).GetOutRange())).toEqual(aChanged);
+
+    // remove
+    expect(aFunc.RemovePivotTable(pDPs.at(0), true, false)).toBe(true);
+    expect(pDPs.GetCount()).toBe(0);
+    expect(pDoc.GetString(0, 0, 1)).toBe('');
+    expect(rUndo.Undo()).toBe(true);
+    expect(pDPs.GetCount()).toBe(1);
+    expect(output(pDoc, pDPs.at(0).GetOutRange())).toEqual(aChanged);
+
+    // undo the change and the creation
+    expect(rUndo.Undo()).toBe(true);
+    expect(rUndo.Undo()).toBe(true);
+    expect(pDPs.GetCount()).toBe(0);
+    expect(pDoc.GetString(0, 0, 1)).toBe('');
+    expect(rUndo.Redo()).toBe(true);
+    expect(pDPs.GetCount()).toBe(1);
+    expect(output(pDoc, pDPs.at(0).GetOutRange())).toEqual(aCreated);
+  });
+
+  it('asks before overwriting cells and refreshes from changed source data', async () => {
+    const { sh, pDoc, pDPObj } = setup();
+    const aFunc = new ScDBDocFunc(sh);
+    pDoc.SetString(2, 2, 1, 'in the way');
+    const asked: string[] = [];
+    expect(await aFunc.CreatePivotTable(pDPObj, true, false, async (m) => { asked.push(m); return false; })).toBe(false);
+    expect(asked).toEqual([STR_PIVOT_NOTEMPTY]);
+    expect(pDoc.GetDPCollection().GetCount()).toBe(0);
+    expect(pDoc.GetString(2, 2, 1)).toBe('in the way');
+    expect(await aFunc.CreatePivotTable(pDPObj, true, false, async () => true)).toBe(true);
+
+    // Refresh: the cache is reloaded from the changed source.
+    pDoc.SetValue(2, 1, 0, 100);
+    const pTab = pDoc.GetDPCollection().at(0);
+    await aFunc.RefreshPivotTables(pTab, false);
+    expect(output(pDoc, pTab.GetOutRange()).at(-1)).toEqual(['Total Result', '120', '45', '165']);
   });
 });

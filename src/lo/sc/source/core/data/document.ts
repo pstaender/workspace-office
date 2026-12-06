@@ -28,6 +28,7 @@ import { GetStandardFormat as NFGetStandardFormat, IsNumberFormat, type SvNumFor
 import { approxFloor } from '../../../../sal/rtl/math.ts';
 import { MAXTAB, SC_TABSTART_NONE, ScAddress, ScRange, ValidTab, type SCCOL, type SCROW, type SCSIZE, type SCTAB } from '../../../inc/address.ts';
 import { CELLTYPE_EDIT, CELLTYPE_FORMULA, CELLTYPE_NONE, CELLTYPE_STRING, CELLTYPE_VALUE, ScCellValue, ScRefCellValue, type CellType, type ScCellData } from '../../../inc/cellvalue.ts';
+import { ScCellIterator } from './dociter.ts';
 import { TableValues } from '../../../inc/cellvalues.ts';
 import type { ScGoalSeekSettings } from '../../../inc/paramisc.ts';
 import { ScDocOptions } from '../../../inc/docoptio.ts';
@@ -2316,6 +2317,15 @@ export class ScDocument {
   GetDPCollection(): ScDPCollection { return (this.pDPCollection ??= new ScDPCollection(this)); }
 
   GetExistingDPCollection(): ScDPCollection | null { return this.pDPCollection; }
+
+  HasSubTotalCells(rRange: ScRange): boolean {
+    for (const aIter of new ScCellIterator(this, rRange).cells()) {
+      if (aIter.aCell.getType() !== CELLTYPE_FORMULA) continue;
+
+      if (aIter.aCell.getFormula()!.IsSubTotal()) return true;
+    }
+    return false; // none found
+  }
 
   /** The pivot table whose output range contains the cell. */
   GetDPAtCursor(nCol: SCCOL, nRow: SCROW, nTab: SCTAB): ScDPObject | null {

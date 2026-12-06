@@ -5,28 +5,31 @@
 // them with the caches of their source data (ScDPCollection, SheetCaches and NameCaches).
 // Left out: database and external service sources (ScImportSourceDesc, ScDPServiceDesc, DBCaches),
 // group dimensions (ReloadGroupTableData, ReloadGroupsInCache, GetReferenceGroups), pivot table
-// formats and style info, the dialog helpers (FillOldParam, FillLabelData, ConvertOrientation) and
-// the XML dump. The source is the ScDPSource itself, without the UNO interfaces.
+// formats and style info and the XML dump. The source is the ScDPSource itself, without the UNO interfaces.
 import { ScAddress, ScRange, type SCCOL, type SCROW, type SCTAB } from '../../../inc/address.ts';
 import { ScRangeList } from '../../../inc/rangelst.ts';
 import { UpdateRefMode } from '../../../inc/refupdatecontext.ts';
 import { ScMF } from '../../../inc/scitems.ts';
-import { DataPilotFieldOrientation, DataPilotOutputRangeType, DataPilotTablePositionType, SC_UNO_DP_FLAGS, SC_UNO_DP_ISDATALAYOUT, SC_UNO_DP_ISVISIBLE, SC_UNO_DP_LAYOUTNAME, SC_UNO_DP_ORIGINAL, SC_UNO_DP_SHOWDETAILS, SC_UNO_DP_USEDHIERARCHY,
+import { DataPilotFieldOrientation, DataPilotFieldReferenceType, DataPilotOutputRangeType, DataPilotTablePositionType, SC_UNO_DP_AUTOSHOW, SC_UNO_DP_COLGRAND, SC_UNO_DP_FIELD_SUBTOTALNAME, SC_UNO_DP_FUNCTION2, SC_UNO_DP_IGNOREEMPTY, SC_UNO_DP_LAYOUT, SC_UNO_DP_ORIENTATION, SC_UNO_DP_ORIGINAL_POS, SC_UNO_DP_POSITION, SC_UNO_DP_REFVALUE, SC_UNO_DP_REPEATEMPTY, SC_UNO_DP_REPEATITEMLABELS, SC_UNO_DP_ROWGRAND, SC_UNO_DP_SHOWEMPTY, SC_UNO_DP_SORTING, SC_UNO_DP_SUBTOTAL2, SC_UNO_DP_FLAGS,
+  type DataPilotFieldAutoShowInfo, type DataPilotFieldLayoutInfo, type DataPilotFieldReference, type DataPilotFieldSortInfo, SC_UNO_DP_ISDATALAYOUT, SC_UNO_DP_ISVISIBLE, SC_UNO_DP_LAYOUTNAME, SC_UNO_DP_ORIGINAL, SC_UNO_DP_SHOWDETAILS, SC_UNO_DP_USEDHIERARCHY,
   type DataPilotFieldFilter, type DataPilotTableHeaderData, type DataPilotTablePositionData } from '../../../../offapi/com/sun/star/sheet/datapilot.ts';
 import { ScRefUpdate, ScRefUpdateRes, type RefCoords } from '../tool/refupdat.ts';
 import { ScDPCache } from './dpcache.ts';
 import { ScDPItemData } from './dpitemdata.ts';
 import { ScDPOutput } from './dpoutput.ts';
 import type { ScDPSaveData, ScDPSaveDimension } from './dpsave.ts';
+import { PivotFunc } from './dpglobal.ts';
 import { ScSheetDPData, ScSheetSourceDesc } from './dpshttab.ts';
 import { STR_ERR_DATAPILOTSOURCE } from './dpstrings.ts';
 import type { ScDPTableData } from './dptabdat.ts';
-import { ScDPSource, type ScDPMembers } from './dptabsrc.ts';
+import { ScDPSource, type ScDPDimension, type ScDPMembers } from './dptabsrc.ts';
+import { ScGeneralFunction } from '../../../inc/generalfunction.ts';
 import { ScDPUtil } from './dputil.ts';
+import { PIVOT_DATA_FIELD, ScDPLabelData, ScDPLabelDataMember, ScPivotField, type ScDPLabelDataVector, type ScPivotFieldVector, type ScPivotParam } from '../../../inc/pivot.ts';
+import { ScDataPilotConversion } from '../../ui/unoobj/dapiuno.ts';
 import type { ScDocument } from './document.ts';
 
 /** ScDPLabelData::Member: a member of a dimension as the dialogs see it. */
-export interface ScDPLabelDataMember { maName: string; maLayoutName: string; mbVisible: boolean; mbShowDetails: boolean }
 
 export class ScDPObject {
   private mpDocument: ScDocument;
@@ -381,7 +384,7 @@ export class ScDPObject {
 
     for (let i = 0; i < nCount; ++i) {
       const xMember = xMembersNA.getByIndex(i);
-      const aMem: ScDPLabelDataMember = { maName: '', maLayoutName: '', mbVisible: true, mbShowDetails: true };
+      const aMem = new ScDPLabelDataMember();
 
       if (xMember) {
         aMem.maName = xMember.getName();
@@ -408,6 +411,176 @@ export class ScDPObject {
     if (!xHier) return null;
     const xLevel = xHier.GetLevelsObject().getByIndex(0);
     return xLevel ? xLevel.GetMembersObject() : null;
+  }
+
+  FillOldParam(rParam: ScPivotParam): void {
+    this.CreateObjects(); // mxSource is needed for field numbers
+    if (!this.mxSource) return;
+
+    rParam.nCol = this.maOutputRange.aStart.Col();
+    rParam.nRow = this.maOutputRange.aStart.Row();
+    rParam.nTab = this.maOutputRange.aStart.Tab();
+    // ppLabelArr / nLabels is not changed
+
+    const bAddData = lcl_GetDataGetOrientation(this.mxSource) === DataPilotFieldOrientation.HIDDEN;
+    rParam.maPageFields = lcl_FillOldFields(this.mxSource, DataPilotFieldOrientation.PAGE, false);
+    rParam.maColFields = lcl_FillOldFields(this.mxSource, DataPilotFieldOrientation.COLUMN, bAddData);
+    rParam.maRowFields = lcl_FillOldFields(this.mxSource, DataPilotFieldOrientation.ROW, false);
+    rParam.maDataFields = lcl_FillOldFields(this.mxSource, DataPilotFieldOrientation.DATA, false);
+
+    const xProp = this.mxSource;
+    rParam.bMakeTotalCol = (xProp.getPropertyValue(SC_UNO_DP_COLGRAND) as boolean | undefined) ?? true;
+    rParam.bMakeTotalRow = (xProp.getPropertyValue(SC_UNO_DP_ROWGRAND) as boolean | undefined) ?? true;
+
+    // following properties may be missing for external sources
+    rParam.bIgnoreEmptyRows = xProp.getPropertyValue(SC_UNO_DP_IGNOREEMPTY) === true;
+    rParam.bDetectCategories = xProp.getPropertyValue(SC_UNO_DP_REPEATEMPTY) === true;
+  }
+
+  private FillLabelDataForDimension(nDim: number, rLabelData: ScDPLabelData): void {
+    const xDimProp = this.mxSource!.getDimensions().getByIndex(nDim);
+    if (!xDimProp) return;
+
+    const bData = xDimProp.getPropertyValue(SC_UNO_DP_ISDATALAYOUT) === true;
+    //TODO: error checking -- is "IsDataLayoutDimension" property required??
+
+    let aFieldName = xDimProp.getName();
+    const nOrigPos = (xDimProp.getPropertyValue(SC_UNO_DP_ORIGINAL_POS) as number | undefined) ?? -1;
+
+    const aLayoutName = (xDimProp.getPropertyValue(SC_UNO_DP_LAYOUTNAME) as string | undefined) ?? '';
+
+    const aSubtotalName = (xDimProp.getPropertyValue(SC_UNO_DP_FIELD_SUBTOTALNAME) as string | undefined) ?? '';
+
+    // Name from the UNO dimension object may have trailing '*'s in which
+    // case it's a duplicate dimension. Convert that to a duplicate index.
+    const nDupCount = ScDPUtil.getDuplicateIndex(aFieldName);
+    aFieldName = ScDPUtil.getSourceDimensionName(aFieldName);
+
+    rLabelData.maName = aFieldName;
+    rLabelData.mnCol = nDim;
+    rLabelData.mnDupCount = nDupCount;
+    rLabelData.mbDataLayout = bData;
+    rLabelData.mbIsValue = true; //TODO: check
+
+    if (bData) return;
+
+    rLabelData.mnOriginalDim = nOrigPos;
+    rLabelData.maLayoutName = aLayoutName;
+    rLabelData.maSubtotalName = aSubtotalName;
+    if (nOrigPos >= 0)
+      // This is a duplicated dimension. Use the original dimension index.
+      nDim = nOrigPos;
+    rLabelData.maHiers = this.GetHierarchies(nDim);
+    rLabelData.maMembers = this.GetMembers(nDim, this.GetUsedHierarchy(nDim)) ?? [];
+    lcl_FillLabelData(rLabelData, xDimProp);
+    rLabelData.mnFlags = (xDimProp.getPropertyValue(SC_UNO_DP_FLAGS) as number | undefined) ?? 0;
+  }
+
+  /** FillLabelData(nDim, rLabels) with a dimension, FillLabelData(rParam) with the parameters. */
+  FillLabelData(nDim: number | ScPivotParam, rLabels?: ScDPLabelData): void {
+    if (typeof nDim !== 'number') {
+      const rParam = nDim;
+      rParam.maLabelArray = [];
+
+      this.CreateObjects();
+      if (!this.mxSource) return;
+
+      const nDimCount = this.mxSource.getDimensions().getCount();
+      if (nDimCount <= 0) return;
+
+      for (let nDim2 = 0; nDim2 < nDimCount; ++nDim2) {
+        const pNewLabel = new ScDPLabelData();
+        this.FillLabelDataForDimension(nDim2, pNewLabel);
+        rParam.maLabelArray.push(pNewLabel);
+      }
+      return;
+    }
+    this.CreateObjects();
+    if (!this.mxSource) return;
+
+    const nDimCount = this.mxSource.getDimensions().getCount();
+    if (nDimCount <= 0 || nDim >= nDimCount) return;
+
+    this.FillLabelDataForDimension(nDim, rLabels!);
+  }
+
+  GetHierarchies(nDim: number): string[] {
+    const xDim = this.GetSource()?.getDimensions().getByIndex(nDim);
+    return xDim ? xDim.GetHierarchiesObject().getElementNames() : [];
+  }
+
+  /** Puts the fields of one area of the dialog into the save data (the source's dimensions name
+      the fields; a data field also used in another area, or twice, becomes a duplicate). */
+  static ConvertOrientation(rSaveData: ScDPSaveData, rFields: ScPivotFieldVector, nOrient: DataPilotFieldOrientation, xSource: ScDPSource | null, rLabels: ScDPLabelDataVector,
+    pRefColFields: ScPivotFieldVector | null = null, pRefRowFields: ScPivotFieldVector | null = null, pRefPageFields: ScPivotFieldVector | null = null): void {
+    for (let itr = 0; itr < rFields.length; ++itr) {
+      const rField = rFields[itr]!;
+      const nCol = rField.getOriginalDim();
+      const nFuncs = rField.nFuncMask;
+      const rFieldRef = rField.maFieldRef;
+
+      let pDim: ScDPSaveDimension | null = null;
+      if (nCol === PIVOT_DATA_FIELD) pDim = rSaveData.GetDataLayoutDimension();
+      else {
+        const aDocStr = lcl_GetDimName(xSource, nCol); // cols must start at 0
+        if (aDocStr) pDim = rSaveData.GetDimensionByName(aDocStr);
+        else pDim = null;
+      }
+
+      if (!pDim) continue;
+
+      if (nOrient === DataPilotFieldOrientation.DATA) {
+        // set summary function
+        //  generate an individual entry for each function
+        let bFirst = true;
+
+        //  if a dimension is used for column/row/page and data,
+        //  use duplicated dimensions for all data occurrences
+        if (hasFieldColumn(pRefColFields, nCol)) bFirst = false;
+
+        if (bFirst && hasFieldColumn(pRefRowFields, nCol)) bFirst = false;
+
+        if (bFirst && hasFieldColumn(pRefPageFields, nCol)) bFirst = false;
+
+        if (bFirst) {
+          //  if set via api, a data column may occur several times
+          //  (if the function hasn't been changed yet) -> also look for duplicate data column
+          bFirst = !rFields.slice(0, itr).some((r) => nCol === r.getOriginalDim());
+        }
+
+        const eFunc = ScDataPilotConversion.FirstFunc(rField.nFuncMask);
+        if (!bFirst) pDim = rSaveData.DuplicateDimension(pDim.GetName())!;
+        pDim.SetOrientation(nOrient);
+        pDim.SetFunction(eFunc);
+
+        if (rFieldRef.ReferenceType === DataPilotFieldReferenceType.NONE) pDim.SetReferenceValue(null);
+        else pDim.SetReferenceValue(rFieldRef);
+      } else {
+        // set SubTotals
+        pDim.SetOrientation(nOrient);
+
+        const nSubTotalFuncs: ScGeneralFunction[] = [];
+        let nMask = 1;
+        for (let nBit = 0; nBit < 16; nBit++) {
+          if (nFuncs & nMask) nSubTotalFuncs.push(ScDataPilotConversion.FirstFunc(nMask));
+          nMask *= 2;
+        }
+        pDim.SetSubTotals(nSubTotalFuncs);
+
+        //  ShowEmpty was implicit in old tables,
+        //  must be set for data layout dimension (not accessible in dialog)
+        if (nCol === PIVOT_DATA_FIELD) pDim.SetShowEmpty(true);
+      }
+
+      const nDimIndex = rField.nCol;
+      pDim.RemoveLayoutName();
+      pDim.RemoveSubtotalName();
+      if (nDimIndex >= 0 && nDimIndex < rLabels.length) {
+        const rLabel = rLabels[nDimIndex]!;
+        if (rLabel.maLayoutName) pDim.SetLayoutName(rLabel.maLayoutName);
+        if (rLabel.maSubtotalName) pDim.SetSubtotalName(rLabel.maSubtotalName);
+      }
+    }
   }
 
   UpdateReference(eUpdateRefMode: UpdateRefMode, rRange: ScRange, nDx: SCCOL, nDy: SCROW, nDz: SCTAB): void {
@@ -649,6 +822,185 @@ export class ScDPObject {
   }
 }
 
+function lcl_GetDataGetOrientation(xSource: ScDPSource | null): DataPilotFieldOrientation {
+  let nRet: DataPilotFieldOrientation = DataPilotFieldOrientation.HIDDEN;
+  if (xSource) {
+    const xDimNameAccess = xSource.getDimensions();
+    for (const rDimName of xDimNameAccess.getElementNames()) {
+      const xDimProp = xDimNameAccess.getByName(rDimName);
+      if (xDimProp) {
+        const bFound = xDimProp.getPropertyValue(SC_UNO_DP_ISDATALAYOUT) === true;
+        //TODO: error checking -- is "IsDataLayoutDimension" property required??
+        if (bFound) {
+          nRet = (xDimProp.getPropertyValue(SC_UNO_DP_ORIENTATION) as DataPilotFieldOrientation | undefined) ?? DataPilotFieldOrientation.HIDDEN;
+          break;
+        }
+      }
+    }
+  }
+  return nRet;
+}
+
+function lcl_FirstSubTotal(xDimProp: ScDPDimension): PivotFunc {
+  // PIVOT_FUNC mask
+  const xHiers = xDimProp.GetHierarchiesObject();
+  let nHierarchy = (xDimProp.getPropertyValue(SC_UNO_DP_USEDHIERARCHY) as number | undefined) ?? 0;
+  if (nHierarchy >= xHiers.getElementNames().length) nHierarchy = 0;
+
+  const xHierSupp = xHiers.getByIndex(nHierarchy);
+  if (xHierSupp) {
+    const xLevProp = xHierSupp.GetLevelsObject().getByIndex(0);
+    if (xLevProp) {
+      const aSeq = xLevProp.getPropertyValue(SC_UNO_DP_SUBTOTAL2) as ScGeneralFunction[] | undefined;
+      if (aSeq) {
+        let nMask: PivotFunc = PivotFunc.NONE;
+        for (const nElem of aSeq) nMask |= ScDataPilotConversion.FunctionBit(nElem);
+        return nMask;
+      }
+    }
+  }
+
+  return PivotFunc.NONE; // FirstSubTotal: NULL
+}
+
+function lcl_FillOldFields(xSource: ScDPSource, nOrient: DataPilotFieldOrientation, bAddData: boolean): ScPivotFieldVector {
+  let aFields: ScPivotFieldVector = [];
+  let bDataFound = false;
+
+  //TODO: merge multiple occurrences (data field with different functions)
+  //TODO: force data field in one dimension
+
+  const aPos: number[] = [];
+
+  const xDims = xSource.getDimensions();
+  const nDimCount = xDims.getCount();
+  for (let nDim = 0; nDim < nDimCount; ++nDim) {
+    // dimension properties
+    const xDimProp = xDims.getByIndex(nDim);
+
+    // dimension orientation, hidden by default.
+    const nDimOrient = (xDimProp?.getPropertyValue(SC_UNO_DP_ORIENTATION) as DataPilotFieldOrientation | undefined) ?? DataPilotFieldOrientation.HIDDEN;
+
+    if (xDimProp && nDimOrient === nOrient) {
+      // Let's take this dimension.
+
+      // function mask.
+      let nMask: PivotFunc = PivotFunc.NONE;
+      if (nOrient === DataPilotFieldOrientation.DATA) {
+        let eFunc = (xDimProp.getPropertyValue(SC_UNO_DP_FUNCTION2) as ScGeneralFunction | undefined) ?? ScGeneralFunction.NONE;
+        if (eFunc === ScGeneralFunction.AUTO) {
+          //TODO: test for numeric data
+          eFunc = ScGeneralFunction.SUM;
+        }
+        nMask = ScDataPilotConversion.FunctionBit(eFunc);
+      } else nMask = lcl_FirstSubTotal(xDimProp); // from first hierarchy
+
+      // is this data layout dimension?
+      const bDataLayout = xDimProp.getPropertyValue(SC_UNO_DP_ISDATALAYOUT) === true;
+
+      // is this dimension cloned?
+      const nDupSource = (xDimProp.getPropertyValue(SC_UNO_DP_ORIGINAL_POS) as number | undefined) ?? -1;
+
+      let nDupCount = 0;
+      if (nDupSource >= 0) {
+        // this dimension is cloned.
+
+        let nCompCol: SCCOL; // ID of the original dimension.
+        if (bDataLayout) nCompCol = PIVOT_DATA_FIELD;
+        else nCompCol = nDupSource; //TODO: seek source column from name
+
+        const it = aFields.find((r) => r.nCol === nCompCol && r.nFuncMask === nMask);
+        if (it) nDupCount = it.mnDupCount + 1;
+      }
+
+      const rField = new ScPivotField();
+      aFields.push(rField);
+      if (bDataLayout) {
+        rField.nCol = PIVOT_DATA_FIELD;
+        bDataFound = true;
+      } else {
+        rField.mnOriginalDim = nDupSource;
+        rField.nCol = nDim; //TODO: seek source column from name
+      }
+
+      rField.nFuncMask = nMask;
+      rField.mnDupCount = nDupCount;
+      const nPos = (xDimProp.getPropertyValue(SC_UNO_DP_POSITION) as number | undefined) ?? 0;
+      aPos.push(nPos);
+
+      if (nOrient === DataPilotFieldOrientation.DATA) {
+        const r = xDimProp.getPropertyValue(SC_UNO_DP_REFVALUE) as DataPilotFieldReference | undefined;
+        if (r) rField.maFieldRef = { ...r };
+      }
+    }
+  }
+
+  //  sort by getPosition() value
+
+  const nOutCount = aFields.length;
+  if (nOutCount >= 1) {
+    for (let i = 0; i < nOutCount - 1; ++i) {
+      for (let j = 0; j + i < nOutCount - 1; ++j) {
+        if (aPos[j + 1]! < aPos[j]!) {
+          [aPos[j], aPos[j + 1]] = [aPos[j + 1]!, aPos[j]!];
+          [aFields[j], aFields[j + 1]] = [aFields[j + 1]!, aFields[j]!];
+        }
+      }
+    }
+  }
+
+  if (bAddData && !bDataFound) aFields.push(new ScPivotField(PIVOT_DATA_FIELD));
+
+  aFields = [...aFields];
+  return aFields;
+}
+
+function lcl_FillLabelData(rData: ScDPLabelData, xDimProp: ScDPDimension): void {
+  const xHiers = xDimProp.GetHierarchiesObject();
+  let nHierarchy = (xDimProp.getPropertyValue(SC_UNO_DP_USEDHIERARCHY) as number | undefined) ?? 0;
+  if (nHierarchy >= xHiers.getElementNames().length) nHierarchy = 0;
+  rData.mnUsedHier = nHierarchy;
+
+  const xHierSupp = xHiers.getByIndex(nHierarchy);
+  if (!xHierSupp) return;
+
+  const xLevProp = xHierSupp.GetLevelsObject().getByIndex(0);
+  if (!xLevProp) return;
+
+  rData.mbShowAll = xLevProp.getPropertyValue(SC_UNO_DP_SHOWEMPTY) === true;
+
+  rData.mbRepeatItemLabels = xLevProp.getPropertyValue(SC_UNO_DP_REPEATITEMLABELS) === true;
+
+  const aSort = xLevProp.getPropertyValue(SC_UNO_DP_SORTING) as DataPilotFieldSortInfo | undefined;
+  if (aSort) rData.maSortInfo = { ...aSort };
+  const aLayout = xLevProp.getPropertyValue(SC_UNO_DP_LAYOUT) as DataPilotFieldLayoutInfo | undefined;
+  if (aLayout) rData.maLayoutInfo = { ...aLayout };
+  const aShow = xLevProp.getPropertyValue(SC_UNO_DP_AUTOSHOW) as DataPilotFieldAutoShowInfo | undefined;
+  if (aShow) rData.maShowInfo = { ...aShow };
+}
+
+//  convert old pivot tables into new datapilot tables
+
+function lcl_GetDimName(xSource: ScDPSource | null, nDim: number): string {
+  let aName = '';
+  if (xSource) {
+    const xDims = xSource.getDimensions();
+    const nDimCount = xDims.getCount();
+    if (nDim < nDimCount) {
+      const xDimName = xDims.getByIndex(nDim);
+      if (xDimName) aName = xDimName.getName();
+    }
+  }
+  return aName;
+}
+
+function hasFieldColumn(pRefFields: ScPivotFieldVector | null, nCol: number): boolean {
+  if (!pRefFields) return false;
+
+  // This array of fields contains the specified column.
+  return pRefFields.some((rField) => rField.nCol === nCol);
+}
+
 function lcl_HasButton(pDoc: ScDocument, nCol: SCCOL, nRow: SCROW, nTab: SCTAB): boolean {
   return (pDoc.GetAttr(nCol, nRow, nTab, 'ATTR_MERGE_FLAG') & ScMF.Button) !== 0; // HasPivotButton
 }
@@ -878,6 +1230,9 @@ export class ScDPCollection {
         }
       }
     }
+    // Without destructors, copies of a table that were never freed (a dialog's, an undo action's)
+    // are still references of the cache: only the document's tables are refreshed.
+    for (const p of [...rRefs]) if (!this.HasTable(p)) rRefs.delete(p);
     return null;
   }
 

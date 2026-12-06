@@ -359,6 +359,10 @@
       "sc/inc/patattr.hxx": "f08c297102677a9f2d40b59c4476976ed034298e",
       "sc/source/core/data/patattr.cxx": "6f14db0c8c0c3ab9b99529469677ebad15a28615"
     },
+    "src/lo/sc/inc/pivot.ts": {
+      "sc/inc/pivot.hxx": "10f3f7161473cacf99d3b0c231038c309ea17333",
+      "sc/source/core/data/pivot2.cxx": "29308dfeb29e970b79fcd09b2dee3ab7f140f513"
+    },
     "src/lo/sc/inc/printopt.ts": {
       "sc/inc/printopt.hxx": "31a3593a98887809a28dc9f075038f1af750bbc5",
       "sc/source/core/tool/printopt.cxx": "773834ebc630c933e31c40c971219e3c3d821027"
@@ -979,6 +983,9 @@
     },
     "src/lo/sc/source/ui/unoobj/chart2uno.ts": {
       "sc/source/ui/unoobj/chart2uno.cxx": "224dcb33bbdb0dea77b7aacaae5920a5914c993f"
+    },
+    "src/lo/sc/source/ui/unoobj/dapiuno.ts": {
+      "sc/source/ui/unoobj/dapiuno.cxx": "ed95a593bd542472cdd23c123f9f02d4a15e14dc"
     },
     "src/lo/sc/source/ui/unoobj/docuno.ts": {
       "sc/source/ui/unoobj/docuno.cxx": "2924e0615b6069525dc730923d4c770fd61ef423"

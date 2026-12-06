@@ -943,7 +943,9 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
       rMark.ResetMark();
       c.view.MoveCursorAbs(nCol, nRow, ScFollowMode.SC_FOLLOW_NONE, false, false);
     }
-    setCtxMenu({ name: 'cell', x: e.clientX, y: e.clientY });
+    // on a pivot table: the pivot shell's menu (ScPivotShell)
+    const bPivot = vd.GetDocument().GetDPAtCursor(vd.GetCurX(), vd.GetCurY(), vd.CurrentTabForData()) !== null;
+    setCtxMenu({ name: bPivot ? 'pivot' : 'cell', x: e.clientX, y: e.clientY });
   };
 
   // --- keyboard ---

@@ -1,5 +1,7 @@
 // Owns the open spreadsheet (ScDocShell) and its view (ScTabViewShell), and everything the React
 // tree renders from them: the cell being edited, the view options, the dialogs.
+import { STR_DATAPILOT_SUBTOTAL, STR_ERR_DATAPILOTSOURCE, STR_PIVOT_ERROR, STR_PIVOT_NODATA, STR_PIVOT_NOTEMPTY, STR_PIVOT_NOTFOUND } from '@lo/sc/source/core/data/dpstrings.ts';
+import type { PivotLayout } from './pivotlayout.ts';
 import {
   AppController, newId, type AppDescription, type AppFileType, type FileHandle, type PackageImport, type ShellDialogId,
 } from '@shell/appcontroller.ts';
@@ -42,14 +44,23 @@ const ERROR_KEYS: Record<string, string> = {
   [STR_PROTECTIONERR]: 'calc.error.protection',
   [STR_MATRIXFRAGMENTERR]: 'calc.error.matrixFragment',
   [SCSTR_WRONGPASSWORD]: 'calc.error.wrongPassword',
+  [STR_PIVOT_NODATA]: 'calc.error.pivotNoData',
+  [STR_PIVOT_NOTFOUND]: 'calc.error.pivotNotFound',
+  [STR_PIVOT_ERROR]: 'calc.error.pivotError',
+  [STR_PIVOT_NOTEMPTY]: 'calc.pivotNotEmpty',
+  [STR_ERR_DATAPILOTSOURCE]: 'calc.error.pivotSource',
+  [STR_DATAPILOT_SUBTOTAL]: 'calc.pivotSubtotalQuery',
 };
+
+/** A message of the port (ErrorMessage's English text) in the user interface's language. */
+export const errorText = (e: string): string => (ERROR_KEYS[e] ? t(ERROR_KEYS[e]) : e);
 
 export type DialogId = ShellDialogId | 'formatcells' | 'insertcells' | 'deletecells' | 'deletecontents' | 'rowheight' | 'colwidth'
   | 'optimalrowheight' | 'optimalcolwidth' | 'insertsheet' | 'renamesheet' | 'movesheet' | 'tabcolor' | 'sort' | 'find' | 'pastespecial'
   | 'fillseries' | 'definename' | 'managenames' | 'insertname' | 'createnames' | 'gotocell' | 'print' | 'exportpdf' | 'pagestyle' | 'headerfooter' | 'printranges'
   | 'standardfilter' | 'definedb' | 'selectdb' | 'subtotals' | 'validation' | 'condformat' | 'condformatmanager' | 'validityerror'
   | 'chart' | 'group' | 'ungroup' | 'appendsheet' | 'gototab' | 'filltable' | 'randomnumber' | 'insertsheetfile' | 'goalseek'
-  | 'protectsheet' | 'protectpassword' | 'spelling' | 'hyperlink';
+  | 'protectsheet' | 'protectpassword' | 'spelling' | 'hyperlink' | 'pivotsource' | 'pivotlayout';
 
 /** Where a spreadsheet was left: the shown sheet, and per sheet the cursor, scroll position, zoom and frozen panes. */
 export interface ViewPosition {
@@ -124,6 +135,8 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
   /** The conditional format the Condition dialog edits (0 for a new one). */
   condFormatKey = 0;
   validityError: { err: ScValidationError; resolve: (bOk: boolean) => void } | null = null;
+  /** The open Pivot Table Layout dialog's state (ScTabViewShell's pDialogDPObject and the dialog). */
+  pivotLayout: PivotLayout | null = null;
   /** The shape tool being drawn with (FuConstruct's kind: a shape type), null for the selection. */
   drawShape: string | null = null;
   /** The chart the chart dialog inserts or edits. */
@@ -656,7 +669,7 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
     const e = this.sh?.GetLastError();
     if (e) {
       this.sh.ClearLastError();
-      this.setMessage(ERROR_KEYS[e] ? t(ERROR_KEYS[e]) : e);
+      this.setMessage(errorText(e));
       return;
     }
     super.notify();

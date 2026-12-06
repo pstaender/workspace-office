@@ -33,6 +33,7 @@ export const STR_PIVOT_STYLENAME_FIELDNAME = 'Pivot Table Field';
 export const STR_PIVOT_STYLENAME_TOP = 'Pivot Table Corner';
 export const STR_ERR_DATAPILOTSOURCE = 'Pivot table source data is invalid.';
 export const STR_CELL_FILTER = 'Filter';
+export const STR_DATAPILOT_SUBTOTAL = 'The source range contains subtotals which may distort the results. Use it anyway?';
 // sc/inc/strings.hrc
 export const SCSTR_ALL = '- all -';
 export const SCSTR_MULTIPLE = '- multiple -';

@@ -50,3 +50,28 @@
 .calc-names-info.error { color: var(--error, #c00); }
 .calc-dialog footer .spacer { flex: 1; }
 .calc-dialog input[aria-invalid="true"] { outline: 1px solid var(--error, #c00); }
+
+/* the Pivot Table Layout dialog: the available fields beside the four areas */
+.pivot-layout .pivot-areas {
+  display: grid; gap: 8px; grid-template-columns: minmax(10em, 1fr) minmax(10em, 1fr) minmax(10em, 1fr);
+  grid-template-areas: "avail page column" "avail row data";
+}
+.pivot-layout .pivot-areas > .pivot-list-available { grid-area: avail; }
+.pivot-layout .area-page { grid-area: page; }
+.pivot-layout .area-column { grid-area: column; }
+.pivot-layout .area-row { grid-area: row; }
+.pivot-layout .area-data { grid-area: data; }
+.pivot-list { display: flex; flex-direction: column; gap: 2px; height: 100%; }
+.pivot-list ul {
+  list-style: none; margin: 0; padding: 2px; flex: 1; min-height: 6em; max-height: 14em; overflow: auto;
+  border: 1px solid var(--border, #ccc); border-radius: 4px;
+}
+.pivot-list-available ul { min-height: 13em; max-height: 29em; }
+.pivot-list li { padding: 2px 6px; cursor: grab; border-radius: 3px; user-select: none; }
+.pivot-list li[aria-selected="true"] { background: var(--selection, #cde); }
+.pivot-list li.data-layout { font-style: italic; }
+.pivot-move { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0; }
+.pivot-options { display: grid; grid-template-columns: 1fr 1fr; }
+.pivot-radio { display: flex; align-items: center; gap: 8px; margin: 2px 0; }
+.pivot-radio input:not([type]), .pivot-radio select { flex: 1; }
+.pivot-layout details { margin-bottom: 8px; }
