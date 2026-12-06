@@ -7,12 +7,18 @@
 // oneCell anchor anchored to its cell, an absolute one anchored to the page
 // (DrawingFragment::onEndElement). Read are pictures (xdr:pic with their a:blip, its rotation and
 // flips) and shapes (xdr:sp with a preset or custom geometry, solid fill, outline, flips,
-// rotation and text as plain paragraphs, xdr:cxnSp as a line), with their name, description and
-// hidden state. Reduced: no oox::drawingml shape model (the shape attributes are read directly
-// into the port's SdrShape); groups, graphic frames (charts, OLE objects, SmartArt), linked
+// rotation and text as plain paragraphs, xdr:cxnSp as a line) and charts (xdr:graphicFrame with
+// c:chart: the chart part, ChartGraphicDataContext, its references resolved to the document's
+// cells), with their name, description and hidden state. Reduced: no oox::drawingml shape model
+// (the shape attributes are read directly into the port's SdrShape); groups, other graphic
+// frames (OLE objects, SmartArt, the chart types of Excel 2016), linked
 // pictures, cropping, picture effects, gradient and pattern fills, line ends, text formatting and
 // the 90 degree rotation correction of the anchor are left out and reported.
-import { childElements, type XmlElement } from '../../../../xmloff/source/core/xmlparse.ts';
+import { childElements, parseXml, type XmlElement } from '../../../../xmloff/source/core/xmlparse.ts';
+import { ImportChartSpace } from '../../../../oox/source/drawingml/chart/chartspaceconverter.ts';
+import type { ChartModel } from '../../../../chart2/source/model/main/ChartModel.ts';
+import { ScRange } from '../../../inc/address.ts';
+import { ScChart2DataSequence } from '../../ui/unoobj/chart2uno.ts';
 import { GetColor, type ThemeColors } from '../../../../oox/source/drawingml/color.ts';
 import { ImportCustGeom } from '../../../../oox/source/drawingml/customshapegeometry.ts';
 import { GetCustomShapeContent } from '../../../../svx/source/customshapes/EnhancedCustomShapeGeometry.ts';
@@ -110,6 +116,41 @@ function calcCellAnchorEmu(doc: ScDocument, nTab: number, rModel: CellAnchorMode
   return { x, y };
 }
 
+/** The chart part of a relation (xl/charts/chartN.xml) as a chart model, null when it cannot be read. */
+function ImportChartPart(rCxt: DrawingContext, sId: string | undefined): ChartModel | null {
+  const rel = sId ? rCxt.rels.get(sId) : undefined;
+  const data = rel && !rel.external ? rCxt.bytes(rel.target) : undefined;
+  if (!data) return null;
+  let root: XmlElement;
+  try { root = parseXml(new TextDecoder().decode(data)); } catch { return null; }
+  const { doc } = rCxt;
+  return ImportChartSpace({ theme: rCxt.theme, createDataSequence: (s, bHidden) => lclCreateDataSequence(doc, s, bHidden) }, root, rCxt.lost);
+}
+
+/**
+ * A chart's reference (c:f: "Sheet1!$B$2:$B$5", "'My sheet'!$A$1" or a list in parentheses) as
+ * the document's data sequence (ScChart2DataProvider with the Excel A1 grammar); null for
+ * references the document cannot resolve (other workbooks, names).
+ */
+export function lclCreateDataSequence(doc: ScDocument, sFormula: string, bIncludeHiddenCells: boolean): ScChart2DataSequence | null {
+  let s = sFormula.trim();
+  if (s.startsWith('(') && s.endsWith(')')) s = s.slice(1, -1);
+  const aRanges: ScRange[] = [];
+  const re = /\s*(?:'((?:[^']|'')+)'|([^'!,()[\]]+))!\$?([A-Za-z]{1,3})\$?(\d+)(?::\$?([A-Za-z]{1,3})\$?(\d+))?\s*(,|$)/y;
+  const col = (c: string) => [...c.toUpperCase()].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
+  while (re.lastIndex < s.length) {
+    const m = re.exec(s);
+    if (!m) return null;
+    const nTab = doc.GetTable(m[1] !== undefined ? m[1].replace(/''/g, "'") : m[2]!.trim());
+    if (nTab < 0) return null;
+    const c1 = col(m[3]!), r1 = Number(m[4]) - 1, c2 = m[5] ? col(m[5]) : c1, r2 = m[6] ? Number(m[6]) - 1 : r1;
+    if (c1 > doc.MaxCol() || r1 > doc.MaxRow()) return null;
+    aRanges.push(new ScRange(Math.min(c1, c2), Math.min(r1, r2), nTab, Math.min(Math.max(c1, c2), doc.MaxCol()), Math.min(Math.max(r1, r2), doc.MaxRow()), nTab));
+    if (!m[7]) break;
+  }
+  return aRanges.length ? new ScChart2DataSequence(doc, aRanges, bIncludeHiddenCells) : null;
+}
+
 function findDeep(e: XmlElement | undefined, name: string): XmlElement | undefined {
   if (!e) return undefined;
   for (const c of childElements(e)) {
@@ -134,9 +175,20 @@ function ImportShape(rCxt: DrawingContext, el: XmlElement, aRect: Rectangle): Sd
   const kind = ln(e);
   if (kind === 'grpSp') { lost.add('Grouped shapes'); return null; }
   if (kind === 'graphicFrame') {
-    const uri = findDeep(e, 'graphicData')?.attrs.get('uri') ?? '';
-    lost.add(/chart/.test(uri) ? 'Charts' : /diagram/.test(uri) ? 'SmartArt' : 'OLE objects');
-    return null;
+    const gd = findDeep(e, 'graphicData');
+    const uri = gd?.attrs.get('uri') ?? '';
+    // ChartGraphicDataContext: the chart part of c:chart's r:id
+    const pChart = /chart$/.test(uri) ? ImportChartPart(rCxt, kid(gd, 'chart')?.attrs.get('r:id')) : null;
+    if (!pChart) { lost.add(/chartex/.test(uri) ? 'Charts of the types new in Excel 2016 (box and whisker, funnel, treemap, waterfall …)' : /chart/.test(uri) ? 'Charts' : /diagram/.test(uri) ? 'SmartArt' : 'OLE objects'); return null; }
+    const pObj = new SdrObject(SdrObjKind.OLE2, aRect);
+    pObj.mpChart = pChart;
+    pObj.maPersistName = rCxt.doc.InitDrawLayer().GetNewPersistName();
+    const cNvPr = findDeep(kid(e, 'nvGraphicFramePr'), 'cNvPr');
+    if (cNvPr?.attrs.get('name')) pObj.SetName(cNvPr.attrs.get('name')!);
+    if (cNvPr?.attrs.get('descr')) pObj.SetDescription(cNvPr.attrs.get('descr')!);
+    if (cNvPr?.attrs.get('title')) pObj.SetTitle(cNvPr.attrs.get('title')!);
+    if (cNvPr?.attrs.get('hidden') === '1' || cNvPr?.attrs.get('hidden') === 'true') pObj.SetVisible(false);
+    return pObj;
   }
   // xdr:nvSpPr / nvPicPr / nvCxnSpPr: the name, description and hidden state
   const cNvPr = findDeep(childElements(e).find((c) => /^nv/.test(ln(c))), 'cNvPr');

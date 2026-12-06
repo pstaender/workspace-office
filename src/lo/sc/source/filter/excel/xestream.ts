@@ -17,7 +17,8 @@ import type { ScDocShell } from '../../ui/docshell/docsh.ts';
 import type { ScViewSettings } from '../xml/ods.ts';
 import { SaveDefinedNamesXml } from './xename.ts';
 import { SaveSheetProtectionXml, SaveWorkbookProtectionXml } from './excrecds.ts';
-import { SaveCommentsVml, SaveCommentsXml, SaveDrawingXml } from './xeescher.ts';
+import { SaveCommentsVml, SaveCommentsXml, SaveDrawingXml, XclChartReference } from './xeescher.ts';
+import { ExportChartSpace, CHART_CONTENT_TYPE } from '../../../../oox/source/export/chartexport.ts';
 import { XclExpSst } from './xecontent.ts';
 import { SavePageSettingsXml } from './xepage.ts';
 import { XclExpXFBuffer } from './xestyle.ts';
@@ -60,6 +61,7 @@ export async function ExportXLSX(sh: ScDocShell, viewSettings?: ScViewSettings):
   const aMedia = new Map<Uint8Array, string>();
   const aMediaExts = new Map<string, string>();
   let nDrawingPart = 0;
+  let nChartPart = 0;
   for (let nTab = 0; nTab < nTabs; nTab++) {
     const aName = aNames[nTab]!;
     const sheetRels: { id: string; type: string; target: string; external?: boolean }[] = [];
@@ -76,6 +78,13 @@ export async function ExportXLSX(sh: ScDocShell, viewSettings?: ScViewSettings):
       }
       const id = `rId${drawingRels.length + 1}`;
       drawingRels.push({ id, type: `${NS_REL}/image`, target: `../media/${path.slice('xl/media/'.length)}` });
+      return id;
+    }, (m) => {
+      // XclExpChartObj: xl/charts/chartN.xml
+      const n = ++nChartPart;
+      add(`xl/charts/chart${n}.xml`, ExportChartSpace(m, (q) => XclChartReference(rDoc, q)), CHART_CONTENT_TYPE);
+      const id = `rId${drawingRels.length + 1}`;
+      drawingRels.push({ id, type: `${NS_REL}/chart`, target: `../charts/chart${n}.xml` });
       return id;
     });
     if (drawingXml) {

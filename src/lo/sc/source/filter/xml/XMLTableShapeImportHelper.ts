@@ -6,15 +6,19 @@
 // shape in a cell, table:end-cell-address with table:end-x and table:end-y for "To cell (resize
 // with cell)", table:table-background for the back layer, a shape in table:shapes anchored to the
 // page) with the shape contexts it uses (xmloff's SdXMLGraphicObjectShapeContext for draw:frame
-// with draw:image, SdXMLCustomShapeContext, SdXMLRectShapeContext, SdXMLEllipseShapeContext,
+// with draw:image, SdXMLObjectShapeContext for draw:frame with a chart's draw:object, SdXMLCustomShapeContext, SdXMLRectShapeContext, SdXMLEllipseShapeContext,
 // SdXMLLineShapeContext), and their export (ScXMLExport::WriteShapes, WriteTableShapes and
 // ScXMLShapeExport::onExport). The position of a cell anchored shape is relative to its cell.
 // Reduced: shapes are read with their geometry, fill colour, line colour and width, flips,
 // rotation, text (as plain paragraphs), name, title and description, layer and protection;
-// left out are groups, connectors, polygons and paths, charts and OLE objects, form controls,
+// left out are groups, connectors, polygons and paths, OLE objects other than charts, form controls,
 // line ends, gradients, hatches and bitmap fills, shadows, text formatting, the RTL sheet's
 // mirroring and the legacy absolute positions of old files (before LibreOffice 4.2).
-import { child, childElements, escapeXml, type XmlElement } from '../../../../xmloff/source/core/xmlparse.ts';
+import { child, childElements, escapeXml, parseXml, type XmlElement } from '../../../../xmloff/source/core/xmlparse.ts';
+import { ImportChart } from '../../../../xmloff/source/chart/SchXMLImport.ts';
+import { ExportChartFlat } from '../../../../xmloff/source/chart/SchXMLExport.ts';
+import type { ChartModel } from '../../../../chart2/source/model/main/ChartModel.ts';
+import { ScChart2DataProvider } from '../../ui/unoobj/chart2uno.ts';
 import { ExportEnhancedGeometry, ImportEnhancedGeometry } from '../../../../xmloff/source/draw/ximpcustomshape.ts';
 import { GetCustomShapeContent } from '../../../../svx/source/customshapes/EnhancedCustomShapeGeometry.ts';
 import { Point, Rectangle } from '../../../../tools/source/generic/gen.ts';
@@ -141,7 +145,17 @@ function ImportShape(rCxt: ScXMLShapeImportContext, el: XmlElement): SdrObject |
   switch (el.name) {
     case 'draw:frame': {
       const kids = childElements(el);
-      if (kids.some((k) => k.name === 'draw:object' || k.name === 'draw:object-ole')) { lost.add('Charts and embedded objects'); return null; }
+      const pObject = kids.find((k) => k.name === 'draw:object');
+      if (pObject) {
+        const pChart = ImportChartObject(rCxt, pObject);
+        if (!pChart) { lost.add('Embedded objects'); return null; }
+        ApplyTransform(el, r);
+        pObj = new SdrObject(SdrObjKind.OLE2, new Rectangle(r.x, r.y, r.x + Math.max(1, r.w) - 1, r.y + Math.max(1, r.h) - 1));
+        pObj.mpChart = pChart;
+        pObj.maPersistName = pObject.attrs.get('xlink:href')?.replace(/^\.\//, '').replace(/\/$/, '') ?? '';
+        break;
+      }
+      if (kids.some((k) => k.name === 'draw:object-ole')) { lost.add('Embedded objects'); return null; }
       if (kids.some((k) => k.name === 'draw:text-box')) { lost.add('Text boxes'); return null; }
       // LibreOffice may write several draw:image elements: the first one a browser can show wins
       let data: Uint8Array | null = null, mime = '';
@@ -229,6 +243,26 @@ function ImportShape(rCxt: ScXMLShapeImportContext, el: XmlElement): SdrObject |
   return pObj;
 }
 
+/**
+ * An embedded chart (draw:object): its package streams ("Object 1/content.xml" and styles.xml) or
+ * the office:document inside it (flat XML), imported with the document's data provider; null
+ * for an object that is not a chart.
+ */
+function ImportChartObject(rCxt: ScXMLShapeImportContext, pObject: XmlElement): ChartModel | null {
+  let pDocument = child(pObject, 'office:document');
+  let pStyles: XmlElement | undefined;
+  if (!pDocument) {
+    const sHref = pObject.attrs.get('xlink:href')?.replace(/^\.\//, '').replace(/\/$/, '');
+    const read = (sName: string) => { const b = sHref ? rCxt.picture(`${sHref}/${sName}`) : null; try { return b ? parseXml(new TextDecoder().decode(b)) : undefined; } catch { return undefined; } };
+    pDocument = child(read('content.xml'), 'office:document-content');
+    pStyles = child(read('styles.xml'), 'office:document-styles');
+  }
+  if (!pDocument || !child(child(pDocument, 'office:body'), 'office:chart')) return null;
+  const { pModel, aLost } = ImportChart(pDocument, pStyles, new ScChart2DataProvider(rCxt.doc));
+  for (const s of aLost) rCxt.lost.add(s);
+  return pModel;
+}
+
 function Base64ToBytes(s: string): Uint8Array | null {
   try {
     const bin = atob(s.replace(/\s+/g, ''));
@@ -252,6 +286,8 @@ export interface ScXMLShapeExportContext {
   graphicStyle: (sProps: string) => string;
   /** The package path a graphic is written to, or null to embed it (flat XML). */
   picture: (pObj: SdrObject) => string | null;
+  /** The package directory a chart is written to ("Object 1"), or null to embed it (flat XML). */
+  object: (pObj: SdrObject) => string | null;
 }
 
 /** A sheet's shapes as XML: those anchored to the page (table:shapes) and those of each cell ("col,row"). */
@@ -305,15 +341,33 @@ function ExportShape(rCxt: ScXMLShapeExportContext, pObj: SdrObject, aSnap: Rect
   if (!pObj.IsVisible()) sAttrs += ' draw:display="none"';
   const titleDesc = (pObj.GetTitle() ? `<svg:title>${escapeXml(pObj.GetTitle())}</svg:title>` : '') + (pObj.GetDescription() ? `<svg:desc>${escapeXml(pObj.GetDescription())}</svg:desc>` : '');
   const text = pObj.maText ? pObj.maText.split('\n').map((l) => `<text:p>${escapeXml(l)}</text:p>`).join('') : '';
+  const sFramePos = ` svg:x="${convertMm100ToMeasure(aSnap.Left())}" svg:y="${convertMm100ToMeasure(aSnap.Top())}" svg:width="${convertMm100ToMeasure(aSnap.GetWidth())}" svg:height="${convertMm100ToMeasure(aSnap.GetHeight())}"`;
+  if (pObj.mpChart) {
+    // XMLShapeExport::ImpExportOLE2Shape: the object with the ranges it shows (draw:notify-on-update-of-ranges)
+    const style = rCxt.graphicStyle(props.join(' '));
+    const pConv = new ScChart2DataProvider(rCxt.doc);
+    const aRanges: string[] = [];
+    for (const q of pObj.mpChart.GetDataSequences()) {
+      const sRepr = q.getSourceRangeRepresentation();
+      if (!sRepr) continue;
+      const sXML = pConv.convertRangeToXML(sRepr);
+      for (const r of sXML.split(' ')) if (r && !aRanges.includes(r)) aRanges.push(r);
+    }
+    const sNotify = aRanges.length ? ` draw:notify-on-update-of-ranges="${escapeXml(aRanges.join(' '))}"` : '';
+    const href = rCxt.object(pObj);
+    const sObject = href
+      ? `<draw:object${sNotify} xlink:href="./${escapeXml(href)}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>`
+      : `<draw:object${sNotify}>${ExportChartFlat(pObj.mpChart, pConv)}</draw:object>`;
+    return `<draw:frame draw:style-name="${style}"${sAttrs}${sFramePos}>${sObject}${titleDesc}</draw:frame>`;
+  }
   const g = pObj.mpGraphic;
   if (g) {
     const style = rCxt.graphicStyle(props.join(' '));
-    const pos = ` svg:x="${convertMm100ToMeasure(aSnap.Left())}" svg:y="${convertMm100ToMeasure(aSnap.Top())}" svg:width="${convertMm100ToMeasure(aSnap.GetWidth())}" svg:height="${convertMm100ToMeasure(aSnap.GetHeight())}"`;
     const href = rCxt.picture(pObj);
     const image = href
       ? `<draw:image xlink:href="${escapeXml(href)}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad" draw:mime-type="${g.maMimeType}"><text:p/></draw:image>`
       : `<draw:image draw:mime-type="${g.maMimeType}"><office:binary-data>${BytesToBase64(g.maData)}</office:binary-data><text:p/></draw:image>`;
-    return `<draw:frame draw:style-name="${style}"${sAttrs}${pos}>${image}${titleDesc}</draw:frame>`;
+    return `<draw:frame draw:style-name="${style}"${sAttrs}${sFramePos}>${image}${titleDesc}</draw:frame>`;
   }
   const sh = pObj.mpShape;
   if (!sh) return '';

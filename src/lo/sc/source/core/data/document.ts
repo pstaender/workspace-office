@@ -731,12 +731,30 @@ export class ScDocument {
   }
 
   /** IsPrintEmpty (documen9.cxx): whether a page shows nothing (no cells, no borders, no text overflowing into it from the left). */
+  /** HasAnyDraw: whether any object is (partly) in rMMRect (to detect blank pages when printing). */
+  HasAnyDraw(nTab: SCTAB, rMMRect: Rectangle): boolean {
+    //  Are there any objects at all who are (partly) affected by rMMRect?
+    //  (To detect blank pages when printing)
+    if (!this.mpDrawLayer) return false;
+    const pPage = this.mpDrawLayer.GetPage(nTab);
+    if (!pPage) return false;
+    for (const pObject of pPage) {
+      const r = pObject.GetSnapRect();
+      // tools::Rectangle::Overlaps
+      if (r.Left() <= rMMRect.Right() && rMMRect.Left() <= r.Right() && r.Top() <= rMMRect.Bottom() && rMMRect.Top() <= r.Bottom()) return true;
+    }
+    return false;
+  }
+
   IsPrintEmpty(nStartCol: SCCOL, nStartRow: SCROW, nEndCol: SCCOL, nEndRow: SCROW, nTab: SCTAB, bLeftIsEmpty = false, pMeasurer: TextMeasurer | null = null): boolean {
     if (!this.IsBlockEmpty(nStartCol, nStartRow, nEndCol, nEndRow, nTab)) return false;
 
     if (this.HasAttrib(new ScRange(nStartCol, nStartRow, nTab, nEndCol, nEndRow, nTab), HasAttrFlags.Lines))
       // We want to print sheets with borders even if there is no cell content.
       return false;
+
+    const aMMRect = this.GetMMRect(nStartCol, nStartRow, nEndCol, nEndRow, nTab);
+    if (this.HasAnyDraw(nTab, aMMRect)) return false;
 
     if (nStartCol > 0 && !bLeftIsEmpty) {
       // similar to in ScPrintFunc::AdjustPrintArea

@@ -27,8 +27,9 @@
 // their AutoFilter and filter (xmldrani.ts), validity (xmlcvali.ts), conditional formats of cell
 // value and formula conditions (xmlcondformat.ts), and the outline groups of rows and columns
 // (table:table-row-group, table:table-column-group), document (structure) protection, and the
-// drawing objects with their pictures (XMLTableShapeImportHelper.ts). Not supported and reported
-// in `lost`: charts, form controls and the drawing objects that file lists, colour scales, data bars and icon sets,
+// drawing objects with their pictures and charts (XMLTableShapeImportHelper.ts, the chart objects
+// through xmloff's SchXMLImport and SchXMLExport). Not supported and reported
+// in `lost`: other embedded objects, form controls and the drawing objects that file lists, colour scales, data bars and icon sets,
 // pivot tables, scenarios, tracked
 // changes, linked sheets and DDE links, label ranges, sparklines and macros.
 // The column default cell styles are applied to the cells, the export writes each cell's style
@@ -64,6 +65,8 @@ import { ScDocShell } from '../../ui/docshell/docsh.ts';
 import { ScDocProtection, ScPassHashHelper, ScPasswordHash, ScTableProtection, ScTableProtectionOption, type ScPassHashProtectable } from '../../../inc/tabprotection.ts';
 import { Base64Decode } from '../../../../package/source/manifest/ManifestImport.ts';
 import { Base64Encode } from '../../../../package/source/manifest/ManifestExport.ts';
+import { ExportChartStreams, CHART_MEDIA_TYPE } from '../../../../xmloff/source/chart/SchXMLExport.ts';
+import { ScChart2DataProvider } from '../../ui/unoobj/chart2uno.ts';
 import { ExportTableShapes, ImportTableShapes, InsertTableShapes, EXT_BY_MIME, type ScXMLShapeImportContext } from './XMLTableShapeImportHelper.ts';
 import type { SdrGraphic, SdrObject } from '../../../../svx/source/svdraw/svdobj.ts';
 import { ExportCellProperties, ExportHeaderFooter, ExportPageLayout, ExportTextProperties, ImportCellProperties, ImportFontDecls, ImportHeaderFooter, ImportPageLayout, ImportParagraphs, ImportTextProperties, ExportParagraphs, ScXMLFontCollector } from './xmlstyle.ts';
@@ -970,7 +973,7 @@ function DaysToDuration(f: number): string {
 /** A number as ODF writes it (rtl::math::doubleToUString with the maximum precision). */
 const NumberText = (f: number): string => (Number.isInteger(f) ? String(f) : String(Number(f.toPrecision(17)) === f ? f : f));
 
-interface ExportParts { pictures: ZipEntry[]; content: string; styles: string; meta: string; settings: string; mime: string; fontDecls: string; stylesBody: string; autoStylesStyles: string; masterStyles: string; contentAuto: string; body: string; settingsBody: string }
+interface ExportParts { pictures: ZipEntry[]; objects: string[]; content: string; styles: string; meta: string; settings: string; mime: string; fontDecls: string; stylesBody: string; autoStylesStyles: string; masterStyles: string; contentAuto: string; body: string; settingsBody: string }
 
 /** ScXMLExport: the parts of the document's streams. */
 function ExportDocument(sh: ScDocShell, bTemplate: boolean, viewSettings: ScViewSettings | undefined, bFlat = false): ExportParts {
@@ -1068,6 +1071,9 @@ function ExportDocument(sh: ScDocShell, bTemplate: boolean, viewSettings: ScView
   const graphicStyles = new Map<string, string>();
   const pictures: ZipEntry[] = [];
   const picturePaths = new Map<SdrGraphic, string>();
+  // the embedded charts' directories ("Object 1/": content.xml and styles.xml among the pictures)
+  const objects: string[] = [];
+  const objectNames = new Set<string>();
   const shapeCxt = {
     doc,
     graphicStyle: (sProps: string): string => {
@@ -1085,6 +1091,23 @@ function ExportDocument(sh: ScDocShell, bTemplate: boolean, viewSettings: ScView
         pictures.push({ name: path, data: g.maData });
       }
       return path;
+    },
+    object: (pObj: SdrObject): string | null => {
+      const m = pObj.mpChart;
+      if (!m || bFlat) return null;
+      // the object's persist name when it is free, else the next "Object N"
+      let sName = pObj.maPersistName;
+      if (!sName || objectNames.has(sName) || !/^[^/\\:*?"<>|]+$/.test(sName)) {
+        let n = objectNames.size + 1;
+        while (objectNames.has(`Object ${n}`)) n++;
+        sName = `Object ${n}`;
+      }
+      objectNames.add(sName);
+      const { content, styles } = ExportChartStreams(m, new ScChart2DataProvider(doc));
+      const enc = new TextEncoder();
+      pictures.push({ name: `${sName}/content.xml`, data: enc.encode(content) }, { name: `${sName}/styles.xml`, data: enc.encode(styles) });
+      objects.push(sName);
+      return sName;
     },
   };
 
@@ -1147,7 +1170,7 @@ function ExportDocument(sh: ScDocShell, bTemplate: boolean, viewSettings: ScView
   const meta = `${head}<office:document-meta ${NS}>${metaBody}</office:document-meta>`;
   const settingsBody = `<office:settings>${viewSettings ? WriteViewSettings(viewSettings) : ''}<config:config-item-set config:name="ooo:configuration-settings">${configItem('ApplyUserData', sh.m_bUseUserData)}${configItem('SaveVersionOnClose', sh.m_bSaveVersionOnClose)}</config:config-item-set></office:settings>`;
   const settings = `${head}<office:document-settings ${NS}>${settingsBody}</office:document-settings>`;
-  return { pictures, content, styles, meta, settings, mime, fontDecls, stylesBody, autoStylesStyles: stylesAuto, masterStyles: masterPages, contentAuto: contentAutoAll, body: bodyXml, settingsBody };
+  return { pictures, objects, content, styles, meta, settings, mime, fontDecls, stylesBody, autoStylesStyles: stylesAuto, masterStyles: masterPages, contentAuto: contentAutoAll, body: bodyXml, settingsBody };
 
   /** ScXMLExport::WriteNamedRange */
   function WriteNamedRange(pRangeName: ScRangeName): string {
@@ -1318,7 +1341,8 @@ function ExportDocument(sh: ScDocShell, bTemplate: boolean, viewSettings: ScView
         let xml = col ? CellXml(new ScAddress(c, nRow, nTab), col.GetPattern(nRow)) : '<table:table-cell/>';
         // the cell's shapes, after its content (ScXMLExport::WriteCell's WriteShapes)
         const sShapes = aShapes.aCellShapes.get(`${c},${nRow}`);
-        if (sShapes) xml = /\/>$/.test(xml) ? xml.replace(/^<(table:(?:covered-)?table-cell)([^>]*)\/>$/, `<$1$2>${sShapes}</$1>`) : xml.replace(/(<\/table:(?:covered-)?table-cell>)$/, `${sShapes}$1`);
+        // (replaced through functions: the shapes' XML may hold "$1", as a chart's ranges do)
+        if (sShapes) xml = /\/>$/.test(xml) ? xml.replace(/^<(table:(?:covered-)?table-cell)([^>]*)\/>$/, (_m, n: string, a: string) => `<${n}${a}>${sShapes}</${n}>`) : xml.replace(/(<\/table:(?:covered-)?table-cell>)$/, (e: string) => `${sShapes}${e}`);
         if (xml === prev && !/office:value-type|table:formula|office:annotation|spanned|<draw:/.test(xml)) prevCount++;
         else { flush(); prev = xml; prevCount = 1; }
       }
@@ -1438,7 +1462,7 @@ export async function ExportODS(sh: ScDocShell, extra: readonly ZipEntry[] = [],
   const enc = new TextEncoder();
   extra = [...p.pictures, ...extra];
   const head = '<?xml version="1.0" encoding="UTF-8"?>';
-  const manifest = `${head}<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:version="1.3" manifest:media-type="${p.mime}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="settings.xml" manifest:media-type="text/xml"/>${extra.map((e) => `<manifest:file-entry manifest:full-path="${escapeXml(e.name)}" manifest:media-type="${PictureMime(e.name) ?? (e.name.endsWith('.xml') ? 'text/xml' : '')}"/>`).join('')}</manifest:manifest>`;
+  const manifest = `${head}<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:version="1.3" manifest:media-type="${p.mime}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="settings.xml" manifest:media-type="text/xml"/>${p.objects.map((o) => `<manifest:file-entry manifest:full-path="${escapeXml(o)}/" manifest:version="1.3" manifest:media-type="${CHART_MEDIA_TYPE}"/>`).join('')}${extra.map((e) => `<manifest:file-entry manifest:full-path="${escapeXml(e.name)}" manifest:media-type="${PictureMime(e.name) ?? (e.name.endsWith('.xml') ? 'text/xml' : '')}"/>`).join('')}</manifest:manifest>`;
   return writeZip([
     { name: 'mimetype', data: enc.encode(p.mime), store: true }, // ODF requires it first and uncompressed
     { name: 'content.xml', data: enc.encode(p.content) },

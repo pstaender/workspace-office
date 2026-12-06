@@ -364,7 +364,11 @@ export function PaintChart(ctx: ChartRenderContext, rModel: ChartModel, x: numbe
 function createShapes2D(ctx: ChartRenderContext, rModel: ChartModel, rPageSize: { Width: number; Height: number }, env: ChartViewEnvironment): void {
   // the page background
   if (rModel.maPageFill) { ctx.fillStyle = rModel.maPageFill; ctx.fillRect(0, 0, rPageSize.Width, rPageSize.Height); }
-  if (rModel.maPageLine) { ctx.beginPath(); ctx.rect(0, 0, rPageSize.Width, rPageSize.Height); ctx.strokeStyle = rModel.maPageLine.maColor; ctx.lineWidth = Math.max(18, rModel.maPageLine.mnWidth); ctx.stroke(); }
+  if (rModel.maPageLine) {
+    // the border inside the page, which is clipped at its edge
+    const lw = Math.max(18, rModel.maPageLine.mnWidth);
+    ctx.beginPath(); ctx.rect(lw / 2, lw / 2, rPageSize.Width - lw, rPageSize.Height - lw); ctx.strokeStyle = rModel.maPageLine.maColor; ctx.lineWidth = lw; ctx.stroke();
+  }
 
   const rDiagram = rModel.mxDiagram;
   const rData = GetExplicitData(rDiagram);
@@ -536,8 +540,8 @@ function PaintCartesian(ctx: ChartRenderContext, env: ChartViewEnvironment, rDia
   if (rDiagram.maWallFill) { ctx.fillStyle = rDiagram.maWallFill; ctx.fillRect(plot.X, plot.Y, plot.Width, plot.Height); }
 
   // the grids (VCartesianGrid): main lines at the ticks, minor ones halfway
-  const gridColor = '#b3b3b3';
   const valueGrid = (a: Axis, sc: AxisScale, pos: (v: number) => number, bVertLines: boolean) => {
+    const gridColor = a.maGridColor;
     if (a.mbMinorGrid) for (let k = 0; k + 1 < sc.aTicks.length; k++) {
       const p = pos((sc.aTicks[k]! + sc.aTicks[k + 1]!) / 2);
       if (bVertLines) StrokeLine(ctx, p, plot.Y, p, plot.Y + plot.Height, '#dddddd', 0); else StrokeLine(ctx, plot.X, p, plot.X + plot.Width, p, '#dddddd', 0);
@@ -551,6 +555,7 @@ function PaintCartesian(ctx: ChartRenderContext, env: ChartViewEnvironment, rDia
   if (xScale) valueGrid(xAxis, xScale, posCat, bSwap);
   else if (xAxis.mbMajorGrid) for (let i = 0; i <= (bShifted ? nCat : nCat - 1); i++) {
     const p = posCat(i);
+    const gridColor = xAxis.maGridColor;
     if (bSwap) StrokeLine(ctx, plot.X, p, plot.X + plot.Width, p, gridColor, 0); else StrokeLine(ctx, p, plot.Y, p, plot.Y + plot.Height, gridColor, 0);
   }
   if (rDiagram.maWallLine) { ctx.beginPath(); ctx.rect(plot.X, plot.Y, plot.Width, plot.Height); ctx.strokeStyle = rDiagram.maWallLine.maColor; ctx.lineWidth = Math.max(18, rDiagram.maWallLine.mnWidth); ctx.stroke(); }
@@ -573,7 +578,7 @@ function PaintCartesian(ctx: ChartRenderContext, env: ChartViewEnvironment, rDia
   const crossY = posY(fOrigin);
   if (horzAxis.mbShow) {
     const yLine = bSwap ? plot.Y + plot.Height : (xScale ? plot.Y + plot.Height : crossY);
-    StrokeLine(ctx, plot.X, yLine, plot.X + plot.Width, yLine, horzAxis.maLine.maColor || axisColor, horzAxis.maLine.mnWidth);
+    if (horzAxis.mbShowLine) StrokeLine(ctx, plot.X, yLine, plot.X + plot.Width, yLine, horzAxis.maLine.maColor || axisColor, horzAxis.maLine.mnWidth);
     const nLine = bSwap ? nLineY : nLineX;
     const yLabel = plot.Y + plot.Height + AXIS2D_TICKLENGTH + AXIS2D_TICKLABELSPACING;
     if (bSwap || xScale) {
@@ -594,14 +599,14 @@ function PaintCartesian(ctx: ChartRenderContext, env: ChartViewEnvironment, rDia
       const nStep = Math.max(1, Math.ceil(nMaxW / Math.max(1, catLen / nCat) - 0.0001));
       for (let i = 0; i < nCat; i += nStep) {
         const p = catPos(i);
-        aHorzLines[i]?.forEach((l, k) => DrawText(ctx, env, fHorz, l, p - TextWidth(env, fHorz, l) / 2, Math.max(yLabel, yLine + AXIS2D_TICKLENGTH + AXIS2D_TICKLABELSPACING) + k * nLine));
+        aHorzLines[i]?.forEach((l, k) => DrawText(ctx, env, fHorz, l, p - TextWidth(env, fHorz, l) / 2, yLine + AXIS2D_TICKLENGTH + AXIS2D_TICKLABELSPACING + k * nLine));
       }
     }
     if (hTitle && hTitleSize) DrawTitle(ctx, env, hTitle, plot.X + plot.Width / 2, plot.Y + plot.Height + nHorzLabelH + 420 - Math.trunc(rPageSize.Height * constPageLayoutDistancePercentage) + hTitleSize.Height / 2 - 200);
   }
   if (vertAxis.mbShow) {
     const xLine = bSwap ? (xScale ? plot.X : crossY) : plot.X;
-    StrokeLine(ctx, xLine, plot.Y, xLine, plot.Y + plot.Height, vertAxis.maLine.maColor || axisColor, vertAxis.maLine.mnWidth);
+    if (vertAxis.mbShowLine) StrokeLine(ctx, xLine, plot.Y, xLine, plot.Y + plot.Height, vertAxis.maLine.maColor || axisColor, vertAxis.maLine.mnWidth);
     const xRight = plot.X - AXIS2D_TICKLENGTH - AXIS2D_TICKLABELSPACING;
     if (!bSwap || xScale) {
       const sc = bSwap ? xScale! : yScale, pos = bSwap ? posCat : posY;

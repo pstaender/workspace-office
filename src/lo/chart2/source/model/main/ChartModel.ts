@@ -93,6 +93,10 @@ export class Axis {
   maNumberFormat: string | null = null;
   mfCharHeight = 10;
   maLine: ChartLine = { maColor: '#b3b3b3', mnWidth: 0 };
+  /** The axis line's LineStyle (false: NONE, the labels without a line). */
+  mbShowLine = true;
+  /** The grids' line colour (GridProperties LineColor). */
+  maGridColor = '#b3b3b3';
   Clone(): Axis {
     const a = new Axis();
     a.mbShow = this.mbShow;
@@ -103,6 +107,8 @@ export class Axis {
     a.maNumberFormat = this.maNumberFormat;
     a.mfCharHeight = this.mfCharHeight;
     a.maLine = { ...this.maLine };
+    a.mbShowLine = this.mbShowLine;
+    a.maGridColor = this.maGridColor;
     return a;
   }
 }
