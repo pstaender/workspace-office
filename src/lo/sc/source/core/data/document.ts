@@ -20,6 +20,7 @@
 // tracking, scenarios, external links, DDE, sheet protection passwords, the
 // edit engine and the threaded/grouped calculation.
 import { EditTextObject } from '../../../../editeng/source/editeng/editobj.ts';
+import { ScChart2DataSequence } from '../../ui/unoobj/chart2uno.ts';
 import { FormulaError } from '../../../../include/formula/errorcodes.ts';
 import { FormulaGrammar } from '../../../../include/formula/grammar.ts';
 import { ocBad, ocColRowName, ocMatRef, ocName } from '../../../../include/formula/opcode.ts';
@@ -730,12 +731,30 @@ export class ScDocument {
   }
 
   /** IsPrintEmpty (documen9.cxx): whether a page shows nothing (no cells, no borders, no text overflowing into it from the left). */
+  /** HasAnyDraw: whether any object is (partly) in rMMRect (to detect blank pages when printing). */
+  HasAnyDraw(nTab: SCTAB, rMMRect: Rectangle): boolean {
+    //  Are there any objects at all who are (partly) affected by rMMRect?
+    //  (To detect blank pages when printing)
+    if (!this.mpDrawLayer) return false;
+    const pPage = this.mpDrawLayer.GetPage(nTab);
+    if (!pPage) return false;
+    for (const pObject of pPage) {
+      const r = pObject.GetSnapRect();
+      // tools::Rectangle::Overlaps
+      if (r.Left() <= rMMRect.Right() && rMMRect.Left() <= r.Right() && r.Top() <= rMMRect.Bottom() && rMMRect.Top() <= r.Bottom()) return true;
+    }
+    return false;
+  }
+
   IsPrintEmpty(nStartCol: SCCOL, nStartRow: SCROW, nEndCol: SCCOL, nEndRow: SCROW, nTab: SCTAB, bLeftIsEmpty = false, pMeasurer: TextMeasurer | null = null): boolean {
     if (!this.IsBlockEmpty(nStartCol, nStartRow, nEndCol, nEndRow, nTab)) return false;
 
     if (this.HasAttrib(new ScRange(nStartCol, nStartRow, nTab, nEndCol, nEndRow, nTab), HasAttrFlags.Lines))
       // We want to print sheets with borders even if there is no cell content.
       return false;
+
+    const aMMRect = this.GetMMRect(nStartCol, nStartRow, nEndCol, nEndRow, nTab);
+    if (this.HasAnyDraw(nTab, aMMRect)) return false;
 
     if (nStartCol > 0 && !bLeftIsEmpty) {
       // similar to in ScPrintFunc::AdjustPrintArea
@@ -1830,6 +1849,23 @@ export class ScDocument {
       const r = rCxt.maRange;
       for (let t = r.aStart.Tab(); t <= r.aEnd.Tab(); t++) this.mpDrawLayer.MoveArea(t, r.aStart.Col() - rCxt.mnColDelta, r.aStart.Row() - rCxt.mnRowDelta, r.aEnd.Col() - rCxt.mnColDelta, r.aEnd.Row() - rCxt.mnRowDelta, rCxt.mnColDelta, rCxt.mnRowDelta);
     }
+    // the charts' data sequences (ScChart2DataSequence::Notify with ScUpdateRefHint): a chart whose
+    // ranges change gets a new model, so that undo's snapshot keeps the old one
+    if (this.mpDrawLayer && rCxt.meMode !== UpdateRefMode.URM_REORDER) {
+      for (const { pObj } of this.mpDrawLayer.GetCharts()) {
+        pObj.mpChart = pObj.mpChart!.MapDataSequences((q) => (q instanceof ScChart2DataSequence ? q.UpdateReference(rCxt.meMode, rCxt.maRange, rCxt.mnColDelta, rCxt.mnRowDelta, rCxt.mnTabDelta) : q));
+      }
+    }
+  }
+
+  /** LimitChartArea (ScTable::LimitChartArea): a chart's range shrunk to the cells with data. */
+  LimitChartArea(nTab: SCTAB, r: { nStartCol: SCCOL; nStartRow: SCROW; nEndCol: SCCOL; nEndRow: SCROW }): void {
+    if (!this.FetchTable(nTab)) return;
+    while (r.nStartCol < r.nEndCol && this.IsBlockEmpty(r.nStartCol, r.nStartRow, r.nStartCol, r.nEndRow, nTab)) ++r.nStartCol;
+    while (r.nStartCol < r.nEndCol && this.IsBlockEmpty(r.nEndCol, r.nStartRow, r.nEndCol, r.nEndRow, nTab)) --r.nEndCol;
+    while (r.nStartRow < r.nEndRow && this.IsBlockEmpty(r.nStartCol, r.nStartRow, r.nEndCol, r.nStartRow, nTab)) ++r.nStartRow;
+    // reduce EndRow to the last row with data, but make sure EndRow is >= StartRow
+    while (r.nEndRow > r.nStartRow && this.IsBlockEmpty(r.nStartCol, r.nEndRow, r.nEndCol, r.nEndRow, nTab)) --r.nEndRow;
   }
 
   /**

@@ -2,16 +2,19 @@
 // @upstream include/svx/svdobj.hxx reduced
 // @upstream include/svx/svdobjkind.hxx partial
 // @upstream svx/source/svdraw/svdobj.cxx reduced
+// @upstream svx/source/svdraw/svdoole2.cxx reduced
 // SdrObject, reduced to what Calc's drawing layer keeps: the kind (a graphic, a custom shape or a
 // line), the name, title and description, the logic rectangle (1/100 mm), the layer, visibility
 // and the move and resize protection, the user data (Calc's anchor, ScDrawObjData), and the
 // content: a graphic's encoded bytes (SdrGrafObj's GraphicObject) or a shape's geometry and
 // attributes (SdrObjCustomShape with its item set, as Writer's SdrShape keeps them) with its text
-// as plain paragraphs. There is no SdrModel, no broadcasting and no item pool: an object is
+// as plain paragraphs, or an embedded chart (SdrOle2Obj: its persist name and the chart document
+// model, kept in the object rather than in an embedded object container). There is no SdrModel, no broadcasting and no item pool: an object is
 // changed by replacing its members, and undo keeps clones. Rotation lives in the shape's
 // attributes; a graphic is not rotated, so its snap rectangle is its logic rectangle.
 import { Point, Rectangle } from '../../../tools/source/generic/gen.ts';
 import type { SdrShape } from '../../../sw/inc/frmfmt.ts';
+import type { ChartModel } from '../../../chart2/source/model/main/ChartModel.ts';
 
 /** SdrObjKind */
 export const SdrObjKind = {
@@ -46,6 +49,10 @@ export class SdrObject {
   mpShape: SdrShape | null = null;
   /** SdrTextObj's text, its paragraphs separated by '\n'. */
   maText = '';
+  /** SdrOle2Obj's chart (the embedded object's model); replaced, never changed, by edits. */
+  mpChart: ChartModel | null = null;
+  /** SdrOle2Obj's persist name (the object's stream in the package, "Object 1"). */
+  maPersistName = '';
 
   constructor(eKind: SdrObjKind, rRect: Rectangle) {
     this.meKind = eKind;
@@ -107,6 +114,8 @@ export class SdrObject {
 
   /** Whether resizing keeps the proportions (a graphic's, as SdrGrafObj::shouldKeepAspectRatio). */
   shouldKeepAspectRatio(): boolean { return this.meKind === SdrObjKind.Graphic; }
+  /** SdrOle2Obj::IsChart */
+  IsChart(): boolean { return this.meKind === SdrObjKind.OLE2 && !!this.mpChart; }
 
   GetUserDataCount(): number { return this.maUserData.length; }
   GetUserData(nNum: number): SdrObjUserData | null { return this.maUserData[nNum] ?? null; }
@@ -127,6 +136,8 @@ export class SdrObject {
     p.mpGraphic = this.mpGraphic;
     p.mpShape = this.mpShape;
     p.maText = this.maText;
+    p.mpChart = this.mpChart;
+    p.maPersistName = this.maPersistName;
     return p;
   }
 }

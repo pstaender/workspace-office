@@ -20,6 +20,7 @@ import { DataDialogs } from './DataDialogs.tsx';
 import { NameDialogs } from './NameDialogs.tsx';
 import { SheetDialogs } from './SheetDialogs.tsx';
 import { GoalSeekDialog } from './GoalSeekDialog.tsx';
+import { ChartDialog } from './ChartDialog.tsx';
 import { ProtectPasswordDialog, ProtectSheetDialog } from './ProtectionDialogs.tsx';
 import { SpellingDialog } from './SpellingDialog.tsx';
 import { HyperlinkDialog } from '@shell/ui/HyperlinkDialog.tsx';
@@ -578,6 +579,7 @@ export function Dialogs({ c }: { c: Controller }) {
     case 'standardfilter': case 'definedb': case 'selectdb': case 'subtotals': case 'validation': case 'condformat': case 'condformatmanager': case 'validityerror': case 'group': case 'ungroup': return <DataDialogs c={c} />;
     case 'managenames': case 'definename': case 'insertname': case 'createnames': return <NameDialogs c={c} />;
     case 'goalseek': return <GoalSeekDialog c={c} />;
+    case 'chart': return <ChartDialog c={c} />;
     case 'protectsheet': return <ProtectSheetDialog c={c} />;
     case 'protectpassword': return <ProtectPasswordDialog c={c} />;
     case 'spelling': return <SpellingDialog c={c} />;

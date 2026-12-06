@@ -15,6 +15,7 @@ import { ScAnchorType, SC_LAYER_BACK, SC_LAYER_FRONT, ScDrawLayer } from '@lo/sc
 import upstreamUi from './generated/upstream-ui.json';
 import type { Controller } from './controller.ts';
 import { insertImageFromDisk, originalSize } from './drawing.ts';
+import { insertChart } from './chart.ts';
 import { GetLineEnd, RID_SVXSTR_ARROW, RID_SVXSTR_CIRCLE, RID_SVXSTR_SQUARE } from '@lo/svx/source/xoutdev/xtablend.ts';
 
 /** The line ends offered: none and the standard list (XLineEndList). */
@@ -69,6 +70,8 @@ const flip = (bHorizontal: boolean): C => ({
 
 export const DRAW_COMMANDS: CommandTable<Controller> = {
   '.uno:InsertGraphic': { exec: (c) => insertImageFromDisk(c), enabled: (c) => editable(c) },
+  // SID_INSERT_DIAGRAM: FuInsertChart
+  '.uno:InsertObjectChart': { exec: (c) => insertChart(c), enabled: (c) => editable(c) },
   '.uno:Line': shapeTool('line'),
   '.uno:Rect': shapeTool('rectangle'),
   '.uno:Ellipse': shapeTool('ellipse'),

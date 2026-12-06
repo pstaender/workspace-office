@@ -48,7 +48,7 @@ export type DialogId = ShellDialogId | 'formatcells' | 'insertcells' | 'deletece
   | 'optimalrowheight' | 'optimalcolwidth' | 'insertsheet' | 'renamesheet' | 'movesheet' | 'tabcolor' | 'sort' | 'find' | 'pastespecial'
   | 'fillseries' | 'definename' | 'managenames' | 'insertname' | 'createnames' | 'gotocell' | 'print' | 'exportpdf' | 'pagestyle' | 'headerfooter' | 'printranges'
   | 'standardfilter' | 'definedb' | 'selectdb' | 'subtotals' | 'validation' | 'condformat' | 'condformatmanager' | 'validityerror'
-  | 'group' | 'ungroup' | 'appendsheet' | 'gototab' | 'filltable' | 'randomnumber' | 'insertsheetfile' | 'goalseek'
+  | 'chart' | 'group' | 'ungroup' | 'appendsheet' | 'gototab' | 'filltable' | 'randomnumber' | 'insertsheetfile' | 'goalseek'
   | 'protectsheet' | 'protectpassword' | 'spelling' | 'hyperlink';
 
 /** Where a spreadsheet was left: the shown sheet, and per sheet the cursor, scroll position, zoom and frozen panes. */
@@ -126,6 +126,8 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
   validityError: { err: ScValidationError; resolve: (bOk: boolean) => void } | null = null;
   /** The shape tool being drawn with (FuConstruct's kind: a shape type), null for the selection. */
   drawShape: string | null = null;
+  /** The chart the chart dialog inserts or edits. */
+  chartEdit: import('./chart.ts').ChartEdit | null = null;
   /** The note shown temporarily (ScGridWindow's note overlay): under the mouse, or by Ctrl+F1. */
   noteOverlay: { aPos: ScAddress; bKeyboard: boolean } | null = null;
   /** The note being edited (ScViewFunc::EditNote, FuText's text edit of the caption) and its text. */

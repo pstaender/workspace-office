@@ -6,8 +6,9 @@
 // in oox/source/export/vmlexport.cxx, reduced to the shape, its anchor and visibility), and the
 // drawing part of the sheet's drawing objects (XclObjAny::SaveXml with WriteFromTo and GetEditAs,
 // XclExpImgData for pictures, oox's ShapeExport reduced to preset or own geometry, solid fill,
-// outline, flips, rotation and plain text). The note's date has no place in the format; charts,
-// OLE objects, controls, line ends and text formatting are not written.
+// outline, flips, rotation and plain text) with charts (XclExpChartObj: a graphic frame of the
+// chart part, written by oox's ChartExport). The note's date has no place in the format; OLE
+// objects, controls, line ends and text formatting are not written.
 import { escapeXml } from '../../../../xmloff/source/core/xmlparse.ts';
 import type { ScPostIt } from '../../core/data/postit.ts';
 import { FormatOoxAddress } from '../oox/addressconverter.ts';
@@ -18,6 +19,9 @@ import { Rectangle } from '../../../../tools/source/generic/gen.ts';
 import type { SdrObject } from '../../../../svx/source/svdraw/svdobj.ts';
 import { GetCustomShapeContent, GetOOXMLPresetGeometry } from '../../../../svx/source/customshapes/EnhancedCustomShapeGeometry.ts';
 import { WriteCustGeom } from '../../../../oox/source/drawingml/customshapegeometry.ts';
+import type { ChartModel, XDataSequence } from '../../../../chart2/source/model/main/ChartModel.ts';
+import { ScChart2DataSequence } from '../../ui/unoobj/chart2uno.ts';
+import { ScColToAlpha } from '../../../inc/address.ts';
 import { ShapePaths } from '../../../../svx/source/sdr/primitive2d/sdrcustomshapeprimitive2d.ts';
 
 export interface XclExpNote { nCol: number; nRow: number; pNote: ScPostIt }
@@ -90,7 +94,23 @@ function GetEditAs(pObj: SdrObject): string {
  * or own geometry (ShapeExport::WriteCustomShape), fill, outline, flips, rotation and text.
  * Null when the sheet has no objects.
  */
-export function SaveDrawingXml(rDoc: ScDocument, nTab: number, fnMedia: (m: XclExpMedia) => string): string | null {
+/**
+ * A chart's data sequence as an Excel reference ("Sheet1!$B$2:$B$5", quoted sheet names, a list
+ * of ranges in parentheses); null for data that is not the document's (XclExpChSourceLink).
+ */
+export function XclChartReference(rDoc: ScDocument, q: XDataSequence): string | null {
+  if (!(q instanceof ScChart2DataSequence) || !q.m_aRanges.length) return null;
+  const aRefs = q.m_aRanges.map((r) => {
+    const sTab = rDoc.GetName(r.aStart.Tab()) ?? '';
+    const sQuoted = /^[A-Za-z_][A-Za-z0-9_.]*$/.test(sTab) && !/^[A-Za-z]{1,3}\d+$/.test(sTab) ? sTab : `'${sTab.replace(/'/g, "''")}'`;
+    const a = (c: number, row: number) => `$${ScColToAlpha(c)}$${row + 1}`;
+    const s1 = a(r.aStart.Col(), r.aStart.Row()), s2 = a(r.aEnd.Col(), r.aEnd.Row());
+    return `${sQuoted}!${s1 === s2 ? s1 : `${s1}:${s2}`}`;
+  });
+  return aRefs.length === 1 ? aRefs[0]! : `(${aRefs.join(',')})`;
+}
+
+export function SaveDrawingXml(rDoc: ScDocument, nTab: number, fnMedia: (m: XclExpMedia) => string, fnChart: (m: ChartModel) => string = () => ''): string | null {
   const pPage = rDoc.GetDrawLayer()?.GetPage(nTab);
   if (!pPage || !pPage.GetObjCount()) return null;
   rDoc.SetDrawPageSize(nTab);
@@ -99,10 +119,17 @@ export function SaveDrawingXml(rDoc: ScDocument, nTab: number, fnMedia: (m: XclE
   for (const pObj of pPage) {
     const id = ++nId + 1;
     const aSnap = pObj.GetSnapRect();
-    const cNvPr = `<xdr:cNvPr id="${id}" name="${escapeXml(pObj.GetName() || (pObj.mpGraphic ? `Image ${nId}` : `Shape ${nId}`))}"${pObj.GetDescription() ? ` descr="${escapeXml(pObj.GetDescription())}"` : ''}${pObj.GetTitle() ? ` title="${escapeXml(pObj.GetTitle())}"` : ''}${pObj.IsVisible() ? '' : ' hidden="1"'}/>`;
+    const cNvPr = `<xdr:cNvPr id="${id}" name="${escapeXml(pObj.GetName() || (pObj.mpGraphic ? `Image ${nId}` : pObj.mpChart ? `Chart ${nId}` : `Shape ${nId}`))}"${pObj.GetDescription() ? ` descr="${escapeXml(pObj.GetDescription())}"` : ''}${pObj.GetTitle() ? ` title="${escapeXml(pObj.GetTitle())}"` : ''}${pObj.IsVisible() ? '' : ' hidden="1"'}/>`;
     let shapeXml: string;
     const g = pObj.mpGraphic;
-    if (g) {
+    if (pObj.mpChart) {
+      // XclExpChartObj::SaveXml: the graphic frame of the chart part
+      const rid = fnChart(pObj.mpChart);
+      if (!rid) continue;
+      shapeXml = `<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr>${cNvPr}<xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>`
+        + `<xdr:xfrm><a:off x="${emu(aSnap.Left())}" y="${emu(aSnap.Top())}"/><a:ext cx="${emu(aSnap.GetWidth())}" cy="${emu(aSnap.GetHeight())}"/></xdr:xfrm>`
+        + `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="${rid}"/></a:graphicData></a:graphic></xdr:graphicFrame>`;
+    } else if (g) {
       const aExt = EXT_BY_MIME[g.maMimeType] ?? 'png';
       const rid = fnMedia({ aData: g.maData, aExt, aMime: g.maMimeType });
       shapeXml = `<xdr:pic><xdr:nvPicPr>${cNvPr}<xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>`
