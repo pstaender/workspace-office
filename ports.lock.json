@@ -187,6 +187,30 @@
     "src/lo/linguistic/source/gciterator.ts": {
       "linguistic/source/gciterator.cxx": "e68d15f98b03405c763382a38151e15aa58d3833"
     },
+    "src/lo/offapi/com/sun/star/sheet/datapilot.ts": {
+      "offapi/com/sun/star/sheet/DataPilotFieldAutoShowInfo.idl": "8e03d3c76baaf5938ea6a718a8399192aa198372",
+      "offapi/com/sun/star/sheet/DataPilotFieldFilter.idl": "f0a10138329c6f52aef9c7f39d1eb4b0093df621",
+      "offapi/com/sun/star/sheet/DataPilotFieldLayoutInfo.idl": "c3a76fec777aabc44cbdf6e2880c7309e0d08543",
+      "offapi/com/sun/star/sheet/DataPilotFieldLayoutMode.idl": "ae8cee9ee75c34705c0371fad4d735a5d04e4950",
+      "offapi/com/sun/star/sheet/DataPilotFieldOrientation.idl": "7080c95928cf91bed153b69be671913842bb2fdd",
+      "offapi/com/sun/star/sheet/DataPilotFieldReference.idl": "cf08786521b922fcd55793c89cc4bdaa72a30857",
+      "offapi/com/sun/star/sheet/DataPilotFieldReferenceItemType.idl": "6f3e1ae0d1acf92d0e3f184c92be9fcaa48dcf02",
+      "offapi/com/sun/star/sheet/DataPilotFieldReferenceType.idl": "cd17fce2a744403fbaaf781fb39a2d2f13f83b93",
+      "offapi/com/sun/star/sheet/DataPilotFieldShowItemsMode.idl": "6a7a4243fcc56ab947e540924e6b5c315e61550f",
+      "offapi/com/sun/star/sheet/DataPilotFieldSortInfo.idl": "83a2d38dcc1a7e8d002c41e7c4d80aedd3e1d0a3",
+      "offapi/com/sun/star/sheet/DataPilotFieldSortMode.idl": "c4708d0a173beecefb79538e5894505e87900b60",
+      "offapi/com/sun/star/sheet/DataPilotOutputRangeType.idl": "63ba8d4e915983184e8ac946abb1bd9f3a267741",
+      "offapi/com/sun/star/sheet/DataPilotTableHeaderData.idl": "ad191708ed09e281e03d3a9ce9bdcdee1f5aa1d0",
+      "offapi/com/sun/star/sheet/DataPilotTablePositionData.idl": "42bec6af353d863b8e93ee320cf22bfd4aa23458",
+      "offapi/com/sun/star/sheet/DataPilotTablePositionType.idl": "7822b80780877c95a049cac825d51054c65eb8db",
+      "offapi/com/sun/star/sheet/DataResult.idl": "10ebfe34619d82e71b4b4a5534cd86cddbf83d5d",
+      "offapi/com/sun/star/sheet/DataResultFlags.idl": "3c3b2a82b4c2671cc7c14fe7a18244f9b9448d4c",
+      "offapi/com/sun/star/sheet/FilterConnection.idl": "147477d6569b8ee842f99e6fe3eab79388e9cbc6",
+      "offapi/com/sun/star/sheet/FilterOperator.idl": "a28a20feeeaa817be03bd848b0a095f1b2924246",
+      "offapi/com/sun/star/sheet/MemberResult.idl": "01f4961f15cb5c9600ae1cb68a9ec1f6c9225bd4",
+      "offapi/com/sun/star/sheet/MemberResultFlags.idl": "9004f65a651aad6e38cd099d52b99af64844e4b0",
+      "offapi/com/sun/star/sheet/TableFilterField.idl": "7e00efc2a73f3b53f2366aa7f26ee8ca6a1eb913"
+    },
     "src/lo/oox/source/core/xmlfilterbase.ts": {
       "oox/source/core/xmlfilterbase.cxx": "e4a1bd000b32ed2e621397141af0d5c264129d17"
     },
@@ -309,6 +333,9 @@
     "src/lo/sc/inc/formularesult.ts": {
       "sc/inc/formularesult.hxx": "44aab47acd44f30acbc0f722ca86d0cec13310e7",
       "sc/source/core/tool/formularesult.cxx": "e326da7f2121268961a4a69a72e3976c3c10d417"
+    },
+    "src/lo/sc/inc/generalfunction.ts": {
+      "sc/inc/generalfunction.hxx": "083fc57ca0327769aafc56092053d5c78a899fcc"
     },
     "src/lo/sc/inc/global.ts": {
       "sc/inc/global.hxx": "2bd3d499bef7919361cd735d327b754affc87e3e",
@@ -443,6 +470,65 @@
     "src/lo/sc/source/core/data/documentimport.ts": {
       "sc/inc/documentimport.hxx": "2ffc75d67b82c0e1571aff3cb2ce61964d1c0c1f",
       "sc/source/core/data/documentimport.cxx": "b2e823c4a511dfd211c434d7f32ce6f9ecf9fc99"
+    },
+    "src/lo/sc/source/core/data/dpcache.ts": {
+      "sc/inc/dpcache.hxx": "6d9462f989be478b562697e8b522902a86ea4553",
+      "sc/source/core/data/dpcache.cxx": "7c9b0f4d956678f47f48876bbd5e727952eb3769"
+    },
+    "src/lo/sc/source/core/data/dpfilteredcache.ts": {
+      "sc/inc/dpfilteredcache.hxx": "e82d15c78bf5fa7cfea5084a1e54a5600c22242b",
+      "sc/source/core/data/dpfilteredcache.cxx": "c93c45a44937b0a01a0b6a0abc5fb6da6191ce06"
+    },
+    "src/lo/sc/source/core/data/dpglobal.ts": {
+      "sc/inc/dpglobal.hxx": "f311addbf88d4b1b4667ab33075291c4a069db00",
+      "sc/inc/dpnumgroupinfo.hxx": "170c099de259c58557d869e76a8b898240a3ec7a",
+      "sc/source/core/data/dpglobal.cxx": "ac72054e7387d2e019accd873cd5987bff646455",
+      "sc/source/core/data/dpnumgroupinfo.cxx": "a1d01ff099b126d764f8673ae13c0655f7c218d8"
+    },
+    "src/lo/sc/source/core/data/dpitemdata.ts": {
+      "sc/inc/dpitemdata.hxx": "aed04cf78e725e8aed382bd788ed681f22365700",
+      "sc/source/core/data/dpitemdata.cxx": "e4efe75ee93574dca233ce9e1f8e35f3213f16c9"
+    },
+    "src/lo/sc/source/core/data/dpobject.ts": {
+      "sc/inc/dpobject.hxx": "abb8de6c9ce65399ab3141eb4f5ce658c4ba2fa6",
+      "sc/source/core/data/dpobject.cxx": "64e2be9b3dc384305c5da81a0d18a87c6bb30a7e"
+    },
+    "src/lo/sc/source/core/data/dpoutput.ts": {
+      "sc/inc/dpoutput.hxx": "29423ab66c57c9a98d031c9885135b02f345a352",
+      "sc/inc/pivot/DPOutLevelData.hxx": "01f06d990655ff4dafb1ae446c2fc91809857008",
+      "sc/source/core/data/dpoutput.cxx": "3db976df0e52255b48dcf841b159da418e13402c"
+    },
+    "src/lo/sc/source/core/data/dpresfilter.ts": {
+      "sc/inc/dpresfilter.hxx": "ff8d28de939f439f09503c62e211e859bc0c69d3",
+      "sc/source/core/data/dpresfilter.cxx": "ade7ad8a16855296f70c2a0b5e81f462fe85b28f"
+    },
+    "src/lo/sc/source/core/data/dpsave.ts": {
+      "sc/inc/dpsave.hxx": "3490bcaa98eeef6bca91af505999baf08832d62f",
+      "sc/source/core/data/dpsave.cxx": "1d697d648899a519eb5e6c2c1c5dabd4a386d77a"
+    },
+    "src/lo/sc/source/core/data/dpshttab.ts": {
+      "sc/inc/dpshttab.hxx": "1b5347988bda34dc6ad8b0e7aa017d1af170a4dc",
+      "sc/source/core/data/dpshttab.cxx": "f95a05fc4edf4a170455f0e64a3f9ae4d3593b60"
+    },
+    "src/lo/sc/source/core/data/dpstrings.ts": {
+      "sc/inc/globstr.hrc": "1c148de8cfbfc2ef26c08e2134dc5619ccc37333",
+      "sc/inc/strings.hrc": "1e0eedadad143d6dc09cbdcb40185c9b8aa185fa"
+    },
+    "src/lo/sc/source/core/data/dptabdat.ts": {
+      "sc/inc/dptabdat.hxx": "059eff3324e85af289f4f9728fca118e7e37f34b",
+      "sc/source/core/data/dptabdat.cxx": "b0d2fab0987137e288228b60fd2a699572d62c10"
+    },
+    "src/lo/sc/source/core/data/dptabres.ts": {
+      "sc/inc/dptabres.hxx": "3c92fa38871bc763e62191e3865c504ef1b271c1",
+      "sc/source/core/data/dptabres.cxx": "b32d419919eb59981912717d8455de0810c4b9a7"
+    },
+    "src/lo/sc/source/core/data/dptabsrc.ts": {
+      "sc/inc/dptabsrc.hxx": "2244fd8bc6649f5324475b9ca8b57348b340ff34",
+      "sc/source/core/data/dptabsrc.cxx": "ba8f3d55ab781f18e7ca9036afdf28b820983649"
+    },
+    "src/lo/sc/source/core/data/dputil.ts": {
+      "sc/inc/dputil.hxx": "5081c758ab779942f016c0c226b903b357b16afa",
+      "sc/source/core/data/dputil.cxx": "30abc176038540a77b7f19a40502137ebfc5ec03"
     },
     "src/lo/sc/source/core/data/drwlayer.ts": {
       "sc/inc/drwlayer.hxx": "bad1b35a36575f4dad1a8e38e56a9f8271696138",
@@ -584,6 +670,10 @@
       "sc/inc/scmatrix.hxx": "31428042a17f35c8bc75c603b0b343d6cf953dc1",
       "sc/inc/types.hxx": "e3a019da5008f6d70bbb9ecadfb8cf77e6305493",
       "sc/source/core/tool/scmatrix.cxx": "63acabf4b6461fb0784f71624853914246a37c25"
+    },
+    "src/lo/sc/source/core/tool/subtotal.ts": {
+      "sc/inc/subtotal.hxx": "86d484402b5cc47facec7ab4bec6a10e04fb64dc",
+      "sc/source/core/tool/subtotal.cxx": "498e94f4f0f6a79e5c3f9ce4a946d378f975c40d"
     },
     "src/lo/sc/source/core/tool/token.ts": {
       "sc/inc/token.hxx": "9969158184454a52437e15793ba7d4cf60445f61",

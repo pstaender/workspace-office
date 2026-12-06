@@ -26,6 +26,10 @@ export interface SvxBorderLine { color: string; width: number; style?: SvxBorder
 /** SvxBoxItem: the four border lines of a cell. */
 export interface SvxBoxItem { top: SvxBorderLine | null; bottom: SvxBorderLine | null; left: SvxBorderLine | null; right: SvxBorderLine | null }
 
+/** SvxBoxInfoItem: the inner lines of a block frame and which of its lines are valid (to be set). */
+export interface SvxBoxInfoItem { hori: SvxBorderLine | null; vert: SvxBorderLine | null; nValidFlags: number }
+export const SvxBoxInfoItemValidFlags = { TOP: 0x01, BOTTOM: 0x02, LEFT: 0x04, RIGHT: 0x08, HORI: 0x10, VERT: 0x20, DISTANCE: 0x40, DISABLE: 0x80, ALL: 0xff } as const;
+
 /** SvxCellHorJustify */
 export type SvxCellHorJustify = 'Standard' | 'Left' | 'Center' | 'Right' | 'Block' | 'Repeat';
 /** SvxCellVerJustify */

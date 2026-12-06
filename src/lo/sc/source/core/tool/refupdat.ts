@@ -2,7 +2,7 @@
 // @upstream sc/source/core/inc/refupdat.hxx partial
 // @upstream sc/source/core/tool/refupdat.cxx partial
 // ScRefUpdate::Update for a range given as coordinates (the database ranges' update on inserted,
-// deleted and moved cells). Left out: the copy and reorder modes, the token reference updates (done by
+// deleted and moved cells). Left out: the copy mode, the token reference updates (done by
 // ScTokenArray here), DoTranspose and the reorder helpers.
 import type { SCCOL, SCROW, SCTAB } from '../../../inc/address.ts';
 import { UpdateRefMode } from '../../../inc/refupdatecontext.ts';
@@ -74,6 +74,26 @@ function Expand(n1: number, n2: number, nStart: number, nD: number): [number, nu
 }
 
 export interface RefCoords { theCol1: SCCOL; theRow1: SCROW; theTab1: SCTAB; theCol2: SCCOL; theRow2: SCROW; theTab2: SCTAB }
+
+function lcl_MoveReorder(rRef: number, nStart: number, nEnd: number, nDelta: number): { r: number; bCut: boolean } {
+  if (rRef >= nStart && rRef <= nEnd) return { r: rRef + nDelta, bCut: true };
+
+  if (nDelta > 0) { // move backward
+    if (rRef >= nStart && rRef <= nEnd + nDelta) {
+      if (rRef <= nEnd) rRef = rRef + nDelta; // in the moved range
+      else rRef -= nEnd - nStart + 1; // move up
+      return { r: rRef, bCut: true };
+    }
+  } else { // move forward
+    if (rRef >= nStart + nDelta && rRef <= nEnd) {
+      if (rRef >= nStart) rRef = rRef + nDelta; // in the moved range
+      else rRef += nEnd - nStart + 1; // move up
+      return { r: rRef, bCut: true };
+    }
+  }
+
+  return { r: rRef, bCut: false };
+}
 
 export const ScRefUpdate = {
   /** Update the range r (changed in place) for cells inserted, deleted or moved. */
@@ -180,6 +200,13 @@ export const ScRefUpdate = {
           ({ r: r.theTab2, bCut: bCut2 } = lcl_MoveItCut(r.theTab2, nDz, nMaxTab));
           if (bCut1 || bCut2) eRet = UR_UPDATED;
         }
+      }
+    } else if (eUpdateRefMode === UpdateRefMode.URM_REORDER) {
+      //  so far only for nDz (MoveTab)
+      if (nDz && r.theCol1 >= nCol1 && r.theCol2 <= nCol2 && r.theRow1 >= nRow1 && r.theRow2 <= nRow2) {
+        ({ r: r.theTab1, bCut: bCut1 } = lcl_MoveReorder(r.theTab1, nTab1, nTab2, nDz));
+        ({ r: r.theTab2, bCut: bCut2 } = lcl_MoveReorder(r.theTab2, nTab1, nTab2, nDz));
+        if (bCut1 || bCut2) eRet = UR_UPDATED;
       }
     }
 
