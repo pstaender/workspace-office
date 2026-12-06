@@ -45,6 +45,20 @@ test('Charts: insert from the data area, edit, cancel, undo', async ({ page }) =
   expect(await chart(page, 'g.maSeries.map((s) => s.GetValues())')).toEqual([[10, 30, 25], [20, 15, 40]]);
   expect(await chart(page, 'g.mxCategories.getTextualData()')).toEqual(['Q1', 'Q2', 'Q3']);
 
+  // the list of chart types shows all of them
+  const list = await page.getByTestId('chart-type').boundingBox();
+  expect(list!.height).toBeGreaterThan(6 * 14);
+  // the dialog moves by its title, to show the chart under it
+  const dlg = page.getByRole('dialog');
+  const before = (await dlg.boundingBox())!;
+  const title = (await dlg.locator('> h2').boundingBox())!;
+  await page.mouse.move(title.x + 20, title.y + title.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(title.x + 20 - 150, title.y + title.height / 2 + 80, { steps: 4 });
+  await page.mouse.up();
+  const after = (await dlg.boundingBox())!;
+  expect([Math.round(after.x - before.x), Math.round(after.y - before.y)]).toEqual([-150, 80]);
+
   // the dialog's changes are shown at once; Finish keeps them
   await page.getByTestId('chart-type').selectOption('bar');
   expect(await chart(page, 'g.mbSwapXAndY')).toBe(true);

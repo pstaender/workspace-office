@@ -2,7 +2,7 @@
 // as one dialog with pages, also used to edit a chart (double-click). Each change is shown in the
 // chart behind the dialog; OK keeps it as one undo step, Cancel restores the chart (or removes a
 // new one).
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import type { Controller } from '../controller.ts';
 import { Field, Modal, Panel, Tabs } from '@shell/ui/Dialogs.tsx';
 import { t } from '@shell/i18n.ts';
@@ -26,6 +26,7 @@ export function ChartDialog({ c }: { c: Controller }) {
   const e = c.chartEdit;
   const [s, setS] = useState<ChartSettings | null>(() => e?.aInitial ?? null);
   const [tab, setTab] = useState('type');
+  const sTypeId = useId();
   const result = useMemo(() => (e && s ? BuildChart(c, s, e.bNew ? null : e.pOriginal, e.bNew ? null : e.aInitial) : null), [c, e, s]);
   useEffect(() => { if (result && typeof result !== 'string') previewChart(c, result); }, [c, result]);
   // closed in any other way than Finish (Escape, another dialog): as Cancel
@@ -49,12 +50,12 @@ export function ChartDialog({ c }: { c: Controller }) {
         <Tabs ids={['type', 'range', 'elements']} labels={labels} current={tab} onChange={setTab} label={t('calc.chart.wizard')} />
         <div className="tab-pages">
           <Panel id="type" current={tab}>
-            <div className="row">
-              <Field label={t('calc.chart.chooseType')}>
-                <select size={TYPES.length} value={ty.id} data-testid="chart-type" onChange={(ev) => { const n = TYPES.find((x) => x.id === ev.target.value)!; set({ sTemplate: T + n.variants[0]!.template }); }}>
-                  {TYPES.map((x) => <option key={x.id} value={x.id}>{t(x.label)}</option>)}
-                </select>
-              </Field>
+            {/* chartdialog's type page: the label above the list of types, the variants beside it */}
+            <div className="chart-type-page">
+              <label htmlFor={sTypeId}>{t('calc.chart.chooseType')}</label>
+              <select id={sTypeId} size={TYPES.length} value={ty.id} data-testid="chart-type" onChange={(ev) => { const n = TYPES.find((x) => x.id === ev.target.value)!; set({ sTemplate: T + n.variants[0]!.template }); }}>
+                {TYPES.map((x) => <option key={x.id} value={x.id}>{t(x.label)}</option>)}
+              </select>
               <fieldset><legend>{t(ty.label)}</legend>
                 {ty.variants.map((v) => (
                   <label key={v.template} className="check"><input type="radio" name="variant" checked={s.sTemplate === T + v.template} onChange={() => set({ sTemplate: T + v.template })} /> {t(v.label)}</label>
