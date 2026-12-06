@@ -186,7 +186,7 @@ export function DrawPane(ctx: ScRenderContext, rViewData: ScViewData, eWhich: Sc
   if (!bGridFirst && bGrid) aOutputData.DrawGrid(true);
 
   if (o.pageBreakMode?.pPageData) DrawPagePreview(ctx, rViewData, eWhich, nX1, nY1, nX2, nY2, nPaneX, nPaneY, nPaneW, nPaneH, o.pageBreakMode.pPageData, o.pageBreakMode.aPageStr, pMeasurer);
-  DrawButtons(ctx, rViewData, eWhich, nX1, nX2, aTabInfo, nPaneX, nPaneY, colors, o.listValPos ?? null);
+  DrawButtons(ctx, rViewData, eWhich, nX1, nX2, aTabInfo, nPaneX, nPaneY, colors, o.listValPos ?? null, pMeasurer);
 
   // Show Note Mark
   if (rOpts.GetOption(ViewOption.NOTES)) {
@@ -481,8 +481,8 @@ function drawPopupButton(ctx: ScRenderContext, r: { x: number; y: number; w: num
   }
 }
 
-/** The AutoFilter buttons of the visible rows and the validity list's button (DrawButtons). */
-function DrawButtons(ctx: ScRenderContext, rViewData: ScViewData, eWhich: ScSplitPos, nX1: SCCOL, nX2: SCCOL, rTabInfo: ScTableInfo, nPaneX: number, nPaneY: number, colors: ScGridColors, aListValPos: { nCol: SCCOL; nRow: SCROW } | null): void {
+/** The AutoFilter buttons, the pivot tables' field buttons and the validity list's button of the visible rows (DrawButtons). */
+function DrawButtons(ctx: ScRenderContext, rViewData: ScViewData, eWhich: ScSplitPos, nX1: SCCOL, nX2: SCCOL, rTabInfo: ScTableInfo, nPaneX: number, nPaneY: number, colors: ScGridColors, aListValPos: { nCol: SCCOL; nRow: SCROW } | null, pMeasurer: TextMeasurer): void {
   const rDoc = rViewData.GetDocument();
   const nTab = rViewData.CurrentTabForData();
   let pDBData: ScDBData | null = null;
@@ -532,11 +532,97 @@ function DrawButtons(ctx: ScRenderContext, rViewData: ScViewData, eWhich: ScSpli
       }
     }
 
+    if ((pThisRowInfo.bPivotToggle || pThisRowInfo.bPivotButton) && pThisRowInfo.bChanged) {
+      const nRow = pThisRowInfo.nRowNo;
+      for (let nCol = nX1; nCol <= nX2; nCol++) {
+        const pInfo = pThisRowInfo.cellInfo(nCol);
+        if (pInfo.bHOverlapped || pInfo.bVOverlapped) continue;
+
+        const aScrPos = rViewData.GetScrPos(nCol, nRow, eWhich, true);
+        const { rSizeXPix: nSizeX, rSizeYPix: nSizeY } = rViewData.GetMergeSizePixel(nCol, nRow);
+        const aBox = { x: aScrPos.X + nPaneX, y: aScrPos.Y + nPaneY, w: nSizeX - 1, h: nSizeY - 1 };
+
+        const bDrawToggle = pInfo.bPivotCollapseButton || pInfo.bPivotExpandButton;
+        const aStr = bDrawToggle ? '' : rDoc.GetString(nCol, nRow, nTab);
+        const nIndent = rDoc.GetAttr(nCol, nRow, nTab, 'ATTR_INDENT');
+        // ScDPFieldButton::draw; DataPilot popup is always right-aligned for now
+        if (pInfo.bPivotButton) drawBaseButton(ctx, rViewData, aBox, aStr, colors, pMeasurer);
+        if (pInfo.bPivotPopupButton || pInfo.bPivotPopupButtonMulti) {
+          const r = GetPopupBoundingBox(aBox.x, aBox.y, aBox.w, aBox.h, rViewData.GetZoomY());
+          drawPopupButton(ctx, r, pInfo.bFilterActive, colors);
+        }
+        if (bDrawToggle) drawToggleButton(ctx, aBox, pInfo.bPivotCollapseButton, nIndent, rViewData.GetZoomY());
+      }
+    }
+
     if (aListValPos && pThisRowInfo.nRowNo === aListValPos.nRow && pThisRowInfo.bChanged) {
       const r = GetListValButtonRect(rViewData, aListValPos.nCol, aListValPos.nRow, eWhich);
       drawPopupButton(ctx, { x: r.x + nPaneX, y: r.y + nPaneY, w: r.w, h: r.h }, false, colors);
     }
   }
+}
+
+/** The field button of a pivot table: the face, a light and a shadow border and the field's name
+    in the default cell font (ScDPFieldButton::draw with mbBaseButton). */
+function drawBaseButton(ctx: ScRenderContext, rViewData: ScViewData, r: { x: number; y: number; w: number; h: number }, aText: string, colors: ScGridColors, pMeasurer: TextMeasurer): void {
+  // Background
+  ctx.fillStyle = colors.buttonFace;
+  ctx.fillRect(r.x, r.y, r.w + 1, r.h + 1);
+  // Border lines
+  ctx.fillStyle = '#ffffff'; // GetLightColor
+  ctx.fillRect(r.x, r.y, 1, r.h);
+  ctx.fillRect(r.x, r.y, r.w, 1);
+  ctx.fillStyle = colors.buttonLine; // GetShadowColor
+  ctx.fillRect(r.x, r.y + r.h, r.w + 1, 1);
+  ctx.fillRect(r.x + r.w, r.y, 1, r.h + 1);
+
+  // Field name, in the size of the default cell attribute (measured in twips, painted scaled).
+  const rDefPattern = rViewData.GetDocument().getCellAttributeHelper().getDefaultCellAttribute();
+  const aFont = { family: rDefPattern.GetItem('ATTR_FONT'), size: rDefPattern.GetItem('ATTR_FONT_HEIGHT'), bold: false, italic: false };
+  const f = rViewData.GetPPTY();
+  const m = pMeasurer.GetFontMetric(aFont);
+  const nTHeight = (m.ascent + m.descent) * f;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(r.x, r.y, r.w + 1, r.h + 1);
+  ctx.clip();
+  ctx.fillStyle = colors.buttonText;
+  ctx.translate(r.x + 2, r.y + (r.h - nTHeight) / 2 + m.ascent * f); // 2 = Margin
+  ctx.scale(f, f);
+  ctx.font = cssFont(aFont);
+  ctx.fillText(aText, 0, 0);
+  ctx.restore();
+}
+
+/** The expand or collapse box of a compact layout's member (ScDPFieldButton::drawToggleButton
+    with getToggleBoundingBox). */
+function drawToggleButton(ctx: ScRenderContext, r: { x: number; y: number; w: number; h: number }, bCollapse: boolean, nToggleIndent: number, fZoomY: number): void {
+  const nMaxSize = 13; // Button max size in either dimension
+  let nMargin = 3;
+  let nIndent = Math.trunc(nToggleIndent / 15); // twips to pixels
+  let nW = Math.min(Math.trunc(r.w / 2), nMaxSize);
+  let nH = Math.min(r.h, nMaxSize);
+  nIndent = Math.min(nIndent, r.w);
+  const fZoom = fZoomY > 1.0 ? fZoomY : 1.0;
+  if (fZoom > 1.0) {
+    nW = Math.trunc(fZoom * (nW - 1));
+    nH = Math.trunc(fZoom * (nH - 1));
+    nIndent = Math.trunc(fZoom * (nIndent - 1));
+    nMargin = Math.trunc(fZoom * (nMargin - 1));
+  }
+  const x = r.x + nIndent - nW + nMargin;
+  const y = r.y + Math.trunc(r.h / 2) - Math.trunc(nH / 2) + nMargin;
+  const w = nW - nMargin - 1, h = nH - nMargin - 1;
+
+  // Background & outer black border
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(x, y, w, 1);
+  ctx.fillRect(x, y + h - 1, w, 1);
+  ctx.fillRect(x, y, 1, h);
+  ctx.fillRect(x + w - 1, y, 1, h);
+  const cx = x + Math.trunc(w / 2), cy = y + Math.trunc(h / 2);
+  ctx.fillRect(x + 2, cy, w - 4, 1);
+  if (!bCollapse) ctx.fillRect(cx, y + 2, 1, h - 4);
 }
 
 /** The validity list button's box, next to the cell's right edge (GetListValButtonRect). */

@@ -7,7 +7,10 @@
 // ClearAutoFilter), through ScDBDocFunc with undo. The question whether the first row is a header
 // and the "no data" message are handed to the caller (fnQueryHeader, ErrorMessage) instead of
 // message boxes. From dbfunc3.cxx the outline functions (MakeOutline to HideMarkedOutlines), without
-// the LibreOfficeKit notifications. Pivot tables and database import are left out.
+// the LibreOfficeKit notifications. The pivot table functions (MakePivotTable, DeletePivotTable,
+// RecalcPivotTable) ask whether to overwrite cells through fnQueryNotEmpty, and DataPilotSort sorts a
+// field's members (the field popup's sort entries); a new sheet for a pivot
+// table is named with the English STR_PIVOT_TABLE. Database import is left out.
 import { ScRange, type SCROW, type SCTAB } from '../../../inc/address.ts';
 import { ScGetDBMode, ScGetDBSelection } from '../../../inc/global.ts';
 import { ScQueryParam } from '../../../inc/queryparam.ts';
@@ -18,7 +21,15 @@ import { ScUndoAutoFilter } from '../undo/undodat.ts';
 import { PaintPartFlags, ScDocShellModificator } from '../docshell/docsh.ts';
 import type { ScInputOptions } from '../../../inc/inputopt.ts';
 import { ScSortParam } from '../../../inc/sortparam.ts';
-import { ScDBDocFunc } from '../docshell/dbdocfun.ts';
+import { ScDBDocFunc, type QueryNotEmpty } from '../docshell/dbdocfun.ts';
+import { ScDPObject } from '../../core/data/dpobject.ts';
+import type { ScDPSaveData } from '../../core/data/dpsave.ts';
+import { ScUndoInsertTab } from '../undo/undotab.ts';
+import { STR_PIVOT_NODATA, STR_PIVOT_NOTFOUND, STR_PIVOT_TABLE } from '../../core/data/dpstrings.ts';
+import { ScDPSaveData as ScDPSaveDataClass, ScDPSaveMember } from '../../core/data/dpsave.ts';
+import { GetUserList } from '../../core/tool/userlist.ts';
+import { GetCollator } from '../../core/data/queryevaluator.ts';
+import { DataPilotFieldSortMode, type DataPilotFieldSortInfo } from '../../../../offapi/com/sun/star/sheet/datapilot.ts';
 import { ScOutlineDocFunc } from '../docshell/olinefun.ts';
 import { ScSubOutlineIterator, type ScOutlineEntry } from '../../core/data/olinetab.ts';
 import type { ScDocShell } from '../docshell/docsh.ts';
@@ -28,6 +39,12 @@ import { ScMarkType, type ScViewData } from './viewdata.ts';
 const STR_UNDO_QUERY = 'Filter';
 const STR_ERR_AUTOFILTER = 'The range does not contain column headers.\nDo you want the first line to be used as column header?';
 const STR_NOMULTISELECT = "This function cannot be used with multiple selections.";
+const MAXTAB = 9999;
+
+function lcl_MakePivotTabName(rPrefix: string, nNumber: SCTAB): string {
+  const aName = rPrefix + String(nNumber);
+  return aName;
+}
 const STR_ERR_AUTOFILTER_NODATA = 'Range does not contain data.';
 
 /** Asks whether the first row of the range is a header (STR_MSSG_MAKEAUTOFILTER_0); calls back with the answer. */
@@ -313,6 +330,189 @@ export class ScDBFunc extends ScViewFunc {
   //          outliner
 
   // create outline grouping
+
+  //  pivot tables (dbfunc3.cxx)
+
+  /** Creates or changes the pivot table of rSource with rData at rDest (or on a new sheet). */
+  async MakePivotTable(rData: ScDPSaveData, rDest: ScRange, bNewTable: boolean, rSource: ScDPObject, fnQueryNotEmpty?: QueryNotEmpty): Promise<boolean> {
+    //  error message if no fields are set
+    //  this must be removed when drag&drop of fields from a toolbox is available
+
+    if (rData.IsEmpty()) {
+      this.GetViewData().GetDocShell().ErrorMessage(STR_PIVOT_NODATA);
+      return false;
+    }
+
+    const pDocSh = this.GetViewData().GetDocShell();
+    const rDoc = this.GetViewData().GetDocument();
+    const bUndo = rDoc.IsUndoEnabled();
+
+    let aDestRange = rDest.clone();
+    if (bNewTable) {
+      const nSrcTab = this.GetViewData().CurrentTabForData();
+
+      let aName = STR_PIVOT_TABLE;
+      const aStr = rDoc.GetName(nSrcTab) ?? '';
+      aName += '_' + aStr + '_';
+
+      const nNewTab = nSrcTab + 1;
+
+      let i = 1;
+      while (!rDoc.InsertTab(nNewTab, lcl_MakePivotTabName(aName, i)) && i <= MAXTAB) i++;
+
+      const bAppend = nNewTab + 1 === rDoc.GetTableCount();
+      if (bUndo) pDocSh.GetUndoManager().AddUndoAction(new ScUndoInsertTab(pDocSh, nNewTab, bAppend, lcl_MakePivotTabName(aName, i)));
+
+      this.GetViewData().InsertTab(nNewTab);
+      this.SetTabNo(nNewTab, true);
+
+      aDestRange = new ScRange(0, 0, nNewTab);
+    }
+
+    const pDPObj = rDoc.GetDPAtCursor(aDestRange.aStart.Col(), aDestRange.aStart.Row(), aDestRange.aStart.Tab());
+
+    const aObj = new ScDPObject(rSource);
+    aObj.SetOutRange(aDestRange);
+    // (the dimension data of the old object, its groups, are not ported)
+    aObj.SetSaveData(rData);
+
+    const bAllowMove = pDPObj !== null; // allow re-positioning when editing existing table
+
+    const aFunc = new ScDBDocFunc(pDocSh);
+    const bSuccess = await aFunc.DataPilotUpdate(pDPObj, aObj, true, false, bAllowMove, fnQueryNotEmpty);
+
+    this.CursorPosChanged(); // shells may be switched
+
+    if (bNewTable) pDocSh.PostPaintExtras();
+
+    return bSuccess;
+  }
+
+  DeletePivotTable(): void {
+    const pDocSh = this.GetViewData().GetDocShell();
+    const rDoc = pDocSh.GetDocument();
+    const pDPObj = rDoc.GetDPAtCursor(this.GetViewData().GetCurX(), this.GetViewData().GetCurY(), this.GetViewData().CurrentTabForData());
+    if (pDPObj) {
+      const aFunc = new ScDBDocFunc(pDocSh);
+      aFunc.RemovePivotTable(pDPObj, true, false);
+      this.CursorPosChanged(); // shells may be switched
+    } else pDocSh.ErrorMessage(STR_PIVOT_NOTFOUND);
+  }
+
+  async RecalcPivotTable(fnQueryNotEmpty?: QueryNotEmpty): Promise<void> {
+    const pDocSh = this.GetViewData().GetDocShell();
+    const rDoc = this.GetViewData().GetDocument();
+
+    const pDPObj = rDoc.GetDPAtCursor(this.GetViewData().GetCurX(), this.GetViewData().GetCurY(), this.GetViewData().CurrentTabForData());
+    if (pDPObj) {
+      // Remove existing data cache for the data that this datapilot uses,
+      // to force re-build data cache.
+      const aFunc = new ScDBDocFunc(pDocSh);
+      await aFunc.RefreshPivotTables(pDPObj, false, fnQueryNotEmpty);
+
+      this.CursorPosChanged(); // shells may be switched
+    } else pDocSh.ErrorMessage(STR_PIVOT_NOTFOUND);
+  }
+
+  /** Sorts the members of a field by name, or in the order of a sort list (pUserListId). */
+  DataPilotSort(pDPObj: ScDPObject | null, nDimIndex: number, bAscending: boolean, pUserListId?: number): void {
+    if (!pDPObj) return;
+
+    // We need to run this to get all members later.
+    if (pUserListId !== undefined) pDPObj.BuildAllDimensionMembers();
+
+    if (nDimIndex < 0)
+      // Invalid dimension index.  Bail out.
+      return;
+
+    const pSaveData = pDPObj.GetSaveData();
+    if (!pSaveData) return;
+
+    const aNewSaveData = new ScDPSaveDataClass(pSaveData);
+    const aDimName = pDPObj.GetDimName(nDimIndex).name;
+    const pSaveDim = aNewSaveData.GetDimensionByName(aDimName);
+    if (!pSaveDim) return;
+
+    // manual evaluation of sort order is only needed if a user list id is given
+    if (pUserListId !== undefined) {
+      const rDimMembers = pSaveDim.GetMembers();
+      const aMembers: string[] = [];
+      const aMemberSet = new Set<string>();
+      let nMemberCount = 0;
+      for (const pMem of rDimMembers) {
+        aMembers.push(pMem.GetName());
+        aMemberSet.add(pMem.GetName());
+        ++nMemberCount;
+      }
+
+      // Sort the member list in ascending order.
+      const rCollator = GetCollator();
+      aMembers.sort((a, b) => rCollator.compareString(a, b)); // stable
+
+      // Collect and rank those custom sort strings that also exist in the member name list.
+
+      const aSubStrs = new Map<string, number>();
+      let nSubCount = 0;
+      const rUserList = GetUserList();
+      const nUserListSize = rUserList.size();
+      if (!nUserListSize || pUserListId >= nUserListSize) return;
+
+      const rData = rUserList.at(pUserListId);
+      const n = rData.GetSubCount();
+      for (let i = 0; i < n; ++i) {
+        const aSub = rData.GetSubStr(i);
+        if (!aMemberSet.has(aSub))
+          // This string doesn't exist in the member name set.  Don't add this.
+          continue;
+
+        aSubStrs.set(aSub, nSubCount++);
+      }
+
+      // Rank all members.
+
+      const aRankedNames: string[] = new Array<string>(nMemberCount).fill('');
+      let nCurStrId = 0;
+      for (const aMemberName of aMembers) {
+        let nRank = 0;
+        const itrSub = aSubStrs.get(aMemberName);
+        if (itrSub === undefined) nRank = nSubCount + nCurStrId++;
+        else nRank = itrSub;
+
+        if (!bAscending) nRank = nMemberCount - nRank - 1;
+
+        aRankedNames[nRank] = aMemberName;
+      }
+
+      // Re-order ScDPSaveMember instances with the new ranks.
+      for (const aRankedName of aRankedNames) {
+        const pOldMem = pSaveDim.GetExistingMemberByName(aRankedName);
+        if (!pOldMem)
+          // All members are supposed to be present.
+          continue;
+
+        pSaveDim.AddMember(new ScDPSaveMember(pOldMem));
+      }
+
+      // Set the sorting mode to manual for now.  We may introduce a new sorting
+      // mode later on.
+
+      const aSortInfo: DataPilotFieldSortInfo = { Field: '', IsAscending: false, Mode: DataPilotFieldSortMode.MANUAL };
+      pSaveDim.SetSortInfo(aSortInfo);
+    } else {
+      // without user list id, just apply sorting mode
+
+      const aSortInfo: DataPilotFieldSortInfo = { Field: '', IsAscending: bAscending, Mode: DataPilotFieldSortMode.NAME };
+      pSaveDim.SetSortInfo(aSortInfo);
+    }
+
+    // Update the datapilot with the newly sorted field members.
+
+    const pNewObj = new ScDPObject(pDPObj);
+    pNewObj.SetSaveData(aNewSaveData);
+    const aFunc = new ScDBDocFunc(this.GetViewData().GetDocShell());
+
+    void aFunc.DataPilotUpdate(pDPObj, pNewObj, true, false);
+  }
 
   MakeOutline(bColumns: boolean, bRecord = true): void {
     const { eMarkType, rRange: aRange } = this.GetViewData().GetSimpleArea();

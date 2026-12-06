@@ -2,6 +2,7 @@
 // Column Width (and their optimal variants), the sheet dialogs (Insert, Rename, Move/Copy, Tab
 // Color), Sort, Paste Special, Format Cells (Numbers, Font, Font Effects, Alignment, Borders,
 // Background), and Find & Replace as a bar over the grid; the shared ones come from the shell.
+import { PivotLayoutDialog, PivotSourceDialog } from './PivotDialogs.tsx';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import type { Controller } from '../controller.ts';
 import { Actions, Field, Modal, Panel, ShellDialogs, Tabs } from '@shell/ui/Dialogs.tsx';
@@ -579,6 +580,8 @@ export function Dialogs({ c }: { c: Controller }) {
     case 'standardfilter': case 'definedb': case 'selectdb': case 'subtotals': case 'validation': case 'condformat': case 'condformatmanager': case 'validityerror': case 'group': case 'ungroup': return <DataDialogs c={c} />;
     case 'managenames': case 'definename': case 'insertname': case 'createnames': return <NameDialogs c={c} />;
     case 'goalseek': return <GoalSeekDialog c={c} />;
+    case 'pivotsource': return <PivotSourceDialog c={c} />;
+    case 'pivotlayout': return <PivotLayoutDialog c={c} />;
     case 'chart': return <ChartDialog c={c} />;
     case 'protectsheet': return <ProtectSheetDialog c={c} />;
     case 'protectpassword': return <ProtectPasswordDialog c={c} />;

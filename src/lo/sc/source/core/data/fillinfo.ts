@@ -191,7 +191,12 @@ export function FillInfo(
             const bHOverlapped = (nOverlap & ScMF.Hor) !== 0;
             const bVOverlapped = (nOverlap & ScMF.Ver) !== 0;
             const bAutoFilter = (nOverlap & ScMF.Auto) !== 0;
+            const bPivotButton = (nOverlap & ScMF.Button) !== 0;
+            const bPivotPopupButton = (nOverlap & ScMF.ButtonPopup) !== 0;
             const bFilterActive = (nOverlap & ScMF.HiddenMember) !== 0;
+            const bPivotCollapseButton = (nOverlap & ScMF.DpCollapse) !== 0;
+            const bPivotExpandButton = (nOverlap & ScMF.DpExpand) !== 0;
+            const bPivotPopupButtonMulti = (nOverlap & ScMF.ButtonPopup2) !== 0;
             if (bMerged || bHOverlapped || bVOverlapped) bAnyMerged = true; // internal
 
             let bHidden: boolean, bHideFormula: boolean;
@@ -204,6 +209,8 @@ export function FillInfo(
             const pThisRowInfo = pRowInfo[nArrRow]!;
             if (pBackground) pThisRowInfo.bEmptyBack = false; // Column background == Default ?
             if (bAutoFilter) pThisRowInfo.bAutoFilter = true;
+            if (bPivotButton || bPivotPopupButton || bPivotPopupButtonMulti) pThisRowInfo.bPivotButton = true;
+            if (bPivotCollapseButton || bPivotExpandButton) pThisRowInfo.bPivotToggle = true;
 
             const pInfo = pThisRowInfo.cellInfo(nCol);
             const pBasicInfo = pThisRowInfo.basicCellInfo(nCol);
@@ -213,6 +220,11 @@ export function FillInfo(
             pInfo.bHOverlapped = bHOverlapped;
             pInfo.bVOverlapped = bVOverlapped;
             pInfo.bAutoFilter = bAutoFilter;
+            pInfo.bPivotButton = bPivotButton;
+            pInfo.bPivotPopupButton = bPivotPopupButton;
+            pInfo.bPivotCollapseButton = bPivotCollapseButton;
+            pInfo.bPivotExpandButton = bPivotExpandButton;
+            pInfo.bPivotPopupButtonMulti = bPivotPopupButtonMulti;
             pInfo.bFilterActive = bFilterActive;
             pInfo.pLinesAttr = pLinesAttr;
             pInfo.mpTLBRLine = pTLBRLine;

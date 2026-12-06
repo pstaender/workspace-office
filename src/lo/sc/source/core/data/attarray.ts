@@ -6,11 +6,12 @@
 // of equal neighbours, ApplyStyleArea, ApplyCacheArea (put items), ClearItems, ApplyFlags /
 // RemoveFlags of the merge flags, InsertRow, DeleteRow, DeleteArea, CopyArea, HasAttrib, and
 // GetLastVisibleAttr, HasVisibleAttrIn and IsVisibleEqual for the print area.
-// Left out: the borders' line-by-line application (ApplyBlockFrame), conditional formats and
-// the per-row optimisations for the default pattern.
+// ApplyBlockFrame and ApplyFrame set the lines of a block frame (without the right-to-left swap of
+// the left and right lines). Left out: conditional formats and the per-row optimisations for the
+// default pattern.
 import { HasAttrFlags } from '../../../inc/global.ts';
 import type { ScPatternAttr } from '../../../inc/patattr.ts';
-import { ScMF, type ScItemId, type ScItemSet } from '../../../inc/scitems.ts';
+import { ScMF, SvxBoxInfoItemValidFlags, type ScItemId, type ScItemSet, type SvxBoxInfoItem, type SvxBoxItem } from '../../../inc/scitems.ts';
 import type { ScStyleSheet } from '../../../inc/stlsheet.ts';
 import type { CellAttributeHelper } from '../../../inc/patattr.ts';
 
@@ -122,6 +123,54 @@ export class ScAttrArray {
       if (s.ATTR_MERGE_FLAG !== undefined) keep.ATTR_MERGE_FLAG = s.ATTR_MERGE_FLAG;
       return this.mrHelper.getDefaultCellAttribute().SetStyleSheet(p.GetStyleSheet(), false).PutItems(keep);
     });
+  }
+
+  /** Set the lines of a block frame on rows nStartRow..nEndRow: bLeft/bTop when the rows are at the
+      block's left/top edge, nDistRight/nDistBottom the distance to its right/bottom edge. */
+  ApplyFrame(rBoxItem: SvxBoxItem, pBoxInfoItem: SvxBoxInfoItem, nStartRow: number, nEndRow: number, bLeft: boolean, nDistRight: number, bTop: boolean, nDistBottom: number): boolean {
+    const IsValid = (n: number): boolean => (pBoxInfoItem.nValidFlags & n) !== 0;
+    let bChanged = false;
+    this.ModifyArea(nStartRow, nEndRow, (pPattern) => {
+      const pOldFrame = pPattern.GetItem('ATTR_BORDER');
+
+      // right/bottom border set when connected together
+      const rMerge = pPattern.GetItem('ATTR_MERGE');
+      let nDistR = nDistRight;
+      let nDistB = nDistBottom;
+      if (rMerge.nColMerge === nDistR + 1) nDistR = 0;
+      if (rMerge.nRowMerge === nDistB + 1) nDistB = 0;
+
+      const aNewFrame: SvxBoxItem = { ...pOldFrame };
+      if (bLeft ? IsValid(SvxBoxInfoItemValidFlags.LEFT) : IsValid(SvxBoxInfoItemValidFlags.VERT)) aNewFrame.left = bLeft ? rBoxItem.left : pBoxInfoItem.vert;
+      if (nDistR === 0 ? IsValid(SvxBoxInfoItemValidFlags.RIGHT) : IsValid(SvxBoxInfoItemValidFlags.VERT)) aNewFrame.right = nDistR === 0 ? rBoxItem.right : pBoxInfoItem.vert;
+      if (bTop ? IsValid(SvxBoxInfoItemValidFlags.TOP) : IsValid(SvxBoxInfoItemValidFlags.HORI)) aNewFrame.top = bTop ? rBoxItem.top : pBoxInfoItem.hori;
+      if (nDistB === 0 ? IsValid(SvxBoxInfoItemValidFlags.BOTTOM) : IsValid(SvxBoxInfoItemValidFlags.HORI)) aNewFrame.bottom = nDistB === 0 ? rBoxItem.bottom : pBoxInfoItem.hori;
+
+      const same = (a: SvxBoxItem, b: SvxBoxItem): boolean => (['top', 'bottom', 'left', 'right'] as const).every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k]));
+      if (same(aNewFrame, pOldFrame)) return pPattern; // nothing to do
+      bChanged = true;
+      return pPattern.PutItems({ ATTR_BORDER: aNewFrame });
+    });
+    return bChanged;
+  }
+
+  ApplyBlockFrame(rLineOuter: SvxBoxItem, pLineInner: SvxBoxInfoItem, nStartRow: number, nEndRow: number, bLeft: boolean, nDistRight: number): void {
+    if (nStartRow === nEndRow) this.ApplyFrame(rLineOuter, pLineInner, nStartRow, nEndRow, bLeft, nDistRight, true, 0);
+    else {
+      this.ApplyFrame(rLineOuter, pLineInner, nStartRow, nStartRow, bLeft, nDistRight, true, nEndRow - nStartRow);
+
+      if (nEndRow > nStartRow + 1) { // inner part available?
+        // the distance to the bottom matters only for merged cells: apply row by row then
+        let nTmpStart = nStartRow + 1;
+        while (nTmpStart <= nEndRow - 1) {
+          const nTmpEnd = Math.min(nEndRow - 1, this.GetPatternRange(nTmpStart).nEndRow);
+          this.ApplyFrame(rLineOuter, pLineInner, nTmpStart, nTmpEnd, bLeft, nDistRight, false, nEndRow - nTmpEnd);
+          nTmpStart = nTmpEnd + 1;
+        }
+      }
+
+      this.ApplyFrame(rLineOuter, pLineInner, nEndRow, nEndRow, bLeft, nDistRight, false, 0);
+    }
   }
 
   /** Set merge flags (ScMF) on rows nStartRow..nEndRow. */

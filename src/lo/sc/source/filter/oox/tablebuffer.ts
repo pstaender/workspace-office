@@ -190,6 +190,12 @@ export class TableBuffer {
 
   applyTableColumns(): void { for (const t of this.maIdTables) t.applyTableColumns(); }
 
+  /** getTable: the table with the passed display name. */
+  getTable(rDispName: string): Table | null {
+    const aUpper = rDispName.toUpperCase();
+    return this.maIdTables.find((t) => t.getDisplayName().toUpperCase() === aUpper) ?? null;
+  }
+
   /** applyAutoFilters, here for the tables of one sheet (before its rows are converted, so rows
       hidden by a table's filter are flagged as filtered). */
   applyAutoFilters(rDoc: ScDocument, nSheet: SCTAB, lost: Set<string>): void {

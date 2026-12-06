@@ -5,28 +5,108 @@
 // database range functions (AddDBRange, DeleteDBRange, RenameDBRange, ModifyDBData), with undo.
 // Query to another position (bInplace false) copies the matching rows there; the destination
 // range's "keep formatting" and "insert or delete cells" options (bKeepFmt, bDoSize) are left
-// out. DoSubTotals is without outlines. RepeatDB and the pivot table functions are not here. Sorting to another position (bInplace false) moves the block first as
+// out. DoSubTotals is without outlines. RepeatDB is not here. The pivot table functions
+// (DataPilotUpdate, CreatePivotTable, RemovePivotTable, UpdatePivotTable, RefreshPivotTables) ask
+// whether to overwrite a non-empty destination through fnQueryNotEmpty (none: overwrite); their
+// sheet view protection check, the pivot charts and the group tables are left out. Sorting to another position (bInplace false) moves the block first as
 // upstream does, with ScDocument::MoveBlock instead of ScDocFunc::MoveBlock (whose undo is not
 // ported, so that move has no undo). The "update references when sorting" option is false
 // (the default), cell formats move with their cells.
 import { HasAttrFlags } from '../../../inc/global.ts';
 import { ScMF } from '../../../inc/scitems.ts';
-import { ScRange, type SCTAB } from '../../../inc/address.ts';
+import { ScAddress, ScRange, type SCTAB } from '../../../inc/address.ts';
 import { ReorderParam, ScColorSortMode, ScSortParam } from '../../../inc/sortparam.ts';
 import { UndoSort } from '../undo/undosort.ts';
-import { ScUndoDBData, ScUndoQuery, ScUndoSubTotals } from '../undo/undodat.ts';
+import { ScUndoDataPilot, ScUndoDBData, ScUndoQuery, ScUndoSubTotals } from '../undo/undodat.ts';
 import { ScSubTotalParam } from '../../../inc/subtotalparam.ts';
 import { ScQueryParam } from '../../../inc/queryparam.ts';
 import { ScDBData, ScDBDataPortion, STR_DB_LOCAL_NONAME } from '../../core/tool/dbdata.ts';
-import { InsertDeleteFlags, ScGetDBMode, ScGetDBSelection } from '../../../inc/global.ts';
+import { EditAction, InsertDeleteFlags, ScGetDBMode, ScGetDBSelection } from '../../../inc/global.ts';
 import { ScDocument, ScDocumentMode } from '../../core/data/document.ts';
 import { PaintPartFlags, ScDocShellModificator, type ScDocShell } from './docsh.ts';
+import { ScCellIterator } from '../../core/data/dociter.ts';
+import { ScDPObject } from '../../core/data/dpobject.ts';
+import { ScEditableTester } from './editable.ts';
+
+import { STR_PIVOT_ERROR, STR_PIVOT_NOTEMPTY } from '../../core/data/dpstrings.ts';
+export { STR_PIVOT_NOTEMPTY };
 
 const STR_PROTECTIONERR = 'Protected cells can not be modified.';
 const STR_SORT_ERR_MERGED = 'The range contains merged cells and cannot be sorted.';
 const STR_PASTE_FULL = 'Contents cannot be inserted here.';
 const STR_MSSG_INSERTCELLS_0 = 'Cannot insert into merged ranges.';
 const STR_MSSG_DOSUBTOTALS_2 = 'Unable to insert rows';
+
+/** Asks whether to overwrite a destination that is not empty (STR_PIVOT_NOTEMPTY's query box). */
+export type QueryNotEmpty = (aMessage: string) => Promise<boolean>;
+
+function lcl_EmptyExcept(rDoc: ScDocument, rRange: ScRange, rExcept: ScRange): boolean {
+  for (const aIter of new ScCellIterator(rDoc, rRange).cells()) {
+    if (!aIter.aCell.isEmpty()) {
+      // real content?
+      if (!rExcept.Contains(new ScAddress(aIter.nCol, aIter.nRow, aIter.nTab))) return false; // cell found
+    }
+  }
+  return true; // nothing found - empty
+}
+
+function isEditable(rDocShell: ScDocShell, rRanges: ScRange[], bApi: boolean, eAction: EditAction = EditAction.Unknown): boolean {
+  const rDoc = rDocShell.GetDocument();
+  if (!rDocShell.IsEditable()) {
+    //  not recorded -> disallow
+    if (!bApi) rDocShell.ErrorMessage(STR_PROTECTIONERR);
+    return false;
+  }
+  for (const r of rRanges) {
+    const aTester = ScEditableTester.CreateAndTestRange(rDoc, r, eAction);
+    if (!aTester.IsEditable()) {
+      if (!bApi) rDocShell.ErrorMessage(aTester.GetMessageId());
+      return false;
+    }
+  }
+  return true;
+}
+
+function createUndoDoc(rDoc: ScDocument, rRange: ScRange): ScDocument {
+  const nTab = rRange.aStart.Tab();
+  const pUndoDoc = new ScDocument(ScDocumentMode.SCDOCMODE_UNDO);
+  pUndoDoc.InitUndo(rDoc, nTab, nTab);
+  rDoc.CopyToDocument(rRange, InsertDeleteFlags.ALL, false, pUndoDoc);
+  return pUndoDoc;
+}
+
+function checkNewOutputRange(rDPObj: ScDPObject, rDocShell: ScDocShell, bApi: boolean, eAction: EditAction = EditAction.Unknown): ScRange | null {
+  const rDoc = rDocShell.GetDocument();
+  const r = rDPObj.GetNewOutputRange();
+  const rNewOut = r.range;
+  let bOverflow = r.rOverflow;
+
+  // Test for overlap with source data range.
+  // TODO: Check with other pivot tables as well.
+  const pSheetDesc = rDPObj.GetSheetDesc();
+  if (pSheetDesc && pSheetDesc.GetSourceRange().Intersects(rNewOut)) {
+    // New output range intersteps with the source data. Move it up to
+    // where the old range is and see if that works.
+    const aOldRange = rDPObj.GetOutRange();
+    const nDiff = aOldRange.aStart.Row() - rNewOut.aStart.Row();
+    rNewOut.aStart.SetRow(aOldRange.aStart.Row());
+    rNewOut.aEnd.IncRow(nDiff);
+    if (!rDoc.ValidRow(rNewOut.aStart.Row()) || !rDoc.ValidRow(rNewOut.aEnd.Row())) bOverflow = true;
+  }
+
+  if (bOverflow) {
+    if (!bApi) rDocShell.ErrorMessage(STR_PIVOT_ERROR);
+    return null;
+  }
+
+  const aTester = ScEditableTester.CreateAndTestRange(rDoc, rNewOut, eAction);
+  if (!aTester.IsEditable()) {
+    //  destination area isn't editable
+    if (!bApi) rDocShell.ErrorMessage(aTester.GetMessageId());
+    return null;
+  }
+  return rNewOut;
+}
 
 export class ScDBDocFunc {
   private rDocShell: ScDocShell;
@@ -468,6 +548,242 @@ export class ScDBDocFunc {
     this.rDocShell.PostPaint(new ScRange(0, 0, nTab, rDoc.MaxCol(), rDoc.MaxRow(), nTab), PaintPartFlags.Grid | PaintPartFlags.Left | PaintPartFlags.Top | PaintPartFlags.Size);
     aModificator.SetDocumentModified();
   }
+
+  /** Replaces pOldObj by pNewObj, creates pNewObj (no pOldObj) or removes pOldObj (no pNewObj). */
+  async DataPilotUpdate(pOldObj: ScDPObject | null, pNewObj: ScDPObject | null, bRecord: boolean, bApi: boolean, bAllowMove = false, fnQueryNotEmpty?: QueryNotEmpty): Promise<boolean> {
+    if (!pOldObj) {
+      if (!pNewObj) return false;
+
+      return this.CreatePivotTable(pNewObj, bRecord, bApi, fnQueryNotEmpty);
+    }
+
+    if (!pNewObj) return this.RemovePivotTable(pOldObj, bRecord, bApi);
+
+    if (pOldObj === pNewObj) return this.UpdatePivotTable(pOldObj, bRecord, bApi, fnQueryNotEmpty);
+
+    const aModificator = new ScDocShellModificator(this.rDocShell);
+
+    const aRanges = [pOldObj.GetOutRange(), new ScRange(pNewObj.GetOutRange().aStart)]; // at least one cell in the output position must be editable.
+
+    if (!isEditable(this.rDocShell, aRanges, bApi)) return false;
+
+    let pOldUndoDoc: ScDocument | null = null;
+    let pNewUndoDoc: ScDocument | null = null;
+
+    const aUndoDPObj = new ScDPObject(pOldObj); // for undo or revert on failure
+
+    const rDoc = this.rDocShell.GetDocument();
+    if (bRecord && !rDoc.IsUndoEnabled()) bRecord = false;
+
+    if (bRecord) pOldUndoDoc = createUndoDoc(rDoc, pOldObj.GetOutRange());
+
+    pNewObj.WriteSourceDataTo(pOldObj); // copy source data
+
+    const pData = pNewObj.GetSaveData();
+    if (pData) pOldObj.SetSaveData(pData); // copy SaveData
+
+    pOldObj.SetAllowMove(bAllowMove);
+    pOldObj.SyncAllDimensionMembers();
+    pOldObj.InvalidateData(); // before getting the new output area
+
+    //  make sure the table has a name (not set by dialog)
+    if (!pOldObj.GetName()) pOldObj.SetName(rDoc.GetDPCollection().CreateNewName());
+
+    const aNewOut = checkNewOutputRange(pOldObj, this.rDocShell, bApi);
+    if (!aNewOut) {
+      pOldObj.assign(aUndoDPObj);
+      return false;
+    }
+
+    //  test if new output area is empty except for old area
+    if (!bApi && fnQueryNotEmpty) {
+      // OutRange of pOldObj (pDestObj) is still old area
+      if (!lcl_EmptyExcept(rDoc, aNewOut, pOldObj.GetOutRange())) {
+        if (!(await fnQueryNotEmpty(STR_PIVOT_NOTEMPTY))) {
+          //! like above (not editable)
+          pOldObj.assign(aUndoDPObj);
+          return false;
+        }
+      }
+    }
+
+    if (bRecord) pNewUndoDoc = createUndoDoc(rDoc, aNewOut);
+
+    pOldObj.Output(aNewOut.aStart);
+    this.rDocShell.PostPaintGridAll(); //! only necessary parts
+
+    if (bRecord) this.rDocShell.GetUndoManager().AddUndoAction(new ScUndoDataPilot(this.rDocShell, pOldUndoDoc, pNewUndoDoc, aUndoDPObj, pOldObj, bAllowMove));
+
+    aModificator.SetDocumentModified();
+    return true;
+  }
+
+  RemovePivotTable(rDPObj: ScDPObject, bRecord: boolean, bApi: boolean): boolean {
+    const aModificator = new ScDocShellModificator(this.rDocShell);
+
+    if (!isEditable(this.rDocShell, [rDPObj.GetOutRange()], bApi)) return false;
+
+    const rDoc = this.rDocShell.GetDocument();
+
+    let pOldUndoDoc: ScDocument | null = null;
+    let pUndoDPObj: ScDPObject | null = null;
+
+    if (bRecord) pUndoDPObj = new ScDPObject(rDPObj); // copy old settings for undo
+
+    if (bRecord && !rDoc.IsUndoEnabled()) bRecord = false;
+
+    //  delete table
+
+    const aRange = rDPObj.GetOutRange();
+    const nTab = aRange.aStart.Tab();
+
+    if (bRecord) pOldUndoDoc = createUndoDoc(rDoc, aRange);
+
+    rDoc.DeleteAreaTab(aRange.aStart.Col(), aRange.aStart.Row(), aRange.aEnd.Col(), aRange.aEnd.Row(), nTab, InsertDeleteFlags.ALL);
+    rDoc.RemoveFlagsTab(aRange.aStart.Col(), aRange.aStart.Row(), aRange.aEnd.Col(), aRange.aEnd.Row(), nTab, ScMF.Auto);
+
+    rDoc.GetDPCollection().FreeTable(rDPObj); // object is deleted here
+
+    this.rDocShell.PostPaintGridAll(); //! only necessary parts
+    this.rDocShell.PostPaint(aRange, PaintPartFlags.Grid);
+
+    if (bRecord) this.rDocShell.GetUndoManager().AddUndoAction(new ScUndoDataPilot(this.rDocShell, pOldUndoDoc, null, pUndoDPObj, null, false));
+
+    aModificator.SetDocumentModified();
+    return true;
+  }
+
+  async CreatePivotTable(rDPObj: ScDPObject, bRecord: boolean, bApi: boolean, fnQueryNotEmpty?: QueryNotEmpty): Promise<boolean> {
+    const aModificator = new ScDocShellModificator(this.rDocShell);
+
+    // At least one cell in the output range should be editable. Check in advance.
+    const rDoc = this.rDocShell.GetDocument();
+    if (!isEditable(this.rDocShell, [new ScRange(rDPObj.GetOutRange().aStart)], bApi)) return false;
+
+    let pNewUndoDoc: ScDocument | null = null;
+
+    if (bRecord && !rDoc.IsUndoEnabled()) bRecord = false;
+
+    //  output range must be set at pNewObj
+    const rDestObj = new ScDPObject(rDPObj);
+
+    // #i94570# When changing the output position in the dialog, a new table is created
+    // with the settings from the old table, including the name.
+    // So we have to check for duplicate names here (before inserting).
+    if (rDoc.GetDPCollection().GetByName(rDestObj.GetName())) rDestObj.SetName(''); // ignore the invalid name, create a new name below
+
+    rDoc.GetDPCollection().InsertNewTable(rDestObj);
+
+    rDestObj.SyncAllDimensionMembers();
+    rDestObj.InvalidateData(); // before getting the new output area
+
+    //  make sure the table has a name (not set by dialog)
+    if (!rDestObj.GetName()) rDestObj.SetName(rDoc.GetDPCollection().CreateNewName());
+
+    // (upstream leaves the new table in the collection when it fails; it is removed here, as
+    // nothing would show or delete it)
+    const fail = (): boolean => { rDoc.GetDPCollection().FreeTable(rDestObj); return false; };
+    const { range: aNewOut, rOverflow: bOverflow } = rDestObj.GetNewOutputRange();
+    if (bOverflow) {
+      if (!bApi) this.rDocShell.ErrorMessage(STR_PIVOT_ERROR);
+      return fail();
+    }
+
+    {
+      const aTester = ScEditableTester.CreateAndTestRange(rDoc, aNewOut, EditAction.Unknown);
+      if (!aTester.IsEditable()) {
+        //  destination area isn't editable
+        if (!bApi) this.rDocShell.ErrorMessage(aTester.GetMessageId());
+        return fail();
+      }
+    }
+
+    //  test if new output area is empty except for old area
+    if (!bApi && fnQueryNotEmpty) {
+      const bEmpty = rDoc.IsBlockEmpty(aNewOut.aStart.Col(), aNewOut.aStart.Row(), aNewOut.aEnd.Col(), aNewOut.aEnd.Row(), aNewOut.aStart.Tab());
+
+      if (!bEmpty) {
+        if (!(await fnQueryNotEmpty(STR_PIVOT_NOTEMPTY))) {
+          //! like above (not editable)
+          return fail();
+        }
+      }
+    }
+
+    if (bRecord) pNewUndoDoc = createUndoDoc(rDoc, aNewOut);
+
+    rDestObj.Output(aNewOut.aStart);
+    this.rDocShell.PostPaintGridAll(); //! only necessary parts
+
+    if (bRecord) this.rDocShell.GetUndoManager().AddUndoAction(new ScUndoDataPilot(this.rDocShell, null, pNewUndoDoc, null, rDestObj, false));
+
+    aModificator.SetDocumentModified();
+    return true;
+  }
+
+  async UpdatePivotTable(rDPObj: ScDPObject, bRecord: boolean, bApi: boolean, fnQueryNotEmpty?: QueryNotEmpty): Promise<boolean> {
+    const aModificator = new ScDocShellModificator(this.rDocShell);
+
+    if (!isEditable(this.rDocShell, [rDPObj.GetOutRange()], bApi, EditAction.UpdatePivotTable)) return false;
+
+    let pOldUndoDoc: ScDocument | null = null;
+    let pNewUndoDoc: ScDocument | null = null;
+
+    const aUndoDPObj = new ScDPObject(rDPObj); // For undo or revert on failure.
+
+    const rDoc = this.rDocShell.GetDocument();
+    if (bRecord && !rDoc.IsUndoEnabled()) bRecord = false;
+
+    if (bRecord) pOldUndoDoc = createUndoDoc(rDoc, rDPObj.GetOutRange());
+
+    rDPObj.SetAllowMove(false);
+    if (!rDPObj.SyncAllDimensionMembers()) return false;
+
+    rDPObj.InvalidateData(); // before getting the new output area
+
+    //  make sure the table has a name (not set by dialog)
+    if (!rDPObj.GetName()) rDPObj.SetName(rDoc.GetDPCollection().CreateNewName());
+
+    const aNewOut = checkNewOutputRange(rDPObj, this.rDocShell, bApi, EditAction.UpdatePivotTable);
+    if (!aNewOut) {
+      rDPObj.assign(aUndoDPObj);
+      return false;
+    }
+
+    //  test if new output area is empty except for old area
+    if (!bApi && fnQueryNotEmpty) {
+      if (!lcl_EmptyExcept(rDoc, aNewOut, rDPObj.GetOutRange())) {
+        if (!(await fnQueryNotEmpty(STR_PIVOT_NOTEMPTY))) {
+          rDPObj.assign(aUndoDPObj);
+          return false;
+        }
+      }
+    }
+
+    if (bRecord) pNewUndoDoc = createUndoDoc(rDoc, aNewOut);
+
+    rDPObj.Output(aNewOut.aStart);
+    this.rDocShell.PostPaintGridAll(); //! only necessary parts
+
+    if (bRecord) this.rDocShell.GetUndoManager().AddUndoAction(new ScUndoDataPilot(this.rDocShell, pOldUndoDoc, pNewUndoDoc, aUndoDPObj, rDPObj, false));
+
+    aModificator.SetDocumentModified();
+    return true;
+  }
+
+  /** Reloads the cache of pDPObj and updates every table using it (not undoable: it modifies the cache). */
+  async RefreshPivotTables(pDPObj: ScDPObject, bApi: boolean, fnQueryNotEmpty?: QueryNotEmpty): Promise<void> {
+    const pDPs = this.rDocShell.GetDocument().GetDPCollection();
+    const aRefs = new Set<ScDPObject>();
+    const pErrId = pDPs.ReloadCache(pDPObj, aRefs);
+    if (pErrId) return;
+
+    for (const pObj of aRefs) {
+      // This action is intentionally not undoable since it modifies cache.
+      await this.UpdatePivotTable(pObj, false, bApi, fnQueryNotEmpty);
+    }
+  }
+
 }
 
 /** The sort of the subtotals' groups, then the old sort keys (ScSortParam( const ScSubTotalParam&,

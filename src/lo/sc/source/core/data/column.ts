@@ -22,7 +22,7 @@ import { CELLTYPE_EDIT, CELLTYPE_FORMULA, CELLTYPE_NONE, CELLTYPE_STRING, CELLTY
 import { HasAttrFlags, InsertDeleteFlags, ScGlobal } from '../../../inc/global.ts';
 import type { ScMarkData } from '../../../inc/markdata.ts';
 import type { ScPatternAttr } from '../../../inc/patattr.ts';
-import type { ScItemId, ScItems, ScItemSet } from '../../../inc/scitems.ts';
+import type { ScItemId, ScItems, ScItemSet, SvxBoxInfoItem, SvxBoxItem } from '../../../inc/scitems.ts';
 import type { ScStyleSheet } from '../../../inc/stlsheet.ts';
 import { ScSetStringParam, ScStringUtil, TextFormatPolicy } from '../../../inc/stringutil.ts';
 import { ScCellFormat } from '../tool/cellform.ts';
@@ -711,6 +711,7 @@ export class ScColumn {
     });
   }
 
+  ApplyBlockFrame(rLineOuter: SvxBoxItem, pLineInner: SvxBoxInfoItem, nStartRow: SCROW, nEndRow: SCROW, bLeft: boolean, nDistRight: SCCOL): void { this.pAttrArray.ApplyBlockFrame(rLineOuter, pLineInner, nStartRow, nEndRow, bLeft, nDistRight); }
   ApplyFlags(nStartRow: SCROW, nEndRow: SCROW, nFlags: number): boolean { return this.pAttrArray.ApplyFlags(nStartRow, nEndRow, nFlags); }
   RemoveFlags(nStartRow: SCROW, nEndRow: SCROW, nFlags: number): boolean { return this.pAttrArray.RemoveFlags(nStartRow, nEndRow, nFlags); }
 

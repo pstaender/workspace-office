@@ -10,7 +10,7 @@
 // view settings, as WorkbookFragment::finalizeImport does. ExportXLSX (sc/source/filter/excel) is
 // re-exported here. Reduced: the import runs on parsed XML trees instead of SAX contexts; BIFF12
 // (XLSB) parts are not read; chart sheets, dialog sheets and macro sheets become empty sheets;
-// external links, pivot caches, connections, query tables, revisions, VBA projects and the
+// external links, connections, query tables, revisions, VBA projects and the
 // other unsupported parts are reported through `lost`; the OOXML recalculation option is
 // "never recalculate" (cached results are kept, cells without one are calculated) unless the
 // workbook asks for a full calculation on load; optimal row heights are not recalculated after
@@ -25,6 +25,8 @@ import { ScDocShell } from '../../ui/docshell/docsh.ts';
 import { SfxDocumentMetaData } from '../../../../sfx2/source/doc/SfxDocumentMetaData.ts';
 import type { ScViewSettings } from '../xml/ods.ts';
 import { TableBuffer } from './tablebuffer.ts';
+import { PivotCacheBuffer } from './pivotcachebuffer.ts';
+import { PivotTableBuffer } from './pivottablebuffer.ts';
 import { AddressConverter } from './addressconverter.ts';
 import { DefinedNamesBuffer } from './defnamesbuffer.ts';
 import { SharedStringsBuffer } from './richstring.ts';
@@ -144,6 +146,7 @@ export async function ImportXLSX(bytes: Uint8Array, bRepairPackage = false): Pro
   const aViewSettings = new ViewSettings();
   const aDefNames = new DefinedNamesBuffer();
   const aSheets: { name: string; state: string; rid: string }[] = [];
+  const aPivotCaches: { nCacheId: number; rid: string }[] = [];
   for (const e of childElements(workbook)) {
     const a = attrs(e);
     switch (ln(e)) {
@@ -170,7 +173,10 @@ export async function ImportXLSX(bytes: Uint8Array, bRepairPackage = false): Pro
         for (const d of kids(e, 'definedName')) aDefNames.importDefinedName(attrs(d), textOf(d));
         break;
       case 'externalReferences': if (kids(e).length) lost.add('External links'); break;
-      case 'pivotCaches': break; // the pivot tables are reported with their sheets
+      case 'pivotCaches':
+        // importPivotCache: the cache fragments are read with the first table that uses them
+        for (const c of kids(e, 'pivotCache')) aPivotCaches.push({ nCacheId: attrs(c).getInteger('cacheId', -1), rid: c.attrs.get('r:id') ?? '' });
+        break;
       case 'workbookProtection':
         if (a.getBool('lockStructure', false) || a.getBool('lockWindows', false)) lost.add('Workbook structure protection');
         break;
@@ -218,9 +224,16 @@ export async function ImportXLSX(bytes: Uint8Array, bRepairPackage = false): Pro
 
   const docImport = new ScDocumentImport(rDoc);
   const aSheetNames = rDoc.GetAllTableNames();
+  const aPivotCtx = { doc: rDoc, addressConverter: aAddrConv, unitConverter: aUnitConverter, tables: aTables, rels, xml, lost } as const;
+  const aPivotCacheBuffer = new PivotCacheBuffer(aPivotCtx);
+  for (const { nCacheId, rid } of aPivotCaches) {
+    const rel = wbRels.get(rid);
+    if (rel && !rel.external) aPivotCacheBuffer.registerPivotCacheFragment(nCacheId, rel.target);
+  }
+  const aPivotTables = new PivotTableBuffer({ ...aPivotCtx, pivotCaches: aPivotCacheBuffer });
   const ctx: WorkbookContext = {
     doc: rDoc, docImport, styles: aStyles, strings: aStrings, unitConverter: aUnitConverter,
-    addressConverter: aAddrConv, tables: aTables, viewSettings: aViewSettings, lost, bMSODocument,
+    addressConverter: aAddrConv, tables: aTables, pivotTables: aPivotTables, viewSettings: aViewSettings, lost, bMSODocument,
     xml, text, rels, sheetNames: aSheetNames, bytes: part, theme: aTheme.maColors,
   };
   const nActive = aViewSettings.getActiveCalcSheet(rDoc.GetTableCount());
@@ -236,6 +249,11 @@ export async function ImportXLSX(bytes: Uint8Array, bRepairPackage = false): Pro
   // FormulaBuffer / ScDocumentImport::finalize: listening, and the calculation of cells without
   // a cached result (all with fullCalcOnLoad)
   docImport.finalize(bFullCalcOnLoad);
+
+  // Insert all pivot tables. Must be done after loading all sheets (finalizeWorkbookImport); here
+  // also after the calculation above, as cached error results are recalculated (the source data
+  // must have them), and their output then notifies the formulas that refer to them.
+  aPivotTables.finalizeImport();
   if (!bAutoCalc) rDoc.SetAutoCalc(false);
 
   const viewSettings = aViewSettings.finalizeImport(aSheetNames, aStyles);

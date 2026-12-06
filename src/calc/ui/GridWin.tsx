@@ -27,9 +27,9 @@ import { dispatch } from '../commands.ts';
 import { ContextMenu } from '@shell/ui/Bars.tsx';
 import { t } from '@shell/i18n.ts';
 import { copySelection, pasteClipboard } from '../clipboard.ts';
-import { DoAutoFilterButton, GetListValidation, LaunchAutoFilterMenu, LaunchDataSelectMenu } from '@lo/sc/source/ui/view/gridwin.ts';
+import { DPTestFieldPopupArrow, DoAutoFilterButton, GetListValidation, LaunchAutoFilterMenu, LaunchDataSelectMenu } from '@lo/sc/source/ui/view/gridwin.ts';
 import './data.css';
-import { AutoFilterPopup } from './AutoFilterPopup.tsx';
+import { AutoFilterPopup, PivotFieldPopup } from './AutoFilterPopup.tsx';
 import { CellParagraphs, type ShownMisspelling } from '@lo/sc/source/ui/view/spellcheckcontext.ts';
 import type { ScShownLink } from '@lo/sc/source/ui/view/output.ts';
 import { ScDrawView, type SdrHdlKind } from '@lo/sc/source/ui/view/drawview.ts';
@@ -548,6 +548,16 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
       openAutoFilter(nCol, nRow, ePos);
       return;
     }
+    // the popup button of a pivot table's field (DoPushPivotButton, DPTestFieldPopupArrow)
+    const dp = !c.edit ? DPTestFieldPopupArrow(vd, nCol, nRow, ePos, x, y) : null;
+    if (dp) {
+      const r = paneRect(ePos);
+      const q = GetCellPixelRect(vd, nCol, nRow, ePos);
+      const { rSizeXPix, rSizeYPix } = vd.GetMergeSizePixel(nCol, nRow);
+      c.pivotPopup = { data: dp, x: r.x + q.x, y: r.y + q.y + rSizeYPix, w: rSizeXPix };
+      c.notify();
+      return;
+    }
     // the validity list's button beside the cursor's cell
     const lv = listValPos();
     if (lv) {
@@ -943,7 +953,9 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
       rMark.ResetMark();
       c.view.MoveCursorAbs(nCol, nRow, ScFollowMode.SC_FOLLOW_NONE, false, false);
     }
-    setCtxMenu({ name: 'cell', x: e.clientX, y: e.clientY });
+    // on a pivot table: the pivot shell's menu (ScPivotShell)
+    const bPivot = vd.GetDocument().GetDPAtCursor(vd.GetCurX(), vd.GetCurY(), vd.CurrentTabForData()) !== null;
+    setCtxMenu({ name: bPivot ? 'pivot' : 'cell', x: e.clientX, y: e.clientY });
   };
 
   // --- keyboard ---
@@ -1178,6 +1190,7 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
       />
       {assist.popup(inputRef.current)}
       {c.autoFilter && <AutoFilterPopup c={c} />}
+      {c.pivotPopup && <PivotFieldPopup c={c} />}
       {valList && (
         <ul className="validity-list" role="listbox" aria-label={t('calc.validityList')} data-testid="validity-list" style={{ left: valList.x, top: valList.y, minWidth: valList.w }}>
           {valList.items.map((s, i) => (
