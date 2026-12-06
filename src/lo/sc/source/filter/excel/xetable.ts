@@ -435,7 +435,7 @@ export function SaveCellTableXml(rDoc: ScDocument, nTab: number, rXF: XclExpXFBu
   return { xml, hyperlinkRels, notes: aNotes };
 }
 
-/** The sheetPr element: the tab colour and fitToPage. */
-export function SaveSheetPrXml(rTabColor: string | null, bFitToPages: boolean): string {
-  return `<sheetPr filterMode="false">${rTabColor ? `<tabColor rgb="${ToARGB(rTabColor)}"/>` : ''}<pageSetUpPr fitToPage="${ToPsz(bFitToPages)}"/></sheetPr>`;
+/** The sheetPr element: the filter mode (XclExpTabFilter::HasFilterMode), the tab colour and fitToPage. */
+export function SaveSheetPrXml(rTabColor: string | null, bFitToPages: boolean, bFilterMode = false): string {
+  return `<sheetPr filterMode="${ToPsz(bFilterMode)}">${rTabColor ? `<tabColor rgb="${ToARGB(rTabColor)}"/>` : ''}<pageSetUpPr fitToPage="${ToPsz(bFitToPages)}"/></sheetPr>`;
 }

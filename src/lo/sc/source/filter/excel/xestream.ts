@@ -16,7 +16,7 @@ import { GetGeneratorString } from '../../../../unotools/source/config/docinfohe
 import type { ScDocShell } from '../../ui/docshell/docsh.ts';
 import type { ScViewSettings } from '../xml/ods.ts';
 import { SaveDefinedNamesXml } from './xename.ts';
-import { SaveSheetProtectionXml, SaveWorkbookProtectionXml } from './excrecds.ts';
+import { ExcAutoFilterRecs, SaveSheetProtectionXml, SaveWorkbookProtectionXml } from './excrecds.ts';
 import { SaveCommentsVml, SaveCommentsXml, SaveDrawingXml, XclChartReference } from './xeescher.ts';
 import { ExportChartSpace, CHART_CONTENT_TYPE } from '../../../../oox/source/export/chartexport.ts';
 import { XclExpSst } from './xecontent.ts';
@@ -93,10 +93,12 @@ export async function ExportXLSX(sh: ScDocShell, viewSettings?: ScViewSettings):
       if (drawingRels.length) add(`xl/drawings/_rels/drawing${n}.xml.rels`, relsXml(drawingRels));
       sheetRels.push({ id: 'rIdDrawing', type: `${NS_REL}/drawing`, target: `../drawings/drawing${n}.xml` });
     }
+    // XclExpFilterManager::InitTabFilter: the sheet's AutoFilter
+    const aFilter = new ExcAutoFilterRecs(rDoc, nTab);
     const head = {
-      sheetPr: SaveSheetPrXml(rDoc.GetTabBgColor(nTab), page.bFitToPages),
+      sheetPr: SaveSheetPrXml(rDoc.GetTabBgColor(nTab), page.bFitToPages, aFilter.HasFilterMode()),
       sheetViews: SaveSheetViewXml(viewSettings, aName, nTab === nActive, rDoc.IsLayoutRTL(nTab)),
-      afterData: SaveSheetProtectionXml(rDoc, nTab),
+      afterData: SaveSheetProtectionXml(rDoc, nTab) + aFilter.SaveXml(rDoc),
       page: page.xml,
       drawingRel: drawingXml ? 'rIdDrawing' : undefined,
     };

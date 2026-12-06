@@ -41,6 +41,8 @@ import { childElements, type XmlElement } from '../../../../xmloff/source/core/x
 import type { AttributeList } from '../../../../oox/source/helper/attributelist.ts';
 import { AddressConverter, parseOoxAddress2d } from './addressconverter.ts';
 import { CondFormatBuffer } from './condformatbuffer.ts';
+import { AutoFilterBuffer } from './autofilterbuffer.ts';
+import { ScDBData, STR_DB_LOCAL_NONAME } from '../../core/tool/dbdata.ts';
 import { PageSettings } from './pagesettings.ts';
 import { RichString, type SharedStringsBuffer } from './richstring.ts';
 import { attrs, kid, kids, ln, XlsColor, type StylesBuffer } from './stylesbuffer.ts';
@@ -206,6 +208,9 @@ export class WorksheetFragment {
 
   private lose(s: string): void { this.mrCtx.lost.add(s); }
   private mxCondFormats: CondFormatBuffer | null = null;
+  private readonly maAutoFilters = new AutoFilterBuffer();
+  /** The rows of the sheet's AutoFilter ranges: rows hidden in them are filtered (tdf#99913). */
+  private maFilterSpans: [number, number][] = [];
   private getCondFormats(): CondFormatBuffer {
     return this.mxCondFormats ??= new CondFormatBuffer({ doc: this.mrCtx.doc, nTab: this.mnTab, styles: this.mrCtx.styles, lost: this.mrCtx.lost,
       ranges: (s) => this.mrCtx.addressConverter.convertToCellRangeList(s, this.mnTab) });
@@ -251,7 +256,7 @@ export class WorksheetFragment {
         case 'sheetProtection': this.importSheetProtection(a); break;
         case 'protectedRanges': for (const c of kids(e, 'protectedRange')) this.importProtectedRange(attrs(c)); break;
         case 'scenarios': this.lose('Scenarios'); break;
-        case 'autoFilter': this.lose('AutoFilter'); break;
+        case 'autoFilter': this.maAutoFilters.createAutoFilter(e, (s) => this.mrCtx.addressConverter.convertToCellRange(s, this.mnTab), this.mrCtx.lost); break;
         case 'sortState': break;
         case 'dataConsolidate': this.lose('Data consolidation settings'); break;
         case 'customSheetViews': this.lose('Custom views'); break;
@@ -744,6 +749,12 @@ export class WorksheetFragment {
     this.mxCondFormats?.finalizeImport();
     this.finalizeHyperlinkRanges();
     this.finalizeValidationRanges();
+    this.maAutoFilters.finalizeImport(rDoc, nTab, this.mrCtx.lost, (aDestRange) => {
+      // WorkbookGlobals::createUnnamedDatabaseRangeObject
+      const pNewDBData = new ScDBData(STR_DB_LOCAL_NONAME, aDestRange.aStart.Tab(), aDestRange.aStart.Col(), aDestRange.aStart.Row(), aDestRange.aEnd.Col(), aDestRange.aEnd.Row());
+      rDoc.SetAnonymousDBData(aDestRange.aStart.Tab(), pNewDBData);
+      return pNewDBData;
+    });
 
     // page settings, view settings
     this.maPageSett.finalizeImport(rDoc, nTab, this.mrCtx.styles);
@@ -754,6 +765,12 @@ export class WorksheetFragment {
     this.mrCtx.viewSettings.setSheetViewSettings(nTab, aTable, xModel);
 
     this.convertColumns();
+    // tdf#99913 rows hidden by filter need extra flag
+    const pDBData = rDoc.GetAnonymousDBData(nTab);
+    if (pDBData && pDBData.HasAutoFilter()) { const r = pDBData.GetArea(); this.maFilterSpans.push([r.aStart.Row(), r.aEnd.Row()]); }
+    for (const rxDB of rDoc.GetDBCollection().getNamedDBs()) {
+      if (rxDB.GetTab() === nTab && rxDB.HasAutoFilter()) { const r = rxDB.GetArea(); this.maFilterSpans.push([r.aStart.Row(), r.aEnd.Row()]); }
+    }
     this.convertRows();
     this.finalizeSheetProtection();
     this.finalizeDrawingImport();
@@ -965,7 +982,16 @@ export class WorksheetFragment {
       if (rModel.mbCustomHeight) rDoc.SetManualHeight(nStartRow, nEndRow, this.mnTab, true);
     }
     // hidden rows: TODO: #108683# hide rows later?
-    if (rModel.mbHidden) rDoc.SetRowHidden(nStartRow, nEndRow, this.mnTab, true);
+    if (rModel.mbHidden) {
+      rDoc.SetRowHidden(nStartRow, nEndRow, this.mnTab, true);
+      for (const [nSpanStart, nSpanEnd] of this.maFilterSpans) {
+        // tdf#99913 rows hidden by filter need extra flag
+        if (nSpanStart <= nStartRow && nStartRow <= nSpanEnd) {
+          rDoc.SetRowFiltered(nStartRow, Math.min(nEndRow, nSpanEnd), this.mnTab, true);
+          break;
+        }
+      }
+    }
 
     // outline settings for this row range
     this.convertOutlines(orRowLevels, nStartRow, rModel.mnLevel, rModel.mbCollapsed, true);

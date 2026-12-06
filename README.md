@@ -65,7 +65,7 @@ cells, rows and columns; fill down/right/up/left and the AutoFill handle; mergin
 toolbar, ribbon and Format Cells dialog (numbers, font, effects, alignment, borders, background); cell
 styles; sort; find and replace; the status bar's selection functions; database ranges (Define and
 Select Range), AutoFilter with its popup (sort, search, values, Top 10, empty and not empty, Standard
-Filter), the Standard Filter dialog, Reset Filter and the filtered records in the status bar;
+Filter; in ODS and XLSX), the Standard Filter dialog, Reset Filter and the filtered records in the status bar;
 subtotals; Group and Outline (Group, Ungroup, AutoOutline, Remove Outline, Show and Hide Details, the outline
 bars with their level and +/− buttons; in ODS and XLSX); validity (the dialog, the list, input help and error alerts; in ODS and XLSX); comments (insert, edit, show
 and hide one or all, delete, the comment marks and the caption under the mouse, with undo, in ODS
@@ -97,7 +97,7 @@ exported as PDF, in ODS and XLSX.
 | Calc: not ported yet | |
 | --- | --- |
 | Protection | the Retype Password dialog: a sheet protected in Excel with a SHA-512 password keeps its password in XLSX, but is saved to ODS (also the copy kept in the browser) protected without a password; Excel's protected ranges with their own passwords do not move when rows or columns are inserted |
-| Files | the Text Import dialog; printing notes pages, the PDF export's options and embedded fonts; in XLSX, content the model lacks (colour scales, data bars, icon sets, AutoFilter, pivot tables, tables, macros) is reported and left out |
+| Files | the Text Import dialog; printing notes pages, the PDF export's options and embedded fonts; in XLSX, content the model lacks (colour scales, data bars, icon sets, filtering by colour, pivot tables, tables, macros) is reported and left out |
 | Cells | Rotated and stacked text, shrink to fit, the HYPERLINK function, Format > Character for part of a cell's text; moving, resizing and formatting comment captions; in validity, macros on errors; in conditional formatting, colour scales, data bars, icon sets and date conditions (reported as lost when a file has them) and the easy-condition submenu |
 | Data | Pivot tables (and their grouping through Group and Show Details), Data > More Filters > Advanced Filter, filtering by colour and the date tree in the AutoFilter, Refresh Range (RepeatDB), the output of a filter elsewhere keeping the formats and sizing the range, sort and import settings of database ranges in ODS |
 | Sheet | Define Label Range (and labels in formulas), Insert External Data, Sheet Events (macros); Insert Sheet from File cannot link the sheets to the file; Fill Sheets without its operations and Skip empty cells |
