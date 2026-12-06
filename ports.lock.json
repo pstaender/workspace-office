@@ -760,6 +760,15 @@
       "filter/source/msfilter/util.cxx": "04507ebc2ef64802a7755580997e3c1d07420641",
       "sc/source/filter/oox/pagesettings.cxx": "34062acd893f8946e50600faba073a3f90bb0e83"
     },
+    "src/lo/sc/source/filter/oox/pivotcachebuffer.ts": {
+      "sc/source/filter/oox/pivotcachebuffer.cxx": "d6173e12f64eadbe3b223107e67332e5e966c41e",
+      "sc/source/filter/oox/pivotcachefragment.cxx": "a1763382bde77d1c111bd9d78e69c684737e3b5f"
+    },
+    "src/lo/sc/source/filter/oox/pivottablebuffer.ts": {
+      "sc/source/filter/oox/pivottablebuffer.cxx": "263aa19ea6ab6097c82691d5f176f8211e15a7e8",
+      "sc/source/filter/oox/pivottablefragment.cxx": "ae44daa0f7f5b9a92d8687ef551bf8190b0c9de6",
+      "sc/source/ui/unoobj/dapiuno.cxx": "ed95a593bd542472cdd23c123f9f02d4a15e14dc"
+    },
     "src/lo/sc/source/filter/oox/richstring.ts": {
       "sc/source/filter/oox/richstring.cxx": "6f2a75b5f7218be5bafc2dfbb81b0dc8d155a0a3",
       "sc/source/filter/oox/richstringcontext.cxx": "0c83fff2e9f32bff84dc9a0eb8c9dff342b53e78",

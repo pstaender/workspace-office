@@ -42,6 +42,7 @@ import type { AttributeList } from '../../../../oox/source/helper/attributelist.
 import { AddressConverter, parseOoxAddress2d } from './addressconverter.ts';
 import { CondFormatBuffer } from './condformatbuffer.ts';
 import type { TableBuffer } from './tablebuffer.ts';
+import type { PivotTableBuffer } from './pivottablebuffer.ts';
 import { AutoFilterBuffer } from './autofilterbuffer.ts';
 import { ScDBData, STR_DB_LOCAL_NONAME } from '../../core/tool/dbdata.ts';
 import { PageSettings } from './pagesettings.ts';
@@ -127,6 +128,8 @@ export interface WorkbookContext {
   theme: ThemeColors;
   /** The workbook's tables (TableBuffer), created before the sheets are read. */
   tables?: TableBuffer;
+  /** The workbook's pivot tables (PivotTableBuffer), created after all sheets are read. */
+  pivotTables?: PivotTableBuffer;
 }
 
 interface ColumnModel { mnFirst: number; mnLast: number; mfWidth: number; mnXfId: number; mnLevel: number; mbHidden: boolean; mbCollapsed: boolean }
@@ -311,10 +314,18 @@ export class WorksheetFragment {
         }
       }
     }
+    // import pivot table fragments related to this worksheet (in the order of their relation
+    // identifiers, as Relations is a map)
+    for (const [, rel] of [...rRels].filter(([, r]) => /\/pivotTable$/.test(r.type)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+      const root = this.mrCtx.xml(rel.target);
+      const rRoot = root && childElements(root)[0];
+      if (!this.mrCtx.pivotTables) this.lose('Pivot tables');
+      else if (rRoot) this.mrCtx.pivotTables.createPivotTable().importFragment(rRoot, this.mnTab);
+    }
     // comments and pivot tables are related parts
     for (const [, rel] of rRels) {
       if (/\/comments$/.test(rel.type)) this.importComments(rel.target);
-      else if (/\/pivotTable$/.test(rel.type)) this.lose('Pivot tables');
+      else if (/\/pivotTable$/.test(rel.type)) { /* below */ }
       else if (/\/(ctrlProp|control)$/.test(rel.type)) this.lose('Form controls');
       else if (/\/threadedComment$/.test(rel.type)) { /* threaded comments have their plain comments too */ }
     }
