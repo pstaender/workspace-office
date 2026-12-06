@@ -31,6 +31,15 @@ import './data.css';
 import { AutoFilterPopup } from './AutoFilterPopup.tsx';
 import { CellParagraphs, type ShownMisspelling } from '@lo/sc/source/ui/view/spellcheckcontext.ts';
 import type { ScShownLink } from '@lo/sc/source/ui/view/output.ts';
+import { ScDrawView, type SdrHdlKind } from '@lo/sc/source/ui/view/drawview.ts';
+import { Rectangle } from '@lo/tools/source/generic/gen.ts';
+import { createShape, graphicImage } from '../drawing.ts';
+
+/** The pointer over a drawing object's handle (SdrHdl's pointer). */
+const HDL_CURSOR: Record<SdrHdlKind, string> = {
+  UpperLeft: 'nwse-resize', LowerRight: 'nwse-resize', UpperRight: 'nesw-resize', LowerLeft: 'nesw-resize',
+  Upper: 'ns-resize', Lower: 'ns-resize', Left: 'ew-resize', Right: 'ew-resize',
+};
 
 /** The headers' size at 100%: the column header's height. */
 const HEADER_HEIGHT = 20;
@@ -125,8 +134,14 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     | { kind: 'colsel' | 'rowsel' }
     | { kind: 'resize'; bCol: boolean; nEntry: number; start: number; size: number; cols: number[] }
     | { kind: 'outline' }
+    // dragging the marked drawing objects or one's handle (SdrDragMove, SdrDragResize)
+    | { kind: 'obj'; ePos: ScSplitPos; x0: number; y0: number; aRect: Rectangle; eHdl: SdrHdlKind | null; bKeepRatio: boolean; moved: boolean; aNew: Rectangle; nDx: number; nDy: number }
+    // drawing a new shape (FuConstruct)
+    | { kind: 'create'; ePos: ScSplitPos; x0: number; y0: number; type: string; x1: number; y1: number }
     | null
   >(null);
+  /** The rectangle dragged (objects moved, resized or drawn) in a pane's pixels. */
+  const dragRect = useRef<{ ePos: ScSplitPos; r: { x: number; y: number; w: number; h: number } } | null>(null);
 
   const v = () => c.view.GetViewData();
 
@@ -208,6 +223,7 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
         spellCheckCxt: c.spellCheckContext(), shownLinks: shownLinks.current,
         editCell, rangeFinder: c.rangeFinder?.maEntries, copySource: c.copySource, colors, pageBreakMode, listValPos: listValPos(),
         noteOverlay: c.noteOverlay?.aPos ?? null, noteEdit: c.noteEdit?.aPos ?? null, noteEditText: c.noteEdit?.text, formatNoteDate,
+        drawView: c.view.GetScDrawView(), graphic: (g) => graphicImage(c, g), drawDragRect: dragRect.current?.ePos === ePos ? dragRect.current.r : null,
       });
     }
     // the frozen panes' separating lines
@@ -394,6 +410,13 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     return { ePos, nCol: rPosX, nRow: rPosY, x, y };
   };
 
+  /** A point of the canvas (client coordinates) in a given pane's pixels. */
+  const inPane = (clientX: number, clientY: number, ePos: ScSplitPos) => {
+    const b = rootRef.current!.getBoundingClientRect();
+    const r = paneRect(ePos);
+    return { x: clientX - b.left - r.x, y: clientY - b.top - r.y };
+  };
+
   /** Whether a point is on the AutoFill handle of the selection. */
   const onFillHandle = (clientX: number, clientY: number): ScRange | null => {
     if (c.edit) return null;
@@ -472,6 +495,36 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     const nTab = vd.GetTabNo();
     const { nCol, nRow, ePos, x, y } = cellAt(e.clientX, e.clientY);
     if (c.noteOverlay) { c.noteOverlay = null; schedule(); }
+    // drawing objects (ScGridWindow::MouseButtonDown's draw function: FuConstruct, FuSelection)
+    const pView = c.view.GetScDrawView();
+    if (c.drawShape && !c.edit) {
+      drag.current = { kind: 'create', ePos, x0: x, y0: y, type: c.drawShape, x1: x, y1: y };
+      return;
+    }
+    if (!(c.edit && c.isRefInput())) {
+      const pHdl = pView.PickHandle(x, y, ePos);
+      const pObj = pHdl ? pView.GetMarkedObj() : pView.PickObj(x, y, ePos);
+      if (pObj) {
+        if (c.edit) c.commitEdit('none');
+        setValList(null);
+        if (!pHdl) {
+          if (e.shiftKey) pView.MarkObj(pObj, pView.GetObjectIsMarked(pObj), true);
+          else if (!pView.GetObjectIsMarked(pObj)) { pView.UnmarkAll(); pView.MarkObj(pObj); }
+        }
+        const aRect = pView.GetMarkedObjRect();
+        const bProtected = c.sh.GetDocument().IsTabProtected(nTab);
+        if (aRect && !bProtected && (pHdl || pView.GetMarkedObjectList().some((o) => !o.IsMoveProtect()))) {
+          drag.current = {
+            kind: 'obj', ePos, x0: x, y0: y, aRect, eHdl: pHdl?.eKind ?? null, bKeepRatio: !!pView.GetMarkedObj()?.shouldKeepAspectRatio(),
+            moved: false, aNew: aRect, nDx: 0, nDy: 0,
+          };
+        }
+        c.notify();
+        schedule();
+        return;
+      }
+      if (pView.AreObjectsMarked()) { pView.UnmarkAll(); c.notify(); schedule(); }
+    }
     // a hyperlink opens with Ctrl+click, or a click when the option does not ask for Ctrl (ScGridWindow::MouseButtonUp)
     if (!c.edit) {
       const b = rootRef.current!.getBoundingClientRect();
@@ -650,7 +703,16 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
         else if (px < g.gx || py < g.gy) {
           const h = headerHit(px, py);
           cur = h?.bBorder ? (py < g.gy ? 'col-resize' : 'row-resize') : 'default';
-        } else if (onFillHandle(e.clientX, e.clientY)) cur = 'crosshair';
+        } else if (c.drawShape && !c.edit) cur = 'crosshair';
+        else if (onFillHandle(e.clientX, e.clientY)) cur = 'crosshair';
+        else if (!c.edit) {
+          // over a drawing object: move, or its handle's resize
+          const pv = c.view.GetScDrawView();
+          const { ePos, x, y } = paneAt(px, py);
+          const pHdl = pv.PickHandle(x, y, ePos);
+          if (pHdl) cur = HDL_CURSOR[pHdl.eKind];
+          else if (pv.PickObj(x, y, ePos)) cur = 'move';
+        }
         // over a hyperlink: its tip, and the hand when a click opens it
         const pLink = !c.edit ? linkAt(px, py) : null;
         if (pLink && ((isMac ? e.metaKey : e.ctrlKey) || !c.ctrlClickHyperlink)) cur = 'pointer';
@@ -666,6 +728,30 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
         if (pNote && !pNote.IsCaptionShown()) {
           if (!ov || (!ov.aPos.equals(aPos!) && !ov.bKeyboard)) { c.noteOverlay = { aPos: aPos!, bKeyboard: false }; schedule(); }
         } else if (ov && !ov.bKeyboard) { c.noteOverlay = null; schedule(); }
+        return;
+      }
+      if (d.kind === 'obj') {
+        const { x, y } = inPane(e.clientX, e.clientY, d.ePos);
+        if (!d.moved && Math.abs(x - d.x0) < 3 && Math.abs(y - d.y0) < 3) return;
+        d.moved = true;
+        const pView = c.view.GetScDrawView();
+        const a = pView.PixelToLogic(d.x0, d.y0, d.ePos), b = pView.PixelToLogic(x, y, d.ePos);
+        d.nDx = b.X() - a.X();
+        d.nDy = b.Y() - a.Y();
+        const r = d.aRect;
+        // Shift turns keeping the proportions on or off (SdrView's bOrtho)
+        d.aNew = d.eHdl ? ScDrawView.DragRect(r, d.eHdl, d.nDx, d.nDy, d.bKeepRatio !== e.shiftKey)
+          : new Rectangle(r.Left() + d.nDx, r.Top() + d.nDy, r.Right() + d.nDx, r.Bottom() + d.nDy);
+        dragRect.current = { ePos: d.ePos, r: pView.LogicRectToPixel(d.aNew, d.ePos) };
+        schedule();
+        return;
+      }
+      if (d.kind === 'create') {
+        const { x, y } = inPane(e.clientX, e.clientY, d.ePos);
+        d.x1 = x;
+        d.y1 = y;
+        dragRect.current = { ePos: d.ePos, r: { x: Math.min(d.x0, x), y: Math.min(d.y0, y), w: Math.abs(x - d.x0), h: Math.abs(y - d.y0) } };
+        schedule();
         return;
       }
       if (d.kind === 'outline') {
@@ -748,6 +834,18 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
       if (!d) return;
       const vd = v();
       const nTab = vd.GetTabNo();
+      if (d.kind === 'obj' || d.kind === 'create') {
+        dragRect.current = null;
+        const pView = c.view.GetScDrawView();
+        if (d.kind === 'create') createShape(c, d.type, pView.PixelToLogic(d.x0, d.y0, d.ePos), pView.PixelToLogic(d.x1, d.y1, d.ePos));
+        else if (d.moved) {
+          if (d.eHdl) pView.SetMarkedObjRect(d.aNew);
+          else pView.MoveMarkedObj(d.nDx, d.nDy);
+        }
+        c.notify();
+        schedule();
+        return;
+      }
       if (d.kind === 'outline') {
         const b = rootRef.current!.getBoundingClientRect();
         const o = outlineAt(e.clientX - b.left, e.clientY - b.top);
@@ -811,7 +909,19 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
       setCtxMenu({ name: bCol ? 'colheader' : 'rowheader', x: e.clientX, y: e.clientY });
       return;
     }
-    const { nCol, nRow } = cellAt(e.clientX, e.clientY);
+    const { nCol, nRow, ePos: ePane, x: xPane, y: yPane } = cellAt(e.clientX, e.clientY);
+    // on a drawing object: its menu (ScDrawShell's popup: graphic for images, draw for shapes)
+    const pView = c.view.GetScDrawView();
+    const pObj = pView.PickObj(xPane, yPane, ePane);
+    if (pObj) {
+      if (!pView.GetObjectIsMarked(pObj)) { pView.UnmarkAll(); pView.MarkObj(pObj); }
+      setSpellMenu(null);
+      setCtxMenu({ name: pView.HasMarkedGraphics() ? 'graphic' : 'draw', x: e.clientX, y: e.clientY });
+      c.notify();
+      schedule();
+      return;
+    }
+    if (pView.AreObjectsMarked()) { pView.UnmarkAll(); c.notify(); }
     // on a misspelled word: its suggestions instead of the cell's menu
     const w = c.spellCheckContext()?.getShownWordAt(px, py);
     if (w && w.nCol === nCol && w.nRow === nRow) {
@@ -862,8 +972,54 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
       const r = paneRect(vd.GetActivePart());
       const p = vd.GetScrPos(vd.GetCurX(), vd.GetCurY(), vd.GetActivePart(), true);
       const b = rootRef.current!.getBoundingClientRect();
+      const pView = c.view.GetScDrawView();
+      const pObj = !ed ? pView.GetMarkedObj() : null;
+      if (pObj) {
+        const q = pView.LogicRectToPixel(pObj.GetSnapRect(), vd.GetActivePart());
+        setCtxMenu({ name: pView.HasMarkedGraphics() ? 'graphic' : 'draw', x: b.left + r.x + q.x + 10, y: b.top + r.y + q.y + 10 });
+        return;
+      }
       setCtxMenu({ name: 'cell', x: b.left + r.x + p.X + 10, y: b.top + r.y + p.Y + 10 });
       return;
+    }
+    // drawing objects' keys (ScDrawView::KeyInput, FuDraw::KeyInput): Escape ends drawing or the
+    // object selection, Delete deletes them, the arrows move them (Alt by a pixel), Tab marks the next
+    if (!ed && c.drawShape && e.key === 'Escape') { e.preventDefault(); c.drawShape = null; c.notify(); return; }
+    const pDrawView = c.view.GetScDrawView();
+    if (!ed && pDrawView.AreObjectsMarked()) {
+      const bEditable = !c.sh.GetDocument().IsTabProtected(vd.GetTabNo());
+      const step: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+      if (e.key === 'Escape') { e.preventDefault(); pDrawView.UnmarkAll(); c.notify(); schedule(); return; }
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault();
+        if (bEditable) pDrawView.DeleteMarked();
+        c.notify();
+        return;
+      }
+      const st = step[e.key];
+      if (st && !mod) {
+        e.preventDefault();
+        // 1 mm, or with Alt one pixel
+        const nStep = e.altKey ? Math.max(1, Math.round(2540 / 96 / vd.GetZoomX())) : 100;
+        if (bEditable) pDrawView.MoveMarkedObj(st[0] * nStep, st[1] * nStep);
+        c.notify();
+        return;
+      }
+      if (e.key === 'Tab' && !mod) {
+        e.preventDefault();
+        const aObjs = [...(pDrawView.GetPage()?.GetObjects() ?? [])].filter((o) => pDrawView.IsObjectShown(o));
+        if (aObjs.length) {
+          const i = aObjs.indexOf(pDrawView.GetMarkedObj()!);
+          const n = aObjs.length;
+          pDrawView.UnmarkAll();
+          pDrawView.MarkObj(aObjs[((i < 0 ? 0 : i + (e.shiftKey ? -1 : 1)) + n) % n]!);
+        }
+        c.notify();
+        schedule();
+        return;
+      }
+      // typing goes to the object's text upstream; here it does not reach the cells either
+      if (!mod && !e.altKey && e.key.length === 1) { e.preventDefault(); return; }
     }
     if (ed) {
       // function autocompletion

@@ -4,7 +4,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Controller } from '../controller.ts';
 import { applyChar, autoFunc, charAttr, dispatch, BORDER_PRESETS, LINE_WIDTHS } from '../commands.ts';
-import { ToolButton, ToolColor, ToolPopup, isImplemented } from '@shell/ui/Bars.tsx';
+import { LINE_END_NAMES } from '../drawcommands.ts';
+import { ToolButton, ToolColor, ToolPopup, isEnabled, isImplemented } from '@shell/ui/Bars.tsx';
 import { FontNameBox as ShellFontNameBox, FontSizeBox as ShellFontSizeBox } from '@shell/ui/FontBoxes.tsx';
 import { ColorControl as ShellColorControl } from '@shell/ui/ColorWindow.tsx';
 import { StyleBox } from '@shell/ui/StyleBox.tsx';
@@ -97,16 +98,61 @@ export function toolControl(c: Controller, cmd: string): ReactNode | undefined {
 }
 export const TOOL_CONTROLS = new Set(['.uno:CharFontName', '.uno:FontHeight', '.uno:Color', '.uno:BackgroundColor', '.uno:StyleApply', '.uno:SetBorderStyle', '.uno:LineStyle', '.uno:FrameLineColor']);
 
+/**
+ * The drawing object bar's own controls (SvxLineStyleToolBoxControl, SvxLineWidthToolBoxControl,
+ * SvxColorToolBoxControl, SvxLineEndToolBoxControl, SvxFillToolBoxControl) for the marked shape.
+ */
+function drawControl(c: Controller, cmd: string): ReactNode | undefined {
+  const s = c.view.GetScDrawView().GetMarkedObj()?.mpShape;
+  const endName = (n: string) => (n ? t(`lineend.${n}`) : t('lineend.none'));
+  switch (cmd) {
+    case '.uno:XLineStyle': return <ToolPopup key={cmd} c={c} cmd={cmd} options={[[0, t('linestyle.none')], [1, t('linestyle.continuous')]]} />;
+    case '.uno:LineWidth': return <ToolPopup key={cmd} c={c} cmd={cmd} options={LINE_WIDTHS} />;
+    case '.uno:XLineColor': return <ToolColor key={cmd} c={c} cmd={cmd} value={s?.m_aLine?.color ?? '#3465a4'} />;
+    case '.uno:LineEndStyle': return <ToolPopup key={cmd} c={c} cmd={cmd} options={[
+      ...LINE_END_NAMES.map((n, i): [number, string] => [i, `${t('lineend.start')}: ${endName(n)}`]),
+      ...LINE_END_NAMES.map((n, i): [number, string] => [10 + i, `${t('lineend.end')}: ${endName(n)}`]),
+    ]} />;
+    case '.uno:FillStyle': return <ToolPopup key={cmd} c={c} cmd={cmd} options={[[0, t('fillstyle.none')], [1, t('fillstyle.color')]]} />;
+    case '.uno:FillColor': return <ToolColor key={cmd} c={c} cmd={cmd} value={s?.m_aFill ?? '#729fcf'} />;
+    default: return undefined;
+  }
+}
+const DRAW_CONTROLS = new Set(['.uno:XLineStyle', '.uno:LineWidth', '.uno:XLineColor', '.uno:LineEndStyle', '.uno:FillStyle', '.uno:FillColor']);
+/** The anchor menu's entries, in the order of ScAnchorType (cell, cell resizing, page). */
+const ANCHORS = ['.uno:SetAnchorToCell', '.uno:SetAnchorToCellResize', '.uno:SetAnchorToPage'];
+
+/** The object bars' AnchorMenu (SvxToolboxController's popup of the anchor slots), as a list. */
+function AnchorBox({ c }: { c: Controller }) {
+  const eType = c.view.GetScDrawView().GetAnchorType();
+  return (
+    <select className="tool-select" aria-label={tooltip('.uno:AnchorMenu')} title={tooltip('.uno:AnchorMenu')} value={ANCHORS[eType] ?? ''}
+      disabled={!isEnabled(c, ANCHORS[0]!)} onChange={(e) => { dispatch(c, e.target.value); c.focusEditor(); }}>
+      {eType > 2 && <option value="" />}
+      {ANCHORS.map((cmd) => <option key={cmd} value={cmd}>{tooltip(cmd)}</option>)}
+    </select>
+  );
+}
+
 export function ToolBar({ c }: { c: Controller }) {
+  // While drawing objects are marked, their bar replaces the format bar (ScDrawShell's object bar):
+  // the graphic object bar for images, the drawing object bar for shapes.
+  const pView = c.view.GetScDrawView();
+  const objectBar = !c.edit && pView.AreObjectsMarked() ? (pView.HasMarkedGraphics() ? 'graphicobjectbar' : 'drawobjectbar') : null;
+  const bDraw = objectBar === 'drawobjectbar';
   // Only commands that work are shown: unlike the menus, the toolbar stays minimal.
-  const items = (name: string) => toolbars[name]!.filter((tb) => tb.sep || (tb.visible && tb.cmd && (TOOL_CONTROLS.has(tb.cmd) || isImplemented(tb.cmd))));
+  const items = (name: string) => toolbars[name]!
+    .filter((tb) => tb.sep || (tb.visible && tb.cmd && (TOOL_CONTROLS.has(tb.cmd) || (bDraw && DRAW_CONTROLS.has(tb.cmd)) || (objectBar && tb.cmd === '.uno:AnchorMenu') || isImplemented(tb.cmd))));
   const tidy = (list: typeof toolbars[string]) => list.filter((tb, i) => !tb.sep || (i > 0 && !list[i - 1]!.sep && i < list.length - 1));
-  const render = (list: typeof toolbars[string]) => tidy(list).map((tb, i) => (tb.sep ? <span key={i} className="tool-sep" /> : toolControl(c, tb.cmd!) ?? <ToolButton key={tb.cmd} c={c} cmd={tb.cmd!} />));
+  const render = (list: typeof toolbars[string]) => tidy(list).map((tb, i) => (tb.sep ? <span key={i} className="tool-sep" />
+    : tb.cmd === '.uno:AnchorMenu' ? <AnchorBox key={tb.cmd} c={c} />
+    : (bDraw ? drawControl(c, tb.cmd!) : undefined) ?? toolControl(c, tb.cmd!) ?? <ToolButton key={tb.cmd} c={c} cmd={tb.cmd!} />));
   return (
     <div className="toolbar" role="toolbar" aria-label={t('calc.toolbar')}>
       {render(items('standardbar'))}
       <span className="tool-sep" />
-      {render(items('formatobjectbar'))}
+      {render(items(objectBar ?? 'formatobjectbar'))}
+      {bDraw && drawControl(c, '.uno:FillColor')}
     </div>
   );
 }

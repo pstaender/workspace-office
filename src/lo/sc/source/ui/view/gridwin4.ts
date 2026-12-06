@@ -11,9 +11,12 @@
 // (UpdateCopySourceOverlay), in the page break mode the print ranges with their page breaks and
 // page numbers (DrawPagePreview), the AutoFilter and validity list buttons (DrawButtons, with
 // ScDPFieldButton's popup button from sc/source/ui/cctrl/dpcontrol.cxx), the note marks
-// (ScOutputData::DrawNoteMarks), and in place of the drawing layer the note captions: those of
+// (ScOutputData::DrawNoteMarks), the drawing objects (DrawRedraw of the back layer before the
+// cells, of the front layer after them: images and shapes with their text, see ScDrawView) with
+// the marked objects' handles and anchor (SdrMarkView's overlay) and the rectangle of an object
+// being drawn or dragged, and in place of their caption objects the note captions: those of
 // shown notes and the temporary one of the note under the mouse (ScNoteOverlay, with the author
-// and date as ScNoteUtil::CreateTempCaption puts them). Left out: other drawing objects, the page
+// and date as ScNoteUtil::CreateTempCaption puts them). Left out: the page
 // break lines of the normal view, the visible formula marks, the pivot table buttons and the
 // LibreOfficeKit tile painting.
 import { ScRange, type ScAddress, type SCCOL, type SCROW } from '../../../inc/address.ts';
@@ -29,6 +32,10 @@ import { ScBreakType } from '../../../inc/global.ts';
 import type { ScPageBreakData } from '../docshell/pagedata.ts';
 import { ScOutputData, ScOutputType, type ScRenderContext, type ScShownLink } from './output.ts';
 import type { SpellCheckContext } from './spellcheckcontext.ts';
+import { SDR_HDL_SIZE, type ScDrawView } from './drawview.ts';
+import { SC_LAYER_BACK, SC_LAYER_FRONT, ScDrawLayer, convertMm100ToTwip } from '../../core/data/drwlayer.ts';
+import { SdrObjKind, type SdrGraphic, type SdrObject } from '../../../../svx/source/svdraw/svdobj.ts';
+import { PaintShape } from '../../../../svx/source/sdr/primitive2d/sdrcustomshapeprimitive2d.ts';
 import { ScFillMode, ScRefType, WhichH, WhichV, type ScSplitPos, type ScViewData } from './viewdata.ts';
 
 /** A range shown in a colour (the range finder's references, ScRangeFindData). */
@@ -61,6 +68,12 @@ export interface ScGridWindowOverlays {
   spellCheckCxt?: SpellCheckContext | null;
   /** Collects where the cells' hyperlinks are painted. */
   shownLinks?: ScShownLink[];
+  /** The view's drawing objects and their marks (null: the sheet's objects are not shown). */
+  drawView?: ScDrawView | null;
+  /** A graphic's decoded image (null while it loads). */
+  graphic?: (g: SdrGraphic) => CanvasImageSource | null;
+  /** The rectangle of an object being drawn, moved or resized, in the pane's pixels. */
+  drawDragRect?: { x: number; y: number; w: number; h: number } | null;
 }
 
 export interface ScGridColors { doc: string; grid: string; selection: string; selectionBorder: string; cursor: string; handle: string; buttonFace: string; buttonLine: string; buttonText: string }
@@ -144,6 +157,8 @@ export function DrawPane(ctx: ScRenderContext, rViewData: ScViewData, eWhich: Sc
   const bGridFirst = !rOpts.GetOption(ViewOption.GRID_ONTOP);
 
   aOutputData.DrawDocumentBackground();
+  // the drawing objects behind the cells
+  if (o.drawView) DrawRedraw(ctx, o.drawView, eWhich, nPaneX, nPaneY, SC_LAYER_BACK, pMeasurer, rViewData, o.graphic);
   // The texts decide which grid lines they hide (bHideGrid), so they are laid out before the grid
   // is drawn: upstream's LayoutStrings runs before DrawGrid for the same reason.
   // Lay out the strings first on a context that draws nothing, to set bHideGrid.
@@ -175,6 +190,9 @@ export function DrawPane(ctx: ScRenderContext, rViewData: ScViewData, eWhich: Sc
     aOutputData.maZoomX = rViewData.GetZoomX();
     aOutputData.DrawNoteMarks();
   }
+
+  // the drawing objects in front of the cells
+  if (o.drawView) DrawRedraw(ctx, o.drawView, eWhich, nPaneX, nPaneY, SC_LAYER_FRONT, pMeasurer, rViewData, o.graphic);
 
   // the note captions (the drawing layer's)
   DrawNoteCaptions(ctx, rViewData, eWhich, nX1, nY1, nX2, nY2, nPaneX, nPaneY, nPaneW, nPaneH, pMeasurer, o);
@@ -258,6 +276,8 @@ export function DrawPane(ctx: ScRenderContext, rViewData: ScViewData, eWhich: Sc
     ctx.restore();
   }
 
+  // the marked drawing objects (SdrMarkView's handles) and an object being drawn or dragged
+  if (o.drawView) DrawMarks(ctx, o.drawView, eWhich, nPaneX, nPaneY, colors, o.drawDragRect ?? null);
   ctx.restore();
 }
 
@@ -717,4 +737,121 @@ function DrawNoteCaptions(ctx: ScRenderContext, rViewData: ScViewData, eWhich: S
     const c = GetNoteCaption(rViewData, eWhich, t, nPaneW, nPaneH, pMeasurer, true, undefined, o.formatNoteDate);
     if (c) PaintNoteCaption(ctx, c, nPaneX, nPaneY, fScale);
   }
+}
+
+/** A shape's text font: the drawing layer's default (12pt, ScDrawLayer's pool default). */
+const SHAPE_TEXT_FONT: FontDesc = { family: 'Liberation Sans', size: 240, bold: false, italic: false };
+
+/** The drawing objects of a layer (DrawRedraw; SC_LAYER_FRONT also paints the other layers but the back and hidden ones). */
+export function DrawRedraw(ctx: ScRenderContext, rDrawView: ScDrawView, eWhich: ScSplitPos, nPaneX: number, nPaneY: number, nLayer: number, pMeasurer: TextMeasurer,
+  rViewData: ScViewData, fnGraphic?: (g: SdrGraphic) => CanvasImageSource | null): void {
+  const pPage = rDrawView.GetPage();
+  if (!pPage || !pPage.GetObjCount()) return;
+  rViewData.GetDocument().SetDrawPageSize(rViewData.CurrentTabForData());
+  for (const pObj of pPage) {
+    const bBack = pObj.GetLayer() === SC_LAYER_BACK;
+    if ((nLayer === SC_LAYER_BACK) !== bBack || !rDrawView.IsObjectShown(pObj)) continue;
+    const r = rDrawView.LogicRectToPixel(pObj.GetLogicRect(), eWhich);
+    PaintSdrObject(ctx, pObj, nPaneX + r.x, nPaneY + r.y, r.w, r.h, rViewData.GetPPTX(), pMeasurer, fnGraphic);
+  }
+}
+
+/**
+ * An object in a rectangle of pixels: a graphic scaled to it, a shape (SdrObjCustomShape's
+ * primitives, sized in twips so that its line widths follow the zoom) with its text centred.
+ */
+export function PaintSdrObject(ctx: ScRenderContext, pObj: SdrObject, x: number, y: number, w: number, h: number, nPPTX: number, pMeasurer: TextMeasurer | null,
+  fnGraphic?: (g: SdrGraphic) => CanvasImageSource | null): void {
+  const c2d = ctx as unknown as CanvasRenderingContext2D;
+  if (pObj.GetObjIdentifier() === SdrObjKind.Graphic && pObj.mpGraphic) {
+    const img = fnGraphic?.(pObj.mpGraphic) ?? null;
+    if (img && typeof c2d.drawImage === 'function') c2d.drawImage(img, x, y, w, h);
+    else {
+      // still loading, or a format the browser cannot show: a grey placeholder
+      ctx.fillStyle = '#e9ecef';
+      ctx.fillRect(x, y, w, h);
+    }
+    return;
+  }
+  const pShape = pObj.mpShape;
+  if (!pShape) return;
+  const r = pObj.GetLogicRect();
+  const nTwW = Math.max(1, convertMm100ToTwip(r.GetWidth())), nTwH = Math.max(1, convertMm100ToTwip(r.GetHeight()));
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(w / nTwW || nPPTX, h / nTwH || nPPTX);
+  PaintShape(c2d, pShape, 0, 0, nTwW, nTwH);
+  if (pObj.maText && pMeasurer) PaintShapeText(ctx, pObj.maText, pShape.m_eTextVertAdjust ?? 'center', nTwW, nTwH, pMeasurer);
+  ctx.restore();
+}
+
+/** The text of a shape: its paragraphs centred in it (SdrTextObj's default text frame), in twips. */
+function PaintShapeText(ctx: ScRenderContext, rText: string, eVert: 'top' | 'center' | 'bottom', nW: number, nH: number, pMeasurer: TextMeasurer): void {
+  const nDist = 142; // the text distances, 250 (1/100 mm)
+  const aLines: string[] = [];
+  for (const para of rText.split('\n')) aLines.push(...WrapText(para, SHAPE_TEXT_FONT, Math.max(1, nW - 2 * nDist), pMeasurer));
+  const m = pMeasurer.GetFontMetric(SHAPE_TEXT_FONT);
+  const nLine = m.ascent + m.descent;
+  const nTotal = aLines.length * nLine;
+  let nY = eVert === 'top' ? nDist : eVert === 'bottom' ? nH - nDist - nTotal : (nH - nTotal) / 2;
+  ctx.font = cssFont(SHAPE_TEXT_FONT);
+  ctx.fillStyle = '#000000';
+  for (const l of aLines) {
+    ctx.fillText(l, (nW - pMeasurer.GetTextWidth(SHAPE_TEXT_FONT, l)) / 2, nY + m.ascent);
+    nY += nLine;
+  }
+}
+
+/** The marked objects' frames and handles, the anchor of a cell anchored one, and a dragged rectangle. */
+function DrawMarks(ctx: ScRenderContext, rDrawView: ScDrawView, eWhich: ScSplitPos, nPaneX: number, nPaneY: number, colors: ScGridColors,
+  aDrag: { x: number; y: number; w: number; h: number } | null): void {
+  if (aDrag) {
+    ctx.save();
+    ctx.strokeStyle = colors.selectionBorder;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.rect(nPaneX + Math.round(aDrag.x) + 0.5, nPaneY + Math.round(aDrag.y) + 0.5, Math.round(aDrag.w), Math.round(aDrag.h));
+    ctx.stroke();
+    ctx.restore();
+  }
+  for (const pObj of rDrawView.GetMarkedObjectList()) {
+    if (!rDrawView.IsObjectShown(pObj)) continue;
+    const r = rDrawView.LogicRectToPixel(pObj.GetSnapRect(), eWhich);
+    ctx.save();
+    ctx.strokeStyle = colors.selectionBorder;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.rect(nPaneX + Math.round(r.x) + 0.5, nPaneY + Math.round(r.y) + 0.5, Math.round(r.w), Math.round(r.h));
+    ctx.stroke();
+    ctx.restore();
+    // the anchor: a small anchor at the start cell's top left (ScDrawView::AddCustomHdl, ScGridWindow's anchor handle)
+    const pData = ScDrawLayer.GetObjData(pObj);
+    if (pData && pData.maStart.IsValid()) {
+      const p = rDrawView.LogicToPixel(ScDrawLayer.GetCellRect(rDrawView.GetDoc(), pData.maStart, true).Left(), ScDrawLayer.GetCellRect(rDrawView.GetDoc(), pData.maStart, true).Top(), eWhich);
+      DrawAnchor(ctx, nPaneX + p.x, nPaneY + p.y, colors.selectionBorder);
+    }
+  }
+  for (const h of rDrawView.GetHdlList(eWhich)) {
+    const hx = nPaneX + Math.round(h.nX), hy = nPaneY + Math.round(h.nY);
+    ctx.fillStyle = colors.handle;
+    ctx.fillRect(hx - SDR_HDL_SIZE, hy - SDR_HDL_SIZE, 2 * SDR_HDL_SIZE + 1, 2 * SDR_HDL_SIZE + 1);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(hx - SDR_HDL_SIZE + 1, hy - SDR_HDL_SIZE + 1, 2 * SDR_HDL_SIZE - 1, 2 * SDR_HDL_SIZE - 1);
+  }
+}
+
+/** The anchor symbol (SdrHdlKind::Anchor): a ring, a shank and arms, 11 pixels high. */
+function DrawAnchor(ctx: ScRenderContext, x: number, y: number, rColor: string): void {
+  ctx.save();
+  ctx.fillStyle = rColor;
+  ctx.fillRect(x + 4, y + 2, 3, 1);
+  ctx.fillRect(x + 4, y + 4, 3, 1);
+  ctx.fillRect(x + 5, y + 3, 1, 8);
+  ctx.fillRect(x + 1, y + 7, 1, 2);
+  ctx.fillRect(x + 9, y + 7, 1, 2);
+  ctx.fillRect(x + 2, y + 9, 7, 1);
+  ctx.fillRect(x + 3, y + 10, 5, 1);
+  ctx.restore();
 }

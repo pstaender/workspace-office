@@ -209,6 +209,7 @@ const fr: Catalogue = {
   "startcenter.title": "Workspace Office",
   "app.writer.description": "Lettres, rapports, livres : ODT, Word et Markdown",
   "app.calc.description": "Tableaux, calculs, listes : ODS, Excel et CSV",
+  "calc.image.unreadable": "Cette image n’a pas pu être lue. Calc peut insérer des images PNG, JPEG, GIF, WebP, AVIF, SVG, BMP, TIFF, WMF et EMF.",
   "calc.cantOpen": "{name} : ce type de fichier ne peut pas encore être ouvert.", "calc.cellInput": "Saisie de cellule",
   "calc.invalidReference": "« {name} » n'est pas une référence valide ni un nom défini.",
   "calc.sheetOf": "Feuille {n} sur {count}", "calc.statusFuncs": "Fonctions de sélection (cliquez pour choisir)", "calc.addSheet": "Ajouter une feuille",

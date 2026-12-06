@@ -124,6 +124,8 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
   /** The conditional format the Condition dialog edits (0 for a new one). */
   condFormatKey = 0;
   validityError: { err: ScValidationError; resolve: (bOk: boolean) => void } | null = null;
+  /** The shape tool being drawn with (FuConstruct's kind: a shape type), null for the selection. */
+  drawShape: string | null = null;
   /** The note shown temporarily (ScGridWindow's note overlay): under the mouse, or by Ctrl+F1. */
   noteOverlay: { aPos: ScAddress; bKeyboard: boolean } | null = null;
   /** The note being edited (ScViewFunc::EditNote, FuText's text edit of the caption) and its text. */
@@ -404,6 +406,7 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
   }
 
   protected installDocument(doc: ScDocShell): void {
+    this.drawShape = null;
     this.noteEdit = null;
     this.noteOverlay = null;
     this.edit = null;
@@ -420,6 +423,8 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
       this.edits++;
       if (this.sessionBase) { this.pendingAutoVersion = this.sessionBase; this.sessionBase = null; }
       this.copySource = null;
+      // objects deleted (by undo, or with their cells) are no longer marked
+      this.view.GetScDrawView().CheckMarked();
       if (this.view.GetViewData().IsPagebreakMode()) this.view.UpdatePageBreakData();
       this.scheduleSave();
       this.notify();

@@ -1,14 +1,24 @@
 // SPDX-License-Identifier: MPL-2.0
 // @upstream sc/source/filter/excel/xeescher.cxx partial
+// @upstream sc/source/filter/xcl97/xcl97rec.cxx partial
 // XclExpComments: the notes of a sheet as the comments part (authors sorted, as upstream) and the
 // legacy VML drawing with one note shape per comment that Excel needs to show them (VmlCommentExporter
-// in oox/source/export/vmlexport.cxx, reduced to the shape, its anchor and visibility). The other
-// drawing objects of xeescher.cxx are not exported (they are not in the model); the note's date
-// has no place in the format.
+// in oox/source/export/vmlexport.cxx, reduced to the shape, its anchor and visibility), and the
+// drawing part of the sheet's drawing objects (XclObjAny::SaveXml with WriteFromTo and GetEditAs,
+// XclExpImgData for pictures, oox's ShapeExport reduced to preset or own geometry, solid fill,
+// outline, flips, rotation and plain text). The note's date has no place in the format; charts,
+// OLE objects, controls, line ends and text formatting are not written.
 import { escapeXml } from '../../../../xmloff/source/core/xmlparse.ts';
 import type { ScPostIt } from '../../core/data/postit.ts';
 import { FormatOoxAddress } from '../oox/addressconverter.ts';
 import { WriteText } from './xecontent.ts';
+import type { ScDocument } from '../../core/data/document.ts';
+import { ScAnchorType, ScDrawLayer } from '../../core/data/drwlayer.ts';
+import { Rectangle } from '../../../../tools/source/generic/gen.ts';
+import type { SdrObject } from '../../../../svx/source/svdraw/svdobj.ts';
+import { GetCustomShapeContent, GetOOXMLPresetGeometry } from '../../../../svx/source/customshapes/EnhancedCustomShapeGeometry.ts';
+import { WriteCustGeom } from '../../../../oox/source/drawingml/customshapegeometry.ts';
+import { ShapePaths } from '../../../../svx/source/sdr/primitive2d/sdrcustomshapeprimitive2d.ts';
 
 export interface XclExpNote { nCol: number; nRow: number; pNote: ScPostIt }
 
@@ -37,4 +47,94 @@ export function SaveCommentsVml(aNotes: XclExpNote[], nDrawing: number): string 
       + `<x:Row>${n.nRow}</x:Row><x:Column>${n.nCol}</x:Column>${n.pNote.IsCaptionShown() ? '<x:Visible/>' : ''}</x:ClientData></v:shape>`;
   });
   return `${s}</xml>`;
+}
+
+// ---- the drawing objects (XclExpObjectManager, XclObjAny::SaveXml, XclExpImgData) ----
+
+/** A picture of the drawing part: its bytes and the media part's extension. */
+export interface XclExpMedia { aData: Uint8Array; aExt: string; aMime: string }
+
+const EXT_BY_MIME: Record<string, string> = {
+  'image/png': 'png', 'image/jpeg': 'jpeg', 'image/gif': 'gif', 'image/svg+xml': 'svg', 'image/bmp': 'bmp',
+  'image/tiff': 'tiff', 'image/webp': 'webp', 'image/x-wmf': 'wmf', 'image/x-emf': 'emf',
+};
+const emu = (nHmm: number) => Math.round(nHmm * 360);
+const color = (c: string) => c.replace(/^#/, '').toUpperCase();
+
+/**
+ * XclObjAny::WriteFromTo: the cell and offset (EMU) of a rectangle's corner, from the cell it is in
+ * (ScDocument::GetRange) to the one of its bottom right corner.
+ */
+function WriteFromTo(rDoc: ScDocument, nTab: number, aLocation: Rectangle): string {
+  const aRange = rDoc.GetRange(nTab, aLocation);
+  const aStart = rDoc.GetMMRect(aRange.aStart.Col(), aRange.aStart.Row(), aRange.aStart.Col(), aRange.aStart.Row(), nTab);
+  const aEnd = rDoc.GetMMRect(aRange.aEnd.Col(), aRange.aEnd.Row(), aRange.aEnd.Col(), aRange.aEnd.Row(), nTab);
+  const vertex = (tag: string, nCol: number, nColOff: number, nRow: number, nRowOff: number) =>
+    `<xdr:${tag}><xdr:col>${nCol}</xdr:col><xdr:colOff>${Math.max(0, emu(nColOff))}</xdr:colOff><xdr:row>${nRow}</xdr:row><xdr:rowOff>${Math.max(0, emu(nRowOff))}</xdr:rowOff></xdr:${tag}>`;
+  return vertex('from', aRange.aStart.Col(), aLocation.Left() - aStart.Left(), aRange.aStart.Row(), aLocation.Top() - aStart.Top())
+    + vertex('to', aRange.aEnd.Col(), aLocation.Right() + 1 - aEnd.Left(), aRange.aEnd.Row(), aLocation.Bottom() + 1 - aEnd.Top());
+}
+
+/** GetEditAs: the anchor's editAs for the object's anchor type. */
+function GetEditAs(pObj: SdrObject): string {
+  switch (ScDrawLayer.GetAnchorType(pObj)) {
+    case ScAnchorType.SCA_CELL: return 'oneCell';
+    case ScAnchorType.SCA_CELL_RESIZE: return 'twoCell';
+    default: return 'absolute';
+  }
+}
+
+/**
+ * The drawing part of a sheet (xdr:wsDr) with a twoCellAnchor per object: pictures as xdr:pic
+ * (their media through fnMedia, which gives the relation id), shapes as xdr:sp with their preset
+ * or own geometry (ShapeExport::WriteCustomShape), fill, outline, flips, rotation and text.
+ * Null when the sheet has no objects.
+ */
+export function SaveDrawingXml(rDoc: ScDocument, nTab: number, fnMedia: (m: XclExpMedia) => string): string | null {
+  const pPage = rDoc.GetDrawLayer()?.GetPage(nTab);
+  if (!pPage || !pPage.GetObjCount()) return null;
+  rDoc.SetDrawPageSize(nTab);
+  let s = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">';
+  let nId = 0;
+  for (const pObj of pPage) {
+    const id = ++nId + 1;
+    const aSnap = pObj.GetSnapRect();
+    const cNvPr = `<xdr:cNvPr id="${id}" name="${escapeXml(pObj.GetName() || (pObj.mpGraphic ? `Image ${nId}` : `Shape ${nId}`))}"${pObj.GetDescription() ? ` descr="${escapeXml(pObj.GetDescription())}"` : ''}${pObj.GetTitle() ? ` title="${escapeXml(pObj.GetTitle())}"` : ''}${pObj.IsVisible() ? '' : ' hidden="1"'}/>`;
+    let shapeXml: string;
+    const g = pObj.mpGraphic;
+    if (g) {
+      const aExt = EXT_BY_MIME[g.maMimeType] ?? 'png';
+      const rid = fnMedia({ aData: g.maData, aExt, aMime: g.maMimeType });
+      shapeXml = `<xdr:pic><xdr:nvPicPr>${cNvPr}<xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>`
+        + `<xdr:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>`
+        + `<xdr:spPr><a:xfrm><a:off x="${emu(aSnap.Left())}" y="${emu(aSnap.Top())}"/><a:ext cx="${emu(aSnap.GetWidth())}" cy="${emu(aSnap.GetHeight())}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic>`;
+    } else if (pObj.mpShape) {
+      const sh = pObj.mpShape;
+      const r = pObj.GetLogicRect();
+      const w = r.GetWidth(), h = r.GetHeight();
+      const bLine = sh.m_sType === 'line';
+      const prst = bLine ? 'line' : GetOOXMLPresetGeometry(sh.m_sType);
+      const names = GetCustomShapeContent(sh.m_sType)?.adjustNames ?? [];
+      const av = sh.m_sType.startsWith('ooxml-') && sh.m_aAdjust ? sh.m_aAdjust.map((v, k) => (v === undefined || !names[k] ? '' : `<a:gd name="${names[k]}" fmla="val ${Math.round(v)}"/>`)).join('') : '';
+      const xf = `${sh.m_nRotate ? ` rot="${Math.round(sh.m_nRotate * 60000)}"` : ''}${sh.m_bFlipH ? ' flipH="1"' : ''}${sh.m_bFlipV ? ' flipV="1"' : ''}`;
+      const fill = !bLine && sh.m_aFill ? `<a:solidFill><a:srgbClr val="${color(sh.m_aFill)}"/></a:solidFill>` : '<a:noFill/>';
+      const ln = sh.m_aLine ? `<a:ln w="${Math.round(sh.m_aLine.width * 635)}"><a:solidFill><a:srgbClr val="${color(sh.m_aLine.color)}"/></a:solidFill></a:ln>` : '<a:ln><a:noFill/></a:ln>';
+      // a shape without an OOXML preset is written as its outline (ShapeExport::WriteCustomPolygon)
+      const own = !bLine && (!!sh.m_aGeometry || (prst === 'rect' && !['rectangle', 'ooxml-rect', 'rect'].includes(sh.m_sType)));
+      const geomXml = own ? WriteCustGeom(ShapePaths(sh, emu(w), emu(h)), emu(w), emu(h)) : `<a:prstGeom prst="${prst}"><a:avLst>${av}</a:avLst></a:prstGeom>`;
+      const anchor = sh.m_eTextVertAdjust === 'top' ? 't' : sh.m_eTextVertAdjust === 'bottom' ? 'b' : 'ctr';
+      const text = pObj.maText ? `<xdr:txBody><a:bodyPr vertOverflow="clip" wrap="square" anchor="${anchor}"/><a:lstStyle/>${pObj.maText.split('\n').map((l) => `<a:p><a:pPr algn="ctr"/>${l ? `<a:r><a:t>${escapeXml(l)}</a:t></a:r>` : ''}</a:p>`).join('')}</xdr:txBody>` : '';
+      const cx = aSnap.Left() + aSnap.GetWidth() / 2, cy = aSnap.Top() + aSnap.GetHeight() / 2;
+      shapeXml = bLine
+        ? `<xdr:cxnSp macro=""><xdr:nvCxnSpPr>${cNvPr}<xdr:cNvCxnSpPr/></xdr:nvCxnSpPr><xdr:spPr><a:xfrm${xf}><a:off x="${emu(cx - w / 2)}" y="${emu(cy - h / 2)}"/><a:ext cx="${emu(w)}" cy="${emu(h)}"/></a:xfrm>${geomXml}${ln}</xdr:spPr></xdr:cxnSp>`
+        : `<xdr:sp macro="" textlink=""><xdr:nvSpPr>${cNvPr}<xdr:cNvSpPr/></xdr:nvSpPr><xdr:spPr><a:xfrm${xf}><a:off x="${emu(cx - w / 2)}" y="${emu(cy - h / 2)}"/><a:ext cx="${emu(w)}" cy="${emu(h)}"/></a:xfrm>${geomXml}${fill}${ln}</xdr:spPr>${text}</xdr:sp>`;
+    } else continue;
+    // the anchor is the unrotated rectangle's (XclObjAny::WriteFromTo for rotated shapes)
+    const r = pObj.mpShape?.m_nRotate ? (() => {
+      const lr = pObj.GetLogicRect(), c = aSnap.Center();
+      return new Rectangle(c.X() - Math.trunc(lr.GetWidth() / 2), c.Y() - Math.trunc(lr.GetHeight() / 2), c.X() - Math.trunc(lr.GetWidth() / 2) + lr.GetWidth() - 1, c.Y() - Math.trunc(lr.GetHeight() / 2) + lr.GetHeight() - 1);
+    })() : aSnap;
+    s += `<xdr:twoCellAnchor editAs="${GetEditAs(pObj)}">${WriteFromTo(rDoc, nTab, r)}${shapeXml}<xdr:clientData/></xdr:twoCellAnchor>`;
+  }
+  return `${s}</xdr:wsDr>`;
 }

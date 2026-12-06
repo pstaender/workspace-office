@@ -14,8 +14,9 @@
 // copies of cells. Kept: cells and attributes, sheets (insert, delete, rename, move, copy),
 // inserting and deleting rows, columns and cells with reference updates, merges, widths and
 // heights, copying to and from clip and undo documents, array formulas, page breaks and the
-// print area (IsPrintEmpty from documen9.cxx; the draw objects it also checks are not modelled). Left out: the draw
-// layer, charts, pivot tables, database ranges, conditional formats, validation, change
+// print area (IsPrintEmpty from documen9.cxx), the drawing layer (documen9.cxx: InitDrawLayer, its pages
+// following the sheets, its objects in the print area, DeleteObjectsInArea; GetRange and GetMMRect
+// from documen3.cxx). Left out: charts, pivot tables, database ranges, conditional formats, validation, change
 // tracking, scenarios, external links, DDE, sheet protection passwords, the
 // edit engine and the threaded/grouped calculation.
 import { EditTextObject } from '../../../../editeng/source/editeng/editobj.ts';
@@ -57,6 +58,8 @@ import { CommentCaptionState, ScPostIt, type NoteEntry } from './postit.ts';
 import { ScFormulaCell, ScMatrixMode, ScRecursionHelper } from './formulacell.ts';
 import type { ScOutlineTable } from './olinetab.ts';
 import { ScTable } from './table.ts';
+import { ScDrawLayer, convertMm100ToTwip, convertTwipToMm100 } from './drwlayer.ts';
+import { Rectangle } from '../../../../tools/source/generic/gen.ts';
 import './table3.ts';
 import './table4.ts';
 
@@ -102,6 +105,7 @@ export class ScDocument {
   maTabs: (ScTable | null)[] = [];
   private pRangeName: ScRangeName | null = null;
   private pDBCollection: ScDBCollection | null = null;
+  private mpDrawLayer: ScDrawLayer | null = null;
   private pValidationList: ScValidationDataList | null = null;
   /** The document global temporary anonymous database range (mpAnonymousDBData). */
   private mpAnonymousDBData: ScDBData | null = null;
@@ -275,6 +279,7 @@ export class ScDocument {
     if (!bValid) return false;
     if (nPos >= nTabCount) {
       this.maTabs.push(new ScTable(this, nTabCount, rName));
+      if (this.mpDrawLayer) this.mpDrawLayer.ScAddPage(nTabCount);
       return true;
     }
     // insert in between: update references first
@@ -287,6 +292,7 @@ export class ScDocument {
     void aRange;
     this.maTabs.splice(nPos, 0, new ScTable(this, nPos, rName));
     for (let i = 0; i < this.maTabs.length; i++) this.maTabs[i]?.SetTab(i);
+    if (this.mpDrawLayer) this.mpDrawLayer.ScAddPage(nPos);
     this.UpdateAnonymousDBTabs();
     this.StartAllListeners();
     this.SetAllFormulasDirty();
@@ -317,6 +323,7 @@ export class ScDocument {
     for (let i = 0; i < this.maTabs.length; i++) if (i !== nTab) this.maTabs[i]?.UpdateDeleteTab(aCxt);
     this.maTabs.splice(nTab, 1);
     for (let i = 0; i < this.maTabs.length; i++) this.maTabs[i]?.SetTab(i);
+    if (this.mpDrawLayer) this.mpDrawLayer.ScRemovePage(nTab);
     this.UpdateAnonymousDBTabs();
     this.StartAllListeners();
     this.SetAllFormulasDirty();
@@ -359,6 +366,7 @@ export class ScDocument {
     const aMoved = this.maTabs.splice(nOldPos, 1)[0]!;
     this.maTabs.splice(nNewPos, 0, aMoved);
     for (let i = 0; i < this.maTabs.length; i++) this.maTabs[i]?.UpdateMoveTab(aCxt, i);
+    if (this.mpDrawLayer) this.mpDrawLayer.ScMovePage(nOldPos, nNewPos);
     this.UpdateAnonymousDBTabs();
     this.StartAllListeners();
     this.SetAllFormulasDirty();
@@ -380,6 +388,7 @@ export class ScDocument {
     pDest.SetTabBgColor(pSrc.GetTabBgColor());
     pDest.SetVisible(pSrc.IsVisible());
     pDest.SetPageStyle(pSrc.GetPageStyle());
+    if (this.mpDrawLayer) this.mpDrawLayer.ScCopyPage(nOldPos, nNewPos);
     // sheet-local names
     if (pSrc.HasRangeName()) pDest.SetRangeName(pSrc.GetRangeName().clone(this));
     // formulas of the copy: relative sheet references move with the sheet
@@ -599,8 +608,121 @@ export class ScDocument {
     return false;
   }
 
-  GetPrintAreaHor(nTab: SCTAB, nStartRow: SCROW, nEndRow: SCROW): { bFound: boolean; rEndCol: SCCOL } { return this.FetchTable(nTab)?.GetPrintAreaHor(nStartRow, nEndRow) ?? { bFound: false, rEndCol: 0 }; }
-  GetPrintAreaVer(nTab: SCTAB, nStartCol: SCCOL, nEndCol: SCCOL, bNotes: boolean): { bFound: boolean; rEndRow: SCROW } { return this.FetchTable(nTab)?.GetPrintAreaVer(nStartCol, nEndCol, bNotes) ?? { bFound: false, rEndRow: 0 }; }
+  GetPrintAreaHor(nTab: SCTAB, nStartRow: SCROW, nEndRow: SCROW): { bFound: boolean; rEndCol: SCCOL } {
+    const r = this.FetchTable(nTab)?.GetPrintAreaHor(nStartRow, nEndRow) ?? { bFound: false, rEndCol: 0 };
+    if (this.mpDrawLayer && this.HasTable(nTab)) {
+      const aDrawRange = new ScRange(0, nStartRow, nTab, this.MaxCol(), nEndRow, nTab);
+      if (this.DrawGetPrintArea(aDrawRange, true, false)) {
+        if (aDrawRange.aEnd.Col() > r.rEndCol) r.rEndCol = aDrawRange.aEnd.Col();
+        r.bFound = true;
+      }
+    }
+    return r;
+  }
+  GetPrintAreaVer(nTab: SCTAB, nStartCol: SCCOL, nEndCol: SCCOL, bNotes: boolean): { bFound: boolean; rEndRow: SCROW } {
+    const r = this.FetchTable(nTab)?.GetPrintAreaVer(nStartCol, nEndCol, bNotes) ?? { bFound: false, rEndRow: 0 };
+    if (this.mpDrawLayer && this.HasTable(nTab)) {
+      const aDrawRange = new ScRange(nStartCol, 0, nTab, nEndCol, this.MaxRow(), nTab);
+      if (this.DrawGetPrintArea(aDrawRange, false, true)) {
+        if (aDrawRange.aEnd.Row() > r.rEndRow) r.rEndRow = aDrawRange.aEnd.Row();
+        r.bFound = true;
+      }
+    }
+    return r;
+  }
+
+  // --- the drawing layer (documen9.cxx) ------------------------------------------------------------
+
+  GetDrawLayer(): ScDrawLayer | null { return this.mpDrawLayer; }
+
+  /** Creates the drawing layer with a page for every sheet (once). */
+  InitDrawLayer(): ScDrawLayer {
+    if (this.mpDrawLayer) return this.mpDrawLayer;
+    this.mpDrawLayer = new ScDrawLayer(this);
+    for (let nTab = 0; nTab < this.GetTableCount(); nTab++) this.mpDrawLayer.ScAddPage(nTab); // always add page, with or without the table
+    return this.mpDrawLayer;
+  }
+
+  /** ScDocument::SetDrawPageSize: the cell anchored objects follow the sheet's widths and heights. */
+  SetDrawPageSize(nTab: SCTAB): void { this.mpDrawLayer?.SetPageSize(nTab); }
+
+  DrawGetPrintArea(rRange: ScRange, bSetHor: boolean, bSetVer: boolean): boolean {
+    if (!this.mpDrawLayer) return false;
+    return this.mpDrawLayer.GetPrintArea(rRange, bSetHor, bSetVer);
+  }
+
+  /** Whether a sheet has drawing objects (HasTabDrawObjects isn't upstream's name; documen9.cxx's HasAnyDraw on a whole sheet). */
+  HasDrawObjects(nTab: SCTAB): boolean { return (this.mpDrawLayer?.GetPage(nTab)?.GetObjCount() ?? 0) > 0; }
+
+  DeleteObjectsInArea(nCol1: SCCOL, nRow1: SCROW, nCol2: SCCOL, nRow2: SCROW, rMark: ScMarkData, bAnchored = false): void {
+    if (!this.mpDrawLayer) return;
+    for (const nTab of rMark.GetSelectedTabs()) if (this.HasTable(nTab)) this.mpDrawLayer.DeleteObjectsInArea(nTab, nCol1, nRow1, nCol2, nRow2, bAnchored);
+  }
+
+  BeginDrawUndo(): void { this.mpDrawLayer?.BeginCalcUndo(); }
+
+  EnsureGraphicNames(): void { this.mpDrawLayer?.EnsureGraphicNames(); }
+
+  /** The cells a rectangle (1/100 mm) covers (GetRange, documen3.cxx). */
+  GetRange(nTab: SCTAB, rMMRect: Rectangle, bHiddenAsZero = true): ScRange {
+    const pTable = this.FetchTable(nTab);
+    if (!pTable) return new ScRange();
+    const aPosRect = new Rectangle(convertMm100ToTwip(rMMRect.Left()), convertMm100ToTwip(rMMRect.Top()), convertMm100ToTwip(rMMRect.Right()), convertMm100ToTwip(rMMRect.Bottom()));
+    const bEmpty = rMMRect.IsEmpty();
+
+    let nSize = 0;
+    let nTwips = aPosRect.Left();
+    let nX1 = 0;
+    for (;;) {
+      const nAdd = pTable.GetColWidth(nX1, bHiddenAsZero);
+      if (nSize + nAdd <= nTwips + 1 && nX1 < this.MaxCol()) { nSize += nAdd; ++nX1; } else break;
+    }
+    let nX2 = nX1;
+    if (!bEmpty) {
+      nTwips = aPosRect.Right();
+      for (;;) {
+        const nAdd = pTable.GetColWidth(nX2, bHiddenAsZero);
+        if (nSize + nAdd < nTwips && nX2 < this.MaxCol()) { nSize += nAdd; ++nX2; } else break;
+      }
+    }
+
+    // the rows by runs of equal height (lcl_AddTwipsWhile)
+    const addWhile = (rTwips: { v: number }, nStopTwips: number, nRow: SCROW, bLessEq: boolean): SCROW => {
+      while (nRow < this.MaxRow()) {
+        const rRange = { nStartRow: nRow, nEndRow: nRow };
+        const nHeight = pTable.GetRowHeight(nRow, bHiddenAsZero, rRange);
+        const pLast = { value: nRow };
+        this.RowHidden(nRow, nTab, null, pLast);
+        const nEnd = Math.min(rRange.nEndRow, pLast.value, this.MaxRow() - 1);
+        const nRows = nEnd - nRow + 1;
+        if (!nHeight) { nRow += nRows; continue; }
+        const fits = (n: number) => (bLessEq ? rTwips.v + n * nHeight <= nStopTwips : rTwips.v + n * nHeight < nStopTwips);
+        if (fits(nRows)) { rTwips.v += nRows * nHeight; nRow += nRows; continue; }
+        let n = Math.max(0, Math.floor((nStopTwips - rTwips.v) / nHeight) - 1);
+        while (n < nRows && fits(n + 1)) n++;
+        rTwips.v += n * nHeight;
+        return nRow + n;
+      }
+      return nRow;
+    };
+    const aSize = { v: 0 };
+    const nY1 = addWhile(aSize, aPosRect.Top() + 1, 0, true);
+    let nY2 = nY1;
+    if (!bEmpty) nY2 = addWhile(aSize, aPosRect.Bottom(), nY1, false);
+
+    return new ScRange(nX1, nY1, nTab, nX2, nY2, nTab);
+  }
+
+  /** The rectangle of a block of cells in 1/100 mm (GetMMRect, documen3.cxx). */
+  GetMMRect(nStartCol: SCCOL, nStartRow: SCROW, nEndCol: SCCOL, nEndRow: SCROW, nTab: SCTAB, bHiddenAsZero = true): Rectangle {
+    if (!this.HasTable(nTab)) return new Rectangle(0, 0, 0, 0);
+    const nLeft = this.GetColOffset(nStartCol, nTab, bHiddenAsZero);
+    const nTop = this.GetRowOffset(nStartRow, nTab, bHiddenAsZero);
+    let nRight = nLeft;
+    for (let i = nStartCol; i <= nEndCol; i++) nRight += this.GetColWidth(i, nTab, bHiddenAsZero);
+    const nBottom = this.GetRowOffset(nEndRow + 1, nTab, bHiddenAsZero);
+    return new Rectangle(convertTwipToMm100(nLeft), convertTwipToMm100(nTop), convertTwipToMm100(nRight), convertTwipToMm100(nBottom));
+  }
   /** ExtendPrintArea: rEndCol extended to the columns overflowing texts reach (measured with pMeasurer). */
   ExtendPrintArea(pMeasurer: TextMeasurer | null, nTab: SCTAB, nStartCol: SCCOL, nStartRow: SCROW, rEndCol: SCCOL, nEndRow: SCROW): SCCOL {
     void nStartCol;
@@ -1561,7 +1683,18 @@ export class ScDocument {
 
   GetCellArea(nTab: SCTAB): { nEndCol: SCCOL; nEndRow: SCROW; bFound: boolean } { return this.FetchTable(nTab)?.GetCellArea() ?? { nEndCol: 0, nEndRow: 0, bFound: false }; }
   GetDataStart(nTab: SCTAB): { nStartCol: SCCOL; nStartRow: SCROW; bFound: boolean } { return this.FetchTable(nTab)?.GetDataStart() ?? { nStartCol: 0, nStartRow: 0, bFound: false }; }
-  GetPrintArea(nTab: SCTAB, bNotes = true): { nEndCol: SCCOL; nEndRow: SCROW; bFound: boolean } { return this.FetchTable(nTab)?.GetPrintArea(bNotes) ?? { nEndCol: 0, nEndRow: 0, bFound: false }; }
+  GetPrintArea(nTab: SCTAB, bNotes = true): { nEndCol: SCCOL; nEndRow: SCROW; bFound: boolean } {
+    const r = this.FetchTable(nTab)?.GetPrintArea(bNotes) ?? { nEndCol: 0, nEndRow: 0, bFound: false };
+    if (this.mpDrawLayer && this.HasTable(nTab)) {
+      const aDrawRange = new ScRange(0, 0, nTab, this.MaxCol(), this.MaxRow(), nTab);
+      if (this.DrawGetPrintArea(aDrawRange, true, true)) {
+        if (aDrawRange.aEnd.Col() > r.nEndCol) r.nEndCol = aDrawRange.aEnd.Col();
+        if (aDrawRange.aEnd.Row() > r.nEndRow) r.nEndRow = aDrawRange.aEnd.Row();
+        r.bFound = true;
+      }
+    }
+    return r;
+  }
   GetLastDataRow(nTab: SCTAB, nCol1: SCCOL, nCol2: SCCOL, nLastRow: SCROW): SCROW { return this.FetchTable(nTab)?.GetLastDataRow(nCol1, nCol2, nLastRow) ?? -1; }
   /** The contiguous data area around a block (for sort and autofill). */
   GetDataArea(nTab: SCTAB, nStartCol: SCCOL, nStartRow: SCROW, nEndCol: SCCOL, nEndRow: SCROW, bIncludeOld: boolean, bOnlyDown: boolean): { nStartCol: SCCOL; nStartRow: SCROW; nEndCol: SCCOL; nEndRow: SCROW } {
@@ -1689,6 +1822,14 @@ export class ScDocument {
       this.pDBCollection.UpdateReference(rCxt.meMode, r.aStart.Col(), r.aStart.Row(), r.aStart.Tab(), r.aEnd.Col(), r.aEnd.Row(), r.aEnd.Tab(), rCxt.mnColDelta, rCxt.mnRowDelta, rCxt.mnTabDelta);
     }
     for (const t of this.maTabs) t?.UpdateReference(rCxt, pUndoDoc);
+    // ScTable::UpdateDrawRef: the drawing objects' anchors in the moved block
+    if (this.mpDrawLayer && rCxt.meMode === UpdateRefMode.URM_INSDEL) {
+      const r = rCxt.maRange;
+      for (let t = r.aStart.Tab(); t <= r.aEnd.Tab(); t++) this.mpDrawLayer.MoveArea(t, r.aStart.Col(), r.aStart.Row(), r.aEnd.Col(), r.aEnd.Row(), rCxt.mnColDelta, rCxt.mnRowDelta);
+    } else if (this.mpDrawLayer && rCxt.meMode === UpdateRefMode.URM_MOVE) {
+      const r = rCxt.maRange;
+      for (let t = r.aStart.Tab(); t <= r.aEnd.Tab(); t++) this.mpDrawLayer.MoveArea(t, r.aStart.Col() - rCxt.mnColDelta, r.aStart.Row() - rCxt.mnRowDelta, r.aEnd.Col() - rCxt.mnColDelta, r.aEnd.Row() - rCxt.mnRowDelta, rCxt.mnColDelta, rCxt.mnRowDelta);
+    }
   }
 
   /**

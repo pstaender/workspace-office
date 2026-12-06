@@ -153,7 +153,7 @@ export interface XclExpSheetResult { xml: string; hyperlinkRels: string[]; notes
 
 /** The worksheet part (without the closing legacyDrawing, which the caller inserts). */
 export function SaveCellTableXml(rDoc: ScDocument, nTab: number, rXF: XclExpXFBuffer, rSst: XclExpSst,
-  aHeadXml: { sheetPr: string; sheetViews: string; afterData: string; page: string }, nNotesRel: string | null): XclExpSheetResult {
+  aHeadXml: { sheetPr: string; sheetViews: string; afterData: string; page: string; drawingRel?: string }, nNotesRel: string | null): XclExpSheetResult {
   const pTab = rDoc.FetchTable(nTab)!;
   const nMaxCol = rDoc.MaxCol(), nMaxRow = rDoc.MaxRow();
   const pDefPattern = rDoc.GetDefPattern();
@@ -294,6 +294,7 @@ export function SaveCellTableXml(rDoc: ScDocument, nTab: number, rXF: XclExpXFBu
     + (aMerged.length ? `<mergeCells count="${aMerged.length}">${aMerged.map((r) => `<mergeCell ref="${r}"/>`).join('')}</mergeCells>` : '')
     + hyperlinks
     + aHeadXml.page
+    + (aHeadXml.drawingRel ? `<drawing r:id="${aHeadXml.drawingRel}"/>` : '')
     + (nNotesRel && aNotes.length ? `<legacyDrawing r:id="${nNotesRel}"/>` : '')
     + '</worksheet>';
   return { xml, hyperlinkRels, notes: aNotes };

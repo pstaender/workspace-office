@@ -8,6 +8,7 @@
 // single page sheets, rendering a selection to a graphic, the PDF bookmarks, notes, hyperlinks and
 // media shapes, the drawing layer, and the print dialog's paper size.
 import { ScRange, type SCTAB } from '../../../inc/address.ts';
+import type { SdrGraphic } from '../../../../svx/source/svdraw/svdobj.ts';
 import { ScMarkData } from '../../../inc/markdata.ts';
 import { ScPrintOptions } from '../../../inc/printopt.ts';
 import { ScRangeList } from '../../../inc/rangelst.ts';
@@ -26,6 +27,8 @@ export interface ScRenderOptions {
   aSelectedTabs: SCTAB[];
   /** The view's selection for "selected cells": the marked range (null: the cursor only). */
   aSelection: ScRange | null;
+  /** The images of graphics on the device (the renderer's graphic provider). */
+  fnGraphic?: (g: SdrGraphic) => CanvasImageSource | null;
 }
 
 export class ScModelObj {
@@ -150,6 +153,7 @@ export class ScModelObj {
     const nTabStart = this.pPrintFuncCache!.GetTabStart(nTab);
 
     const pPrintFunc = this.MakeFunc(pDev, nTab, p.aMark, p.aStatus, nTotalPages);
+    pPrintFunc.fnGraphic = rOptions.fnGraphic;
     const nDisplayStart = this.pPrintFuncCache!.GetDisplayStart(nTab);
     pPrintFunc.DoPrint(PageRange(nRenderer + 1), nTabStart, nDisplayStart, true);
     if (!this.m_pPrintState || this.m_pPrintState.nPrintTab !== nTab || nRenderer === nTabStart) this.m_pPrintState = pPrintFunc.GetPrintState();

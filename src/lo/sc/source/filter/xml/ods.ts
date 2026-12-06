@@ -26,9 +26,9 @@
 // (meta.xml), the view settings (settings.xml, ScViewData's names) and the database ranges with
 // their AutoFilter and filter (xmldrani.ts), validity (xmlcvali.ts), conditional formats of cell
 // value and formula conditions (xmlcondformat.ts), and the outline groups of rows and columns
-// (table:table-row-group, table:table-column-group), and document (structure) protection. Not
-// supported and reported
-// in `lost`: charts, images, drawing objects, form controls, colour scales, data bars and icon sets,
+// (table:table-row-group, table:table-column-group), document (structure) protection, and the
+// drawing objects with their pictures (XMLTableShapeImportHelper.ts). Not supported and reported
+// in `lost`: charts, form controls and the drawing objects that file lists, colour scales, data bars and icon sets,
 // pivot tables, scenarios, tracked
 // changes, linked sheets and DDE links, label ranges, sparklines and macros.
 // The column default cell styles are applied to the cells, the export writes each cell's style
@@ -64,6 +64,8 @@ import { ScDocShell } from '../../ui/docshell/docsh.ts';
 import { ScDocProtection, ScPassHashHelper, ScPasswordHash, ScTableProtection, ScTableProtectionOption, type ScPassHashProtectable } from '../../../inc/tabprotection.ts';
 import { Base64Decode } from '../../../../package/source/manifest/ManifestImport.ts';
 import { Base64Encode } from '../../../../package/source/manifest/ManifestExport.ts';
+import { ExportTableShapes, ImportTableShapes, InsertTableShapes, EXT_BY_MIME, type ScXMLShapeImportContext } from './XMLTableShapeImportHelper.ts';
+import type { SdrGraphic, SdrObject } from '../../../../svx/source/svdraw/svdobj.ts';
 import { ExportCellProperties, ExportHeaderFooter, ExportPageLayout, ExportTextProperties, ImportCellProperties, ImportFontDecls, ImportHeaderFooter, ImportPageLayout, ImportParagraphs, ImportTextProperties, ExportParagraphs, ScXMLFontCollector } from './xmlstyle.ts';
 
 /** ScSplitMode */
@@ -362,7 +364,8 @@ function hasScripts(root: XmlElement | undefined): boolean {
  * ScXMLImport over the parsed streams: `styles` and `content` are office:document-styles and
  * office:document-content (or both the office:document of a flat file).
  */
-function ImportDocument(styles: XmlElement | undefined, content: XmlElement | undefined, meta: XmlElement | undefined, settings: XmlElement | undefined, lost: Set<string>): { sh: ScDocShell; viewSettings?: ScViewSettings } {
+function ImportDocument(styles: XmlElement | undefined, content: XmlElement | undefined, meta: XmlElement | undefined, settings: XmlElement | undefined, lost: Set<string>,
+  picture: (sHref: string) => Uint8Array | null = () => null): { sh: ScDocShell; viewSettings?: ScViewSettings } {
   const doc = new ScDocument();
   const sh = new ScDocShell(doc);
   // ScDocShell's constructor makes "Sheet1" for a new document; a loaded one has the file's sheets.
@@ -417,11 +420,22 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
   const rowStyle = new Map<string, { height?: number; optimal?: boolean; breakBefore?: boolean }>();
   const tableStyle = new Map<string, { display?: boolean; master?: string; tabColor?: string | null; rtl?: boolean }>();
   const textStyles = new Map<string, EditCharAttribs>();
+  // The graphic styles of the shapes (named and automatic), and the graphic family's default style.
+  const graphicStyles = new Map<string, XmlElement>();
+  let graphicDefault: XmlElement | undefined;
+  for (const e of childElements(officeStyles ?? EMPTY_EL)) {
+    if (e.attrs.get('style:family') !== 'graphic') continue;
+    if (e.name === 'style:default-style') graphicDefault = e;
+    else if (e.name === 'style:style') graphicStyles.set(e.attrs.get('style:name')!, e);
+  }
   for (const root of [child(styles, 'office:automatic-styles'), child(content, 'office:automatic-styles')]) {
     for (const e of childElements(root ?? EMPTY_EL)) {
       if (e.name !== 'style:style') continue;
       const name = e.attrs.get('style:name')!;
       switch (e.attrs.get('style:family')) {
+        case 'graphic':
+          graphicStyles.set(name, e);
+          break;
         case 'table-cell': {
           if (childElements(e).some((c) => c.name === 'style:map')) bStyleMaps = true;
           autoCell.set(name, { items: ImportCellProperties(e, fonts), parent: e.attrs.get('style:parent-style-name'), dataStyle: e.attrs.get('style:data-style-name') });
@@ -568,6 +582,18 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
   });
   const pendingFormulas: { aPos: ScAddress; f: string; result: number | string | null; err?: FormulaError; nMatCols: number; nMatRows: number; cellEl: XmlElement }[] = [];
   const merges: ScRange[] = [];
+  // XMLTableShapeImportHelper: the shapes of each sheet, put on its page when the sheet is read
+  const shapeCxt: ScXMLShapeImportContext = {
+    doc, lost, picture,
+    graphicProp: (sStyle, sKey) => {
+      for (let e = sStyle ? graphicStyles.get(sStyle) : undefined, n = 0; e && n < 20; e = graphicStyles.get(e.attrs.get('style:parent-style-name') ?? ''), n++) {
+        const v = child(e, 'style:graphic-properties')?.attrs.get(sKey);
+        if (v !== undefined) return v;
+      }
+      return graphicDefault ? child(graphicDefault, 'style:graphic-properties')?.attrs.get(sKey) : undefined;
+    },
+  };
+  let tableShapes: { obj: SdrObject; z: number }[] = [];
   const localNames: { nTab: SCTAB; el: XmlElement }[] = [];
   const condFormats: { nTab: SCTAB; el: XmlElement }[] = [];
   const nMaxCol = doc.MaxCol(), nMaxRow = doc.MaxRow();
@@ -683,7 +709,7 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
     if (nRowHeaderStart >= 0) doc.SetRepeatRowRange(nTab, new ScRange(0, nRowHeaderStart, nTab, nMaxCol, nRowHeaderEnd, nTab));
     for (const e of childElements(t)) {
       switch (e.name) {
-        case 'table:shapes': ReportShapes(e, lost); break;
+        case 'table:shapes': ImportTableShapes(shapeCxt, childElements(e), nTab, null, tableShapes); break;
         case 'table:named-expressions': localNames.push({ nTab, el: e }); break;
         case 'calcext:conditional-formats': condFormats.push({ nTab, el: e }); break;
         case 'table:scenario': lost.add('Scenarios'); break;
@@ -694,18 +720,9 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
         default: break;
       }
     }
+    InsertTableShapes(doc, nTab, tableShapes);
+    tableShapes = [];
   });
-
-  function ReportShapes(e: XmlElement, out: Set<string>): void {
-    for (const s of childElements(e)) {
-      if (s.name === 'draw:frame') {
-        const kids = childElements(s);
-        if (kids.some((k) => k.name === 'draw:object' || k.name === 'draw:object-ole')) out.add('Charts and embedded objects');
-        else if (kids.some((k) => k.name === 'draw:image')) out.add('Images');
-        else out.add('Drawing objects');
-      } else if (s.name.startsWith('draw:')) out.add(s.name === 'draw:control' ? 'Form controls' : 'Drawing objects');
-    }
-  }
 
   function ImportCell(c: CellXml, nTab: SCTAB): void {
     const el = c.el;
@@ -719,7 +736,7 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
     }
     const kids = childElements(el);
     for (const k of kids) {
-      if (k.name.startsWith('draw:')) ReportShapes({ name: '', attrs: new Map(), children: [k] }, lost);
+      if (k.name.startsWith('draw:')) ImportTableShapes(shapeCxt, [k], nTab, new ScAddress(c.nCol, c.nRow, nTab), tableShapes);
       else if (k.name === 'table:detective') lost.add('Detective marks');
       else if (k.name === 'table:cell-range-source') lost.add('Linked sheets');
     }
@@ -900,7 +917,7 @@ export async function ImportODS(bytes: Uint8Array, bRepairPackage = false): Prom
   try { settings = files.has('settings.xml') ? child(parseXml(decodeXml(files.get('settings.xml')!)), 'office:document-settings') : undefined; } catch { settings = undefined; }
   const lost = new Set<string>();
   if ([...files.keys()].some((k) => k.startsWith('Basic/') && k.endsWith('.xml') && !k.endsWith('script-lc.xml') && !k.endsWith('dialog-lc.xml'))) lost.add('Macros');
-  const { sh, viewSettings } = ImportDocument(styles, content, meta, settings, lost);
+  const { sh, viewSettings } = ImportDocument(styles, content, meta, settings, lost, (sHref) => files.get(sHref) ?? null);
   const template = decodeXml(files.get('mimetype') ?? new Uint8Array()).trim() === MIME_TEMPLATE;
   sh.SetUnmodified();
   return { doc: sh, lost: [...lost], storage: files, template, viewSettings };
@@ -953,10 +970,10 @@ function DaysToDuration(f: number): string {
 /** A number as ODF writes it (rtl::math::doubleToUString with the maximum precision). */
 const NumberText = (f: number): string => (Number.isInteger(f) ? String(f) : String(Number(f.toPrecision(17)) === f ? f : f));
 
-interface ExportParts { content: string; styles: string; meta: string; settings: string; mime: string; fontDecls: string; stylesBody: string; autoStylesStyles: string; masterStyles: string; contentAuto: string; body: string; settingsBody: string }
+interface ExportParts { pictures: ZipEntry[]; content: string; styles: string; meta: string; settings: string; mime: string; fontDecls: string; stylesBody: string; autoStylesStyles: string; masterStyles: string; contentAuto: string; body: string; settingsBody: string }
 
 /** ScXMLExport: the parts of the document's streams. */
-function ExportDocument(sh: ScDocShell, bTemplate: boolean, viewSettings: ScViewSettings | undefined): ExportParts {
+function ExportDocument(sh: ScDocShell, bTemplate: boolean, viewSettings: ScViewSettings | undefined, bFlat = false): ExportParts {
   const doc = sh.GetDocument();
   const pool = doc.GetStyleSheetPool();
   const fonts = new ScXMLFontCollector();
@@ -1047,6 +1064,30 @@ function ExportDocument(sh: ScDocShell, bTemplate: boolean, viewSettings: ScView
       + '</style:master-page>';
   });
 
+  // The shapes' automatic graphic styles ("gr1", …) and their pictures (Pictures/, embedded in flat XML).
+  const graphicStyles = new Map<string, string>();
+  const pictures: ZipEntry[] = [];
+  const picturePaths = new Map<SdrGraphic, string>();
+  const shapeCxt = {
+    doc,
+    graphicStyle: (sProps: string): string => {
+      let n = graphicStyles.get(sProps);
+      if (!n) { n = `gr${graphicStyles.size + 1}`; graphicStyles.set(sProps, n); contentAuto += `<style:style style:name="${n}" style:family="graphic"><style:graphic-properties ${sProps}/></style:style>`; }
+      return n;
+    },
+    picture: (pObj: SdrObject): string | null => {
+      const g = pObj.mpGraphic;
+      if (!g || bFlat) return null;
+      let path = picturePaths.get(g);
+      if (!path) {
+        path = `Pictures/${pictures.length + 1}.${EXT_BY_MIME[g.maMimeType] ?? 'bin'}`;
+        picturePaths.set(g, path);
+        pictures.push({ name: path, data: g.maData });
+      }
+      return path;
+    },
+  };
+
   const colStyles = new Map<number, string>();
   const colStyle = (w: number, bBreak = false): string => {
     const k = w + (bBreak ? 0.5 : 0);
@@ -1106,7 +1147,7 @@ function ExportDocument(sh: ScDocShell, bTemplate: boolean, viewSettings: ScView
   const meta = `${head}<office:document-meta ${NS}>${metaBody}</office:document-meta>`;
   const settingsBody = `<office:settings>${viewSettings ? WriteViewSettings(viewSettings) : ''}<config:config-item-set config:name="ooo:configuration-settings">${configItem('ApplyUserData', sh.m_bUseUserData)}${configItem('SaveVersionOnClose', sh.m_bSaveVersionOnClose)}</config:config-item-set></office:settings>`;
   const settings = `${head}<office:document-settings ${NS}>${settingsBody}</office:document-settings>`;
-  return { content, styles, meta, settings, mime, fontDecls, stylesBody, autoStylesStyles: stylesAuto, masterStyles: masterPages, contentAuto: contentAutoAll, body: bodyXml, settingsBody };
+  return { pictures, content, styles, meta, settings, mime, fontDecls, stylesBody, autoStylesStyles: stylesAuto, masterStyles: masterPages, contentAuto: contentAutoAll, body: bodyXml, settingsBody };
 
   /** ScXMLExport::WriteNamedRange */
   function WriteNamedRange(pRangeName: ScRangeName): string {
@@ -1162,6 +1203,16 @@ function ExportDocument(sh: ScDocShell, bTemplate: boolean, viewSettings: ScView
         r = end + 1;
       }
     }
+    // ScXMLExport::WriteTableShapes and the cells' shapes (ScMyShapesContainer): their cells are part of the area
+    const aShapes = ExportTableShapes(shapeCxt, nTab);
+    const aShapeRows: number[] = [];
+    for (const k of aShapes.aCellShapes.keys()) {
+      const [c, r] = k.split(',').map(Number) as [number, number];
+      nLastCol = Math.max(nLastCol, c);
+      nLastRow = Math.max(nLastRow, r);
+      aShapeRows.push(r);
+    }
+    aShapeRows.sort((a, b) => a - b);
     let s = `<table:table table:name="${escapeXml(doc.GetName(nTab) ?? '')}" table:style-name="${tableStyle(nTab)}"`;
     const pProtect = doc.IsTabProtected(nTab) ? doc.GetTabProtection(nTab) : null;
     if (pProtect) s += ' table:protected="true"' + ProtectionKeyXml(pProtect);
@@ -1172,6 +1223,7 @@ function ExportDocument(sh: ScDocShell, bTemplate: boolean, viewSettings: ScView
     }
     s += '>';
     if (pProtect) s += TableProtectionXml(pProtect);
+    s += aShapes.sTableShapes;
     // Columns (ScXMLExport::ExportColumns): runs of equal width and visibility.
     const repCols = doc.GetRepeatColRange(nTab);
     const colXml = (c1: SCCOL, c2: SCCOL): string => {
@@ -1226,6 +1278,10 @@ function ExportDocument(sh: ScDocShell, bTemplate: boolean, viewSettings: ScView
         const bBreak = pTable.HasRowManualBreak(r);
         const nNextBreak = pTable.GetNextManualBreak(r + 1);
         if (nNextBreak >= 0) end = Math.min(end, nNextBreak - 1);
+        // a row with a cell's shapes is written by itself
+        if (aShapeRows.includes(r)) bData = true;
+        const nNextShape = aShapeRows.find((n) => n > r);
+        if (nNextShape !== undefined) end = Math.min(end, nNextShape - 1);
         if (bData || bBreak) end = r;
         const style = rowStyle(h, !bManual, bBreak);
         const cellsXml = CellsXml(r, nCellCols);
@@ -1259,8 +1315,11 @@ function ExportDocument(sh: ScDocShell, bTemplate: boolean, viewSettings: ScView
       const flush = () => { if (prevCount) out += prevCount > 1 ? prev.replace(/^<table:(table|covered-table)-cell/, (m) => `${m} table:number-columns-repeated="${prevCount}"`) : prev; prevCount = 0; };
       for (let c = 0; c <= nLast; c++) {
         const col = c < cols.length ? cols[c]! : null;
-        const xml = col ? CellXml(new ScAddress(c, nRow, nTab), col.GetPattern(nRow)) : '<table:table-cell/>';
-        if (xml === prev && !/office:value-type|table:formula|office:annotation|spanned/.test(xml)) prevCount++;
+        let xml = col ? CellXml(new ScAddress(c, nRow, nTab), col.GetPattern(nRow)) : '<table:table-cell/>';
+        // the cell's shapes, after its content (ScXMLExport::WriteCell's WriteShapes)
+        const sShapes = aShapes.aCellShapes.get(`${c},${nRow}`);
+        if (sShapes) xml = /\/>$/.test(xml) ? xml.replace(/^<(table:(?:covered-)?table-cell)([^>]*)\/>$/, `<$1$2>${sShapes}</$1>`) : xml.replace(/(<\/table:(?:covered-)?table-cell>)$/, `${sShapes}$1`);
+        if (xml === prev && !/office:value-type|table:formula|office:annotation|spanned|<draw:/.test(xml)) prevCount++;
         else { flush(); prev = xml; prevCount = 1; }
       }
       flush();
@@ -1377,8 +1436,9 @@ function cellOnly(s: ScItemSet): ScItemSet {
 export async function ExportODS(sh: ScDocShell, extra: readonly ZipEntry[] = [], bTemplate = false, viewSettings?: ScViewSettings): Promise<Uint8Array> {
   const p = ExportDocument(sh, bTemplate, viewSettings);
   const enc = new TextEncoder();
+  extra = [...p.pictures, ...extra];
   const head = '<?xml version="1.0" encoding="UTF-8"?>';
-  const manifest = `${head}<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:version="1.3" manifest:media-type="${p.mime}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="settings.xml" manifest:media-type="text/xml"/>${extra.map((e) => `<manifest:file-entry manifest:full-path="${escapeXml(e.name)}" manifest:media-type="${e.name.endsWith('.png') ? 'image/png' : e.name.endsWith('.xml') ? 'text/xml' : ''}"/>`).join('')}</manifest:manifest>`;
+  const manifest = `${head}<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:version="1.3" manifest:media-type="${p.mime}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="settings.xml" manifest:media-type="text/xml"/>${extra.map((e) => `<manifest:file-entry manifest:full-path="${escapeXml(e.name)}" manifest:media-type="${PictureMime(e.name) ?? (e.name.endsWith('.xml') ? 'text/xml' : '')}"/>`).join('')}</manifest:manifest>`;
   return writeZip([
     { name: 'mimetype', data: enc.encode(p.mime), store: true }, // ODF requires it first and uncompressed
     { name: 'content.xml', data: enc.encode(p.content) },
@@ -1390,9 +1450,15 @@ export async function ExportODS(sh: ScDocShell, extra: readonly ZipEntry[] = [],
   ]);
 }
 
+/** A package file's image MIME type by its extension. */
+function PictureMime(sName: string): string | undefined {
+  const ext = /\.([a-z0-9]+)$/i.exec(sName)?.[1]?.toLowerCase();
+  return Object.entries(EXT_BY_MIME).find(([, e]) => e === ext)?.[0] ?? (ext === 'jpeg' ? 'image/jpeg' : undefined);
+}
+
 /** The document as a flat OpenDocument spreadsheet (.fods). */
 export function ExportFODS(sh: ScDocShell, viewSettings?: ScViewSettings): string {
-  const p = ExportDocument(sh, false, viewSettings);
+  const p = ExportDocument(sh, false, viewSettings, true);
   const meta = sh.m_xDocProps.Write();
   return `<?xml version="1.0" encoding="UTF-8"?><office:document ${NS} office:mimetype="${p.mime}">${meta}${p.settingsBody}${p.fontDecls}<office:styles>${p.stylesBody}</office:styles><office:automatic-styles>${p.autoStylesStyles}${p.contentAuto}</office:automatic-styles><office:master-styles>${p.masterStyles}</office:master-styles>${p.body}</office:document>`;
 }

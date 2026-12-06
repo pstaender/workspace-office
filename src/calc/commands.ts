@@ -28,6 +28,7 @@ import { SMALL_COMMANDS } from './smallcommands.ts';
 import { PROTECT_COMMANDS } from './protectcommands.ts';
 import { SPELL_COMMANDS } from './spellcommands.ts';
 import { HYPERLINK_COMMANDS } from './hyperlinkcommands.ts';
+import { DRAW_COMMANDS } from './drawcommands.ts';
 
 export type Command = ShellCommand<Controller>;
 
@@ -473,6 +474,7 @@ export const COMMANDS: CommandTable<Controller> = {
   ...PROTECT_COMMANDS,
   ...SPELL_COMMANDS,
   ...HYPERLINK_COMMANDS,
+  ...DRAW_COMMANDS,
   // View
   '.uno:ToggleSheetGrid': {
     exec: (c) => { const v = c.view.GetViewData(); v.SetShowGrid(!v.IsGridMode()); c.notify(); },
