@@ -67,7 +67,7 @@ styles; sort; find and replace; the status bar's selection functions; database r
 Select Range; Excel's tables open as named database ranges, and structured references to them such as
 `Table1[[#This Row],[Price]]` are calculated), AutoFilter with its popup (sort, search, values, Top 10, empty and not empty, Standard
 Filter; in ODS and XLSX), the Standard Filter dialog, Reset Filter and the filtered records in the status bar;
-subtotals; Group and Outline (Group, Ungroup, AutoOutline, Remove Outline, Show and Hide Details, the outline
+subtotals; pivot tables (Insert or Edit with the layout dialog and its field dialogs, on a new sheet or in place, Refresh, Delete, the field buttons' popup to filter and sort members, GETPIVOTDATA, with undo; in ODS); Group and Outline (Group, Ungroup, AutoOutline, Remove Outline, Show and Hide Details, the outline
 bars with their level and +/− buttons; in ODS and XLSX); validity (the dialog, the list, input help and error alerts; in ODS and XLSX); comments (insert, edit, show
 and hide one or all, delete, the comment marks and the caption under the mouse, with undo, in ODS
 and XLSX); named ranges and expressions (Manage, Define, Insert with Paste All, Create from

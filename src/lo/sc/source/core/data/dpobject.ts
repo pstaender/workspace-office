@@ -27,6 +27,7 @@ import { ScGeneralFunction } from '../../../inc/generalfunction.ts';
 import { ScDPUtil } from './dputil.ts';
 import { PIVOT_DATA_FIELD, ScDPLabelData, ScDPLabelDataMember, ScPivotField, type ScDPLabelDataVector, type ScPivotFieldVector, type ScPivotParam } from '../../../inc/pivot.ts';
 import { ScDataPilotConversion } from '../../ui/unoobj/dapiuno.ts';
+import { IsNumberFormat as NFIsNumberFormat } from '../../../../svl/source/numbers/zforlist.ts';
 import type { ScDocument } from './document.ts';
 
 /** ScDPLabelData::Member: a member of a dimension as the dialogs see it. */
@@ -780,6 +781,211 @@ export class ScDPObject {
     return aRes[nDataIndex]!;
   }
 
+  /** Parses the string rFilterList (GETPIVOTDATA's old syntax) into the data field name and the
+      filters for GetPivotData. Null when it cannot be parsed. */
+  ParseFilters(rFilterList: string): { rDataFieldName: string; rFilters: DataPilotFieldFilter[]; rFilterFuncs: number[] } | null {
+    // parse the string rFilterList into parameters for GetPivotData
+
+    this.CreateObjects(); // create mxSource if not already done
+
+    let rDataFieldName = '';
+    const rFilters: DataPilotFieldFilter[] = [];
+    const rFilterFuncs: number[] = [];
+
+    const aDataNames: string[] = []; // data fields (source name)
+    const aGivenNames: string[] = []; // data fields (compound name)
+    const aFieldNames: string[] = []; // column/row/data fields
+    const aFieldValueNames: string[][] = [];
+    const aFieldValues: string[][] = [];
+
+    // get all the field and item names
+
+    const xIntDims = this.mxSource!.getDimensions();
+    const nDimCount = xIntDims.getCount();
+    for (let nDim = 0; nDim < nDimCount; nDim++) {
+      const xIntDim = xIntDims.getByIndex(nDim)!;
+      const xDimProp = xIntDim;
+      const bDataLayout = xDimProp.getPropertyValue(SC_UNO_DP_ISDATALAYOUT) === true;
+      const nOrient = (xDimProp.getPropertyValue(SC_UNO_DP_ORIENTATION) as DataPilotFieldOrientation | undefined) ?? DataPilotFieldOrientation.HIDDEN;
+      if (!bDataLayout) {
+        if (nOrient === DataPilotFieldOrientation.DATA) {
+          const { rSourceName: aSourceName, rGivenName: aGivenName } = ScDPOutput.GetDataDimensionNames(xIntDim);
+          aDataNames.push(aSourceName);
+          aGivenNames.push(aGivenName);
+        } else if (nOrient !== DataPilotFieldOrientation.HIDDEN) {
+          // get level names, as in ScDPOutput
+
+          const xHiers = xIntDim.GetHierarchiesObject();
+          let nHierarchy = (xDimProp.getPropertyValue(SC_UNO_DP_USEDHIERARCHY) as number | undefined) ?? 0;
+          if (nHierarchy >= xHiers.getElementNames().length) nHierarchy = 0;
+
+          const xHierSupp = xHiers.getByIndex(nHierarchy);
+          if (xHierSupp) {
+            const xLevels = xHierSupp.GetLevelsObject();
+            const nLevCount = xLevels.getCount();
+            for (let nLev = 0; nLev < nLevCount; nLev++) {
+              const xLevel = xLevels.getByIndex(nLev);
+              if (xLevel) {
+                const xMembers = xLevel.getMembers();
+
+                const aFieldName = xLevel.getName();
+                // getElementNames() and getLocaleIndependentElementNames()
+                // must be consecutive calls to obtain strings in matching order.
+                const aMemberValueNames = xMembers.getElementNames();
+                const aMemberValues = xMembers.getLocaleIndependentElementNames();
+
+                aFieldNames.push(aFieldName);
+                aFieldValueNames.push(aMemberValueNames);
+                aFieldValues.push(aMemberValues);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // compare and build filters
+
+    const nDataFields = aDataNames.length;
+    const nFieldCount = aFieldNames.length;
+
+    let bError = false;
+    let bHasData = false;
+    let aRemaining = rFilterList.replace(/^ +| +$/g, '');
+    while (aRemaining && !bError) {
+      let bUsed = false;
+
+      // look for data field name
+
+      for (let nDataPos = 0; nDataPos < nDataFields && !bUsed; nDataPos++) {
+        let aFound = '';
+        let r = isAtStart(aRemaining, aDataNames[nDataPos]!, false, null);
+        if (r !== null) aFound = aDataNames[nDataPos]!;
+        else {
+          r = isAtStart(aRemaining, aGivenNames[nDataPos]!, false, null);
+          if (r !== null) aFound = aGivenNames[nDataPos]!;
+        }
+
+        if (aFound) {
+          rDataFieldName = aFound;
+          aRemaining = aRemaining.slice(r!);
+          bHasData = true;
+          bUsed = true;
+        }
+      }
+
+      // look for field name
+
+      let aSpecField = '';
+      let bHasFieldName = false;
+      if (!bUsed) {
+        for (let nField = 0; nField < nFieldCount && !bHasFieldName; nField++) {
+          const nMatched = isAtStart(aRemaining, aFieldNames[nField]!, true, null);
+          if (nMatched !== null) {
+            aSpecField = aFieldNames[nField]!;
+            aRemaining = aRemaining.slice(nMatched);
+            aRemaining = aRemaining.replace(/^ +/, '');
+
+            // field name has to be followed by item name in brackets
+            if (aRemaining.startsWith('[')) {
+              bHasFieldName = true;
+              // bUsed remains false - still need the item
+            } else {
+              bUsed = true;
+              bError = true;
+            }
+          }
+        }
+      }
+
+      // look for field item
+
+      if (!bUsed) {
+        let bItemFound = false;
+        let nMatched = 0;
+        let aFoundName = '';
+        let aFoundValueName = '';
+        let aFoundValue = '';
+        const eFunc = { value: ScGeneralFunction.NONE as number };
+        let eFoundFunc: number = ScGeneralFunction.NONE;
+
+        const aQuery = extractAtStart(aRemaining, false, eFunc);
+        const bHasQuery = aQuery !== null;
+        const aQueryValueName = aQuery?.rDequoted ?? '';
+        if (aQuery) nMatched = aQuery.rMatched;
+
+        let aQueryValue = aQueryValueName;
+        if (this.mpTableData) {
+          // Parse possible number from aQueryValueName and format
+          // locale independent as aQueryValue.
+          const r = NFIsNumberFormat(aQueryValueName, 'en-US');
+          if (r) aQueryValue = ScDPCache.GetLocaleIndependentFormattedString(r.value, r.code);
+        }
+
+        for (let nField = 0; nField < nFieldCount; nField++) {
+          // If a field name is given, look in that field only, otherwise in all fields.
+          // aSpecField is initialized from aFieldNames array, so exact comparison can be used.
+          if (!bHasFieldName || aFieldNames[nField] === aSpecField) {
+            const pItemNamesArr = aFieldValueNames[nField]!;
+            const pItemValuesArr = aFieldValues[nField]!;
+            const nItemCount = pItemNamesArr.length;
+            for (let nItem = 0; nItem < nItemCount; nItem++) {
+              let bThisItemFound: boolean;
+              if (bHasQuery) {
+                // First check given value name against both.
+                bThisItemFound = isEqual(aQueryValueName, pItemNamesArr[nItem]!);
+                if (!bThisItemFound && pItemValuesArr[nItem] !== pItemNamesArr[nItem]) bThisItemFound = isEqual(aQueryValueName, pItemValuesArr[nItem]!);
+                if (!bThisItemFound && aQueryValueName !== aQueryValue) {
+                  // Second check locale independent value
+                  // against both.
+                  /* TODO: or check only value string against
+                   * value string, not against the value name? */
+                  bThisItemFound = isEqual(aQueryValue, pItemNamesArr[nItem]!);
+                  if (!bThisItemFound && pItemValuesArr[nItem] !== pItemNamesArr[nItem]) bThisItemFound = isEqual(aQueryValue, pItemValuesArr[nItem]!);
+                }
+              } else {
+                let r = isAtStart(aRemaining, pItemNamesArr[nItem]!, false, eFunc);
+                if (r === null && pItemValuesArr[nItem] !== pItemNamesArr[nItem]) r = isAtStart(aRemaining, pItemValuesArr[nItem]!, false, eFunc);
+                bThisItemFound = r !== null;
+                if (r !== null) nMatched = r;
+              }
+              if (bThisItemFound) {
+                if (bItemFound) bError = true; // duplicate (also across fields)
+                else {
+                  aFoundName = aFieldNames[nField]!;
+                  aFoundValueName = pItemNamesArr[nItem]!;
+                  aFoundValue = pItemValuesArr[nItem]!;
+                  eFoundFunc = eFunc.value;
+                  bItemFound = true;
+                  bUsed = true;
+                }
+              }
+            }
+          }
+        }
+
+        if (bItemFound && !bError) {
+          rFilters.push({ FieldName: aFoundName, MatchValueName: aFoundValueName, MatchValue: aFoundValue });
+          rFilterFuncs.push(eFoundFunc);
+          aRemaining = aRemaining.slice(nMatched);
+        }
+      }
+
+      if (!bUsed) bError = true;
+
+      // remove any number of spaces between entries
+      aRemaining = aRemaining.replace(/^ +/, '');
+    }
+
+    if (!bError && !bHasData && aDataNames.length === 1) {
+      // if there's only one data field, its name need not be specified
+      rDataFieldName = aDataNames[0]!;
+      bHasData = true;
+    }
+
+    return bHasData && !bError ? { rDataFieldName, rFilters, rFilterFuncs } : null;
+  }
+
   IsFilterButton(rPos: ScAddress): boolean {
     this.CreateOutput(); // create mxSource and mpOutput if not already done
 
@@ -1469,4 +1675,203 @@ export class ScDPCollection {
   }
 
   [Symbol.iterator](): Iterator<ScDPObject> { return this.maTables[Symbol.iterator](); }
+}
+
+// ParseFilters' helpers
+
+/** ScGlobal::GetTransliteration().isEqual: case-insensitive. */
+const isEqual = (a: string, b: string): boolean => a.toUpperCase() === b.toUpperCase();
+
+/** nStartPos has to point to opening quote: the dequoted string and the position behind the
+    closing quote, null without a closing quote. */
+function dequote(rSource: string, nStartPos: number): { rEndPos: number; rResult: string } | null {
+  const cQuote = "'";
+
+  if (rSource[nStartPos] === cQuote) {
+    let aBuffer = '';
+    let nPos = nStartPos + 1;
+    const nLen = rSource.length;
+
+    while (nPos < nLen) {
+      const cNext = rSource[nPos]!;
+      if (cNext === cQuote) {
+        if (nPos + 1 < nLen && rSource[nPos + 1] === cQuote) {
+          // double quote is used for an embedded quote
+          aBuffer += cNext; // append one quote
+          ++nPos; // skip the next one
+        } else {
+          // end of quoted string
+          return { rEndPos: nPos + 1, rResult: aBuffer }; // behind closing quote
+        }
+      } else aBuffer += cNext;
+
+      ++nPos;
+    }
+    // no closing quote before the end of the string -> error (bRet still false)
+  }
+
+  return null;
+}
+
+const aFunctions: [string, number][] = [
+  // our names
+  ['Sum', ScGeneralFunction.SUM], ['Count', ScGeneralFunction.COUNT], ['Average', ScGeneralFunction.AVERAGE], ['Max', ScGeneralFunction.MAX],
+  ['Min', ScGeneralFunction.MIN], ['Product', ScGeneralFunction.PRODUCT], ['CountNums', ScGeneralFunction.COUNTNUMS], ['StDev', ScGeneralFunction.STDEV],
+  ['StDevp', ScGeneralFunction.STDEVP], ['Var', ScGeneralFunction.VAR], ['VarP', ScGeneralFunction.VARP],
+  // compatibility names
+  ['Count Nums', ScGeneralFunction.COUNTNUMS], ['StdDev', ScGeneralFunction.STDEV], ['StdDevp', ScGeneralFunction.STDEVP],
+];
+
+/** A function name ("Sum", "Count", ...) at nStartPos: the position behind it (and the spaces after it). */
+function parseFunction(rList: string, nStartPos: number, rFunc: { value: number }): number | null {
+  const nListLen = rList.length;
+  while (nStartPos < nListLen && rList[nStartPos] === ' ') ++nStartPos;
+
+  let bParsed = false;
+  let aFuncStr = '';
+  let nFuncEnd = 0;
+  if (nStartPos < nListLen && rList[nStartPos] === "'") {
+    const r = dequote(rList, nStartPos);
+    if (r) { bParsed = true; nFuncEnd = r.rEndPos; aFuncStr = r.rResult; }
+  } else {
+    nFuncEnd = rList.indexOf(']', nStartPos);
+    if (nFuncEnd >= 0) {
+      aFuncStr = rList.slice(nStartPos, nFuncEnd);
+      bParsed = true;
+    }
+  }
+
+  if (bParsed) {
+    aFuncStr = aFuncStr.replace(/^ +| +$/g, '');
+
+    for (const [pName, eFunc] of aFunctions) {
+      if (aFuncStr.toUpperCase() === pName.toUpperCase()) {
+        rFunc.value = eFunc;
+
+        while (nFuncEnd < nListLen && rList[nFuncEnd] === ' ') ++nFuncEnd;
+        return nFuncEnd;
+      }
+    }
+  }
+
+  return null;
+}
+
+/** A quoted string or a string in brackets at the start of rList: its text and the matched length. */
+function extractAtStart(rList: string, bAllowBracket: boolean, pFunc: { value: number } | null): { rMatched: number; rDequoted: string } | null {
+  let nMatchList = 0;
+  const cFirst = rList[0];
+  let bParsed = false;
+  let rDequoted = '';
+  if (cFirst === "'" || cFirst === '[') {
+    // quoted string or string in brackets must match completely
+
+    let aDequoted = '';
+    let nQuoteEnd = 0;
+
+    if (cFirst === "'") {
+      const r = dequote(rList, 0);
+      if (r) { bParsed = true; nQuoteEnd = r.rEndPos; aDequoted = r.rResult; }
+    } else if (cFirst === '[') {
+      // skip spaces after the opening bracket
+
+      let nStartPos = 1;
+      const nListLen = rList.length;
+      while (nStartPos < nListLen && rList[nStartPos] === ' ') ++nStartPos;
+
+      if (nStartPos < nListLen && rList[nStartPos] === "'") { // quoted within the brackets?
+        const r = dequote(rList, nStartPos);
+        if (r) {
+          nQuoteEnd = r.rEndPos;
+          aDequoted = r.rResult;
+          // after the quoted string, there must be the closing bracket, optionally preceded by spaces,
+          // and/or a function name
+          while (nQuoteEnd < nListLen && rList[nQuoteEnd] === ' ') ++nQuoteEnd;
+
+          // semicolon separates function name
+          if (nQuoteEnd < nListLen && rList[nQuoteEnd] === ';' && pFunc) {
+            const nFuncEnd = parseFunction(rList, nQuoteEnd + 1, pFunc);
+            if (nFuncEnd !== null) nQuoteEnd = nFuncEnd;
+          }
+          if (nQuoteEnd < nListLen && rList[nQuoteEnd] === ']') {
+            ++nQuoteEnd; // include the closing bracket for the matched length
+            bParsed = true;
+          }
+        }
+      } else {
+        // implicit quoting to the closing bracket
+
+        const nClosePos = rList.indexOf(']', nStartPos);
+        if (nClosePos >= 0) {
+          let nNameEnd = nClosePos;
+          const nSemiPos = rList.indexOf(';', nStartPos);
+          if (nSemiPos >= 0 && nSemiPos < nClosePos && pFunc) {
+            if (parseFunction(rList, nSemiPos + 1, pFunc) !== null) nNameEnd = nSemiPos;
+          }
+
+          aDequoted = rList.slice(nStartPos, nNameEnd);
+          // spaces before the closing bracket or semicolon
+          aDequoted = aDequoted.replace(/ +$/, '');
+          nQuoteEnd = nClosePos + 1;
+          bParsed = true;
+        }
+      }
+    }
+
+    if (bParsed) {
+      nMatchList = nQuoteEnd; // match count in the list string, including quotes
+      rDequoted = aDequoted;
+    }
+  }
+
+  if (bParsed) {
+    // look for following space or end of string
+
+    let bValid = false;
+    if (nMatchList >= rList.length) bValid = true;
+    else {
+      const cNext = rList[nMatchList];
+      if (cNext === ' ' || (bAllowBracket && cNext === '[')) bValid = true;
+    }
+
+    if (bValid) return { rMatched: nMatchList, rDequoted };
+  }
+
+  return null;
+}
+
+/** Whether rSearch is at the start of rList (quoted, in brackets or plain), followed by a space or
+    the end: the matched length in rList. */
+function isAtStart(rList: string, rSearch: string, bAllowBracket: boolean, pFunc: { value: number } | null): number | null {
+  let nMatchList = 0;
+  let nMatchSearch = 0;
+  const cFirst = rList[0];
+  if (cFirst === "'" || cFirst === '[') {
+    const r = extractAtStart(rList, bAllowBracket, pFunc);
+    if (r && isEqual(r.rDequoted, rSearch)) {
+      nMatchList = r.rMatched; // match count in the list string, including quotes
+      nMatchSearch = rSearch.length;
+    }
+  } else {
+    // otherwise look for search string at the start of rList
+    if (rList.slice(0, rSearch.length).toUpperCase() === rSearch.toUpperCase()) {
+      nMatchList = rSearch.length;
+      nMatchSearch = rSearch.length;
+    }
+  }
+
+  if (nMatchSearch === rSearch.length) {
+    // search string is at start of rList - look for following space or end of string
+
+    let bValid = false;
+    if (nMatchList >= rList.length) bValid = true;
+    else {
+      const cNext = rList[nMatchList];
+      if (cNext === ' ' || (bAllowBracket && cNext === '[')) bValid = true;
+    }
+
+    if (bValid) return nMatchList;
+  }
+
+  return null;
 }
