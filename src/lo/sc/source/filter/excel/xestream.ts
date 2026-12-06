@@ -5,9 +5,10 @@
 // (workbookPr, bookViews, sheets, definedNames, calcPr), the styles and shared strings, and for
 // every sheet ExcTable::WriteXml's worksheet part with its relations (hyperlinks, comments and
 // their VML drawing, the drawing part of its objects with their media); the document properties go
-// through oox's XmlFilterBase. Reduced: no theme, charts, pivot tables, external links,
-// autofilters, conditional formatting or data validation (none of them is in the model); the
-// template and macro-enabled variants are not written.
+// through oox's XmlFilterBase; the pivot tables and their caches (XclExpXmlPivotTableManager).
+// Reduced: no theme, charts, external links, autofilters, conditional formatting or data
+// validation (none of them is in the model); the template and macro-enabled variants are not
+// written.
 import { escapeXml } from '../../../../xmloff/source/core/xmlparse.ts';
 import { encodeXString } from '../../../../oox/source/helper/attributelist.ts';
 import { writeZip, type ZipEntry } from '../../../../package/source/zipapi/zip.ts';
@@ -17,6 +18,7 @@ import type { ScDocShell } from '../../ui/docshell/docsh.ts';
 import type { ScViewSettings } from '../xml/ods.ts';
 import { SaveDefinedNamesXml } from './xename.ts';
 import { SaveTableXml, XclExpTablesManager } from './xedbdata.ts';
+import { XclExpXmlPivotTableManager, type PivotPart } from './xepivotxml.ts';
 import { ExcAutoFilterRecs, SaveSheetProtectionXml, SaveWorkbookProtectionXml } from './excrecds.ts';
 import { SaveCommentsVml, SaveCommentsXml, SaveDrawingXml, XclChartReference } from './xeescher.ts';
 import { ExportChartSpace, CHART_CONTENT_TYPE } from '../../../../oox/source/export/chartexport.ts';
@@ -64,6 +66,10 @@ export async function ExportXLSX(sh: ScDocShell, viewSettings?: ScViewSettings):
   let nDrawingPart = 0;
   let nChartPart = 0;
   const aTables = new XclExpTablesManager(rDoc);
+  // XclExpXmlPivotTableManager: the pivot caches and the pivot tables of each sheet
+  const aPivotTables = new XclExpXmlPivotTableManager(rDoc);
+  aPivotTables.Initialize();
+  const aPivotParts: PivotPart[] = [];
   for (let nTab = 0; nTab < nTabs; nTab++) {
     const aName = aNames[nTab]!;
     const sheetRels: { id: string; type: string; target: string; external?: boolean }[] = [];
@@ -127,11 +133,18 @@ export async function ExportXLSX(sh: ScDocShell, viewSettings?: ScViewSettings):
       sheetRels.push({ id: 'rIdVml', type: `${NS_REL}/vmlDrawing`, target: `../drawings/vmlDrawing${nTab + 1}.vml` });
     }
     add(`xl/worksheets/sheet${nTab + 1}.xml`, res.xml, CT_SHEET);
+    // XclExpXmlPivotTables::SaveXml: xl/pivotTables/pivotTableN.xml
+    const pPivotTables = aPivotTables.GetTablesBySheet(nTab);
+    if (pPivotTables) sheetRels.push(...pPivotTables.SaveXml(aPivotParts, (c) => rXF.InsertNumFmt(c)));
     if (sheetRels.length) add(`xl/worksheets/_rels/sheet${nTab + 1}.xml.rels`, relsXml(sheetRels));
     wbRels.push({ id: `rId${nTab + 1}`, type: `${NS_REL}/worksheet`, target: `worksheets/sheet${nTab + 1}.xml` });
     const state = rDoc.IsVisible(nTab) ? '' : ' state="hidden"';
     sheetsXml += `<sheet name="${escapeXml(encodeXString(aName))}" sheetId="${nTab + 1}"${state} r:id="rId${nTab + 1}"/>`;
   }
+
+  // XclExpXmlPivotCaches::SaveXml: xl/pivotCache/pivotCacheDefinitionN.xml
+  const pivotCachesXml = aPivotTables.GetCaches().SaveXml(aPivotParts, wbRels);
+  for (const p of aPivotParts) add(p.name, p.data, p.contentType);
 
   // workbook settings
   const rOpt = rDoc.GetDocOptions();
@@ -145,6 +158,7 @@ export async function ExportXLSX(sh: ScDocShell, viewSettings?: ScViewSettings):
     + `<sheets>${sheetsXml}</sheets>`
     + SaveDefinedNamesXml(rDoc)
     + `<calcPr iterateCount="${rOpt.GetIterCount()}" refMode="A1" iterate="${rOpt.IsIter() ? 'true' : 'false'}" iterateDelta="${rOpt.GetIterEps()}"${rOpt.IsCalcAsShown() ? ' fullPrecision="false"' : ''}/>`
+    + pivotCachesXml
     + '</workbook>';
   add('xl/workbook.xml', workbook, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml');
   add('xl/styles.xml', rXF.SaveXml(), 'application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml');

@@ -559,6 +559,10 @@
       "sc/inc/olinetab.hxx": "7c434b825988b3c7643f87b977d41b5f166215cf",
       "sc/source/core/data/olinetab.cxx": "82a70f0a04aba50db7d4b37d7c555306230fad85"
     },
+    "src/lo/sc/source/core/data/pivot/PivotTableResultTraverser.ts": {
+      "sc/inc/pivot/PivotTableResultTraverser.hxx": "b045d01f6bf859e4a085589ef07842a00d85aec5",
+      "sc/source/core/data/pivot/PivotTableResultTraverser.cxx": "90037e6684e3bde7b4ee9b144b579a06ce2956c9"
+    },
     "src/lo/sc/source/core/data/postit.ts": {
       "sc/inc/postit.hxx": "2e54e64c44b56b74c448e2a96cb39db6e0e1cb38",
       "sc/source/core/data/postit.cxx": "817c33566ba317bc839bdc8bbf5e91441477674d"
@@ -718,6 +722,9 @@
       "sc/source/filter/excel/xehelper.cxx": "7ba3fb58c02d775311c6fab45d549af58e271f99",
       "sc/source/filter/excel/xepage.cxx": "4a2a80e3076a3fa74258d97ff103635ddc353560",
       "sc/source/filter/excel/xlpage.cxx": "dfcdbccde45d7af22710c7f8fedbdeab1e804170"
+    },
+    "src/lo/sc/source/filter/excel/xepivotxml.ts": {
+      "sc/source/filter/excel/xepivotxml.cxx": "363e8446d947f8fb90c450ef7699f42668facd96"
     },
     "src/lo/sc/source/filter/excel/xestream.ts": {
       "sc/source/filter/excel/excdoc.cxx": "21e537baa28f21503e8de48212dd05f663b14e3b",
