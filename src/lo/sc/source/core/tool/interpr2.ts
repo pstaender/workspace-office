@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // @upstream sc/source/core/tool/interpr2.cxx partial
 // Date and time, the rounding functions and other math, the financial functions and the
-// reference operators (intersection, range, union). Function families are added between the
+// reference operators (intersection, range, union), GETPIVOTDATA. Function families are added between the
 // section markers below.
 import { FormulaError } from '../../../../include/formula/errorcodes.ts';
 import * as OC from '../../../../include/formula/opcode.ts';
@@ -12,11 +12,13 @@ import { approxCeil, approxFloor, approxSub, round as rtl_math_round, rtl_math_R
 import { GetUnitConverter } from './unitconv.ts';
 import { svDouble, svMatrix } from '../../../../formula/source/core/api/token.ts';
 import { approxEqual } from '../../../../sal/rtl/math.ts';
-import { GetType as NFGetType, IsNumberFormat, SvNumFormatType } from '../../../../svl/source/numbers/zforlist.ts';
+import { GetOutputString as NFGetOutputString, GetStandardFormat as NFGetStandardFormat, GetType as NFGetType, IsNumberFormat, SvNumFormatType } from '../../../../svl/source/numbers/zforlist.ts';
+import { ScDPCache } from '../data/dpcache.ts';
+import type { DataPilotFieldFilter } from '../../../../offapi/com/sun/star/sheet/datapilot.ts';
 import { Date, DateDiff, DayOfWeek } from '../../../../tools/source/datetime/tdate.ts';
 import { Duration } from '../../../../tools/source/datetime/duration.ts';
 import { Time } from '../../../../tools/source/datetime/ttime.ts';
-import type { ScRange } from '../../../inc/address.ts';
+import { ScRange } from '../../../inc/address.ts';
 import { div } from '../../../inc/math.ts';
 import { ScValueIterator } from '../data/dociter.ts';
 import { KahanSum } from './kahan.ts';
@@ -29,6 +31,7 @@ declare module './interpr4.ts' {
     ScRangeFunc(): void;
     ScUnionFunc(): void;
     ScCurrent(): void;
+    ScGetPivotData(): void;
     ValidateRef(rRefList: ScRefList): void;
   }
 }
@@ -2543,3 +2546,144 @@ ScInterpreter.Register(OC.ocIntersect, ScInterpreter.prototype.ScIntersect);
 ScInterpreter.Register(OC.ocRange, ScInterpreter.prototype.ScRangeFunc);
 ScInterpreter.Register(OC.ocUnion, ScInterpreter.prototype.ScUnionFunc);
 ScInterpreter.Register(OC.ocCurrent, ScInterpreter.prototype.ScCurrent);
+
+ScInterpreter.prototype.ScGetPivotData = function (this: ScInterpreter): void {
+  const nParamCount = this.GetByte();
+
+  if (!this.MustHaveParamCountMin(nParamCount, 2) || nParamCount % 2 === 1) {
+    this.PushError(FormulaError.NoRef);
+    return;
+  }
+
+  let bOldSyntax = false;
+  if (nParamCount === 2) {
+    // if the first parameter is a ref, assume old syntax
+    const eFirstType = this.GetStackType(2);
+    if (eFirstType === svSingleRef || eFirstType === svDoubleRef) bOldSyntax = true;
+  }
+
+  let aFilters: DataPilotFieldFilter[] = [];
+  let aDataFieldName = '';
+  let aBlock: ScRange;
+
+  if (bOldSyntax) {
+    aDataFieldName = this.GetString();
+
+    switch (this.GetStackType()) {
+      case svDoubleRef:
+        aBlock = this.PopDoubleRef();
+        break;
+      case svSingleRef: {
+        const aAddr = this.PopSingleRef();
+        aBlock = new ScRange(aAddr);
+        break;
+      }
+      default:
+        this.PushError(FormulaError.NoRef);
+        return;
+    }
+  } else {
+    // Standard syntax: separate name/value pairs
+
+    const nFilterCount = nParamCount / 2 - 1;
+    aFilters = Array.from({ length: nFilterCount }, () => ({ FieldName: '', MatchValue: '', MatchValueName: '' }));
+
+    let i = nFilterCount;
+    while (i > 0) {
+      --i;
+      /* TODO: also, in case of numeric the entire filter match should
+       * not be on a (even if locale independent) formatted string down
+       * below in pDPObj->GetPivotData(). */
+
+      let bEvaluateFormatIndex: boolean;
+      switch (this.GetRawStackType()) {
+        case svSingleRef:
+        case svDoubleRef:
+          bEvaluateFormatIndex = true;
+          break;
+        default:
+          bEvaluateFormatIndex = false;
+      }
+
+      const { bDouble, fVal: fDouble, aStr: aSharedString } = this.GetDoubleOrString();
+
+      if (this.nGlobalError !== FormulaError.NONE) {
+        this.PushError(this.nGlobalError);
+        return;
+      }
+
+      if (bDouble) {
+        let nNumFormat: string;
+        if (bEvaluateFormatIndex && this.nCurFmtIndex) nNumFormat = this.nCurFmtIndex;
+        else nNumFormat = NFGetStandardFormat(this.nCurFmtType, 'en-US');
+        aFilters[i]!.MatchValueName = NFGetOutputString(fDouble, nNumFormat, 'en-US').text;
+        aFilters[i]!.MatchValue = ScDPCache.GetLocaleIndependentFormattedString(fDouble, nNumFormat);
+      } else {
+        aFilters[i]!.MatchValueName = aSharedString;
+
+        // Parse possible number from MatchValueName and format
+        // locale independent as MatchValue.
+        const r = IsNumberFormat(aFilters[i]!.MatchValueName, 'en-US');
+        if (r) aFilters[i]!.MatchValue = ScDPCache.GetLocaleIndependentFormattedString(r.value, r.code);
+        else aFilters[i]!.MatchValue = aFilters[i]!.MatchValueName;
+      }
+
+      aFilters[i]!.FieldName = this.GetString();
+    }
+
+    switch (this.GetStackType()) {
+      case svDoubleRef:
+        aBlock = this.PopDoubleRef();
+        break;
+      case svSingleRef: {
+        const aAddr = this.PopSingleRef();
+        aBlock = new ScRange(aAddr);
+        break;
+      }
+      default:
+        this.PushError(FormulaError.NoRef);
+        return;
+    }
+
+    aDataFieldName = this.GetString(); // First parameter is data field name.
+  }
+
+  // Early bail-out, don't grind through data pilot cache and all.
+  if (this.nGlobalError !== FormulaError.NONE) {
+    this.PushError(this.nGlobalError);
+    return;
+  }
+
+  // NOTE : MS Excel docs claim to use the 'most recent' which is not
+  // exactly the same as what we do in ScDocument::GetDPAtBlock
+  // However we do need to use GetDPABlock
+  const pDPObj = this.mrDoc.GetDPAtBlock(aBlock);
+  if (!pDPObj) {
+    this.PushError(FormulaError.NoRef);
+    return;
+  }
+
+  if (bOldSyntax) {
+    const aFilterStr = aDataFieldName;
+    const r = pDPObj.ParseFilters(aFilterStr);
+    if (!r) {
+      this.PushError(FormulaError.NoRef);
+      return;
+    }
+    aDataFieldName = r.rDataFieldName;
+    aFilters = r.rFilters;
+
+    // TODO : For now, we ignore filter functions since we couldn't find a
+    // live example of how they are supposed to be used. We'll support
+    // this again once we come across a real-world example.
+  }
+
+  const fVal = pDPObj.GetPivotData(aDataFieldName, aFilters);
+  if (Number.isNaN(fVal)) {
+    this.PushError(FormulaError.NoRef);
+    return;
+  }
+  this.PushDouble(fVal);
+};
+
+ScInterpreter.Register(OC.ocGetPivotData, ScInterpreter.prototype.ScGetPivotData);

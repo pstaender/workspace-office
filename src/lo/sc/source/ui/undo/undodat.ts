@@ -5,7 +5,7 @@
 // ScUndoOutlineLevel, ScUndoOutlineBlock, ScUndoRemoveAllOutlines, ScUndoAutoOutline; their redo
 // calls ScOutlineDocFunc for the block instead of the view, which upstream selects first and
 // switches to the sheet), subtotals (ScUndoSubTotals), a filter (ScUndoQuery), showing or hiding the AutoFilter
-// buttons (ScUndoAutoFilter) and changes of the database ranges (ScUndoDBData). Reduced: an
+// buttons (ScUndoAutoFilter), changes of the database ranges (ScUndoDBData) and of pivot tables (ScUndoDataPilot). Reduced: an
 // in-place filter keeps the sheet's hidden and filtered row states instead of an undo document
 // with the row flags; a filter's redo runs ScDBDocFunc::Query (upstream runs the view's Query,
 // which does the same and updates the view); the drawing layer undo is left out.
@@ -17,9 +17,10 @@ import { ScQueryParam } from '../../../inc/queryparam.ts';
 import { ScSubTotalParam } from '../../../inc/subtotalparam.ts';
 import { ScMF } from '../../../inc/scitems.ts';
 import type { ScDocument } from '../../core/data/document.ts';
+import { ScDPObject } from '../../core/data/dpobject.ts';
 import { ScDBDataPortion, STR_DB_LOCAL_NONAME, type ScDBCollection, type ScDBData } from '../../core/tool/dbdata.ts';
 import { ScDBDocFunc } from '../docshell/dbdocfun.ts';
-import { PaintPartFlags, type ScDocShell } from '../docshell/docsh.ts';
+import { PaintPartFlags, SC_PF_LINES, type ScDocShell } from '../docshell/docsh.ts';
 import { ScDBFuncUndo, ScSimpleUndo } from './undobase.ts';
 
 const STR_UNDO_QUERY = 'Filter';
@@ -572,6 +573,101 @@ export class ScUndoSubTotals extends ScDBFuncUndo {
   override Redo(): void {
     this.BeginRedo();
     new ScDBDocFunc(this.rDocShell).DoSubTotals(this.nTab, this.aParam, false, true);
+    this.EndRedo();
+  }
+}
+
+/** Creating, changing or deleting a pivot table: the output areas before and after, the old and new
+    settings (ScUndoDataPilot). */
+export class ScUndoDataPilot extends ScSimpleUndo {
+  private readonly xOldUndoDoc: ScDocument | null;
+  private readonly xNewUndoDoc: ScDocument | null;
+  private readonly xOldDPObject: ScDPObject | null = null;
+  private readonly xNewDPObject: ScDPObject | null = null;
+  private readonly bAllowMove: boolean;
+
+  constructor(rNewDocShell: ScDocShell, pOldDoc: ScDocument | null, pNewDoc: ScDocument | null, pOldObj: ScDPObject | null, pNewObj: ScDPObject | null, bMove: boolean) {
+    super(rNewDocShell);
+    this.xOldUndoDoc = pOldDoc;
+    this.xNewUndoDoc = pNewDoc;
+    this.bAllowMove = bMove;
+    if (pOldObj) this.xOldDPObject = new ScDPObject(pOldObj);
+    if (pNewObj) this.xNewDPObject = new ScDPObject(pNewObj);
+  }
+
+  override GetComment(): string {
+    if (this.xOldUndoDoc && this.xNewUndoDoc) return 'Edit pivot table'; // STR_UNDO_PIVOT_MODIFY
+    else if (this.xNewUndoDoc) return 'Create pivot table'; // STR_UNDO_PIVOT_NEW
+    else return 'Delete pivot table'; // STR_UNDO_PIVOT_DELETE
+  }
+
+  override Undo(): void {
+    this.BeginUndo();
+
+    const rDoc = this.rDocShell.GetDocument();
+
+    let aOldRange: ScRange | null = null;
+    let aNewRange: ScRange | null = null;
+
+    if (this.xNewDPObject && this.xNewUndoDoc) {
+      aNewRange = this.xNewDPObject.GetOutRange();
+      rDoc.DeleteAreaTab(aNewRange, InsertDeleteFlags.ALL);
+      this.xNewUndoDoc.CopyToDocument(aNewRange, InsertDeleteFlags.ALL, false, rDoc);
+    }
+    if (this.xOldDPObject && this.xOldUndoDoc) {
+      aOldRange = this.xOldDPObject.GetOutRange();
+      rDoc.DeleteAreaTab(aOldRange, InsertDeleteFlags.ALL);
+      this.xOldUndoDoc.CopyToDocument(aOldRange, InsertDeleteFlags.ALL, false, rDoc);
+    }
+
+    //  update objects in collection
+    if (this.xNewDPObject) {
+      //  find updated object
+      //! find by name!
+
+      const r = this.xNewDPObject.GetOutRange();
+      const pDocObj = rDoc.GetDPAtCursor(r.aStart.Col(), r.aStart.Row(), r.aStart.Tab());
+      if (pDocObj) {
+        if (this.xOldDPObject) {
+          //  restore old settings
+          pDocObj.assign(this.xOldDPObject);
+        } else {
+          //  delete inserted object
+          rDoc.GetDPCollection().FreeTable(pDocObj);
+        }
+      }
+    } else if (this.xOldDPObject) {
+      //  re-insert deleted object
+      rDoc.GetDPCollection().InsertNewTable(new ScDPObject(this.xOldDPObject));
+    }
+
+    if (this.xNewUndoDoc && aNewRange) this.rDocShell.PostPaint(aNewRange, PaintPartFlags.Grid, SC_PF_LINES);
+    if (this.xOldUndoDoc && aOldRange) this.rDocShell.PostPaint(aOldRange, PaintPartFlags.Grid, SC_PF_LINES);
+    this.rDocShell.PostDataChanged();
+
+    this.EndUndo();
+  }
+
+  override Redo(): void {
+    this.BeginRedo();
+
+    //! copy output data instead of repeating the change,
+    //! in case external data have changed!
+
+    const rDoc = this.rDocShell.GetDocument();
+
+    let pSourceObj: ScDPObject | null = null;
+    if (this.xOldDPObject) {
+      //  find object to modify
+      //! find by name!
+
+      const aOldRange = this.xOldDPObject.GetOutRange();
+      pSourceObj = rDoc.GetDPAtCursor(aOldRange.aStart.Col(), aOldRange.aStart.Row(), aOldRange.aStart.Tab());
+    }
+
+    // no new undo action; without a query it completes before returning
+    void new ScDBDocFunc(this.rDocShell).DataPilotUpdate(pSourceObj, this.xNewDPObject && new ScDPObject(this.xNewDPObject), false, false, this.bAllowMove);
+
     this.EndRedo();
   }
 }

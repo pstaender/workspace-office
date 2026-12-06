@@ -28,6 +28,7 @@ import { GetStandardFormat as NFGetStandardFormat, IsNumberFormat, type SvNumFor
 import { approxFloor } from '../../../../sal/rtl/math.ts';
 import { MAXTAB, SC_TABSTART_NONE, ScAddress, ScRange, ValidTab, type SCCOL, type SCROW, type SCSIZE, type SCTAB } from '../../../inc/address.ts';
 import { CELLTYPE_EDIT, CELLTYPE_FORMULA, CELLTYPE_NONE, CELLTYPE_STRING, CELLTYPE_VALUE, ScCellValue, ScRefCellValue, type CellType, type ScCellData } from '../../../inc/cellvalue.ts';
+import { ScCellIterator } from './dociter.ts';
 import { TableValues } from '../../../inc/cellvalues.ts';
 import type { ScGoalSeekSettings } from '../../../inc/paramisc.ts';
 import { ScDocOptions } from '../../../inc/docoptio.ts';
@@ -46,7 +47,7 @@ import { CellAttributeHelper, ScPatternAttr } from '../../../inc/patattr.ts';
 import { ScRangeList } from '../../../inc/rangelst.ts';
 import { ScDocProtection, type ScTableProtection } from '../../../inc/tabprotection.ts';
 import { RefUpdateContext, RefUpdateDeleteTabContext, RefUpdateInsertTabContext, RefUpdateMoveTabContext, UpdateRefMode } from '../../../inc/refupdatecontext.ts';
-import { ScMF, type ScItemId, type ScItems, type ScItemSet } from '../../../inc/scitems.ts';
+import { ScMF, type ScItemId, type ScItems, type ScItemSet, type SvxBoxInfoItem, type SvxBoxItem } from '../../../inc/scitems.ts';
 import { ScSheetLimits } from '../../../inc/sheetlimits.ts';
 import { ScStyleSheetPool } from '../../../inc/stlpool.ts';
 import { SfxStyleFamily, type ScStyleSheet } from '../../../inc/stlsheet.ts';
@@ -57,6 +58,7 @@ import { ScTokenArray } from '../tool/token.ts';
 import { ScBroadcastAreaSlotMachine, type ScListener } from './bcaslot.ts';
 import { CommentCaptionState, ScPostIt, type NoteEntry } from './postit.ts';
 import { ScFormulaCell, ScMatrixMode, ScRecursionHelper } from './formulacell.ts';
+import { ScDPCollection, type ScDPObject } from './dpobject.ts';
 import type { ScOutlineTable } from './olinetab.ts';
 import { ScTable } from './table.ts';
 import { ScDrawLayer, convertMm100ToTwip, convertTwipToMm100 } from './drwlayer.ts';
@@ -106,6 +108,7 @@ export class ScDocument {
   maTabs: (ScTable | null)[] = [];
   private pRangeName: ScRangeName | null = null;
   private pDBCollection: ScDBCollection | null = null;
+  private pDPCollection: ScDPCollection | null = null;
   private mpDrawLayer: ScDrawLayer | null = null;
   private pValidationList: ScValidationDataList | null = null;
   /** The document global temporary anonymous database range (mpAnonymousDBData). */
@@ -289,8 +292,8 @@ export class ScDocument {
     const aCxt = new RefUpdateInsertTabContext(this, nPos, 1);
     if (this.pRangeName) this.pRangeName.UpdateInsertTab(aCxt);
     this.pDBCollection?.UpdateReference(UpdateRefMode.URM_INSDEL, 0, 0, nPos, this.MaxCol(), this.MaxRow(), MAXTAB, 0, 0, 1);
+    this.pDPCollection?.UpdateReference(UpdateRefMode.URM_INSDEL, aRange, 0, 0, 1);
     for (const t of this.maTabs) t?.UpdateInsertTab(aCxt);
-    void aRange;
     this.maTabs.splice(nPos, 0, new ScTable(this, nPos, rName));
     for (let i = 0; i < this.maTabs.length; i++) this.maTabs[i]?.SetTab(i);
     if (this.mpDrawLayer) this.mpDrawLayer.ScAddPage(nPos);
@@ -320,6 +323,10 @@ export class ScDocument {
     if (this.pDBCollection) {
       this.pDBCollection.DeleteOnTab(nTab);
       this.pDBCollection.UpdateReference(UpdateRefMode.URM_INSDEL, 0, 0, nTab + 1, this.MaxCol(), this.MaxRow(), MAXTAB, 0, 0, -1);
+    }
+    if (this.pDPCollection) {
+      this.pDPCollection.DeleteOnTab(nTab);
+      this.pDPCollection.UpdateReference(UpdateRefMode.URM_INSDEL, new ScRange(0, 0, nTab + 1, this.MaxCol(), this.MaxRow(), MAXTAB), 0, 0, -1);
     }
     for (let i = 0; i < this.maTabs.length; i++) if (i !== nTab) this.maTabs[i]?.UpdateDeleteTab(aCxt);
     this.maTabs.splice(nTab, 1);
@@ -364,6 +371,7 @@ export class ScDocument {
     const aCxt = new RefUpdateMoveTabContext(this, nOldPos, nNewPos);
     if (this.pRangeName) this.pRangeName.UpdateMoveTab(aCxt);
     this.pDBCollection?.UpdateMoveTab(nOldPos, nNewPos);
+    this.pDPCollection?.UpdateReference(UpdateRefMode.URM_REORDER, new ScRange(0, 0, nOldPos, this.MaxCol(), this.MaxRow(), nOldPos), 0, 0, nNewPos - nOldPos);
     const aMoved = this.maTabs.splice(nOldPos, 1)[0]!;
     this.maTabs.splice(nNewPos, 0, aMoved);
     for (let i = 0; i < this.maTabs.length; i++) this.maTabs[i]?.UpdateMoveTab(aCxt, i);
@@ -390,6 +398,7 @@ export class ScDocument {
     pDest.SetVisible(pSrc.IsVisible());
     pDest.SetPageStyle(pSrc.GetPageStyle());
     if (this.mpDrawLayer) this.mpDrawLayer.ScCopyPage(nOldPos, nNewPos);
+    this.pDPCollection?.CopyToTab(nOldPos, nNewPos);
     // sheet-local names
     if (pSrc.HasRangeName()) pDest.SetRangeName(pSrc.GetRangeName().clone(this));
     // formulas of the copy: relative sheet references move with the sheet
@@ -1005,6 +1014,14 @@ export class ScDocument {
     this.SetModified();
   }
 
+  /** Set an error cell: a formula cell without tokens carrying the error (ScColumn::SetError). */
+  SetError(nCol: SCCOL, nRow: SCROW, nTab: SCTAB, nError: FormulaError): void {
+    if (!this.ValidRow(nRow)) return;
+    const pCell = new ScFormulaCell(this, new ScAddress(nCol, nRow, nTab));
+    pCell.SetErrCode(nError);
+    this.SetFormulaCell(new ScAddress(nCol, nRow, nTab), pCell);
+  }
+
   /** Set a formula cell (taking ownership). */
   SetFormulaCell(rPos: ScAddress, pCell: ScFormulaCell): ScFormulaCell | null {
     const t = this.FetchTable(rPos.Tab());
@@ -1463,6 +1480,14 @@ export class ScDocument {
     this.SetModified();
   }
 
+  ApplyFrameAreaTab(rRange: ScRange, rLineOuter: SvxBoxItem, rLineInner: SvxBoxInfoItem): void {
+    const nStartTab = rRange.aStart.Tab();
+    const nEndTab = rRange.aStart.Tab();
+    for (let nTab = nStartTab; nTab <= nEndTab && nTab < this.GetTableCount(); nTab++)
+      this.maTabs[nTab]?.ApplyBlockFrame(rLineOuter, rLineInner, rRange.aStart.Col(), rRange.aStart.Row(), rRange.aEnd.Col(), rRange.aEnd.Row());
+    this.SetModified();
+  }
+
   ApplyStyleAreaTab(nStartCol: SCCOL, nStartRow: SCROW, nEndCol: SCCOL, nEndRow: SCROW, nTab: SCTAB, rStyle: ScStyleSheet): void {
     this.FetchTable(nTab)?.ApplyStyleArea(nStartCol, nStartRow, nEndCol, nEndRow, rStyle);
     this.SetModified();
@@ -1700,6 +1725,26 @@ export class ScDocument {
 
   // --- used area ----------------------------------------------------------------------------------
 
+  /** Shrink a range to the sheet's data area (it only shrinks); false if nothing is left. */
+  ShrinkToDataArea(nTab: SCTAB, r: { rStartCol: SCCOL; rStartRow: SCROW; rEndCol: SCCOL; rEndRow: SCROW }): boolean {
+    const t = this.FetchTable(nTab);
+    if (!t) return false;
+    const { rCol: nCol1, rRow: nRow1 } = t.GetFirstDataPos();
+    const { rCol: nCol2, rRow: nRow2 } = t.GetLastDataPos();
+    if (nCol1 > nCol2 || nRow1 > nRow2)
+      // invalid range.
+      return false;
+    // Make sure the area only shrinks, and doesn't grow.
+    if (r.rStartCol < nCol1) r.rStartCol = nCol1;
+    if (nCol2 < r.rEndCol) r.rEndCol = nCol2;
+    if (r.rStartRow < nRow1) r.rStartRow = nRow1;
+    if (nRow2 < r.rEndRow) r.rEndRow = nRow2;
+    if (r.rStartCol > r.rEndCol || r.rStartRow > r.rEndRow)
+      // invalid range.
+      return false;
+    return true; // success!
+  }
+
   GetCellArea(nTab: SCTAB): { nEndCol: SCCOL; nEndRow: SCROW; bFound: boolean } { return this.FetchTable(nTab)?.GetCellArea() ?? { nEndCol: 0, nEndRow: 0, bFound: false }; }
   GetDataStart(nTab: SCTAB): { nStartCol: SCCOL; nStartRow: SCROW; bFound: boolean } { return this.FetchTable(nTab)?.GetDataStart() ?? { nStartCol: 0, nStartRow: 0, bFound: false }; }
   GetPrintArea(nTab: SCTAB, bNotes = true): { nEndCol: SCCOL; nEndRow: SCROW; bFound: boolean } {
@@ -1840,6 +1885,7 @@ export class ScDocument {
       const r = rCxt.maRange;
       this.pDBCollection.UpdateReference(rCxt.meMode, r.aStart.Col(), r.aStart.Row(), r.aStart.Tab(), r.aEnd.Col(), r.aEnd.Row(), r.aEnd.Tab(), rCxt.mnColDelta, rCxt.mnRowDelta, rCxt.mnTabDelta);
     }
+    if (this.pDPCollection && rCxt.meMode !== UpdateRefMode.URM_REORDER) this.pDPCollection.UpdateReference(rCxt.meMode, rCxt.maRange, rCxt.mnColDelta, rCxt.mnRowDelta, rCxt.mnTabDelta);
     for (const t of this.maTabs) t?.UpdateReference(rCxt, pUndoDoc);
     // ScTable::UpdateDrawRef: the drawing objects' anchors in the moved block
     if (this.mpDrawLayer && rCxt.meMode === UpdateRefMode.URM_INSDEL) {
@@ -2266,6 +2312,41 @@ export class ScDocument {
     // (upstream creates it with the document; created on demand here)
     return (this.pDBCollection ??= new ScDBCollection(this));
   }
+  HasPivotTable(): boolean { return !!this.pDPCollection && this.pDPCollection.GetCount() > 0; }
+
+  GetDPCollection(): ScDPCollection { return (this.pDPCollection ??= new ScDPCollection(this)); }
+
+  GetExistingDPCollection(): ScDPCollection | null { return this.pDPCollection; }
+
+  HasSubTotalCells(rRange: ScRange): boolean {
+    for (const aIter of new ScCellIterator(this, rRange).cells()) {
+      if (aIter.aCell.getType() !== CELLTYPE_FORMULA) continue;
+
+      if (aIter.aCell.getFormula()!.IsSubTotal()) return true;
+    }
+    return false; // none found
+  }
+
+  /** The pivot table whose output range contains the cell. */
+  GetDPAtCursor(nCol: SCCOL, nRow: SCROW, nTab: SCTAB): ScDPObject | null {
+    if (!this.pDPCollection) return null;
+
+    const aPos = new ScAddress(nCol, nRow, nTab);
+    const nCount = this.pDPCollection.GetCount();
+    for (let i = 0; i < nCount; i++) if (this.pDPCollection.at(i).GetOutRange().Contains(aPos)) return this.pDPCollection.at(i);
+
+    return null;
+  }
+
+  GetDPAtBlock(rBlock: ScRange): ScDPObject | null {
+    if (!this.pDPCollection) return null;
+
+    //  Take the last one, like in ScDocument::GetDPAtCursor
+    for (let i = this.pDPCollection.GetCount(); i-- > 0;) if (this.pDPCollection.at(i).GetOutRange().Contains(rBlock)) return this.pDPCollection.at(i);
+
+    return null;
+  }
+
   SetDBCollection(pNewDBCollection: ScDBCollection | null, bRemoveAutoFilter = false): void {
     if (pNewDBCollection && bRemoveAutoFilter) {
       //  remove AutoFilter flags of database ranges that are no longer in the new collection

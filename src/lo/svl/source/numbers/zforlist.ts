@@ -138,6 +138,9 @@ export function IsNumberFormat(text: string, lang: string, hint?: string): { val
   const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s);
   if (iso) { const [y, m, d] = [Number(iso[1]), Number(iso[2]), Number(iso[3])]; if (validDate(y, m, d)) return { value: DateToSerial(y, m, d), code: 'YYYY-MM-DD' }; }
   const dm = /^(\d{1,4})\s*([./-])\s*(\d{1,2})(?:\s*\2\s*(\d{1,4}))?\.?$/.exec(s);
+  // IsAcceptedDatePattern: the locale's date acceptance patterns use its own date separator
+  // (M/D/Y;M/D in en-US, D.M.Y;D.M. in de-DE), so 1.2.3 is no date in en-US.
+  if (dm && dm[2] !== '-' && dm[2] !== n.dateSep) return null;
   if (dm) {
     const parts = [dm[1], dm[3], dm[4]].filter((x): x is string => x !== undefined).map(Number);
     const order = n.dateOrder;

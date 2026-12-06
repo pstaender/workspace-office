@@ -32,7 +32,7 @@ import type { ScPrintSaverTab } from '../../../inc/prnsave.ts';
 import type { TextMeasurer } from '../../../../vcl/source/outdev/text.ts';
 import type { ScMarkData } from '../../../inc/markdata.ts';
 import type { ScPatternAttr } from '../../../inc/patattr.ts';
-import { ScMF, type ScItemId, type ScItems, type ScItemSet } from '../../../inc/scitems.ts';
+import { ScMF, type ScItemId, type ScItems, type ScItemSet, type SvxBoxInfoItem, type SvxBoxItem } from '../../../inc/scitems.ts';
 import type { ScStyleSheet } from '../../../inc/stlsheet.ts';
 import type { ScSetStringParam } from '../../../inc/stringutil.ts';
 import type { RefUpdateContext, RefUpdateDeleteTabContext, RefUpdateInsertTabContext, RefUpdateMoveTabContext } from '../../../inc/refupdatecontext.ts';
@@ -1585,6 +1585,15 @@ export class ScTable {
     return this.mpDefaultColAttrArray;
   }
 
+  ApplyBlockFrame(rLineOuter: SvxBoxItem, pLineInner: SvxBoxInfoItem, nStartCol: SCCOL, nStartRow: SCROW, nEndCol: SCCOL, nEndRow: SCROW): void {
+    if (this.ValidColRow(nStartCol, nStartRow) && this.ValidColRow(nEndCol, nEndRow)) {
+      if (nStartCol > nEndCol) [nStartCol, nEndCol] = [nEndCol, nStartCol];
+      if (nStartRow > nEndRow) [nStartRow, nEndRow] = [nEndRow, nStartRow];
+      this.CreateColumnIfNotExists(nEndCol);
+      for (let i = nStartCol; i <= nEndCol; i++) this.aCol[i]!.ApplyBlockFrame(rLineOuter, pLineInner, nStartRow, nEndRow, i === nStartCol, nEndCol - i);
+    }
+  }
+
   ApplyFlags(nStartCol: SCCOL, nStartRow: SCROW, nEndCol: SCCOL, nEndRow: SCROW, nFlags: number): boolean {
     let bChanged = false;
     for (let i = nStartCol; i <= nEndCol; i++) bChanged = this.CreateColumnIfNotExists(i).ApplyFlags(nStartRow, nEndRow, nFlags) || bChanged;
@@ -1665,6 +1674,27 @@ export class ScTable {
       }
     }
     return { nEndCol: nMaxX, nEndRow: nMaxY, bFound };
+  }
+
+  GetFirstDataPos(): { rCol: SCCOL; rRow: SCROW } {
+    let rCol = 0;
+    let rRow = this.rDocument.MaxRow() + 1;
+    while (rCol < (this.aCol.length - 1) && this.aCol[rCol]!.IsEmptyData()) ++rCol;
+    let nCol = rCol;
+    while (nCol < this.aCol.length && rRow > 0) {
+      if (!this.aCol[nCol]!.IsEmptyData()) rRow = Math.min(rRow, this.aCol[nCol]!.GetFirstDataPos());
+      ++nCol;
+    }
+    return { rCol, rRow };
+  }
+
+  GetLastDataPos(): { rCol: SCCOL; rRow: SCROW } {
+    let rCol = this.aCol.length - 1;
+    let rRow = 0;
+    while (rCol > 0 && this.aCol[rCol]!.IsEmptyData()) rCol--;
+    let nCol = rCol;
+    while (nCol >= 0 && rRow < this.rDocument.MaxRow()) rRow = Math.max(rRow, this.aCol[nCol--]?.GetLastDataPos() ?? 0);
+    return { rCol, rRow };
   }
 
   /** The first column and row with data (GetDataStart). */

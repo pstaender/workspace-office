@@ -198,7 +198,7 @@ export class XclExpXFBuffer {
   }
 
   /** XclExpNumFmtBuffer::Insert: identifiers from 164 (EXC_FORMAT_OFFSET8) on. */
-  private InsertNumFmt(rCode: string): number {
+  InsertNumFmt(rCode: string): number {
     let n = this.maNumFmts.get(rCode);
     if (n === undefined) this.maNumFmts.set(rCode, n = 164 + this.maNumFmts.size);
     return n;

@@ -6,7 +6,11 @@
 // LaunchAutoFilterMenu (the members of the check list with their check states, from the column's
 // filter entries and the current filter) and UpdateAutoFilterFromMenu (the filter, sort or clear
 // the menu chose). ScCheckListMenuControl's getResult is the members' state the web shell's popup
-// hands back; the validity list's entries (LaunchDataSelectMenu). Left out: filtering and sorting by colour, the date members' year/month/day tree
+// hands back; the validity list's entries (LaunchDataSelectMenu). The pivot table's field popup
+// (DPTestFieldPopupArrow, lcl_FillDPFieldPopupData, DPPopulateFieldMembers and
+// UpdateDPFromFieldPopupMenu) the same way; its sort entries are ScDBFunc::DataPilotSort. Left out:
+// the multi-field popup of compact layouts, dragging fields in the table, the expand/collapse
+// toggles and the filter button's dialog. Also left out: filtering and sorting by colour, the date members' year/month/day tree
 // (dates are plain members with their ISO date), the LibreOfficeKit messages.
 import { ScTableProtectionOption } from '../../../inc/tabprotection.ts';
 import { ScAddress, type SCCOL, type SCROW } from '../../../inc/address.ts';
@@ -19,7 +23,12 @@ import { TableValidationVisibility, type ScValidationData } from '../../core/dat
 import { SearchType } from '../../../../unotools/source/i18n/textsearch.ts';
 import { ScDBDataPortion, type ScDBData } from '../../core/tool/dbdata.ts';
 import type { ScTabViewShell } from './tabvwsh.ts';
-import { GetAutoFilterButtonRect } from './gridwin4.ts';
+import { GetAutoFilterButtonRect, GetPopupBoundingBox } from './gridwin4.ts';
+import { ScDPLabelData } from '../../../inc/pivot.ts';
+import { ScDPObject } from '../../core/data/dpobject.ts';
+import { STR_EMPTYDATA } from '../../core/data/dpstrings.ts';
+import { ScDBDocFunc } from '../docshell/dbdocfun.ts';
+import { DataPilotFieldOrientation } from '../../../../offapi/com/sun/star/sheet/datapilot.ts';
 import type { ScSplitPos, ScViewData } from './viewdata.ts';
 
 export const AutoFilterMode = {
@@ -339,4 +348,116 @@ export function LaunchDataSelectMenu(rViewData: ScViewData, nCol: SCCOL, nRow: S
   const aDocStr = rDoc.GetString(aPos);
   const nSelPos = aStrings.findIndex((r) => r.GetString() === aDocStr);
   return { aStrings: aStrings.map((r) => r.GetString()), nSelPos };
+}
+
+/** DPFieldPopupData: what the field popup shows and changes. */
+export interface DPFieldPopupData {
+  maLabels: ScDPLabelData;
+  mpDPObj: ScDPObject;
+  mnDim: number;
+  /** The popup has the sort entries (not for a filter field). */
+  bDimOrientNotPage: boolean;
+  /** The check list (DPPopulateFieldMembers). */
+  maMembers: ScCheckListMember[];
+}
+
+export function lcl_FillDPFieldPopupData(nDimIndex: number, pDPObj: ScDPObject | null): DPFieldPopupData | null {
+  if (!pDPObj) return null;
+
+  const mnDim = nDimIndex;
+  pDPObj.GetSource();
+
+  const aDimName = pDPObj.GetDimName(mnDim).name;
+  pDPObj.BuildAllDimensionMembers();
+  const pSaveData = pDPObj.GetSaveData()!;
+  const pDim = pSaveData.GetExistingDimensionByName(aDimName);
+  if (!pDim)
+    // This should never happen.
+    return null;
+
+  const bDimOrientNotPage = pDim.GetOrientation() !== DataPilotFieldOrientation.PAGE;
+
+  // We need to get the list of field members.
+  const maLabels = new ScDPLabelData();
+  pDPObj.FillLabelData(mnDim, maLabels);
+  return { maLabels, mpDPObj: pDPObj, mnDim, bDimOrientNotPage, maMembers: DPPopulateFieldMembers(maLabels) };
+}
+
+/** DPPopulateFieldMembers: the members with their display names; an empty name is the special
+    "(empty)" (maName '' shows it translated, as the AutoFilter's members). */
+function DPPopulateFieldMembers(rLabelData: ScDPLabelData): ScCheckListMember[] {
+  return rLabelData.maMembers.map((rMem) => {
+    const aName = rMem.getDisplayName();
+    return { maName: aName, maRealName: aName === '' ? STR_EMPTYDATA : aName, mnValue: 0, mbDate: false, mbValue: false, mbVisible: rMem.mbVisible, mbHiddenByOtherFilter: false };
+  });
+}
+
+/** DoPushPivotButton's popup part with DPTestFieldPopupArrow: the field popup's data when (x, y)
+    in the pane is on the popup arrow of a pivot table's field button. */
+export function DPTestFieldPopupArrow(rViewData: ScViewData, nCol: SCCOL, nRow: SCROW, eWhich: ScSplitPos, x: number, y: number): DPFieldPopupData | null {
+  const rDoc = rViewData.GetDocument();
+  const nTab = rViewData.CurrentTabForData();
+  const nFlags = rDoc.GetAttr(nCol, nRow, nTab, 'ATTR_MERGE_FLAG');
+  const bButton = (nFlags & ScMF.Button) !== 0;
+  const bPopup = (nFlags & ScMF.ButtonPopup) !== 0;
+  if (!bPopup) return null;
+  const pDPObj = rDoc.GetDPAtCursor(nCol, nRow, nTab);
+  if (!pDPObj) return null;
+
+  const aPos = new ScAddress(nCol, nRow, nTab);
+  const aDimPos = aPos.clone();
+  if (!bButton && bPopup && aDimPos.Col() > 0)
+    // For page field selection cell, the real field position is to the left.
+    aDimPos.IncCol(-1);
+
+  const { nDim: nField } = pDPObj.GetHeaderDim(aDimPos);
+  if (nField < 0) return null;
+
+  // Get the geometry of the cell.
+  const aScrPos = rViewData.GetScrPos(aPos.Col(), aPos.Row(), eWhich, true);
+  const { rSizeXPix: nSizeX, rSizeYPix: nSizeY } = rViewData.GetMergeSizePixel(aPos.Col(), aPos.Row());
+
+  // Check if the mouse cursor is clicking on the popup arrow box.
+  // DataPilot popup is always right-aligned for now
+  const r = GetPopupBoundingBox(aScrPos.X, aScrPos.Y, nSizeX - 1, nSizeY - 1, rViewData.GetZoomY(), false);
+  if (!(x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)) return null;
+  // Mouse cursor inside the popup arrow box.  Launch the field menu.
+  return lcl_FillDPFieldPopupData(nField, pDPObj);
+}
+
+/** UpdateDPFromFieldPopupMenu: the members' visibility from the check list, as a pivot update. */
+export function UpdateDPFromFieldPopupMenu(rViewData: ScViewData, pDPData: DPFieldPopupData, maMembers: readonly ScCheckListMember[]): void {
+  const pDPObj = pDPData.mpDPObj;
+  const aNewObj = new ScDPObject(pDPObj);
+  const pSaveData = aNewObj.GetSaveData()!;
+  const aDimName = aNewObj.GetDimName(pDPData.mnDim).name;
+  const pDim = pSaveData.GetDimensionByName(aDimName);
+  if (!pDim) return;
+
+  // Build a map of layout names to original names.
+  const rLabelData = pDPData.maLabels;
+  const aMemNameMap = new Map<string, string>();
+  for (const rMember of rLabelData.maMembers) aMemNameMap.set(rMember.maLayoutName, rMember.maName);
+
+  // The raw result may contain a mixture of layout names and original names.
+  const aRawResult = GetResult(maMembers);
+  const aResult = new Map<string, boolean>();
+  for (const rItem of aRawResult) {
+    const itrNameMap = aMemNameMap.get(rItem.aName);
+    if (itrNameMap === undefined) {
+      // This is an original member name.  Use it as-is.
+      let aName = rItem.aName;
+      if (aName === STR_EMPTYDATA)
+        // Translate the special empty name into an empty string.
+        aName = '';
+      if (!aResult.has(aName)) aResult.set(aName, rItem.bValid);
+    } else {
+      // This is a layout name.  Get the original member name and use it.
+      if (!aResult.has(itrNameMap)) aResult.set(itrNameMap, rItem.bValid);
+    }
+  }
+  pDim.UpdateMemberVisibility(aResult);
+
+  const aFunc = new ScDBDocFunc(rViewData.GetDocShell());
+  void aFunc.DataPilotUpdate(pDPObj, aNewObj, true, false);
 }

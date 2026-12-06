@@ -16,7 +16,7 @@ import { doubleToUString, rtl_math_DecimalPlaces_Max, rtl_math_StringFormat } fr
     standard precision to SvNumberFormatter::UNLIMITED_PRECISION (ScDocOptions, poolhelp.cxx), so
     General shows all significant digits up to 1E15 (ImpGetOutputStdToPrecision); larger numbers
     use the formatter's scientific output. */
-function GetCalcOutputString(fValue: number, nFormat: string, lang: string): { text: string; color: string | null } {
+export function GetCalcOutputString(fValue: number, nFormat: string, lang: string): { text: string; color: string | null } {
   if (/^\s*General\s*$/i.test(nFormat) && Number.isFinite(fValue) && Math.abs(fValue) <= 1.0e15) {
     const cDec = GetLocaleNotation(lang).decimal;
     return { text: doubleToUString(fValue, rtl_math_StringFormat.Automatic, rtl_math_DecimalPlaces_Max, cDec, true), color: null };

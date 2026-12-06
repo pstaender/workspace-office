@@ -50,7 +50,7 @@ function GetOperator(aOpStr: string, rParam: ScQueryParam, rEntry: ScQueryEntry)
 }
 
 /** ScXMLFilterContext's connection stack: the and/or elements the conditions are in. */
-class ConnStack {
+export class ConnStack {
   private maConnStack: { mbOr: boolean; mnCondCount: number }[] = [];
   OpenConnection(b: boolean): void { this.maConnStack.push({ mbOr: b, mnCondCount: 0 }); }
   CloseConnection(): void { this.maConnStack.pop(); }
