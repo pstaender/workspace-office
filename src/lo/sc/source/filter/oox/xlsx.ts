@@ -24,6 +24,7 @@ import { ScDocumentImport } from '../../core/data/documentimport.ts';
 import { ScDocShell } from '../../ui/docshell/docsh.ts';
 import { SfxDocumentMetaData } from '../../../../sfx2/source/doc/SfxDocumentMetaData.ts';
 import type { ScViewSettings } from '../xml/ods.ts';
+import { TableBuffer } from './tablebuffer.ts';
 import { AddressConverter } from './addressconverter.ts';
 import { DefinedNamesBuffer } from './defnamesbuffer.ts';
 import { SharedStringsBuffer } from './richstring.ts';
@@ -199,13 +200,27 @@ export async function ImportXLSX(bytes: Uint8Array, bRepairPackage = false): Pro
 
   // defined names (all sheets exist now)
   if (aDefNames.hasExternalNames()) lost.add('External links');
+  // WorksheetFragment: import data tables related to each worksheet; then create all database
+  // ranges and defined names, in that order
+  const aTables = new TableBuffer();
+  const aAddrConv = new AddressConverter(rDoc.GetSheetLimits());
+  for (const { nTab, part, type } of aSheetParts) {
+    if (!part || type !== 'Work') continue;
+    for (const [, rel] of rels(part)) {
+      if (!/\/table$/.test(rel.type) || rel.external) continue;
+      const root = rootOf(xml(rel.target));
+      if (root) aTables.createTable().importFragment(root, (s) => aAddrConv.convertToCellRange(s, nTab), lost);
+    }
+  }
+  aTables.finalizeImport(rDoc);
+  aTables.applyTableColumns();
   aDefNames.finalizeImport(rDoc);
 
   const docImport = new ScDocumentImport(rDoc);
   const aSheetNames = rDoc.GetAllTableNames();
   const ctx: WorkbookContext = {
     doc: rDoc, docImport, styles: aStyles, strings: aStrings, unitConverter: aUnitConverter,
-    addressConverter: new AddressConverter(rDoc.GetSheetLimits()), viewSettings: aViewSettings, lost, bMSODocument,
+    addressConverter: aAddrConv, tables: aTables, viewSettings: aViewSettings, lost, bMSODocument,
     xml, text, rels, sheetNames: aSheetNames, bytes: part, theme: aTheme.maColors,
   };
   const nActive = aViewSettings.getActiveCalcSheet(rDoc.GetTableCount());

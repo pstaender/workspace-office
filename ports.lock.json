@@ -606,6 +606,9 @@
       "sc/source/filter/excel/xecontent.cxx": "cfc2d2c80ddfef7da1b5fece54d4b92007c59fb6",
       "sc/source/filter/excel/xestring.cxx": "5715227cf12771fdfb317e9e6128fa9e1de53fb1"
     },
+    "src/lo/sc/source/filter/excel/xedbdata.ts": {
+      "sc/source/filter/excel/xedbdata.cxx": "6b67bc28b83638dc36f5e32d1a3b7710d7ff8ef5"
+    },
     "src/lo/sc/source/filter/excel/xeescher.ts": {
       "sc/source/filter/excel/xeescher.cxx": "b2ce7ac4f7e75d4888f21bdbd76db0d00c1920ec",
       "sc/source/filter/xcl97/xcl97rec.cxx": "94a25cd60ad2ed974cf61e04fd780d870141ac8c"
@@ -668,6 +671,11 @@
       "sc/source/filter/oox/stylesbuffer.cxx": "15547d4b4e22fb140973910d1e28dfeb847b5e81",
       "sc/source/filter/oox/stylesfragment.cxx": "1d20b98519ff349e0b5cfd22fc447dc78889a385",
       "sc/source/filter/oox/themebuffer.cxx": "3c82a31610fd051f4d97b47dd8539d5cb4aaea4b"
+    },
+    "src/lo/sc/source/filter/oox/tablebuffer.ts": {
+      "sc/source/filter/oox/tablebuffer.cxx": "2ac7e24e840030d1e31cb40391457736d5d5ccdc",
+      "sc/source/filter/oox/tablecolumnsbuffer.cxx": "0611d3690c2ef53628e7c9f2c37421aa5ac5144c",
+      "sc/source/filter/oox/tablefragment.cxx": "99f3ede7a0d83fb8fc8ff2d1f396685a6ee7b4d7"
     },
     "src/lo/sc/source/filter/oox/unitconverter.ts": {
       "sc/source/filter/oox/unitconverter.cxx": "3b5e7e30e118445a61f32512d50a291dbffc8154"

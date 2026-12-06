@@ -5,11 +5,12 @@
 // @upstream sc/source/core/tool/rangeutl.cxx partial
 // The Calc token classes (single and double references, matrices, reference lists, empty cell
 // results) and ScTokenArray with the reference adjustments for inserted/deleted cells, moves and
-// sheets. Left out: external references, table (structured) references, the vectorisation and
+// sheets, and ScTableRefToken (a structured reference to a table; its resulting area is in the RPN,
+// so the reference adjustments update it there). Left out: external references, the vectorisation and
 // threading checks (CheckToken, GenHash's use), column/row reorder updates, and the adjustments
 // of names (AdjustReferenceInName).
 import { FormulaError } from '../../../../include/formula/errorcodes.ts';
-import { ocAdd, ocArrayClose, ocArrayColSep, ocArrayOpen, ocArrayRowSep, ocColRowName, ocDBArea, ocFalse, ocMatRef, ocMissing, ocName, ocNegSub, ocPush, ocRange, ocSep, ocSpaces, ocTrue, ocWhitespace, type OpCode } from '../../../../include/formula/opcode.ts';
+import { ocTableRef, ocAdd, ocArrayClose, ocArrayColSep, ocArrayOpen, ocArrayRowSep, ocColRowName, ocDBArea, ocFalse, ocMatRef, ocMissing, ocName, ocNegSub, ocPush, ocRange, ocSep, ocSpaces, ocTrue, ocWhitespace, type OpCode } from '../../../../include/formula/opcode.ts';
 import {
   FormulaIndexToken, FormulaToken, FormulaTokenArray, svDoubleRef, svDouble, svEmptyCell, svExternalDoubleRef, svExternalSingleRef, svIndex, svJumpMatrix, svMatrix, svRefList,
   svSingleRef, svString, svUnknown, type StackVar,
@@ -52,6 +53,51 @@ export class ScDoubleRefToken extends FormulaToken {
   override equals(r: FormulaToken): boolean { return super.equals(r) && this.aDoubleRef.equals(r.GetDoubleRef()); }
   override Clone(): FormulaToken { return new ScDoubleRefToken(this.mrSheetLimits, this.aDoubleRef.clone(), this.eOp); }
   GetSheetLimits(): ScSheetLimits { return this.mrSheetLimits; }
+}
+
+/** ScTableRefToken: a structured reference (Table1[[#This Row],[Col]]), ocTableRef in the code
+    with the resulting area reference (or error) that HandleTableRef put into the RPN. */
+export class ScTableRefToken extends FormulaToken {
+  static readonly TABLE = 0;
+  static readonly ALL = 1;
+  static readonly HEADERS = 2;
+  static readonly DATA = 4;
+  static readonly TOTALS = 8;
+  static readonly THIS_ROW = 16;
+  static readonly HEADERS_DATA = 2 | 4;
+  static readonly DATA_TOTALS = 4 | 8;
+
+  private mxAreaRefRPN: FormulaToken | null = null; ///< resulting RPN area
+  private mnIndex: number; ///< index into table / database range collection
+  private meItem: number;
+
+  constructor(nIndex: number, eItem: number) {
+    super(svIndex, ocTableRef);
+    this.mnIndex = nIndex;
+    this.meItem = eItem;
+  }
+  override Clone(): FormulaToken {
+    const p = new ScTableRefToken(this.mnIndex, this.meItem);
+    p.mxAreaRefRPN = this.mxAreaRefRPN ? this.mxAreaRefRPN.Clone() : null;
+    return p;
+  }
+  override GetIndex(): number { return this.mnIndex; }
+  override SetIndex(n: number): void { this.mnIndex = n; }
+  /** Database range is always global. */
+  override GetSheet(): number { return -1; }
+  GetItem(): number { return this.meItem; }
+  AddItem(eItem: number): void { this.meItem = this.meItem | eItem; }
+  SetAreaRefRPN(pToken: FormulaToken | null): void { this.mxAreaRefRPN = pToken; }
+  GetAreaRefRPN(): FormulaToken | null { return this.mxAreaRefRPN; }
+  override equals(r: FormulaToken): boolean {
+    if (!super.equals(r)) return false;
+    if (this.mnIndex !== r.GetIndex()) return false;
+    if (!(r instanceof ScTableRefToken)) return false;
+    if (this.meItem !== r.GetItem()) return false;
+    if (!this.mxAreaRefRPN && !r.mxAreaRefRPN) { /* nothing */ } else if (!this.mxAreaRefRPN || !r.mxAreaRefRPN) return false;
+    else if (!this.mxAreaRefRPN.equals(r.mxAreaRefRPN)) return false;
+    return true;
+  }
 }
 
 export class ScMatrixToken extends FormulaToken {

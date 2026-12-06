@@ -16,6 +16,7 @@ import { GetGeneratorString } from '../../../../unotools/source/config/docinfohe
 import type { ScDocShell } from '../../ui/docshell/docsh.ts';
 import type { ScViewSettings } from '../xml/ods.ts';
 import { SaveDefinedNamesXml } from './xename.ts';
+import { SaveTableXml, XclExpTablesManager } from './xedbdata.ts';
 import { ExcAutoFilterRecs, SaveSheetProtectionXml, SaveWorkbookProtectionXml } from './excrecds.ts';
 import { SaveCommentsVml, SaveCommentsXml, SaveDrawingXml, XclChartReference } from './xeescher.ts';
 import { ExportChartSpace, CHART_CONTENT_TYPE } from '../../../../oox/source/export/chartexport.ts';
@@ -62,6 +63,7 @@ export async function ExportXLSX(sh: ScDocShell, viewSettings?: ScViewSettings):
   const aMediaExts = new Map<string, string>();
   let nDrawingPart = 0;
   let nChartPart = 0;
+  const aTables = new XclExpTablesManager(rDoc);
   for (let nTab = 0; nTab < nTabs; nTab++) {
     const aName = aNames[nTab]!;
     const sheetRels: { id: string; type: string; target: string; external?: boolean }[] = [];
@@ -101,7 +103,20 @@ export async function ExportXLSX(sh: ScDocShell, viewSettings?: ScViewSettings):
       afterData: SaveSheetProtectionXml(rDoc, nTab) + aFilter.SaveXml(rDoc),
       page: page.xml,
       drawingRel: drawingXml ? 'rIdDrawing' : undefined,
+      tableParts: '',
     };
+    // XclExpTablesImpl8::SaveXml: xl/tables/tableN.xml
+    const aSheetTables = aTables.GetTablesBySheet(nTab);
+    if (aSheetTables.length) {
+      head.tableParts = '<tableParts>';
+      for (const it of aSheetTables) {
+        add(`xl/tables/table${it.mnTableId}.xml`, SaveTableXml(rDoc, it), 'application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml');
+        const id = `rIdTable${it.mnTableId}`;
+        sheetRels.push({ id, type: `${NS_REL}/table`, target: `../tables/table${it.mnTableId}.xml` });
+        head.tableParts += `<tablePart r:id="${id}"/>`;
+      }
+      head.tableParts += '</tableParts>';
+    }
     const res = SaveCellTableXml(rDoc, nTab, rXF, rSst, head, 'rIdVml');
     res.hyperlinkRels.forEach((t, i) => sheetRels.push({ id: `rIdLink${i + 1}`, type: `${NS_REL}/hyperlink`, target: t, external: true }));
     if (res.notes.length) {

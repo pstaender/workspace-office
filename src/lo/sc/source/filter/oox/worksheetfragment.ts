@@ -41,6 +41,7 @@ import { childElements, type XmlElement } from '../../../../xmloff/source/core/x
 import type { AttributeList } from '../../../../oox/source/helper/attributelist.ts';
 import { AddressConverter, parseOoxAddress2d } from './addressconverter.ts';
 import { CondFormatBuffer } from './condformatbuffer.ts';
+import type { TableBuffer } from './tablebuffer.ts';
 import { AutoFilterBuffer } from './autofilterbuffer.ts';
 import { ScDBData, STR_DB_LOCAL_NONAME } from '../../core/tool/dbdata.ts';
 import { PageSettings } from './pagesettings.ts';
@@ -124,6 +125,8 @@ export interface WorkbookContext {
   bytes(path: string): Uint8Array | undefined;
   /** The theme's colours (drawing objects). */
   theme: ThemeColors;
+  /** The workbook's tables (TableBuffer), created before the sheets are read. */
+  tables?: TableBuffer;
 }
 
 interface ColumnModel { mnFirst: number; mnLast: number; mfWidth: number; mnXfId: number; mnLevel: number; mbHidden: boolean; mbCollapsed: boolean }
@@ -297,7 +300,7 @@ export class WorksheetFragment {
         case 'oleObjects': this.lose('OLE objects'); break;
         case 'controls': this.lose('Form controls'); break;
         case 'webPublishItems': break;
-        case 'tableParts': if (kids(e, 'tablePart').length) this.lose('Tables (database ranges)'); break;
+        case 'tableParts': break; // read before the sheets (TableBuffer)
         case 'extLst': this.importExtLst(e); break;
         case 'AlternateContent': case 'mc:AlternateContent': {
           const c = kid(e, 'mc:Choice') ?? childElements(e)[0];
@@ -765,6 +768,8 @@ export class WorksheetFragment {
     this.mrCtx.viewSettings.setSheetViewSettings(nTab, aTable, xModel);
 
     this.convertColumns();
+    // TableBuffer::applyAutoFilters for the tables of this sheet
+    this.mrCtx.tables?.applyAutoFilters(rDoc, nTab, this.mrCtx.lost);
     // tdf#99913 rows hidden by filter need extra flag
     const pDBData = rDoc.GetAnonymousDBData(nTab);
     if (pDBData && pDBData.HasAutoFilter()) { const r = pDBData.GetArea(); this.maFilterSpans.push([r.aStart.Row(), r.aEnd.Row()]); }
