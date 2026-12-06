@@ -324,6 +324,26 @@ const fr: Catalogue = {
   "calc.error.protection": "Impossible de modifier les cellules protégées.",
   "calc.error.matrixFragment": "Impossible de modifier uniquement une partie de la matrice.",
   "calc.error.wrongPassword": "Mot de passe incorrect",
+  // Presentation
+  "app.presentation": "Présentation",
+  "app.presentation.description": "Diapositives et diaporamas : ODP",
+  "ribbon.newPresentation": "Nouvelle présentation",
+  "presentation.cantOpen": "{name} : ce type de fichier ne peut pas encore être ouvert.",
+  "presentation.noSlidesToShow": "Toutes les diapositives sont masquées : il n’y a rien à montrer.",
+  "presentation.slideView": "Diapositive {n}",
+  "presentation.slidePane": "Diapositives",
+  "presentation.slideShow": "Diaporama",
+  "presentation.toolbar": "Standard",
+  "presentation.slideOf": "Diapositive {n} sur {count}",
+  "presentation.hidden": "Masquée",
+  "presentation.zoom": "Zoom",
+  "presentation.zoomIn": "Zoom avant",
+  "presentation.zoomOut": "Zoom arrière",
+  "presentation.gotoSlide": "Diapositive (1 à {count})",
+  "keys.template.powerpointWindows": "MS PowerPoint pour Windows",
+  "keys.template.powerpointMac": "MS PowerPoint pour Mac",
+  "keys.hint.powerpointWindows": "Les raccourcis de Microsoft PowerPoint pour Windows pour les commandes de Présentation ; les autres touches gardent leur valeur par défaut.",
+  "keys.hint.powerpointMac": "Les raccourcis de Microsoft PowerPoint pour Mac pour les commandes de Présentation ; les autres touches gardent leur valeur par défaut.",
 };
 
 export default fr;

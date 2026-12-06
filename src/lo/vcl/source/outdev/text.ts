@@ -43,7 +43,8 @@ export function SetFontResolver(r: FontResolver | null): void { resolver = r ?? 
 export function InvalidateFontStacks(): void { stacks.clear(); stacksGeneration++; }
 /** Counts the changes of the font mapping, for a layout to know whether it is out of date. */
 export const GetFontStacksGeneration = (): number => stacksGeneration;
-const fontStack = (family: string): string => {
+/** The CSS font-family list a family is drawn with (the font resolver's answer). */
+export const fontStack = (family: string): string => {
   let s = stacks.get(family);
   if (s === undefined) { s = resolver.stack(family); stacks.set(family, s); }
   return s;

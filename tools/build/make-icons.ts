@@ -1,5 +1,6 @@
-// Writes the PWA icons: a rounded square with a white page, for Writer (blue, text lines) in public/writer/ and
-// Calc (green, a grid of cells) in public/calc/. Run once; output is committed.
+// Writes the PWA icons: a rounded square with a white page, for Writer (blue, text lines) in public/writer/,
+// Calc (green, a grid of cells) in public/calc/ and Presentation (orange, a landscape slide with a title
+// and bullets) in public/presentation/. Run once; output is committed.
 import { writeFileSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
 import { resolve } from 'node:path';
@@ -16,7 +17,9 @@ const chunk = (type: string, data: Buffer) => {
 type Rgba = readonly [number, number, number, number];
 type Box = readonly [number, number, number, number];
 
-function icon(size: number, colour: Rgba, marks: readonly Box[]): Buffer {
+const PORTRAIT: Box = [0.27, 0.18, 0.73, 0.82];
+
+function icon(size: number, colour: Rgba, marks: readonly Box[], page: Box = PORTRAIT): Buffer {
   const raw = Buffer.alloc((size * 4 + 1) * size);
   const u = (v: number) => v * size;
   const r = u(0.18);
@@ -31,7 +34,7 @@ function icon(size: number, colour: Rgba, marks: readonly Box[]): Buffer {
       let p = [0, 0, 0, 0];
       if (inRounded(x + 0.5, y + 0.5)) {
         p = [...colour];
-        if (inBox(x, y, 0.27, 0.18, 0.73, 0.82)) p = [255, 255, 255, 255];
+        if (inBox(x, y, ...page)) p = [255, 255, 255, 255];
         for (const [a, b, c, d] of marks) if (inBox(x, y, a, b, c, d)) p = [...colour];
       }
       raw.set(p, o); o += 4;
@@ -51,8 +54,17 @@ for (let row = 0; row < 5; row++) for (let col = 0; col < 3; col++) {
   calc.push([x, y, x + 0.09, y + 0.06]);
 }
 
+// Presentation: a landscape slide with a title and three bullet points.
+const SLIDE: Box = [0.16, 0.27, 0.84, 0.73];
+const presentation: Box[] = [[0.24, 0.34, 0.76, 0.41]];
+for (let i = 0; i < 3; i++) {
+  const y = 0.48 + i * 0.07;
+  presentation.push([0.24, y, 0.28, y + 0.04], [0.32, y, i === 2 ? 0.6 : 0.76, y + 0.04]);
+}
+
 const out = (path: string) => resolve(import.meta.dirname, '../../public', path);
 for (const s of [192, 512]) {
   writeFileSync(out(`writer/icon-${s}.png`), icon(s, [4, 152, 240, 255], writer));
   writeFileSync(out(`calc/icon-${s}.png`), icon(s, [70, 201, 66, 255], calc));
+  writeFileSync(out(`presentation/icon-${s}.png`), icon(s, [254, 150, 4, 255], presentation, SLIDE));
 }

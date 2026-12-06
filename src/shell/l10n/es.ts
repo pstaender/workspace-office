@@ -324,6 +324,26 @@ const es: Catalogue = {
   "calc.error.protection": "No se pueden modificar las celdas protegidas.",
   "calc.error.matrixFragment": "No puede modificar solo una parte de una matriz.",
   "calc.error.wrongPassword": "Contraseña incorrecta",
+  // Presentation
+  "app.presentation": "Presentación",
+  "app.presentation.description": "Diapositivas y presentaciones: ODP",
+  "ribbon.newPresentation": "Nueva presentación",
+  "presentation.cantOpen": "{name}: este tipo de archivo aún no se puede abrir.",
+  "presentation.noSlidesToShow": "Todas las diapositivas están ocultas: no hay nada que mostrar.",
+  "presentation.slideView": "Diapositiva {n}",
+  "presentation.slidePane": "Diapositivas",
+  "presentation.slideShow": "Presentación de diapositivas",
+  "presentation.toolbar": "Estándar",
+  "presentation.slideOf": "Diapositiva {n} de {count}",
+  "presentation.hidden": "Oculta",
+  "presentation.zoom": "Escala",
+  "presentation.zoomIn": "Acercar",
+  "presentation.zoomOut": "Alejar",
+  "presentation.gotoSlide": "Diapositiva (1 a {count})",
+  "keys.template.powerpointWindows": "MS PowerPoint para Windows",
+  "keys.template.powerpointMac": "MS PowerPoint para Mac",
+  "keys.hint.powerpointWindows": "Los atajos de Microsoft PowerPoint para Windows para las órdenes que tiene Presentación; las demás teclas mantienen su valor predeterminado.",
+  "keys.hint.powerpointMac": "Los atajos de Microsoft PowerPoint para Mac para las órdenes que tiene Presentación; las demás teclas mantienen su valor predeterminado.",
 };
 
 export default es;

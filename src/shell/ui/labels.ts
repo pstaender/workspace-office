@@ -129,24 +129,27 @@ export function createAppUi(ui: UpstreamUi, keymap: KeymapStore, edits: UiEdits 
     return own ? { ...ui.labels[cmd], ...own } : ui.labels[cmd];
   };
 
+  /** A command's labels: an entry with arguments may have its own (.uno:AssignLayout?WhatLayout:long=20), else the command's. */
+  const ownLabels = (cmd: string): CommandLabel | undefined => (cmd.includes('?') ? labelsOf(cmd) : undefined) ?? labelsOf(base(cmd));
+
   /** Mirrors vcl's choice: a popup label wins in menus, then the module's context label. */
   function menuLabel(cmd: string): string {
     if (cmd.startsWith('app:')) return t(`menu.${cmd.slice(4)}`);
     if (APP_LABELS_.has(base(cmd))) return t(`menu.${base(cmd).slice(5)}`);
-    const l = labelsOf(base(cmd));
+    const l = ownLabels(cmd);
     return clean(l?.popup ?? l?.context ?? l?.label ?? cmd.replace('.uno:', ''));
   }
 
   /** A toolbar button's text beside its icon: the command's label, without the dialog ellipsis. */
   function buttonLabel(cmd: string): string {
     if (APP_LABELS_.has(base(cmd))) return t(`button.${base(cmd).slice(5)}`);
-    const l = labelsOf(base(cmd));
+    const l = ownLabels(cmd);
     return clean(l?.label ?? l?.context ?? cmd.replace('.uno:', '')).replace(/\.\.\.$|…$/, '');
   }
 
   function tooltip(cmd: string): string {
     if (APP_LABELS_.has(base(cmd))) return t(`button.${base(cmd).slice(5)}`);
-    const l = labelsOf(base(cmd));
+    const l = ownLabels(cmd);
     return clean(l?.tooltip ?? l?.label ?? cmd.replace('.uno:', ''));
   }
 

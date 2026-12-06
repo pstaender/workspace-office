@@ -1,7 +1,7 @@
 # Differences from LibreOffice
 
 Where this application deliberately works or looks different from desktop LibreOffice (Writer,
-and Calc in its own section below),
+and Calc and Presentation in their own sections below),
 because it runs in a browser tab. Features that are simply not ported yet are listed in the
 README (Status, Known limitations), not here.
 
@@ -299,3 +299,15 @@ both read each other's.
 | Typing while a drawing object is selected starts editing its text; the Anchor button of the drawing object bar opens a menu of the anchors. | Typing while an object is selected does nothing (Escape returns to the cells); the anchor is a drop-down list in the bar showing the current anchor. | Text editing in shapes is not ported yet; a list shows the anchor at a glance. |
 | Insert > Chart inserts the chart and opens it in chart edit mode with the Chart Wizard's steps (type, data range, data series, chart elements); a double-click on a chart opens chart edit mode, where each element has its own dialogs. | Insert > Chart opens one dialog with three pages (type, data range, chart elements) whose changes show in the chart behind it; a double-click (or Enter) on a chart opens the same dialog. Series are always the columns or rows of the range, not edited one by one. | The chart's own editing environment (chart2's controller and its element dialogs) is not ported; one dialog covers the settings the wizard offers. |
 | Insert Names pastes the selected names into the cell's edit engine through the input handler. | The names are inserted at the caret of the cell being edited, or start a new formula ("=" and the names) in the cursor's cell. | Same result through the web editor. |
+
+## Presentation
+
+| LibreOffice | Here | Why |
+| --- | --- | --- |
+| The presentation module is called **Impress**. | The app is called **Presentation** (at `presentation/`). Its menus, commands, file formats and documents are Impress's. | The suite names its apps by what they make, as the Start Center lists them. |
+| A new presentation opens with the Select a Template dialog and the sidebar's Layouts panel. | A new presentation opens at once with its title slide; layouts are chosen from Slide > Layout (also in the slide pane's context menu and from the Slide Layout button). | The template dialog and the sidebar are not ported yet. |
+| The edit view opens fitted to the window and shows the slide in the middle of a larger working area for objects outside the slide. | The view is fitted to the window at first as well (View > Zoom > Entire Page fits it again); the area around the slide is only a margin. | Objects outside the slide cannot be placed yet. |
+| A placeholder's text is edited with the edit engine, with character and paragraph formatting. | It is edited in a plain text editor over the placeholder, a block per paragraph, in the presentation style's font of each outline level; Tab and Shift+Tab change the level. The text is put into the slide (one undo step) when the edit ends; while editing, Undo is the browser's own. | The DOM editor gives the browser's text input (IME, spelling, accessibility); formatting the text is not ported yet. |
+| The slide show takes the whole screen; Escape ends it, and the slide shown before the show is shown again. | The show asks the browser for full screen (a browser that refuses leaves it filling the window); Escape or leaving full screen ends it on the slide it was at. | A page can only ask for full screen; ending on the slide reached is what one wants to edit next. |
+| File > Print prints the slides with the print dialog's options (handouts, notes, outline, slides per page). | It prints the slides that are not hidden, one per page of the slide's size, through the browser's print dialog. | The print dialog's other layouts belong to views not ported yet. |
+| Autosave keeps the text of an edit in progress (the edit engine is part of the document). | Autosave keeps what is in the slides; the text being edited goes into its slide when the edit ends, when the page is hidden, and before saving, downloading or printing. | The editor is outside the model until the edit ends. |

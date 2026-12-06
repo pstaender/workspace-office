@@ -1,4 +1,4 @@
-// Generates each module's src/<app>/generated/upstream-ui.json (Writer's, Calc's) from upstream's
+// Generates each module's src/<app>/generated/upstream-ui.json (Writer's, Calc's, Presentation's) from upstream's
 // own UI definitions, so that the web UI exposes exactly the commands, labels and shortcuts of the
 // desktop application, and src/shell/generated/icons.json, the icons of those commands (shared by
 // every app of the suite: the union of the commands of all modules).
@@ -42,8 +42,8 @@ const enUS = (prop?: XmlNode) => {
 interface Module {
   /** The module's uiconfig directory (sw/uiconfig/swriter). */
   uiconfig: string;
-  /** Its officecfg command labels (WriterCommands.xcu), overriding GenericCommands.xcu. */
-  commandsXcu: string;
+  /** Its officecfg command labels (WriterCommands.xcu), overriding GenericCommands.xcu (later files win). */
+  commandsXcu: string | string[];
   /** Its Accelerators.xcu module (com.sun.star.text.TextDocument). */
   acceleratorModule: string;
   /**
@@ -88,6 +88,22 @@ const MODULES: Module[] = [
     // and the Tabbed interface's quick access toolbox, as for Writer.
     toolbars: ['standardbar', 'formatobjectbar', 'textobjectbar', 'drawobjectbar', 'graphicobjectbar', 'mediaobjectbar', 'previewbar', 'colorbar', 'notebookbarshortcuts'],
     out: 'src/calc/generated/upstream-ui.json',
+  },
+  {
+    // Impress (the Presentation app): its labels are DrawImpressCommands.xcu's, shared with Draw.
+    uiconfig: 'sd/uiconfig/simpress',
+    commandsXcu: 'officecfg/registry/data/org/openoffice/Office/UI/DrawImpressCommands.xcu',
+    acceleratorModule: 'com.sun.star.presentation.PresentationDocument',
+    // The ResourceMenuControllers of Controller.xcu for any module whose popupmenu file sd has.
+    popupControllers: { '.uno:ObjectAlign': 'objectalign' },
+    // The context menus sd's shells show (DrawViewShell::Command's popup names): the slide pane's
+    // (pagepane, pagepanenosel), the slide's (page), text and drawing objects, tables, graphics, media,
+    // OLE objects, comments and the sheet-like page tabs.
+    popupMenus: ['pagepane', 'pagepanenosel', 'page', 'outline', 'textbox', 'drawtext', 'draw', 'graphic', 'table', 'media', 'oleobject', 'multiselect', 'annotation', 'pagetab'],
+    // ImpressWindowState.xcu's visible docked toolbars of Normal view (standard, presentation,
+    // drawing, line and filling, text formatting), the colour bar and the quick access toolbox.
+    toolbars: ['standardbar', 'commontaskbar', 'toolbar', 'drawingobjectbar', 'textobjectbar', 'outlinetoolbar', 'colorbar', 'notebookbarshortcuts'],
+    out: 'src/presentation/generated/upstream-ui.json',
   },
 ];
 
@@ -156,7 +172,7 @@ function generate(mod: Module): string[] {
   const commands: Record<string, Cmd> = {};
   // Later files win, mirroring how a module label (Writer's, Calc's) overrides a generic one.
   collectCommands(commands, 'officecfg/registry/data/org/openoffice/Office/UI/GenericCommands.xcu');
-  collectCommands(commands, mod.commandsXcu);
+  for (const f of [mod.commandsXcu].flat()) collectCommands(commands, f);
 
   // Menu items that framework's ToolbarAsMenuController fills with the items of a toolbar of the
   // module (Insert > Shape > Basic Shapes...): Controller.xcu names the toolbar in its Value.
@@ -229,7 +245,9 @@ function generate(mod: Module): string[] {
   const notebookbar = ribbon(`${mod.uiconfig}/ui/notebookbar.ui`);
 
   const used = new Set<string>();
-  const visit = (ns: MenuNode[]) => ns.forEach((n) => { if ('cmd' in n) { used.add(n.cmd.split('?')[0]!); if (n.items) visit(n.items); } });
+  // A menu entry with arguments (.uno:AssignLayout?WhatLayout:long=20) may have a label of its own.
+  const withArgs = new Set<string>();
+  const visit = (ns: MenuNode[]) => ns.forEach((n) => { if ('cmd' in n) { used.add(n.cmd.split('?')[0]!); if (n.cmd.includes('?')) withArgs.add(n.cmd); if (n.items) visit(n.items); } });
   visit(menubar);
   for (const m of Object.values(popupmenus)) visit(m);
   const toolbars: Record<string, ToolItem[]> = {};
@@ -239,7 +257,7 @@ function generate(mod: Module): string[] {
   for (const tab of notebookbar) for (const g of tab.groups) for (const c of g) used.add(c.split('?')[0]!);
 
   const labels: Record<string, Cmd> = {};
-  for (const c of [...used].sort()) if (commands[c]) labels[c] = commands[c];
+  for (const c of [...used, ...withArgs].sort()) if (commands[c]) labels[c] = commands[c];
 
   const out = join(ROOT, mod.out);
   mkdirSync(join(out, '..'), { recursive: true });

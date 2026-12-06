@@ -28,6 +28,7 @@ if (!existsSync(join(TRANSLATIONS, 'source'))) {
 const MODULES = [
   { app: 'writer', xcu: 'WriterCommands.xcu', po: 'sw/messages.po', notebookbar: 'sw/uiconfig/swriter/ui/notebookbar.ui' },
   { app: 'calc', xcu: 'CalcCommands.xcu', po: 'sc/messages.po', notebookbar: 'sc/uiconfig/scalc/ui/notebookbar.ui' },
+  { app: 'presentation', xcu: 'DrawImpressCommands.xcu', po: 'sd/messages.po', notebookbar: 'sd/uiconfig/simpress/ui/notebookbar.ui' },
 ];
 
 interface PoEntry { ctx: string; id: string; str: string; ui: boolean }

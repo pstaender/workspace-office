@@ -1,7 +1,7 @@
 # Workspace Office
 
-Workspace Office is a browser-native port of LibreOffice, as a suite of apps: for now only Writer;
-Calc and Impress will follow in this repository.
+Workspace Office is a browser-native port of LibreOffice, as a suite of apps: Writer, Calc, and
+Presentation (LibreOffice Impress), whose migration has started.
 It runs entirely in the browser. There is no server: the document model, layout and file filters are TypeScript translated from the LibreOffice C++ sources,
 and text is painted on a `<canvas>`. The only WebAssembly is Hunspell, LibreOffice's spell checker,
 which loads with the first spelling dictionary. Grammar checking is LanguageTool, ported from Java to
@@ -108,6 +108,28 @@ exported as PDF, in ODS and XLSX.
 | Formula options | Other separators than Calc's own (the formula syntax can be chosen) |
 | Spelling | Spell checking while a cell is edited (the browser's own applies there), Tools > Thesaurus, Hangul/Hanja and Chinese conversion, the cell language in the status bar |
 
+**Presentation** (at `presentation/`) is the third app, LibreOffice Impress, whose migration has just
+started: the ported core (`src/lo/sd`: `SdDrawDocument` and `SdPage` with the presentation objects,
+the AutoLayouts and their geometry, the presentation styles, undo) and a first shell. Working: a new
+presentation with its title slide (16:9); the slide pane (thumbnails, Ctrl and Shift selection,
+dragging slides to another place, its context menu); Slide > New Slide (Ctrl+M), Duplicate, Delete,
+Rename, Hide and Show Slide, the Move and Navigate submenus and Go to Slide; Slide > Layout with
+Impress's layouts (Blank, Title Only, Centered Text, Title and Subtitle, Title and Content, Two
+Content, and the others of the menu); the placeholders' text edited in place, with the outline's
+levels (Tab, Shift+Tab, Promote and Demote) and their bullets, autofit shrinking the outline; undo
+and redo; the slide show from the first or the current slide (F5, Shift+F5) in full screen,
+skipping hidden slides; printing the slides; zoom; ODP and OTP open and save (slides, their names,
+layouts, hidden state, the placeholders' text and paragraph levels, the slide size, the presentation
+styles, notes text), autosave and versions as in Writer.
+
+| Presentation: not ported yet | |
+| --- | --- |
+| Views | The Outline, Notes, Handout and Slide Sorter views, master slide editing (View > Master Slide), the Navigator, the sidebar (Layouts, Slide Transition, Animation, Master Slides) |
+| Content | Pictures, shapes, tables, charts, media and text boxes on slides (an ODP with them opens as a copy listing what was left out); master slide objects (backgrounds, logos, date, footer and slide number fields) |
+| Text | Character and paragraph formatting of the placeholders' text (the presentation styles apply; Format menu), fields, hyperlinks, numbered lists, spelling while editing in the edit view (the browser's own applies), find and replace |
+| Slide show | Transitions, animations, custom slide shows, rehearse timings, the presenter console, the slide show settings |
+| Files | PowerPoint (PPTX, PPT) import and export, PDF export, ODP features beyond the above (master pages other than one, slide backgrounds, transitions) |
+
 **Opening a file with unsupported content:** the missing content is listed in a notice, and the
 document opens as a copy, so saving can never overwrite your original file. Word documents always
 open as a copy; Download As writes them as Word or OpenDocument.
@@ -149,12 +171,13 @@ and each app is a page of its own in one multi-page build:
 
 | Path | What | Built to |
 | --- | --- | --- |
-| `src/lo/` | The LibreOffice port, mirroring LibreOffice's tree (`sw` is Writer; `sc` and `sd` will be Calc and Impress) | (shared chunks) |
+| `src/lo/` | The LibreOffice port, mirroring LibreOffice's tree (`sw` is Writer, `sc` Calc, `sd` Impress) | (shared chunks) |
 | `src/languagetool/` | The LanguageTool port | (a Web Worker) |
 | `src/shell/` | The web shell all apps share: texts, storage and settings, fonts, icons, spelling, the base controller, the shared menus, toolbars, ribbon and dialogs, service worker, the list of apps | (shared chunks) |
 | `src/startcenter/`, `src/index.html` | The Start Center, listing the apps | `dist/index.html` |
 | `src/writer/` | Writer: its interface, commands and entry page | `dist/writer/` |
-| `src/calc/generated/` | Calc's UI data from upstream (its app is to follow) | |
+| `src/calc/` | Calc: its interface, commands and entry page | `dist/calc/` |
+| `src/presentation/` | Presentation (LibreOffice Impress): its interface, commands and entry page | `dist/presentation/` |
 | `public/` | Fonts, LanguageTool's data, icons; `public/<app>/` an app's web manifest | `dist/` |
 | `tests/unit/`, `tests/e2e/<app>/`, `specs/<app>/` | Unit tests, browser tests per app, reference documents per app | |
 | `workspace-collab-server/` | The collaboration server for shared editing (deployed on its own) | |
@@ -164,7 +187,8 @@ How to add an app is described in [CLAUDE.md](CLAUDE.md) ("Adding an app").
 ## Deploy
 
 Copy `dist/` to any static web server, in any directory. No rewrites or special headers are needed.
-The directory's own address shows the Start Center; Writer is at `writer/` below it, Calc at `calc/`.
+The directory's own address shows the Start Center; Writer is at `writer/` below it, Calc at `calc/`,
+Presentation at `presentation/`.
 
 GitHub Pages: `.github/workflows/pages.yml` builds and publishes the suite on every push to `main`
 (or by hand, Actions > Publish to GitHub Pages > Run workflow). Set the repository's Settings > Pages >

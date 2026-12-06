@@ -1,0 +1,801 @@
+// SPDX-License-Identifier: MPL-2.0
+// @upstream sd/source/filter/xml/sdxmlwrp.cxx reduced
+// @upstream xmloff/source/draw/sdxmlimp.cxx reduced
+// @upstream xmloff/source/draw/sdxmlexp.cxx reduced
+// @upstream xmloff/source/draw/ximpstyl.cxx partial
+// @upstream xmloff/source/draw/ximppage.cxx reduced
+// @upstream xmloff/source/draw/ximpshap.cxx reduced
+// OpenDocument presentations (ODP, OTP templates): SdXMLFilter's streams (content.xml,
+// styles.xml, meta.xml, settings.xml) read into a DrawDocShell and written from one.
+// Read and written: the slides (draw:page) with their names, hidden state (the drawing page
+// style's presentation:visibility) and AutoLayout (the style:presentation-page-layout, its type
+// told from its placeholders as SdXMLPresentationPageLayoutContext does, and written as
+// ImpWriteAutoLayoutInfos writes it), their presentation objects (draw:frame with
+// presentation:class title, subtitle, outline and notes: position, size, empty placeholder and
+// plain text with the outline depth of text:list nesting, a paragraph outside a list without its
+// bullet), the notes pages' text, the slide
+// size (the master page's page layout), the master page's title and outline areas, the
+// presentation styles' character and paragraph attributes the style pool keeps, and the
+// document properties (meta.xml).
+// Not supported and reported in `lost`: other shapes (pictures, drawings, text boxes, tables,
+// charts, media), text formatting (spans with a style), more than one master page, slide
+// backgrounds, transitions, animations, custom slide shows, header and footer settings and
+// macros. A text:line-break becomes a new paragraph of the same depth.
+import { child, childElements, escapeXml, parseXml, type XmlElement } from '../../../../xmloff/source/core/xmlparse.ts';
+import { readZip, writeZip, type ZipEntry } from '../../../../package/source/zipapi/zip.ts';
+import { SfxDocumentMetaData } from '../../../../sfx2/source/doc/SfxDocumentMetaData.ts';
+import { GetGeneratorString } from '../../../../unotools/source/config/docinfohelper.ts';
+import { OutlinerMode, OutlinerParaObject, type OutlinerParagraph } from '../../../../editeng/source/outliner/outlobj.ts';
+import { Point, Rectangle, Size } from '../../../../tools/source/generic/gen.ts';
+import { SdrObject, SvxAdjust } from '../../../../svx/source/svdraw/svdobj.ts';
+import { AutoLayout } from '../../../../include/xmloff/autolayout.ts';
+import { PageKind, PresObjKind } from '../../../inc/pres.ts';
+import { SdDrawDocument } from '../../core/drawdoc.ts';
+import type { SdPage } from '../../core/sdpage.ts';
+import { SfxStyleFamily, type SdStyleItems, type SdStyleSheet, type SvxNumberFormat } from '../../core/stlpool.ts';
+import { DrawDocShell } from '../../ui/docshell/docshell.ts';
+import * as S from '../../../inc/strings.ts';
+
+export const MIME_ODP = 'application/vnd.oasis.opendocument.presentation';
+export const MIME_OTP = 'application/vnd.oasis.opendocument.presentation-template';
+
+export interface ImportODPResult { doc: DrawDocShell; lost: string[]; storage?: Map<string, Uint8Array>; template?: boolean }
+
+const decodeXml = (b: Uint8Array): string => new TextDecoder().decode(b);
+const attr = (e: XmlElement | undefined, n: string): string | undefined => e?.attrs.get(n);
+
+// --- sax::Converter: measures in 1/100 mm ---
+
+const UNIT_MM100: Record<string, number> = { cm: 1000, mm: 100, in: 2540, inch: 2540, pt: 2540 / 72, pc: 2540 / 6, px: 2540 / 96 };
+
+/** convertMeasure to 1/100 mm; undefined for no or a broken value. */
+export function convertMeasureToMm100(s: string | undefined): number | undefined {
+  if (!s) return undefined;
+  const m = /^\s*(-?[\d.]+)\s*([a-z]*)\s*$/i.exec(s);
+  if (!m) return undefined;
+  const f = UNIT_MM100[m[2]!.toLowerCase() || 'cm'];
+  return f === undefined ? undefined : Math.round(Number(m[1]) * f);
+}
+/** convertMeasureToXML from 1/100 mm, in cm as LibreOffice writes them. */
+const mm100ToXml = (n: number): string => `${Number((n / 1000).toFixed(3))}cm`;
+const ptToMm100 = (s: string | undefined): number | undefined => {
+  const m = s ? /^([\d.]+)pt$/.exec(s) : null;
+  return m ? Math.round(Number(m[1]) * 2540 / 72) : convertMeasureToMm100(s);
+};
+const mm100ToPt = (n: number): string => `${Number((n * 72 / 2540).toFixed(1))}pt`;
+
+// --- the presentation styles: "<layout>~LT~<name>" in the pool, "<layout>-<name>" in the file ---
+
+/** The file's suffix of each layout style (SdXMLExport's presentation style names). */
+const STYLE_SUFFIX: [string, string][] = [
+  [S.STR_LAYOUT_TITLE, 'title'],
+  [S.STR_LAYOUT_SUBTITLE, 'subtitle'],
+  [S.STR_LAYOUT_NOTES, 'notes'],
+  [S.STR_LAYOUT_BACKGROUND, 'background'],
+  [S.STR_LAYOUT_BACKGROUNDOBJECTS, 'backgroundobjects'],
+  ...Array.from({ length: 9 }, (_, i): [string, string] => [`${S.STR_LAYOUT_OUTLINE} ${i + 1}`, `outline${i + 1}`]),
+];
+const fileStyleName = (rLayout: string, rPoolName: string): string | undefined => {
+  const sSuffix = rPoolName.slice(rLayout.length + S.SD_LT_SEPARATOR.length);
+  const e = STYLE_SUFFIX.find(([n]) => n === sSuffix);
+  return e ? `${rLayout}-${e[1]}` : undefined;
+};
+const poolStyleName = (rLayout: string, rFileName: string): string | undefined => {
+  const e = STYLE_SUFFIX.find(([, f]) => `${rLayout}-${f}` === rFileName);
+  return e ? rLayout + S.SD_LT_SEPARATOR + e[0] : undefined;
+};
+
+const ADJUST_TO_XML: Record<number, string> = { [SvxAdjust.Left]: 'start', [SvxAdjust.Right]: 'end', [SvxAdjust.Center]: 'center', [SvxAdjust.Block]: 'justify' };
+const XML_TO_ADJUST: Record<string, SvxAdjust> = { start: SvxAdjust.Left, left: SvxAdjust.Left, end: SvxAdjust.Right, right: SvxAdjust.Right, center: SvxAdjust.Center, justify: SvxAdjust.Block };
+
+/** The items of a style:style's properties the pool keeps. */
+function ImportStyleItems(e: XmlElement): SdStyleItems {
+  const r: SdStyleItems = {};
+  const t = child(e, 'style:text-properties');
+  const p = child(e, 'style:paragraph-properties');
+  const fam = attr(t, 'fo:font-family') ?? attr(t, 'style:font-name');
+  if (fam) r.EE_CHAR_FONTINFO = fam.replace(/^'(.*)'$/, '$1');
+  const h = ptToMm100(attr(t, 'fo:font-size'));
+  if (h !== undefined) r.EE_CHAR_FONTHEIGHT = h;
+  const w = attr(t, 'fo:font-weight');
+  if (w) r.EE_CHAR_WEIGHT = w === 'bold' || Number(w) >= 600;
+  const it = attr(t, 'fo:font-style');
+  if (it) r.EE_CHAR_ITALIC = it === 'italic' || it === 'oblique';
+  const u = attr(t, 'style:text-underline-style');
+  if (u) r.EE_CHAR_UNDERLINE = u !== 'none';
+  const c = attr(t, 'fo:color');
+  if (c) r.EE_CHAR_COLOR = c;
+  else if (attr(t, 'style:use-window-font-color') === 'true') r.EE_CHAR_COLOR = null;
+  const j = attr(p, 'fo:text-align');
+  if (j && XML_TO_ADJUST[j] !== undefined) r.EE_PARA_JUST = XML_TO_ADJUST[j];
+  const mt = convertMeasureToMm100(attr(p, 'fo:margin-top'));
+  if (mt !== undefined) r.EE_PARA_ULSPACE_UPPER = mt;
+  return r;
+}
+
+/** A text:list-style of bullets (SvxXMLNumRuleExport for the bullets the pool keeps). */
+function ListStyleXml(rName: string, aFormats: readonly SvxNumberFormat[]): string {
+  return `<text:list-style style:name="${escapeXml(rName)}">${aFormats.map((f, i) => `<text:list-level-style-bullet text:level="${i + 1}" text:bullet-char="${escapeXml(f.cBullet)}"><style:list-level-properties text:space-before="${mm100ToXml(f.nAbsLSpace + f.nFirstLineOffset)}" text:min-label-width="${mm100ToXml(-f.nFirstLineOffset)}"/><style:text-properties fo:font-family="OpenSymbol" style:use-window-font-color="true" fo:font-size="${f.nBulletRelSize}%"/></text:list-level-style-bullet>`).join('')}</text:list-style>`;
+}
+
+/** A pool style as a style:style of the presentation family (its own items). */
+function ExportStyle(rName: string, rParent: string | undefined, r: Readonly<SdStyleItems>, bPresentation = true): string {
+  const t: string[] = [];
+  if (r.EE_CHAR_FONTINFO) t.push(`fo:font-family="${escapeXml(r.EE_CHAR_FONTINFO)}"`);
+  if (r.EE_CHAR_FONTHEIGHT !== undefined) t.push(`fo:font-size="${mm100ToPt(r.EE_CHAR_FONTHEIGHT)}"`);
+  if (r.EE_CHAR_WEIGHT !== undefined) t.push(`fo:font-weight="${r.EE_CHAR_WEIGHT ? 'bold' : 'normal'}"`);
+  if (r.EE_CHAR_ITALIC !== undefined) t.push(`fo:font-style="${r.EE_CHAR_ITALIC ? 'italic' : 'normal'}"`);
+  if (r.EE_CHAR_UNDERLINE !== undefined) t.push(`style:text-underline-style="${r.EE_CHAR_UNDERLINE ? 'solid' : 'none'}"`);
+  if (r.EE_CHAR_COLOR) t.push(`fo:color="${r.EE_CHAR_COLOR}"`);
+  else if (r.EE_CHAR_COLOR === null) t.push('style:use-window-font-color="true"');
+  const p: string[] = [];
+  if (r.EE_PARA_JUST !== undefined) p.push(`fo:text-align="${ADJUST_TO_XML[r.EE_PARA_JUST] ?? 'start'}"`);
+  if (r.EE_PARA_ULSPACE_UPPER !== undefined) p.push(`fo:margin-top="${mm100ToXml(r.EE_PARA_ULSPACE_UPPER)}"`);
+  // (the pool keeps no line attributes: presentation objects have no line, as LibreOffice's styles say)
+  const g: string[] = bPresentation ? ['draw:stroke="none"'] : [];
+  if (r.XATTR_FILLCOLOR === null) g.push('draw:fill="none"');
+  else if (r.XATTR_FILLCOLOR) g.push(`draw:fill="solid" draw:fill-color="${r.XATTR_FILLCOLOR}"`);
+  if (r.SDRATTR_TEXT_VERTADJUST === 1) g.push('draw:textarea-vertical-align="middle"');
+  if (r.SDRATTR_TEXT_AUTOGROWHEIGHT !== undefined) g.push(`draw:auto-grow-height="${r.SDRATTR_TEXT_AUTOGROWHEIGHT}"`);
+  if (r.SDRATTR_TEXT_FITTOSIZE_AUTOFIT) g.push('style:shrink-to-fit="true"');
+  const list = r.EE_PARA_NUMBULLET ? ListStyleXml(rName, r.EE_PARA_NUMBULLET) : '';
+  return `<style:style style:name="${escapeXml(rName)}" style:family="presentation"${rParent ? ` style:parent-style-name="${escapeXml(rParent)}"` : ''}>`
+    + (g.length || list ? `<style:graphic-properties ${g.join(' ')}>${list}</style:graphic-properties>` : '')
+    + (p.length ? `<style:paragraph-properties ${p.join(' ')}/>` : '')
+    + (t.length ? `<style:text-properties ${t.join(' ')}/>` : '')
+    + '</style:style>';
+}
+
+// --- SdXMLPresentationPageLayoutContext: the AutoLayout of a presentation page layout ---
+
+interface Placeholder { name: string; x: number }
+
+/** SdXMLPresentationPageLayoutContext::endFastElement: the layout type told from the placeholders. */
+export function PresentationPageLayoutType(maList: readonly Placeholder[]): AutoLayout {
+  const A = AutoLayout;
+  let mnTypeId: AutoLayout = A.AUTOLAYOUT_NONE;
+  if (maList.length === 0) return mnTypeId;
+  const pObj0 = maList[0]!;
+  if (pObj0.name === 'handout') {
+    switch (maList.length) {
+      case 1: mnTypeId = A.AUTOLAYOUT_HANDOUT1; break;
+      case 2: mnTypeId = A.AUTOLAYOUT_HANDOUT2; break;
+      case 3: mnTypeId = A.AUTOLAYOUT_HANDOUT3; break;
+      case 4: mnTypeId = A.AUTOLAYOUT_HANDOUT4; break;
+      case 9: mnTypeId = A.AUTOLAYOUT_HANDOUT9; break;
+      default: mnTypeId = A.AUTOLAYOUT_HANDOUT6;
+    }
+  } else {
+    switch (maList.length) {
+      case 1: {
+        if (pObj0.name === 'title') mnTypeId = A.AUTOLAYOUT_TITLE_ONLY;
+        else mnTypeId = A.AUTOLAYOUT_ONLY_TEXT;
+        break;
+      }
+      case 2: {
+        const pObj1 = maList[1]!;
+        if (pObj1.name === 'subtitle') mnTypeId = A.AUTOLAYOUT_TITLE;
+        else if (pObj1.name === 'outline') mnTypeId = A.AUTOLAYOUT_TITLE_CONTENT;
+        else if (pObj1.name === 'chart') mnTypeId = A.AUTOLAYOUT_CHART;
+        else if (pObj1.name === 'table') mnTypeId = A.AUTOLAYOUT_TAB;
+        else if (pObj1.name === 'object') mnTypeId = A.AUTOLAYOUT_OBJ;
+        else if (pObj1.name === 'vertical_outline') {
+          if (pObj0.name === 'vertical_title') mnTypeId = A.AUTOLAYOUT_VTITLE_VCONTENT;
+          else mnTypeId = A.AUTOLAYOUT_TITLE_VCONTENT;
+        } else mnTypeId = A.AUTOLAYOUT_NOTES;
+        break;
+      }
+      case 3: {
+        const pObj1 = maList[1]!;
+        const pObj2 = maList[2]!;
+        if (pObj1.name === 'outline') {
+          if (pObj2.name === 'outline') mnTypeId = A.AUTOLAYOUT_TITLE_2CONTENT;
+          else if (pObj2.name === 'chart') mnTypeId = A.AUTOLAYOUT_TEXTCHART;
+          else if (pObj2.name === 'graphic') mnTypeId = A.AUTOLAYOUT_TEXTCLIP;
+          else {
+            if (pObj1.x < pObj2.x) mnTypeId = A.AUTOLAYOUT_TEXTOBJ; // outline left, object right
+            else mnTypeId = A.AUTOLAYOUT_TEXTOVEROBJ; // outline top, object right
+          }
+        } else if (pObj1.name === 'chart') {
+          mnTypeId = A.AUTOLAYOUT_CHARTTEXT;
+        } else if (pObj1.name === 'graphic') {
+          if (pObj2.name === 'vertical_outline') mnTypeId = A.AUTOLAYOUT_TITLE_2VTEXT;
+          else mnTypeId = A.AUTOLAYOUT_CLIPTEXT;
+        } else if (pObj1.name === 'vertical_outline') {
+          mnTypeId = A.AUTOLAYOUT_VTITLE_VCONTENT_OVER_VCONTENT;
+        } else {
+          if (pObj1.x < pObj2.x) mnTypeId = A.AUTOLAYOUT_OBJTEXT; // left, right
+          else mnTypeId = A.AUTOLAYOUT_TITLE_CONTENT_OVER_CONTENT; // top, bottom
+        }
+        break;
+      }
+      case 4: {
+        const pObj1 = maList[1]!;
+        const pObj2 = maList[2]!;
+        if (pObj1.name === 'object') {
+          if (pObj1.x < pObj2.x) mnTypeId = A.AUTOLAYOUT_TITLE_2CONTENT_OVER_CONTENT;
+          else mnTypeId = A.AUTOLAYOUT_TITLE_2CONTENT_CONTENT;
+        } else {
+          mnTypeId = A.AUTOLAYOUT_TITLE_CONTENT_2CONTENT;
+        }
+        break;
+      }
+      case 5: {
+        const pObj1 = maList[1]!;
+        if (pObj1.name === 'object') mnTypeId = A.AUTOLAYOUT_TITLE_4CONTENT;
+        else mnTypeId = A.AUTOLAYOUT_4CLIPART;
+        break;
+      }
+      case 7: {
+        mnTypeId = A.AUTOLAYOUT_TITLE_6CONTENT; // tdf#141978: Apply 6content layout
+        break;
+      }
+      default: {
+        mnTypeId = A.AUTOLAYOUT_NONE;
+        break;
+      }
+    }
+  }
+  return mnTypeId;
+}
+
+// --- ImpXMLAutoLayoutInfo and ImpWriteAutoLayoutInfos ---
+
+/** tools::Rectangle's arithmetic as the layout export uses it (inclusive right and bottom). */
+class TRect {
+  L: number; T: number; R: number; B: number;
+  constructor(p: Point, s: Size) { this.L = p.X(); this.T = p.Y(); this.R = p.X() + s.Width() - 1; this.B = p.Y() + s.Height() - 1; }
+  clone(): TRect { const r = new TRect(new Point(0, 0), new Size(1, 1)); Object.assign(r, this); return r; }
+  GetWidth(): number { const n = this.R - this.L; return n >= 0 ? n + 1 : n - 1; }
+  GetHeight(): number { const n = this.B - this.T; return n >= 0 ? n + 1 : n - 1; }
+  setWidth(n: number): void { this.R = this.L + n - 1; }
+  setHeight(n: number): void { this.B = this.T + n - 1; }
+  AdjustLeft(n: number): void { this.L += Math.trunc(n); }
+  AdjustTop(n: number): void { this.T += Math.trunc(n); }
+}
+
+/** ImpXMLAutoLayoutInfo's title and presentation rectangles for a page size (no borders). */
+function AutoLayoutInfoRects(mnType: AutoLayout, aPageSize: Size): { maTitleRect: TRect; maPresRect: TRect } {
+  const aPagePos = new Point(0, 0);
+  const aPageInnerSize = aPageSize.clone();
+  let aTitlePos = aPagePos.clone();
+  let aTitleSize = aPageInnerSize.clone();
+  const T = Math.trunc;
+  if (mnType === AutoLayout.AUTOLAYOUT_NOTES) {
+    aTitleSize.setHeight(T(aTitleSize.Height() / 2.5));
+    const aPos = aTitlePos.clone();
+    aPos.AdjustY(T(aTitleSize.Height() * 0.083));
+    const aPartArea = aTitleSize;
+    const aSize = new Size(0, 0);
+    // scale handout rectangle using actual page size
+    let fH = aPartArea.Width() / aPageSize.Width();
+    const fV = aPartArea.Height() / aPageSize.Height();
+    if (fH > fV) fH = fV;
+    aSize.setWidth(T(fH * aPageSize.Width()));
+    aSize.setHeight(T(fH * aPageSize.Height()));
+    aPos.AdjustX(T((aPartArea.Width() - aSize.Width()) / 2));
+    aPos.AdjustY(T((aPartArea.Height() - aSize.Height()) / 2));
+    aTitlePos = aPos;
+    aTitleSize = aSize;
+  } else if (mnType === AutoLayout.AUTOLAYOUT_VTITLE_VCONTENT_OVER_VCONTENT || mnType === AutoLayout.AUTOLAYOUT_VTITLE_VCONTENT) {
+    const aClassicTPos = new Point(aTitlePos.X() + T(aTitleSize.Width() * 0.0735), aTitlePos.Y() + T(aTitleSize.Height() * 0.083));
+    const aClassicTSize = new Size(T(aTitleSize.Width() * 0.854), T(aTitleSize.Height() * 0.167));
+    const aLPos = aPagePos.clone();
+    const aLSize = aPageInnerSize.clone();
+    const aClassicLPos = new Point(aLPos.X() + T(aLSize.Width() * 0.0735), aLPos.Y() + T(aLSize.Height() * 0.472));
+    const aClassicLSize = new Size(T(aLSize.Width() * 0.854), T(aLSize.Height() * 0.444));
+    aTitlePos.setX((aClassicTPos.X() + aClassicTSize.Width()) - aClassicTSize.Height());
+    aTitlePos.setY(aClassicTPos.Y());
+    aTitleSize.setWidth(aClassicTSize.Height());
+    aTitleSize.setHeight((aClassicLPos.Y() + aClassicLSize.Height()) - aClassicTPos.Y());
+  } else {
+    aTitlePos.AdjustX(T(aTitleSize.Width() * 0.0735));
+    aTitlePos.AdjustY(T(aTitleSize.Height() * 0.083));
+    aTitleSize.setWidth(T(aTitleSize.Width() * 0.854));
+    aTitleSize.setHeight(T(aTitleSize.Height() * 0.167));
+  }
+  const maTitleRect = new TRect(aTitlePos, aTitleSize);
+
+  // layout rectangle aligning
+  let aLayoutPos = aPagePos.clone();
+  const aLayoutSize = aPageInnerSize.clone();
+  if (mnType === AutoLayout.AUTOLAYOUT_NOTES) {
+    aLayoutPos.AdjustX(T(aLayoutSize.Width() * 0.0735));
+    aLayoutPos.AdjustY(T(aLayoutSize.Height() * 0.472));
+    aLayoutSize.setWidth(T(aLayoutSize.Width() * 0.854));
+    aLayoutSize.setHeight(T(aLayoutSize.Height() * 0.444));
+  } else if (mnType === AutoLayout.AUTOLAYOUT_VTITLE_VCONTENT_OVER_VCONTENT || mnType === AutoLayout.AUTOLAYOUT_VTITLE_VCONTENT) {
+    const aClassicTPos = new Point(aTitlePos.X() + T(aTitleSize.Width() * 0.0735), aTitlePos.Y() + T(aTitleSize.Height() * 0.083));
+    const aClassicTSize = new Size(T(aTitleSize.Width() * 0.854), T(aTitleSize.Height() * 0.167));
+    const aClassicLPos = new Point(aLayoutPos.X() + T(aLayoutSize.Width() * 0.0735), aLayoutPos.Y() + T(aLayoutSize.Height() * 0.472));
+    const aClassicLSize = new Size(T(aLayoutSize.Width() * 0.854), T(aLayoutSize.Height() * 0.444));
+    aLayoutPos.setX(aClassicLPos.X());
+    aLayoutPos.setY(aClassicTPos.Y());
+    aLayoutSize.setWidth((aClassicLPos.X() + aClassicLSize.Width()) - (aClassicTSize.Height() + (aClassicLPos.Y() - (aClassicTPos.Y() + aClassicTSize.Height()))));
+    aLayoutSize.setHeight((aClassicLPos.Y() + aClassicLSize.Height()) - aClassicTPos.Y());
+  } else if (mnType === AutoLayout.AUTOLAYOUT_ONLY_TEXT) {
+    aLayoutPos = aTitlePos.clone();
+    aLayoutSize.setWidth(aTitleSize.Width());
+    aLayoutSize.setHeight(T(aLayoutSize.Height() * 0.825));
+  } else {
+    aLayoutPos.AdjustX(T(aLayoutSize.Width() * 0.0735));
+    aLayoutPos.AdjustY(T(aLayoutSize.Height() * 0.278));
+    aLayoutSize.setWidth(T(aLayoutSize.Width() * 0.854));
+    aLayoutSize.setHeight(T(aLayoutSize.Height() * 0.630));
+  }
+  return { maTitleRect, maPresRect: new TRect(aLayoutPos, aLayoutSize) };
+}
+
+/** ImpWriteAutoLayoutInfos for one layout: its placeholders (the handout layouts are not written). */
+function AutoLayoutPlaceholders(nType: AutoLayout, aPageSize: Size): string {
+  const { maTitleRect, maPresRect } = AutoLayoutInfoRects(nType, aPageSize);
+  const out: string[] = [];
+  const W = (aStr: string, rRect: TRect): void => {
+    out.push(`<presentation:placeholder presentation:object="${aStr}" svg:x="${mm100ToXml(rRect.L)}" svg:y="${mm100ToXml(rRect.T)}" svg:width="${mm100ToXml(rRect.GetWidth())}" svg:height="${mm100ToXml(rRect.GetHeight())}"/>`);
+  };
+  const L = (r: TRect): TRect => { const a = r.clone(); a.setWidth(Math.trunc(a.GetWidth() * 0.488)); return a; };
+  const RightOf = (a: TRect): TRect => { const r = a.clone(); r.AdjustLeft(r.GetWidth() * 1.05); return r; };
+  const Top = (r: TRect): TRect => { const a = r.clone(); a.setHeight(Math.trunc(a.GetHeight() * 0.477)); return a; };
+  const Below = (a: TRect): TRect => { const r = a.clone(); r.AdjustTop(r.GetHeight() * 1.095); return r; };
+  const A = AutoLayout;
+  switch (nType) {
+    case A.AUTOLAYOUT_TITLE: W('title', maTitleRect); W('subtitle', maPresRect); break;
+    case A.AUTOLAYOUT_TITLE_CONTENT: W('title', maTitleRect); W('outline', maPresRect); break;
+    case A.AUTOLAYOUT_CHART: W('title', maTitleRect); W('chart', maPresRect); break;
+    case A.AUTOLAYOUT_TITLE_2CONTENT: { const l = L(maPresRect); W('title', maTitleRect); W('outline', l); W('outline', RightOf(l)); break; }
+    case A.AUTOLAYOUT_TEXTCHART: { const l = L(maPresRect); W('title', maTitleRect); W('outline', l); W('chart', RightOf(l)); break; }
+    case A.AUTOLAYOUT_TEXTCLIP: { const l = L(maPresRect); W('title', maTitleRect); W('outline', l); W('graphic', RightOf(l)); break; }
+    case A.AUTOLAYOUT_CHARTTEXT: { const l = L(maPresRect); W('title', maTitleRect); W('chart', l); W('outline', RightOf(l)); break; }
+    case A.AUTOLAYOUT_TAB: W('title', maTitleRect); W('table', maPresRect); break;
+    case A.AUTOLAYOUT_CLIPTEXT: { const l = L(maPresRect); W('title', maTitleRect); W('graphic', l); W('outline', RightOf(l)); break; }
+    case A.AUTOLAYOUT_TEXTOBJ: { const l = L(maPresRect); W('title', maTitleRect); W('outline', l); W('object', RightOf(l)); break; }
+    case A.AUTOLAYOUT_OBJ: W('title', maTitleRect); W('object', maPresRect); break;
+    case A.AUTOLAYOUT_TITLE_CONTENT_2CONTENT: {
+      const aLeft = L(maPresRect);
+      const aRightTop = RightOf(aLeft);
+      aRightTop.setHeight(Math.trunc(aRightTop.GetHeight() * 0.477));
+      W('title', maTitleRect); W('outline', aLeft); W('object', aRightTop); W('object', Below(aRightTop));
+      break;
+    }
+    case A.AUTOLAYOUT_OBJTEXT: { const l = L(maPresRect); W('title', maTitleRect); W('object', l); W('outline', RightOf(l)); break; }
+    case A.AUTOLAYOUT_TITLE_CONTENT_OVER_CONTENT: { const t = Top(maPresRect); W('title', maTitleRect); W('object', t); W('outline', Below(t)); break; }
+    case A.AUTOLAYOUT_TITLE_2CONTENT_CONTENT: {
+      const aLeftTop = L(maPresRect);
+      const aRight = RightOf(aLeftTop);
+      aLeftTop.setHeight(Math.trunc(aLeftTop.GetHeight() * 0.477));
+      W('title', maTitleRect); W('object', aLeftTop); W('object', Below(aLeftTop)); W('outline', aRight);
+      break;
+    }
+    case A.AUTOLAYOUT_TITLE_2CONTENT_OVER_CONTENT: {
+      const aTopLeft = Top(maPresRect);
+      const aBottom = Below(aTopLeft);
+      aTopLeft.setWidth(Math.trunc(aTopLeft.GetWidth() * 0.488));
+      W('title', maTitleRect); W('object', aTopLeft); W('object', RightOf(aTopLeft)); W('outline', aBottom);
+      break;
+    }
+    case A.AUTOLAYOUT_TEXTOVEROBJ: { const t = Top(maPresRect); W('title', maTitleRect); W('outline', t); W('object', Below(t)); break; }
+    case A.AUTOLAYOUT_TITLE_4CONTENT:
+    case A.AUTOLAYOUT_4CLIPART: {
+      const s = nType === A.AUTOLAYOUT_4CLIPART ? 'graphic' : 'object';
+      const aTopLeft = Top(maPresRect);
+      aTopLeft.setWidth(Math.trunc(aTopLeft.GetWidth() * 0.488));
+      const aTopRight = RightOf(aTopLeft);
+      W('title', maTitleRect); W(s, aTopLeft); W(s, aTopRight); W(s, Below(aTopLeft)); W(s, Below(aTopRight));
+      break;
+    }
+    case A.AUTOLAYOUT_TITLE_ONLY: W('title', maTitleRect); break;
+    case A.AUTOLAYOUT_NOTES: W('page', maTitleRect); W('notes', maPresRect); break;
+    case A.AUTOLAYOUT_VTITLE_VCONTENT_OVER_VCONTENT: {
+      const aTop = maPresRect.clone();
+      aTop.setHeight(Math.trunc(aTop.GetHeight() * 0.488));
+      const aBottom = aTop.clone();
+      aBottom.AdjustTop(aBottom.GetHeight() * 1.05);
+      W('vertical_title', maTitleRect); W('vertical_outline', aTop); W('chart', aBottom);
+      break;
+    }
+    case A.AUTOLAYOUT_VTITLE_VCONTENT: W('vertical_title', maTitleRect); W('vertical_outline', maPresRect); break;
+    case A.AUTOLAYOUT_TITLE_VCONTENT: W('title', maTitleRect); W('vertical_outline', maPresRect); break;
+    case A.AUTOLAYOUT_TITLE_2VTEXT: { const l = L(maPresRect); W('title', maTitleRect); W('graphic', l); W('vertical_outline', RightOf(l)); break; }
+    case A.AUTOLAYOUT_ONLY_TEXT: W('subtitle', maPresRect); break;
+    case A.AUTOLAYOUT_TITLE_6CONTENT: {
+      const aTopLeft = Top(maPresRect);
+      aTopLeft.setWidth(Math.trunc(aTopLeft.GetWidth() * 0.322));
+      const aTopCenter = RightOf(aTopLeft);
+      const aTopRight = aTopLeft.clone();
+      aTopRight.AdjustLeft(aTopRight.GetWidth() * 2 * 1.05);
+      W('title', maTitleRect);
+      for (const r of [aTopLeft, aTopCenter, aTopRight]) W('graphic', r);
+      for (const r of [aTopLeft, aTopCenter, aTopRight]) W('graphic', Below(r));
+      break;
+    }
+    default: break;
+  }
+  return out.join('');
+}
+
+/** ImpXMLAutoLayoutInfo::IsCreateNecessary */
+const IsCreateNecessary = (nTyp: AutoLayout): boolean => nTyp !== AutoLayout.AUTOLAYOUT_NONE;
+
+// --- text ---
+
+/** The paragraphs of a draw:text-box: text:p and text:h, and those in text:list (depth by nesting). */
+function ImportParagraphs(box: XmlElement, bOutline: boolean, lost: Set<string>): OutlinerParagraph[] {
+  const out: OutlinerParagraph[] = [];
+  const walk = (e: XmlElement, nLevel: number): void => {
+    for (const c of childElements(e)) {
+      if (c.name === 'text:p' || c.name === 'text:h') {
+        const nDepth = bOutline ? Math.max(0, nLevel - 1) : -1;
+        // an outline paragraph outside a list has no bullet
+        const bNoBullet = bOutline && nLevel === 0;
+        let s = '';
+        const flush = (): void => { out.push(bNoBullet ? { aText: s, nDepth, bBulletState: false } : { aText: s, nDepth }); s = ''; };
+        const text = (n: XmlElement): void => {
+          for (const k of n.children) {
+            if (typeof k === 'string') s += k;
+            else if (k.name === 'text:s') s += ' '.repeat(Number(attr(k, 'text:c') ?? 1) || 1);
+            else if (k.name === 'text:tab') s += '\t';
+            else if (k.name === 'text:line-break') flush();
+            else if (k.name === 'text:span' || k.name === 'text:a') {
+              if (attr(k, 'text:style-name')) lost.add('Text formatting');
+              text(k);
+            } else if (k.name === 'text:page-number' || k.name === 'presentation:footer' || k.name === 'presentation:date-time' || k.name === 'presentation:header') {
+              lost.add('Fields');
+            } else text(k);
+          }
+        };
+        text(c);
+        flush();
+      } else if (c.name === 'text:list' || c.name === 'text:list-item' || c.name === 'text:list-header') {
+        walk(c, c.name === 'text:list' ? nLevel + 1 : nLevel);
+      }
+    }
+  };
+  walk(box, 0);
+  return out;
+}
+
+/** The text:p and text:list elements of a text object (ImpWriteText for plain text). */
+function ExportParagraphs(pOPO: OutlinerParaObject | null, bOutline: boolean, sListStyle = 'L1'): string {
+  if (!pOPO) return '';
+  const para = (s: string): string => `<text:p>${escapeXml(s).replace(/\t/g, '<text:tab/>').replace(/ {2,}/g, (m) => ` <text:s${m.length > 2 ? ` text:c="${m.length - 1}"` : ''}/>`)}</text:p>`;
+  return pOPO.GetParagraphs().map((p) => {
+    if (!bOutline || (p.nDepth <= 0 && p.bBulletState === false)) return para(p.aText);
+    // the depth as nested lists, as LibreOffice writes an outline's deeper levels
+    // (depth d is d + 1 lists deep: the first level is the outline's own)
+    return `<text:list text:style-name="${sListStyle}"><text:list-item>` + '<text:list><text:list-item>'.repeat(p.nDepth) + para(p.aText) + '</text:list-item></text:list>'.repeat(p.nDepth + 1);
+  }).join('');
+}
+
+// --- import ---
+
+/** presentation:class of the presentation objects ported, and their kind. */
+const CLASS_KIND: Record<string, PresObjKind> = {
+  title: PresObjKind.Title,
+  subtitle: PresObjKind.Text,
+  outline: PresObjKind.Outline,
+  notes: PresObjKind.Notes,
+};
+const KIND_CLASS: Partial<Record<PresObjKind, string>> = {
+  [PresObjKind.Title]: 'title',
+  [PresObjKind.Text]: 'subtitle',
+  [PresObjKind.Outline]: 'outline',
+  [PresObjKind.Notes]: 'notes',
+  [PresObjKind.Header]: 'header',
+  [PresObjKind.Footer]: 'footer',
+  [PresObjKind.DateTime]: 'date-time',
+  [PresObjKind.SlideNumber]: 'page-number',
+};
+
+const frameRect = (f: XmlElement): Rectangle | undefined => {
+  const x = convertMeasureToMm100(attr(f, 'svg:x')), y = convertMeasureToMm100(attr(f, 'svg:y'));
+  const w = convertMeasureToMm100(attr(f, 'svg:width')), h = convertMeasureToMm100(attr(f, 'svg:height'));
+  if (x === undefined || y === undefined || w === undefined || h === undefined) return undefined;
+  return Rectangle.FromPointSize(new Point(x, y), new Size(w, h));
+};
+
+/** The shapes of a page: presentation objects are placed into the page's, the others are lost. */
+function ImportShapes(rPage: SdPage, e: XmlElement, lost: Set<string>): void {
+  const aIndex = new Map<PresObjKind, number>();
+  for (const f of childElements(e)) {
+    if (f.name === 'presentation:notes' || f.name === 'office:forms' || f.name === 'draw:layer-set') continue;
+    if (f.name === 'anim:par' || f.name === 'anim:seq') { lost.add('Animations'); continue; }
+    if (f.name === 'draw:page-thumbnail') continue;
+    const sClass = attr(f, 'presentation:class');
+    const eKind = sClass !== undefined ? CLASS_KIND[sClass] : undefined;
+    const box = child(f, 'draw:text-box');
+    if (f.name !== 'draw:frame' || eKind === undefined || !box) {
+      if (sClass === 'header' || sClass === 'footer' || sClass === 'date-time' || sClass === 'page-number') continue;
+      lost.add(f.name === 'draw:frame' && child(f, 'draw:image') ? 'Pictures' : 'Drawing objects');
+      continue;
+    }
+    const nIndex = (aIndex.get(eKind) ?? 0) + 1;
+    aIndex.set(eKind, nIndex);
+    const aRect = frameRect(f);
+    let pObj: SdrObject | null = rPage.GetPresObj(eKind, nIndex);
+    if (!pObj) pObj = rPage.CreatePresObj(eKind, false, aRect ?? rPage.GetLayoutRect());
+    if (!pObj) continue;
+    if (aRect) pObj.SetLogicRect(aRect);
+    const bPlaceholder = attr(f, 'presentation:placeholder') === 'true';
+    const aParas = ImportParagraphs(box, eKind === PresObjKind.Outline, lost);
+    if (bPlaceholder || aParas.every((p) => !p.aText)) {
+      // an empty placeholder shows its prompt
+      if (!pObj.IsEmptyPresObj()) rPage.RestoreDefaultText(pObj);
+    } else {
+      const eMode = eKind === PresObjKind.Outline ? OutlinerMode.OutlineObject : eKind === PresObjKind.Title ? OutlinerMode.TitleObject : OutlinerMode.TextObject;
+      pObj.SetOutlinerParaObject(new OutlinerParaObject(aParas, eMode));
+      pObj.SetEmptyPresObj(false);
+    }
+  }
+  // presentation objects of the layout the file does not have are removed (the file's slide has none)
+  for (const pObj of [...rPage.GetPresentationShapeList()]) {
+    const eKind = rPage.GetPresObjKind(pObj);
+    if (!Object.values(CLASS_KIND).includes(eKind)) continue;
+    let n = 0;
+    for (const o of rPage.GetPresentationShapeList()) { if (rPage.GetPresObjKind(o) === eKind) n++; if (o === pObj) break; }
+    if (n > (aIndex.get(eKind) ?? 0) && pObj.IsEmptyPresObj()) rPage.RemoveObject(rPage.GetOrdNum(pObj));
+  }
+}
+
+function ImportDocument(styles: XmlElement | undefined, content: XmlElement | undefined, meta: XmlElement | undefined, settings: XmlElement | undefined, lost: Set<string>): DrawDocShell {
+  const pDoc = new SdDrawDocument();
+  pDoc.CreateFirstPages();
+  pDoc.StopWorkStartupDelay();
+
+  const officeStyles = child(styles, 'office:styles');
+  const autoStyles = [child(styles, 'office:automatic-styles'), child(content, 'office:automatic-styles')];
+  const masterStyles = child(styles, 'office:master-styles');
+
+  // page layouts (the slide size) and presentation page layouts (the AutoLayouts)
+  const pageLayouts = new Map<string, XmlElement>();
+  const presLayouts = new Map<string, AutoLayout>();
+  for (const el of [officeStyles, ...autoStyles]) {
+    for (const s of el ? childElements(el) : []) {
+      if (s.name === 'style:page-layout') pageLayouts.set(attr(s, 'style:name') ?? '', s);
+      if (s.name === 'style:presentation-page-layout') {
+        presLayouts.set(attr(s, 'style:name') ?? '', PresentationPageLayoutType(childElements(s).filter((p) => p.name === 'presentation:placeholder').map((p) => ({ name: attr(p, 'presentation:object') ?? '', x: convertMeasureToMm100(attr(p, 'svg:x')) ?? 0 }))));
+      }
+    }
+  }
+  // drawing page styles: the hidden slides
+  const pageStyles = new Map<string, XmlElement>();
+  for (const el of autoStyles) for (const s of el ? childElements(el) : []) if (s.name === 'style:style' && attr(s, 'style:family') === 'drawing-page') pageStyles.set(attr(s, 'style:name') ?? '', s);
+
+  // the master page
+  const masters = masterStyles ? childElements(masterStyles).filter((m) => m.name === 'style:master-page') : [];
+  if (masters.length > 1) lost.add('Master slides');
+  const master = masters[0];
+  const sLayout = S.STR_LAYOUT_DEFAULT_NAME;
+  const pMaster = pDoc.GetMasterSdPage(0, PageKind.Standard)!;
+  const pSlide = pDoc.GetSdPage(0, PageKind.Standard)!;
+  const pl = child(pageLayouts.get(attr(master, 'style:page-layout-name') ?? ''), 'style:page-layout-properties');
+  const w = convertMeasureToMm100(attr(pl, 'fo:page-width')), h = convertMeasureToMm100(attr(pl, 'fo:page-height'));
+  if (w && h && (w !== pSlide.GetWidth() || h !== pSlide.GetHeight())) {
+    // a slide size of its own: the master's presentation objects are made again for it
+    for (const p of [pMaster, pSlide]) p.SetSize(new Size(w, h));
+    for (let i = pMaster.GetObjCount() - 1; i >= 0; i--) pMaster.RemoveObject(i);
+    pSlide.SetAutoLayout(AutoLayout.AUTOLAYOUT_TITLE, true, true);
+  }
+  if (master) {
+    // the master's title and outline areas
+    for (const f of childElements(master)) {
+      const eKind = CLASS_KIND[attr(f, 'presentation:class') ?? ''];
+      const r = f.name === 'draw:frame' ? frameRect(f) : undefined;
+      if ((eKind === PresObjKind.Title || eKind === PresObjKind.Outline) && r) pMaster.GetPresObj(eKind)?.SetLogicRect(r);
+    }
+  }
+  // the presentation styles of the master's layout
+  const pPool = pDoc.GetStyleSheetPool();
+  for (const s of officeStyles ? childElements(officeStyles) : []) {
+    if (s.name !== 'style:style' || attr(s, 'style:family') !== 'presentation') continue;
+    const sName = poolStyleName(attr(master, 'style:name') ?? 'Default', attr(s, 'style:name') ?? '');
+    const pSheet = sName ? pPool.Find(sName.replace(/^[^~]*/, sLayout), SfxStyleFamily.Page) : null;
+    if (pSheet) pSheet.PutItems(ImportStyleItems(s));
+  }
+
+  // the slides
+  const presentation = child(child(content, 'office:body'), 'office:presentation');
+  const pages = presentation ? childElements(presentation).filter((p) => p.name === 'draw:page') : [];
+  if (presentation && childElements(presentation).some((c) => c.name === 'presentation:settings' && childElements(c).length)) lost.add('Custom slide shows');
+  let pPrev: SdPage | null = null;
+  pages.forEach((page, i) => {
+    const eLayout = presLayouts.get(attr(page, 'presentation:presentation-page-layout-name') ?? '') ?? AutoLayout.AUTOLAYOUT_NONE;
+    let pPage: SdPage;
+    if (i === 0) {
+      pPage = pSlide;
+      pPage.SetAutoLayout(eLayout, true);
+    } else {
+      const n = pDoc.CreatePage(pPrev!, PageKind.Standard, '', '', eLayout, AutoLayout.AUTOLAYOUT_NOTES, true, true);
+      pPage = pDoc.GetSdPage(n, PageKind.Standard)!;
+    }
+    const sName = attr(page, 'draw:name') ?? '';
+    // xmloff writes "page<n>" for a slide without a name of its own
+    if (sName && !/^page\d+$/.test(sName)) {
+      pPage.SetName(sName);
+      pDoc.GetSdPage(i, PageKind.Notes)?.SetName(sName);
+    }
+    const dp = child(pageStyles.get(attr(page, 'draw:style-name') ?? ''), 'style:drawing-page-properties');
+    if (attr(dp, 'presentation:visibility') === 'hidden') pPage.SetExcluded(true);
+    if (attr(dp, 'presentation:transition-type') || attr(dp, 'smil:type') || attr(dp, 'presentation:transition-style')) lost.add('Slide transitions');
+    if (attr(dp, 'draw:fill') && attr(dp, 'draw:fill') !== 'none') lost.add('Slide backgrounds');
+    if (attr(page, 'draw:master-page-name') && master && attr(page, 'draw:master-page-name') !== attr(master, 'style:name')) lost.add('Master slides');
+    ImportShapes(pPage, page, lost);
+    const notes = child(page, 'presentation:notes');
+    const pNotes = pDoc.GetSdPage(i, PageKind.Notes);
+    if (notes && pNotes) ImportShapes(pNotes, notes, lost);
+    pPrev = pPage;
+  });
+  pDoc.UnselectAllPages();
+
+  const sh = new DrawDocShell(pDoc);
+  if (meta) { try { sh.m_xDocProps = SfxDocumentMetaData.Read(meta); } catch { /* a broken meta.xml leaves the properties empty */ } }
+  const cfg = settings ? ReadConfigItems(settings) : new Map<string, string>();
+  if (cfg.has('ApplyUserData')) sh.m_bUseUserData = cfg.get('ApplyUserData') === 'true';
+  if (cfg.has('SaveVersionOnClose')) sh.m_bSaveVersionOnClose = cfg.get('SaveVersionOnClose') === 'true';
+  // the undo of building the document is not the user's
+  sh.GetUndoManager().Clear();
+  return sh;
+}
+
+/** The config:config-item values of ooo:configuration-settings. */
+function ReadConfigItems(settings: XmlElement): Map<string, string> {
+  const m = new Map<string, string>();
+  const set = childElements(child(settings, 'office:settings') ?? settings).find((s) => attr(s, 'config:name') === 'ooo:configuration-settings');
+  for (const i of set ? childElements(set) : []) if (i.name === 'config:config-item') m.set(attr(i, 'config:name') ?? '', i.children.filter((c) => typeof c === 'string').join(''));
+  return m;
+}
+
+/** SdXMLFilter::Import of an ODF package (.odp, .otp). */
+export async function ImportODP(bytes: Uint8Array, bRepairPackage = false): Promise<ImportODPResult> {
+  const files = await readZip(bytes, bRepairPackage);
+  if (files.has('META-INF/manifest.xml') && decodeXml(files.get('META-INF/manifest.xml')!).includes('encryption-data')) {
+    throw new Error('This document is password-protected. Encrypted documents cannot be opened yet.');
+  }
+  const contentBytes = files.get('content.xml');
+  if (!contentBytes) throw new Error('This file has no content.xml, so it is not an OpenDocument presentation.');
+  const content = child(parseXml(decodeXml(contentBytes)), 'office:document-content');
+  const styles = files.has('styles.xml') ? child(parseXml(decodeXml(files.get('styles.xml')!)), 'office:document-styles') : undefined;
+  let meta: XmlElement | undefined;
+  try { meta = files.has('meta.xml') ? child(child(parseXml(decodeXml(files.get('meta.xml')!)), 'office:document-meta'), 'office:meta') : undefined; } catch { meta = undefined; }
+  let settings: XmlElement | undefined;
+  try { settings = files.has('settings.xml') ? child(parseXml(decodeXml(files.get('settings.xml')!)), 'office:document-settings') : undefined; } catch { settings = undefined; }
+  const lost = new Set<string>();
+  if ([...files.keys()].some((k) => k.startsWith('Basic/') && k.endsWith('.xml') && !k.endsWith('script-lc.xml') && !k.endsWith('dialog-lc.xml'))) lost.add('Macros');
+  if ([...files.keys()].some((k) => k.startsWith('Pictures/') || k.startsWith('Media/'))) lost.add('Pictures');
+  const doc = ImportDocument(styles, content, meta, settings, lost);
+  const template = decodeXml(files.get('mimetype') ?? new Uint8Array()).trim() === MIME_OTP;
+  doc.SetUnmodified();
+  return { doc, lost: [...lost], storage: files, template };
+}
+
+// --- export ---
+
+const NS = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0" xmlns:ooo="http://openoffice.org/2004/office" xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" office:version="1.3"';
+const HEAD = '<?xml version="1.0" encoding="UTF-8"?>';
+
+/** A presentation object as a draw:frame (SdXMLShapeExport for a presentation text object). */
+function ExportFrame(pPage: SdPage, pObj: SdrObject, sMaster: string, bMasterPage: boolean): string {
+  const eKind = pPage.GetPresObjKind(pObj);
+  const sClass = KIND_CLASS[eKind];
+  if (!sClass) return '';
+  const r = pObj.GetLogicRect();
+  const pSheet = pObj.GetStyleSheetName();
+  const sStyle = pSheet ? fileStyleName(sMaster, pSheet.replace(/^[^~]*/, sMaster)) : undefined;
+  const bEmpty = pObj.IsEmptyPresObj();
+  let sText = '';
+  if (eKind === PresObjKind.Header) sText = '<text:p><presentation:header/></text:p>';
+  else if (eKind === PresObjKind.Footer) sText = '<text:p><presentation:footer/></text:p>';
+  else if (eKind === PresObjKind.DateTime) sText = '<text:p><presentation:date-time/></text:p>';
+  else if (eKind === PresObjKind.SlideNumber) sText = '<text:p><text:page-number>&lt;number&gt;</text:page-number></text:p>';
+  else if (!bEmpty) sText = ExportParagraphs(pObj.GetOutlinerParaObject(), eKind === PresObjKind.Outline);
+  const bPlaceholder = bEmpty && eKind !== PresObjKind.Header && eKind !== PresObjKind.Footer && eKind !== PresObjKind.DateTime && eKind !== PresObjKind.SlideNumber;
+  return `<draw:frame${sStyle ? ` presentation:style-name="${escapeXml(sStyle)}"` : ''} draw:layer="${bMasterPage ? 'backgroundobjects' : 'layout'}" svg:width="${mm100ToXml(r.GetWidth())}" svg:height="${mm100ToXml(r.GetHeight())}" svg:x="${mm100ToXml(r.Left())}" svg:y="${mm100ToXml(r.Top())}" presentation:class="${sClass}"${bPlaceholder ? ' presentation:placeholder="true"' : ''}>`
+    + (sText ? `<draw:text-box>${sText}</draw:text-box>` : '<draw:text-box/>') + '</draw:frame>';
+}
+
+/** The page thumbnail of a notes page (presentation:class="page"). */
+function ExportPageThumbnail(pPage: SdPage, nPageNumber: number | undefined, sStyle: string): string {
+  const pObj = pPage.GetPresObj(PresObjKind.Page);
+  if (!pObj) return '';
+  const r = pObj.GetLogicRect();
+  return `<draw:page-thumbnail${sStyle} draw:layer="${nPageNumber === undefined ? 'backgroundobjects' : 'layout'}" svg:width="${mm100ToXml(r.GetWidth())}" svg:height="${mm100ToXml(r.GetHeight())}" svg:x="${mm100ToXml(r.Left())}" svg:y="${mm100ToXml(r.Top())}"${nPageNumber !== undefined ? ` draw:page-number="${nPageNumber}"` : ''} presentation:class="page"/>`;
+}
+
+const pageLayoutXml = (sName: string, p: SdPage): string =>
+  `<style:page-layout style:name="${sName}"><style:page-layout-properties fo:margin-top="${mm100ToXml(p.GetUpperBorder())}" fo:margin-bottom="${mm100ToXml(p.GetLowerBorder())}" fo:margin-left="${mm100ToXml(p.GetLeftBorder())}" fo:margin-right="${mm100ToXml(p.GetRightBorder())}" fo:page-width="${mm100ToXml(p.GetWidth())}" fo:page-height="${mm100ToXml(p.GetHeight())}" style:print-orientation="${p.GetWidth() > p.GetHeight() ? 'landscape' : 'portrait'}"/></style:page-layout>`;
+
+function configItem(sName: string, b: boolean): string { return `<config:config-item config:name="${sName}" config:type="boolean">${b}</config:config-item>`; }
+
+/** SdXMLExport: the streams of the document. */
+function ExportDocument(sh: DrawDocShell, bTemplate: boolean): { content: string; styles: string; meta: string; settings: string; mime: string } {
+  const pDoc = sh.GetDoc();
+  const pPool = pDoc.GetStyleSheetPool();
+  const pMaster = pDoc.GetMasterSdPage(0, PageKind.Standard)!;
+  const pNotesMaster = pDoc.GetMasterSdPage(0, PageKind.Notes);
+  const sMaster = pMaster.GetName() || S.STR_LAYOUT_DEFAULT_NAME;
+  const nSlides = pDoc.GetSdPageCount(PageKind.Standard);
+
+  // the AutoLayouts used (ImpPrepAutoLayoutInfo): one presentation page layout each
+  const aLayoutNames = new Map<AutoLayout, string>();
+  const aLayoutXml: string[] = [];
+  const LayoutName = (nType: AutoLayout, aSize: Size): string | undefined => {
+    if (!IsCreateNecessary(nType)) return undefined;
+    let s = aLayoutNames.get(nType);
+    if (!s) {
+      s = `AL${aLayoutNames.size}T${nType}`;
+      aLayoutNames.set(nType, s);
+      aLayoutXml.push(`<style:presentation-page-layout style:name="${s}">${AutoLayoutPlaceholders(nType, aSize)}</style:presentation-page-layout>`);
+    }
+    return s;
+  };
+
+  // content.xml: the slides with their notes pages
+  const body: string[] = [];
+  for (let i = 0; i < nSlides; i++) {
+    const p = pDoc.GetSdPage(i, PageKind.Standard)!;
+    const pNotes = pDoc.GetSdPage(i, PageKind.Notes);
+    const sLayout = LayoutName(p.GetAutoLayout(), p.GetSize());
+    const sName = p.GetRealName() || `page${i + 1}`;
+    let notes = '';
+    if (pNotes) {
+      notes = `<presentation:notes draw:style-name="dp2">${ExportPageThumbnail(pNotes, i + 1, '')}${[...pNotes].map((o) => ExportFrame(pNotes, o, sMaster, false)).join('')}</presentation:notes>`;
+    }
+    body.push(`<draw:page draw:name="${escapeXml(sName)}" draw:style-name="${p.IsExcluded() ? 'dp3' : 'dp1'}" draw:master-page-name="${escapeXml(sMaster)}"${sLayout ? ` presentation:presentation-page-layout-name="${sLayout}"` : ''}>${[...p].map((o) => ExportFrame(p, o, sMaster, false)).join('')}${notes}</draw:page>`);
+  }
+  const dp = (sName: string, sExtra: string): string => `<style:style style:name="${sName}" style:family="drawing-page"><style:drawing-page-properties ${sExtra}presentation:background-visible="true" presentation:background-objects-visible="true" presentation:display-footer="true" presentation:display-page-number="false" presentation:display-date-time="true"/></style:style>`;
+  const contentAuto = dp('dp1', '') + '<style:style style:name="dp2" style:family="drawing-page"><style:drawing-page-properties presentation:display-header="true" presentation:display-footer="true" presentation:display-page-number="false" presentation:display-date-time="true"/></style:style>' + dp('dp3', 'presentation:visibility="hidden" ');
+  // the outline's bullets as the automatic list style its lists name (as LibreOffice writes them)
+  const aBullets = pPool.GetItem(pPool.Find(S.STR_LAYOUT_DEFAULT_NAME + S.SD_LT_SEPARATOR + S.STR_LAYOUT_OUTLINE + ' 1', SfxStyleFamily.Page), 'EE_PARA_NUMBULLET');
+  const listAuto = aBullets ? ListStyleXml('L1', aBullets) : '';
+  const content = `${HEAD}<office:document-content ${NS}><office:automatic-styles>${contentAuto}${listAuto}</office:automatic-styles><office:body><office:presentation>${body.join('')}<presentation:settings presentation:mouse-visible="false"/></office:presentation></office:body></office:document-content>`;
+
+  // styles.xml: the presentation styles, page layouts and the master pages
+  const aStyles: string[] = [];
+  const std = pPool.Find('standard', SfxStyleFamily.Frame);
+  if (std) aStyles.push(ExportStyle('standard', undefined, std.GetItemSet(), false).replace('style:family="presentation"', 'style:family="graphic"'));
+  const layoutStyles: SdStyleSheet[] = pPool.GetLayoutStyles(S.STR_LAYOUT_DEFAULT_NAME);
+  for (const pSheet of layoutStyles) {
+    const sName = fileStyleName(sMaster, pSheet.GetName().replace(/^[^~]*/, sMaster));
+    if (!sName) continue;
+    const pParent = pSheet.GetParent() ? fileStyleName(sMaster, pSheet.GetParent().replace(/^[^~]*/, sMaster)) : undefined;
+    aStyles.push(ExportStyle(sName, pParent, pSheet.GetItemSet()));
+  }
+  const pHandout = pDoc.GetSdPage(0, PageKind.Handout);
+  const pHandoutMaster = pDoc.GetMasterSdPage(0, PageKind.Handout);
+  const pNotesPage = pDoc.GetSdPage(0, PageKind.Notes);
+  const handoutLayout = pHandoutMaster && pHandout ? LayoutName(AutoLayout.AUTOLAYOUT_NONE, pHandout.GetSize()) : undefined;
+  const stylesAuto = (pNotesPage ? pageLayoutXml('PM0', pNotesPage) : '') + pageLayoutXml('PM1', pMaster)
+    + '<style:style style:name="Mdp1" style:family="drawing-page"><style:drawing-page-properties draw:background-size="border" draw:fill="none"/></style:style>';
+  const handoutMaster = pHandoutMaster
+    ? `<style:handout-master${handoutLayout ? ` presentation:presentation-page-layout-name="${handoutLayout}"` : ''} style:page-layout-name="PM0">${[...pHandoutMaster].map((o) => ExportFrame(pHandoutMaster, o, sMaster, true)).join('')}</style:handout-master>`
+    : '';
+  const masterNotes = pNotesMaster
+    ? `<presentation:notes style:page-layout-name="PM0">${ExportPageThumbnail(pNotesMaster, undefined, ` presentation:style-name="${escapeXml(sMaster)}-title"`)}${[...pNotesMaster].map((o) => ExportFrame(pNotesMaster, o, sMaster, true)).join('')}</presentation:notes>`
+    : '';
+  const masterPage = `<style:master-page style:name="${escapeXml(sMaster)}" style:page-layout-name="PM1" draw:style-name="Mdp1">${[...pMaster].map((o) => ExportFrame(pMaster, o, sMaster, true)).join('')}${masterNotes}</style:master-page>`;
+  const layers = '<draw:layer-set><draw:layer draw:name="layout"/><draw:layer draw:name="background"/><draw:layer draw:name="backgroundobjects"/><draw:layer draw:name="controls"/><draw:layer draw:name="measurelines"/></draw:layer-set>';
+  const styles = `${HEAD}<office:document-styles ${NS}><office:styles>${aStyles.join('')}${aLayoutXml.join('')}</office:styles><office:automatic-styles>${stylesAuto}</office:automatic-styles><office:master-styles>${layers}${handoutMaster}${masterPage}</office:master-styles></office:document-styles>`;
+
+  sh.m_xDocProps.setGenerator(GetGeneratorString());
+  const meta = `${HEAD}<office:document-meta ${NS}>${sh.m_xDocProps.Write()}</office:document-meta>`;
+  const settings = `${HEAD}<office:document-settings ${NS}><office:settings><config:config-item-set config:name="ooo:configuration-settings">${configItem('ApplyUserData', sh.m_bUseUserData)}${configItem('SaveVersionOnClose', sh.m_bSaveVersionOnClose)}</config:config-item-set></office:settings></office:document-settings>`;
+  return { content, styles, meta, settings, mime: bTemplate ? MIME_OTP : MIME_ODP };
+}
+
+/**
+ * SdXMLFilter::Export: the document as an ODF package. `extra` are further streams of the
+ * package the filter does not write (the versions of SfxMedium).
+ */
+export async function ExportODP(sh: DrawDocShell, extra: readonly ZipEntry[] = [], bTemplate = false): Promise<Uint8Array> {
+  const p = ExportDocument(sh, bTemplate);
+  const enc = new TextEncoder();
+  const manifest = `${HEAD}<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:version="1.3" manifest:media-type="${p.mime}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="settings.xml" manifest:media-type="text/xml"/>${extra.map((e) => `<manifest:file-entry manifest:full-path="${escapeXml(e.name)}" manifest:media-type="${e.name.endsWith('.xml') ? 'text/xml' : ''}"/>`).join('')}</manifest:manifest>`;
+  return writeZip([
+    { name: 'mimetype', data: enc.encode(p.mime), store: true }, // ODF requires it first and uncompressed
+    { name: 'content.xml', data: enc.encode(p.content) },
+    { name: 'styles.xml', data: enc.encode(p.styles) },
+    { name: 'meta.xml', data: enc.encode(p.meta) },
+    { name: 'settings.xml', data: enc.encode(p.settings) },
+    ...extra,
+    { name: 'META-INF/manifest.xml', data: enc.encode(manifest) },
+  ]);
+}

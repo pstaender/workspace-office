@@ -3,6 +3,7 @@
 // @upstream include/svx/svdobjkind.hxx partial
 // @upstream svx/source/svdraw/svdobj.cxx reduced
 // @upstream svx/source/svdraw/svdoole2.cxx reduced
+// @upstream svx/source/svdraw/svdotext.cxx reduced
 // SdrObject, reduced to what Calc's drawing layer keeps: the kind (a graphic, a custom shape or a
 // line), the name, title and description, the logic rectangle (1/100 mm), the layer, visibility
 // and the move and resize protection, the user data (Calc's anchor, ScDrawObjData), and the
@@ -12,13 +13,20 @@
 // model, kept in the object rather than in an embedded object container). There is no SdrModel, no broadcasting and no item pool: an object is
 // changed by replacing its members, and undo keeps clones. Rotation lives in the shape's
 // attributes; a graphic is not rotated, so its snap rectangle is its logic rectangle.
+// For Impress's text objects (SdrTextObj, SdrRectObj of kind TitleText, OutlineText or Text) the
+// object keeps its OutlinerParaObject, its style sheet by name, the attributes an application sets
+// on it as a plain record (SetMergedItemSet's text and paragraph items), whether it is an empty
+// presentation object showing its prompt (SetEmptyPresObj), whether a master page shows it
+// (SetNotVisibleAsMaster) and its user call (the page that arranges it, SetUserCall).
 import { Point, Rectangle } from '../../../tools/source/generic/gen.ts';
 import type { SdrShape } from '../../../sw/inc/frmfmt.ts';
 import type { ChartModel } from '../../../chart2/source/model/main/ChartModel.ts';
+import type { OutlinerParaObject } from '../../../editeng/source/outliner/outlobj.ts';
 
 /** SdrObjKind */
 export const SdrObjKind = {
-  NONE: 0, Group: 1, Line: 2, Rectangle: 3, CircleOrEllipse: 4, Text: 16, Graphic: 22, OLE2: 23, Caption: 25, CustomShape: 33,
+  NONE: 0, Group: 1, Line: 2, Rectangle: 3, CircleOrEllipse: 4, Text: 16, TitleText: 20, OutlineText: 21, Graphic: 22, OLE2: 23, Caption: 25,
+  Page: 28, CustomShape: 33, Media: 34, Table: 35,
 } as const;
 export type SdrObjKind = (typeof SdrObjKind)[keyof typeof SdrObjKind];
 
@@ -27,6 +35,27 @@ export type SdrLayerID = number;
 
 /** GraphicObject: an image's encoded bytes and their MIME type. */
 export interface SdrGraphic { maData: Uint8Array; maMimeType: string }
+
+/** SdrTextVertAdjust (include/svx/sdtaitm.hxx) */
+export const SdrTextVertAdjust = { SDRTEXTVERTADJUST_TOP: 0, SDRTEXTVERTADJUST_CENTER: 1, SDRTEXTVERTADJUST_BOTTOM: 2, SDRTEXTVERTADJUST_BLOCK: 3 } as const;
+export type SdrTextVertAdjust = (typeof SdrTextVertAdjust)[keyof typeof SdrTextVertAdjust];
+
+/** SvxAdjust (include/editeng/svxenum.hxx) */
+export const SvxAdjust = { Left: 0, Right: 1, Block: 2, Center: 3 } as const;
+export type SvxAdjust = (typeof SvxAdjust)[keyof typeof SvxAdjust];
+
+/**
+ * The items an application sets on a text object (SetMergedItemSet), as far as kept: the font
+ * height (EE_CHAR_FONTHEIGHT, 1/100 mm), the paragraph adjustment (EE_PARA_JUST), the vertical
+ * text anchor (SDRTEXTVERTADJUST), the minimum frame height and the automatic height growth.
+ */
+export interface SdrTextItems {
+  EE_CHAR_FONTHEIGHT?: number;
+  EE_PARA_JUST?: SvxAdjust;
+  SDRATTR_TEXT_VERTADJUST?: SdrTextVertAdjust;
+  SDRATTR_TEXT_MINFRAMEHEIGHT?: number;
+  SDRATTR_TEXT_AUTOGROWHEIGHT?: boolean;
+}
 
 /** SdrObjUserData: data an application attaches to an object, told apart by its id. */
 export interface SdrObjUserData { readonly mnId: number; Clone(): SdrObjUserData }
@@ -53,6 +82,18 @@ export class SdrObject {
   mpChart: ChartModel | null = null;
   /** SdrOle2Obj's persist name (the object's stream in the package, "Object 1"). */
   maPersistName = '';
+  /** SdrTextObj's text (Impress's text objects); replaced, never changed. */
+  private mpOutlinerParaObject: OutlinerParaObject | null = null;
+  /** The style sheet's name (SdrObject::GetStyleSheet), in the model's style sheet pool. */
+  private maStyleSheetName: string | null = null;
+  /** The items set on the object (SetMergedItemSet). */
+  private maItems: SdrTextItems = {};
+  /** SdrObject::m_bEmptyPresObj: a presentation object showing its prompt text. */
+  private mbEmptyPresObj = false;
+  /** SdrObject::m_bNotVisibleAsMaster */
+  private mbNotVisibleAsMaster = false;
+  /** SdrObject::m_pUserCall: the page arranging the object (SdPage for its layout's placeholders). */
+  private mpUserCall: object | null = null;
 
   constructor(eKind: SdrObjKind, rRect: Rectangle) {
     this.meKind = eKind;
@@ -112,6 +153,36 @@ export class SdrObject {
     this.maLogicRect = new Rectangle(r.mnLeft + nDx, r.mnTop + nDy, r.IsWidthEmpty() ? r.mnRight : r.mnRight + nDx, r.IsHeightEmpty() ? r.mnBottom : r.mnBottom + nDy);
   }
 
+  /** SdrTextObj::GetOutlinerParaObject */
+  GetOutlinerParaObject(): OutlinerParaObject | null { return this.mpOutlinerParaObject; }
+  /** SdrTextObj::NbcSetOutlinerParaObject */
+  SetOutlinerParaObject(p: OutlinerParaObject | null): void { this.mpOutlinerParaObject = p; }
+  /** SdrTextObj::HasText */
+  HasText(): boolean { return !!this.mpOutlinerParaObject && !this.mpOutlinerParaObject.IsEmpty(); }
+  /** Whether the object is a text object (DynCastSdrTextObj). */
+  IsTextObj(): boolean {
+    return this.meKind === SdrObjKind.Text || this.meKind === SdrObjKind.TitleText || this.meKind === SdrObjKind.OutlineText || this.meKind === SdrObjKind.CustomShape || this.meKind === SdrObjKind.Rectangle || this.meKind === SdrObjKind.CircleOrEllipse;
+  }
+
+  GetStyleSheetName(): string | null { return this.maStyleSheetName; }
+  SetStyleSheet(sName: string | null): void { this.maStyleSheetName = sName; }
+
+  GetMergedItemSet(): Readonly<SdrTextItems> { return this.maItems; }
+  /** Puts the items into the object's set (a new record: sets are shared by clones). */
+  SetMergedItemSet(rSet: SdrTextItems): void { this.maItems = { ...this.maItems, ...rSet }; }
+  /** Replaces the object's set. */
+  SetItemSet(rSet: SdrTextItems): void { this.maItems = { ...rSet }; }
+
+  IsEmptyPresObj(): boolean { return this.mbEmptyPresObj; }
+  SetEmptyPresObj(bEpt: boolean): void { this.mbEmptyPresObj = bEpt; }
+  IsNotVisibleAsMaster(): boolean { return this.mbNotVisibleAsMaster; }
+  SetNotVisibleAsMaster(bFlg: boolean): void { this.mbNotVisibleAsMaster = bFlg; }
+  GetUserCall(): object | null { return this.mpUserCall; }
+  SetUserCall(pUser: object | null): void { this.mpUserCall = pUser; }
+
+  /** SdrTextObj::AdjustToMaxRect: the object takes the rectangle (no text auto growth here). */
+  AdjustToMaxRect(rMaxRect: Rectangle): void { this.SetLogicRect(rMaxRect); }
+
   /** Whether resizing keeps the proportions (a graphic's, as SdrGrafObj::shouldKeepAspectRatio). */
   shouldKeepAspectRatio(): boolean { return this.meKind === SdrObjKind.Graphic; }
   /** SdrOle2Obj::IsChart */
@@ -138,6 +209,12 @@ export class SdrObject {
     p.maText = this.maText;
     p.mpChart = this.mpChart;
     p.maPersistName = this.maPersistName;
+    p.mpOutlinerParaObject = this.mpOutlinerParaObject;
+    p.maStyleSheetName = this.maStyleSheetName;
+    p.maItems = this.maItems;
+    p.mbEmptyPresObj = this.mbEmptyPresObj;
+    p.mbNotVisibleAsMaster = this.mbNotVisibleAsMaster;
+    p.mpUserCall = this.mpUserCall;
     return p;
   }
 }

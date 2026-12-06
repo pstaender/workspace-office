@@ -19,7 +19,12 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
   (`translations` repository, `tools/upstream/gen-l10n.ts`); the web version's own texts by hand in
   English, German, French and Spanish
 - The logo of Workspace Office on the Start Center and as its icon; Writer's and Calc's icons in the
-  logo's blue and green
+  logo's blue and green, Presentation's in its orange
+- Presentation (LibreOffice Impress, at `presentation/`), the start of its migration: the ported
+  presentation model (`src/lo/sd`: `SdDrawDocument`, `SdPage`, the AutoLayouts, the presentation
+  styles, undo), ODP and OTP import and export, the slide pane, slide commands (new, duplicate,
+  delete, rename, hide, show, move, layout, navigate), editing the placeholders' text with outline
+  levels, the slide show, printing, and its keyboard templates (PowerPoint for Windows and Mac)
 - Document model: node array, paragraphs, character attributes, paragraph styles, page style
 - Editing: insert, delete, split and join paragraphs, undo and redo
 - Layout: line breaking, alignment, justification, tabs, line spacing, pagination with widow, orphan

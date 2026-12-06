@@ -15,4 +15,5 @@ export interface SuiteApp {
 export const APPS: readonly SuiteApp[] = [
   { id: 'writer', module: 'sw', color: '#0498f0' },
   { id: 'calc', module: 'sc', color: '#46c942' },
+  { id: 'presentation', module: 'sd', color: '#fe9604' },
 ];

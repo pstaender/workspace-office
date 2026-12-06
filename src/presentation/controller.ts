@@ -1,0 +1,421 @@
+// Owns the open presentation (DrawDocShell) and everything the React tree renders from it: the
+// current slide, the slide selection, the text being edited, the slide show and the dialogs.
+// The slide commands go through the sd ports (CreateOrDuplicatePage, AssignLayout, ...), as
+// DrawViewShell's slots do; pages are held by their number, as undo replaces the page objects.
+import {
+  AppController, newId, type AppDescription, type AppFileType, type FileHandle, type PackageImport, type ShellDialogId,
+} from '@shell/appcontroller.ts';
+import { t } from '@shell/i18n.ts';
+import type { ZipEntry } from '@lo/package/source/zipapi/zip.ts';
+import { DateTimeNow } from '@lo/sfx2/source/doc/SfxDocumentMetaData.ts';
+import { ResetFromTemplate } from '@lo/sfx2/source/doc/objcont.ts';
+import { CanvasTextMeasurer, GetFontStacksGeneration } from '@lo/vcl/source/outdev/text.ts';
+import { DrawDocShell } from '@lo/sd/source/ui/docshell/docshell.ts';
+import { ExportODP, ImportODP, MIME_ODP, MIME_OTP } from '@lo/sd/source/filter/xml/sdxmlwrp.ts';
+import { PageKind, PresObjKind } from '@lo/sd/inc/pres.ts';
+import type { SdPage } from '@lo/sd/source/core/sdpage.ts';
+import type { SdDrawDocument } from '@lo/sd/source/core/drawdoc.ts';
+import { AutoLayout } from '@lo/include/xmloff/autolayout.ts';
+import { CreateOrDuplicatePage } from '@lo/sd/source/ui/view/viewshe3.ts';
+import { AssignLayout } from '@lo/sd/source/ui/view/ViewShellImplementation.ts';
+import { DeleteActualPage } from '@lo/sd/source/ui/view/drviews4.ts';
+import { IsValidSlideName, RenameSlide } from '@lo/sd/source/ui/view/drviewsb.ts';
+import { ChangeSlideExclusionState } from '@lo/sd/source/ui/slidesorter/controller/SlsSlotManager.ts';
+import { SdrEndTextEdit } from '@lo/sd/source/ui/view/sdview.ts';
+import { SetSdResIdTranslator } from '@lo/sd/source/ui/app/sdmod.ts';
+import { OutlinerMode, OutlinerParaObject, type OutlinerParagraph } from '@lo/editeng/source/outliner/outlobj.ts';
+import type { SdrObject } from '@lo/svx/source/svdraw/svdobj.ts';
+import * as S from '@lo/sd/inc/strings.ts';
+
+export type DialogId = ShellDialogId | 'renameslide' | 'gotoslide';
+
+/** Where a presentation was left: the current slide. */
+export interface ViewPosition { slide: number }
+
+const saveTypes: AppFileType[] = [
+  { id: 'odp', label: 'ODF Presentation (.odp)', description: 'OpenDocument Presentation', mime: MIME_ODP, exts: ['odp'] },
+  { id: 'otp', label: 'ODF Presentation Template (.otp)', description: 'OpenDocument Presentation Template', mime: MIME_OTP, exts: ['otp'] },
+];
+/** Presentation for the shell: its storage and settings, and the file types it reads and writes. */
+export const PRESENTATION: AppDescription = {
+  id: 'presentation',
+  name: 'Presentation',
+  docType: saveTypes[0]!,
+  templateType: saveTypes[1]!,
+  saveTypes,
+  openTypes: [{ description: 'Presentations', accept: { [MIME_ODP]: ['.odp'], [MIME_OTP]: ['.otp'] } }],
+  openAccept: '.odp,.otp',
+};
+
+/** sd's strings by their English text, as the keys of the shell's catalogues (`sd.STR_PAGE`). */
+const SD_KEYS = new Map<string, string>();
+for (const [k, v] of Object.entries(S)) if (k.startsWith('STR_') && !k.startsWith('STR_LAYOUT_') && typeof v === 'string' && !SD_KEYS.has(v)) SD_KEYS.set(v, `sd.${k}`);
+/** SdResId through the shell's i18n: LibreOffice's translation of sd's text. */
+export const sdTranslate = (aId: string): string => { const k = SD_KEYS.get(aId); return k ? t(k) : aId; };
+
+/** The text being edited: the object (by page and position, as undo replaces objects) and where. */
+export interface TextEdit { nPage: number; ePageKind: PageKind; nObj: number }
+
+export class Controller extends AppController<DrawDocShell, Exclude<DialogId, ShellDialogId>, ViewPosition> {
+  readonly measurer = new CanvasTextMeasurer();
+  sh: DrawDocShell;
+  /** The current slide (DrawViewShell's current page), among the standard pages. */
+  curPage = 0;
+  /** The text being edited. */
+  textEdit: TextEdit | null = null;
+  /** The slide show while it runs: the slide shown, and the end screen after the last. */
+  slideShow: { nPage: number; bEnd: boolean } | null = null;
+  /** View > Slide Pane (.uno:LeftPaneImpress). */
+  slidePane = true;
+  /** Zoom Page: the slide fitted into the window (as Impress opens a presentation); else `zoom`. */
+  zoomFit = true;
+  /** The edit view's size, CSS pixels (set by the view). */
+  viewSize = { w: 800, h: 600 };
+  /** Set by the slide view: the edited text as paragraphs, to end the edit with. */
+  readEditedText: () => OutlinerParagraph[] | null = () => null;
+  private unsubscribeDoc: () => void = () => {};
+
+  constructor() {
+    super(PRESENTATION);
+    SetSdResIdTranslator(sdTranslate);
+    this.sh = this.newDoc();
+    this.attach();
+    // The text being edited goes into the slide when the page is left, so autosave keeps it
+    // (autosave itself does not end an edit in progress).
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') this.endTextEdit(); });
+  }
+
+  get document(): DrawDocShell { return this.sh; }
+  get doc(): SdDrawDocument { return this.sh.GetDoc(); }
+
+  /** A new presentation with its title slide, by the user. */
+  protected newDoc(): DrawDocShell {
+    const sh = new DrawDocShell();
+    sh.m_xDocProps.setAuthor(this.userFullName);
+    sh.m_xDocProps.setCreationDate(DateTimeNow());
+    return sh;
+  }
+
+  protected installDocument(doc: DrawDocShell): void {
+    this.sh.Dispose();
+    this.textEdit = null;
+    this.slideShow = null;
+    this.sh = doc;
+    this.curPage = 0;
+    this.selectOnly(0);
+  }
+
+  protected attach(): void {
+    this.unsubscribeDoc();
+    this.unsubscribeDoc = this.sh.AddChangeListener(() => {
+      this.edits++;
+      if (this.sessionBase) { this.pendingAutoVersion = this.sessionBase; this.sessionBase = null; }
+      // slides removed (by undo or delete): the current one stays in the document
+      this.curPage = Math.min(this.curPage, this.slideCount() - 1);
+      this.scheduleSave();
+      this.notify();
+    });
+    this.restoreViewPosition(this.docId);
+    const p = this.restoreView;
+    this.restoreView = null;
+    if (p) this.setCurrentSlide(Math.min(p.slide, this.slideCount() - 1));
+  }
+
+  // --- files: ODP and its template OTP ---
+
+  protected readPackage(bytes: Uint8Array, bRepairPackage?: boolean): Promise<PackageImport<DrawDocShell>> {
+    return ImportODP(bytes, bRepairPackage);
+  }
+  protected exportPackage(doc: DrawDocShell, extra: readonly ZipEntry[], template: boolean): Promise<Uint8Array> {
+    return ExportODP(doc, extra, template);
+  }
+
+  /** Opens a file of a type Presentation reads (the shell's openFile); false when it is not opened. */
+  protected async importFile(file: File, handle: FileHandle | null): Promise<boolean> {
+    const base = file.name.replace(/\.[^.]+$/, '');
+    const bTemplate = /\.otp$/i.test(file.name);
+    if (!/\.od[p]$/i.test(file.name) && !bTemplate) {
+      this.setMessage(t('presentation.cantOpen', { name: file.name }));
+      return false;
+    }
+    const data = new Uint8Array(await file.arrayBuffer());
+    const r = await this.importPackage(file.name, (repair) => this.readOwnPackage(data, file.name, repair));
+    if (!r) return false;
+    const { doc, lost, storage, template, encryptionData } = r.result;
+    if (bTemplate) {
+      // A template opens as a new, untitled document made from it (SfxObjectShell's AsTemplate).
+      ResetFromTemplate(doc, doc.m_xDocProps.getTitle() || base, file.name);
+      this.install(doc, base, newId(), null, null, undefined, false, encryptionData ?? null);
+    } else {
+      // A repaired document, or one that lost content, is a new one: saving must not overwrite the file.
+      const keep = !r.repaired && !lost.length;
+      this.install(doc, base, newId(), keep ? handle : null, storage ?? null, file.lastModified, template, encryptionData ?? null);
+    }
+    if (lost.length) this.openedAsCopy(lost);
+    return true;
+  }
+  /** Presentation writes only its own formats. */
+  protected exportFile(_filename: string): Promise<Blob | null> { return Promise.resolve(null); }
+
+  protected currentViewPosition(): ViewPosition | null { return { slide: this.curPage }; }
+  protected documentViewPosition(): ViewPosition | null { return null; }
+
+  // --- zoom: 100% is the slide's real size ---
+
+  /** CSS pixels per 1/100 mm at 100%. */
+  static readonly PX_PER_MM100 = 96 / 2540;
+  /** The space around the slide in the edit view, CSS pixels. */
+  static readonly VIEW_MARGIN = 24;
+  /** The zoom at which the current slide fits into the edit view. */
+  fitZoom(): number {
+    const p = this.slide(), m = Controller.VIEW_MARGIN;
+    return Math.max(0.05, Math.min((this.viewSize.w - 2 * m) / p.GetWidth(), (this.viewSize.h - 2 * m) / p.GetHeight()) / Controller.PX_PER_MM100);
+  }
+  /** The zoom in use. */
+  viewZoom(): number { return this.zoomFit ? this.fitZoom() : this.zoom; }
+  override setZoom(z: number): void { this.zoomFit = false; super.setZoom(z); }
+  /** View > Zoom > Page Width and Whole Page (SID_SIZE_PAGE): the slide fitted into the window. */
+  zoomPage(): void { this.zoomFit = true; this.zoom = this.fitZoom(); this.notify(); }
+
+  // --- fonts ---
+
+  private laidOutWith = '';
+  override fontsChanged(): void {
+    let loaded = 0;
+    if (typeof document !== 'undefined') document.fonts.forEach((f) => { if (f.status === 'loaded') loaded++; });
+    const state = `${loaded}/${GetFontStacksGeneration()}`;
+    if (state === this.laidOutWith) return;
+    this.laidOutWith = state;
+    this.measurer.Invalidate();
+    this.notify();
+  }
+  /** The font names the presentation uses (its styles'). */
+  override documentFonts(): Set<string> {
+    const out = new Set<string>();
+    for (const s of this.doc.GetStyleSheetPool().GetStyles()) { const f = s.GetItemSet().EE_CHAR_FONTINFO; if (f) out.add(f); }
+    return out;
+  }
+
+  // --- slides ---
+
+  slideCount(): number { return this.doc.GetSdPageCount(PageKind.Standard); }
+  slide(n = this.curPage): SdPage { return this.doc.GetSdPage(n, PageKind.Standard)!; }
+
+  /** Selects exactly one slide (the slide sorter's click). */
+  selectOnly(n: number): void {
+    this.doc.UnselectAllPages();
+    const p = this.doc.GetSdPage(n, PageKind.Standard);
+    if (p) this.doc.SetSelected(p, true);
+  }
+  selectedSlides(): number[] {
+    const out: number[] = [];
+    for (let i = 0; i < this.slideCount(); i++) if (this.slide(i).IsSelected()) out.push(i);
+    return out;
+  }
+
+  /** Shows a slide (SID_SWITCHPAGE); with `extend`, the selection grows to it, with `toggle` it is toggled in it. */
+  setCurrentSlide(n: number, how: 'only' | 'extend' | 'toggle' | 'keep' = 'only'): void {
+    n = Math.max(0, Math.min(n, this.slideCount() - 1));
+    this.endTextEdit();
+    if (how === 'only') this.selectOnly(n);
+    else if (how === 'extend') {
+      const [a, b] = [Math.min(this.curPage, n), Math.max(this.curPage, n)];
+      for (let i = a; i <= b; i++) this.doc.SetSelected(this.slide(i), true);
+    } else if (how === 'toggle') {
+      const p = this.slide(n);
+      this.doc.SetSelected(p, !p.IsSelected() || this.selectedSlides().length === 1);
+    }
+    this.curPage = n;
+    this.notify();
+  }
+
+  /** Slide > New Slide (SID_INSERTPAGE), after the current slide, with its layout; or with eLayout. */
+  insertSlide(eLayout?: AutoLayout): void {
+    this.endTextEdit();
+    const n = CreateOrDuplicatePage(this.doc, this.slide(), false, eLayout);
+    this.setCurrentSlide(n);
+  }
+  /** Slide > Duplicate Slide (SID_DUPLICATE_PAGE). */
+  duplicateSlide(): void {
+    this.endTextEdit();
+    const n = CreateOrDuplicatePage(this.doc, this.slide(), true);
+    this.setCurrentSlide(n);
+  }
+  /** Slide > Delete Slide: the selected slides (never the last one). */
+  deleteSlides(): void {
+    this.endTextEdit();
+    if (!this.slide().IsSelected()) this.selectOnly(this.curPage);
+    const first = this.selectedSlides()[0] ?? this.curPage;
+    DeleteActualPage(this.doc);
+    this.setCurrentSlide(Math.min(first, this.slideCount() - 1));
+  }
+  canDeleteSlides(): boolean { return this.slideCount() > Math.max(1, this.selectedSlides().length); }
+
+  /**
+   * Slide > Move (SlotManager's SID_MOVE_PAGE_*): the selected slides to the start, one up, one
+   * down or to the end, as a block.
+   */
+  moveSlides(where: 'first' | 'up' | 'down' | 'last'): void {
+    this.endTextEdit();
+    if (!this.slide().IsSelected()) this.selectOnly(this.curPage);
+    const sel = this.selectedSlides();
+    if (!sel.length) return;
+    const first = sel[0]!, last = sel[sel.length - 1]!;
+    const pages = sel.map((i) => this.slide(i));
+    const cur = this.slide();
+    // MovePages inserts after the target slide (-1: before the first)
+    const target = where === 'first' ? -1 : where === 'up' ? Math.max(-1, first - 2) : where === 'down' ? last + 1 : this.slideCount() - 1;
+    this.doc.MovePages(Math.min(target, this.slideCount() - 1), pages);
+    // the current slide follows its page
+    this.setCurrentSlide((cur.GetPageNum() - 1) / 2, 'keep');
+  }
+  canMove(where: 'first' | 'up' | 'down' | 'last'): boolean {
+    const sel = this.selectedSlides();
+    if (!sel.length) return false;
+    const contiguous = sel[sel.length - 1]! - sel[0]! === sel.length - 1;
+    if (where === 'first' || where === 'up') return sel[0]! > 0 || !contiguous;
+    return sel[sel.length - 1]! < this.slideCount() - 1 || !contiguous;
+  }
+  /** Drags slides in the slide pane: the selected slides are put before slide nBefore. */
+  dropSlides(nBefore: number): void {
+    this.endTextEdit();
+    const sel = this.selectedSlides();
+    if (!sel.length) return;
+    const pages = sel.map((i) => this.slide(i));
+    const cur = this.slide();
+    this.doc.MovePages(nBefore - 1, pages);
+    this.setCurrentSlide((cur.GetPageNum() - 1) / 2, 'keep');
+  }
+
+  /** Slide > Layout (SID_ASSIGN_LAYOUT) on the selected slides. */
+  assignLayout(eLayout: AutoLayout): void {
+    this.endTextEdit();
+    const sel = this.selectedSlides();
+    const list = sel.length ? sel : [this.curPage];
+    this.doc.BegUndo(sdTranslate(S.STR_UNDO_MODIFY_PAGE));
+    for (const i of list) AssignLayout(this.doc, this.slide(i), eLayout);
+    this.doc.EndUndo();
+    this.notify();
+  }
+
+  /** Slide > Hide Slide and Show Slide. */
+  setSlidesHidden(bHide: boolean): void {
+    if (!this.slide().IsSelected()) this.selectOnly(this.curPage);
+    ChangeSlideExclusionState(this.doc, bHide);
+  }
+  /** Whether the selection has a slide that is shown (bHidden false) or hidden. */
+  selectionHas(bHidden: boolean): boolean {
+    const sel = this.selectedSlides();
+    return (sel.length ? sel : [this.curPage]).some((i) => this.slide(i).IsExcluded() === bHidden);
+  }
+
+  renameSlide(name: string): boolean {
+    if (name === this.slide().GetName()) return true;
+    if (!IsValidSlideName(this.doc, this.curPage, name)) return false;
+    return RenameSlide(this.doc, this.curPage, name);
+  }
+
+  // --- undo ---
+
+  undo(): void {
+    this.endTextEdit();
+    this.sh.GetUndoManager().Undo();
+    this.notify();
+  }
+  redo(): void {
+    this.endTextEdit();
+    this.sh.GetUndoManager().Redo();
+    this.notify();
+  }
+
+  // --- text editing ---
+
+  /** The object being edited. */
+  editedObject(): SdrObject | null {
+    const e = this.textEdit;
+    if (!e) return null;
+    return this.doc.GetSdPage(e.nPage, e.ePageKind)?.GetObj(e.nObj) ?? null;
+  }
+
+  /** SdrBeginTextEdit on an object of the current slide. */
+  beginTextEdit(pObj: SdrObject): void {
+    const p = this.slide();
+    if (!pObj.IsTextObj()) return;
+    this.endTextEdit();
+    this.textEdit = { nPage: this.curPage, ePageKind: PageKind.Standard, nObj: p.GetOrdNum(pObj) };
+    this.notify();
+  }
+
+  /** SdrEndTextEdit: the edited text goes into the object, with undo. */
+  endTextEdit(): void {
+    const e = this.textEdit;
+    if (!e) return;
+    const paras = this.readEditedText();
+    const pObj = this.editedObject();
+    this.textEdit = null;
+    const pPage = this.doc.GetSdPage(e.nPage, e.ePageKind);
+    if (paras && pObj && pPage) {
+      const eKind = pPage.GetPresObjKind(pObj);
+      const eMode = eKind === PresObjKind.Outline ? OutlinerMode.OutlineObject : eKind === PresObjKind.Title ? OutlinerMode.TitleObject : OutlinerMode.TextObject;
+      SdrEndTextEdit(this.doc, pPage, pObj, new OutlinerParaObject(paras, eMode));
+    }
+    this.notify();
+  }
+  cancelTextEdit(): void { this.textEdit = null; this.notify(); }
+
+  // --- slide show ---
+
+  /** The slides the show shows (not hidden). */
+  private shownSlides(): number[] {
+    const out: number[] = [];
+    for (let i = 0; i < this.slideCount(); i++) if (!this.slide(i).IsExcluded()) out.push(i);
+    return out;
+  }
+  /** Slide Show > Start from First Slide (F5) or from Current Slide (Shift+F5). */
+  startShow(bFromCurrent: boolean): void {
+    this.endTextEdit();
+    const shown = this.shownSlides();
+    if (!shown.length) { this.setMessage(t('presentation.noSlidesToShow')); return; }
+    const n = bFromCurrent ? (shown.find((i) => i >= this.curPage) ?? shown[shown.length - 1]!) : shown[0]!;
+    this.slideShow = { nPage: n, bEnd: false };
+    this.notify();
+  }
+  /** The slide show's next and previous slide; after the last, the end screen; from it, the show ends. */
+  showNext(): void {
+    const s = this.slideShow;
+    if (!s) return;
+    if (s.bEnd) { this.endShow(); return; }
+    const next = this.shownSlides().find((i) => i > s.nPage);
+    this.slideShow = next === undefined ? { nPage: s.nPage, bEnd: true } : { nPage: next, bEnd: false };
+    this.notify();
+  }
+  showPrevious(): void {
+    const s = this.slideShow;
+    if (!s) return;
+    if (s.bEnd) { this.slideShow = { nPage: s.nPage, bEnd: false }; this.notify(); return; }
+    const prev = this.shownSlides().filter((i) => i < s.nPage).pop();
+    if (prev !== undefined) { this.slideShow = { nPage: prev, bEnd: false }; this.notify(); }
+  }
+  showFirstOrLast(bLast: boolean): void {
+    const shown = this.shownSlides();
+    if (!this.slideShow || !shown.length) return;
+    this.slideShow = { nPage: bLast ? shown[shown.length - 1]! : shown[0]!, bEnd: false };
+    this.notify();
+  }
+  /** The show ends on the slide it was at (as the edit view goes to it in Impress). */
+  endShow(): void {
+    const s = this.slideShow;
+    if (!s) return;
+    this.slideShow = null;
+    if (document.fullscreenElement?.classList.contains('slide-show')) void document.exitFullscreen().catch(() => {});
+    this.setCurrentSlide(s.nPage);
+    setTimeout(() => this.focusEditor(), 0);
+  }
+
+  /** The AutoLayout of the slides selected (or the current one) when they share one. */
+  currentLayout(): AutoLayout | null {
+    const sel = this.selectedSlides();
+    const list = (sel.length ? sel : [this.curPage]).map((i) => this.slide(i).GetAutoLayout());
+    return list.every((l) => l === list[0]) ? list[0]! : null;
+  }
+}

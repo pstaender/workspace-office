@@ -1,0 +1,34 @@
+import { useSyncExternalStore } from 'react';
+import type { Controller } from '../controller.ts';
+import { MenuBar, StatusBar, ToolBar } from './Bars.tsx';
+import { Ribbon } from './Ribbon.tsx';
+import { SlidePane } from './SlidePane.tsx';
+import { SlideView } from './SlideView.tsx';
+import { SlideShow } from './SlideShow.tsx';
+import { Dialogs } from './Dialogs.tsx';
+import { FullScreenBar, MessageBar, OpeningIndicator, useAppWindow } from '@shell/ui/AppFrame.tsx';
+
+export function App({ c }: { c: Controller }) {
+  const version = useSyncExternalStore(c.subscribe, c.getVersion);
+
+  useAppWindow(c);
+
+  return (
+    <div className={`app${c.uiMode === 'ribbon' ? ' ribbon-mode' : ''}${c.fullScreen ? ' fullscreen' : ''}`}>
+      {/* Full screen hides the bars and docked windows (SfxWorkWindow in full screen mode). */}
+      {c.fullScreen ? <FullScreenBar c={c} /> : c.uiMode === 'ribbon' ? <Ribbon c={c} /> : <>
+        <MenuBar c={c} />
+        <ToolBar c={c} />
+      </>}
+      <MessageBar c={c} />
+      <div className="workspace">
+        {c.slidePane && !c.fullScreen && <SlidePane c={c} version={version} />}
+        <SlideView c={c} version={version} />
+      </div>
+      {!c.fullScreen && <StatusBar c={c} />}
+      <OpeningIndicator c={c} />
+      <Dialogs c={c} />
+      {c.slideShow && <SlideShow c={c} version={version} />}
+    </div>
+  );
+}

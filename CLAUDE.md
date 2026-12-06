@@ -1,6 +1,6 @@
 # Workspace Office
 
-Browser-native TypeScript port of LibreOffice, as a suite of apps: for now Writer; Calc and Impress will follow
+Browser-native TypeScript port of LibreOffice, as a suite of apps: Writer, Calc and Presentation (Impress), all
 in the same repository. See README.md for status and limitations.
 
 ## Commands

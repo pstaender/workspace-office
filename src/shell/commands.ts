@@ -27,10 +27,26 @@ export interface Command<C = AnyController> {
 
 export type CommandTable<C = AnyController> = Record<string, Command<C>>;
 
+/**
+ * The numeric arguments of a command URL (`.uno:AssignLayout?WhatLayout:long=20`), as framework
+ * reads a menu entry's arguments into the dispatch's request items; other types are left out.
+ */
+export function commandArgs(name: string): Record<string, number> | undefined {
+  const q = name.split('?')[1];
+  if (!q) return undefined;
+  const out: Record<string, number> = {};
+  for (const part of q.split('&')) {
+    const m = /^(\w+):(long|short|double|bool)=(.*)$/.exec(part);
+    if (m) out[m[1]!] = m[2] === 'bool' ? Number(m[3] === 'true') : Number(m[3]);
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 /** Runs a command of a table when it is enabled; false when it is not (or not registered). */
 export function dispatchCommand<C extends AnyController>(table: CommandTable<C>, c: C, name: string, args?: Record<string, number>): boolean {
   const cmd = table[name.split('?')[0]!];
   if (!cmd || (cmd.enabled && !cmd.enabled(c))) return false;
+  args ??= commandArgs(name);
   void Promise.resolve(cmd.exec(c, args)).catch((e: Error) => c.setMessage(e.message));
   return true;
 }

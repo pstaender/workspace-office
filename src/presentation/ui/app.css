@@ -1,0 +1,48 @@
+/* Presentation's own styles, after the suite's (src/shell/ui/shell.css): its window, the slide
+   pane, the edit view with its text editor, and the slide show. */
+@layer base, app, print;
+
+@layer app {
+  .app { display: flex; flex-direction: column; height: 100%; position: relative; }
+  .app > * { flex: none; }
+  .workspace { flex: 1 1 auto; min-height: 0; display: flex; }
+  /* Messages are toasts at the top right of the slide view. */
+  .message-row { position: absolute; top: 120px; right: 0; z-index: 10; pointer-events: none; padding: 10px 20px 0 10px; }
+
+  .slide-pane {
+    flex: none; width: 200px; overflow-y: auto; padding: 8px 6px; display: flex; flex-direction: column; gap: 10px;
+    background: var(--bg-raised); border-inline-end: 1px solid var(--line); outline: none; user-select: none;
+  }
+  .slide-thumb {
+    position: relative; display: flex; gap: 4px; align-items: flex-start; padding: 3px; border-radius: 4px; cursor: default;
+    & canvas { display: block; box-shadow: 0 0 0 1px var(--line); background: #fff; }
+    & .slide-number { width: 16px; text-align: end; font-size: 11px; color: var(--muted, gray); font-variant-numeric: tabular-nums; }
+    &.selected { background: var(--accent-soft); }
+    &.current canvas { box-shadow: 0 0 0 2px var(--accent, #fe9604); }
+    &.hidden canvas { opacity: 0.45; }
+    &.hidden .slide-number { text-decoration: line-through; }
+    &.drop-before::before, &.drop-after::after { content: ''; position: absolute; inset-inline: 0; height: 2px; background: var(--accent, #fe9604); }
+    &.drop-before::before { top: -6px; }
+    &.drop-after::after { bottom: -6px; }
+  }
+  .slide-pane:focus-visible .slide-thumb.current { outline: 2px solid var(--accent, #fe9604); outline-offset: 1px; }
+
+  .slide-view { flex: 1 1 auto; min-width: 0; position: relative; overflow: auto; outline: none; background: light-dark(oklch(93% 0.004 260), oklch(22% 0.006 260)); }
+  .slide-scroll { position: relative; }
+  .slide-canvas { position: absolute; display: block; box-shadow: 0 2px 10px oklch(0% 0 0 / 0.25); }
+  .text-editor {
+    position: absolute; z-index: 2; box-sizing: border-box; display: flex; flex-direction: column; outline: 1px dashed light-dark(#555, #aaa);
+    background: transparent; color: #000; white-space: pre-wrap; overflow-wrap: break-word; line-height: normal; cursor: text;
+    & > div { position: relative; margin: 0; }
+    /* the outline's bullet, from the level's SvxNumberFormat */
+    & > div[data-mark]:not([data-mark=''])::before {
+      content: attr(data-mark); position: absolute; left: var(--mark-left); font-family: 'OpenSymbol', 'STIX Two Math', sans-serif; font-size: var(--mark-size);
+      top: 50%; translate: 0 -50%; line-height: 1;
+    }
+  }
+
+  .slide-show {
+    position: fixed; inset: 0; z-index: 2000; display: grid; place-items: center; background: #000; outline: none; cursor: none;
+    & .show-end { color: #fff; font: 16px system-ui, sans-serif; align-self: start; justify-self: start; margin: 12px; }
+  }
+}

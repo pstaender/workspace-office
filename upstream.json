@@ -9,6 +9,7 @@
       "source/*/officecfg/registry/data/org/openoffice/Office/UI.po",
       "source/*/sw/messages.po",
       "source/*/sc/messages.po",
+      "source/*/sd/messages.po",
       "source/*/sfx2/messages.po",
       "source/*/svx/messages.po",
       "source/*/cui/messages.po",
