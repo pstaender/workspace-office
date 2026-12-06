@@ -12,15 +12,16 @@
 // custom heights), the cells of sheetData (numbers, shared and inline strings, rich text,
 // booleans and errors as formulas as upstream, ISO dates, formulas with their cached results,
 // shared formulas, array formulas), the cell, row and column formats (XFs), merged cells,
-// hyperlinks, cell notes (comments part, shown state from the VML drawing), sheet protection
+// hyperlinks, manual page breaks, data validation (DataValidationsContext with the x12ac:list
+// choice, ExtDataValidationsContext, finalizeValidationRanges), cell notes (comments part, shown state from the VML drawing), sheet protection
 // (with its password hashes, options and protected ranges) and the page settings. Reduced: the formula buffer keeps formula strings
 // (compiled in the OOXML grammar) instead of token sequences; cached error results are
 // recalculated; boolean cells and boolean formula results without a number format get the
 // BOOLEAN format (the port shows a formula's result type through the cell format only); a row
 // format is applied to the used columns only (beyond them it is reported); the outline groups of
 // rows and columns are made on the outline array directly (groupColumnsOrRows, upstream through
-// XSheetOutline); the drawing part is read by DrawingFragment; conditional formatting, data
-// validation, autofilters, tables, charts, controls,
+// XSheetOutline); the drawing part is read by DrawingFragment; conditional formatting,
+// autofilters, tables, controls,
 // sparklines and other unsupported parts are reported through `lost`; the BIFF12 records are not
 // read.
 import { FormulaGrammar } from '../../../../include/formula/grammar.ts';
@@ -34,9 +35,15 @@ import { ScFormulaCell } from '../../core/data/formulacell.ts';
 import type { ScDocumentImport } from '../../core/data/documentimport.ts';
 import type { ScDocument } from '../../core/data/document.ts';
 import { ScNoteData, ScPostIt } from '../../core/data/postit.ts';
+import { ScConditionMode } from '../../core/data/conditio.ts';
+import { ScValidationData, ScValidationMode, ScValidErrorStyle, TableValidationVisibility } from '../../core/data/validat.ts';
 import { childElements, type XmlElement } from '../../../../xmloff/source/core/xmlparse.ts';
 import type { AttributeList } from '../../../../oox/source/helper/attributelist.ts';
 import { AddressConverter, parseOoxAddress2d } from './addressconverter.ts';
+import { CondFormatBuffer } from './condformatbuffer.ts';
+import type { TableBuffer } from './tablebuffer.ts';
+import { AutoFilterBuffer } from './autofilterbuffer.ts';
+import { ScDBData, STR_DB_LOCAL_NONAME } from '../../core/tool/dbdata.ts';
 import { PageSettings } from './pagesettings.ts';
 import { RichString, type SharedStringsBuffer } from './richstring.ts';
 import { attrs, kid, kids, ln, XlsColor, type StylesBuffer } from './stylesbuffer.ts';
@@ -46,6 +53,57 @@ import { ImportDrawingFragment } from './drawingfragment.ts';
 import type { ThemeColors } from '../../../../oox/source/drawingml/color.ts';
 
 /** The services a worksheet import uses (WorkbookHelper's getters). */
+/** ValidationModel (worksheethelper.hxx), with the formulas as their strings. */
+interface ValidationModel {
+  maRanges: ScRange[]; msRef: string; maFormula1: string; maFormula2: string;
+  maInputTitle: string; maInputMessage: string; maErrorTitle: string; maErrorMessage: string;
+  mnType: string; mnOperator: string; mnErrorStyle: string;
+  mbShowInputMsg: boolean; mbShowErrorMsg: boolean; mbNoDropDown: boolean; mbAllowBlank: boolean;
+}
+
+/** CondFormatBuffer::convertToInternalOperator */
+export function convertToInternalOperator(nToken: string): ScConditionMode {
+  switch (nToken) {
+    case 'between': return ScConditionMode.Between;
+    case 'equal': return ScConditionMode.Equal;
+    case 'greaterThan': return ScConditionMode.Greater;
+    case 'greaterThanOrEqual': return ScConditionMode.EqGreater;
+    case 'lessThan': return ScConditionMode.Less;
+    case 'lessThanOrEqual': return ScConditionMode.EqLess;
+    case 'notBetween': return ScConditionMode.NotBetween;
+    case 'notEqual': return ScConditionMode.NotEqual;
+    case 'duplicateValues': return ScConditionMode.Duplicate;
+    case 'uniqueValues': return ScConditionMode.NotDuplicate;
+  }
+  return ScConditionMode.NONE;
+}
+
+/** NormalizeOoxList: strings like 1,"2,3",4 to the form "1","2,3","4". */
+function NormalizeOoxList(aList: string): string {
+  let aResult = '"';
+  let bInsideQuotes = false;
+  for (const ch of aList) {
+    switch (ch) {
+      case '"': bInsideQuotes = !bInsideQuotes; break;
+      case ',': if (!bInsideQuotes) { aResult += '","'; break; } aResult += ch; break;
+      default: aResult += ch;
+    }
+  }
+  return aResult + '"';
+}
+
+/** FormulaProcessorBase::convertStringToStringList on a formula string: a formula that is one string
+    becomes the list of its entries as strings (separated by the OOXML grammar's separator). */
+function convertStringToStringList(sFormula: string, cStringSep: string, bTrimLeadingSpaces: boolean): string {
+  const m = /^\s*"((?:[^"]|"")*)"\s*$/.exec(sFormula);
+  if (!m || !m[1]) return sFormula;
+  const aString = m[1].replace(/""/g, '"');
+  return aString.split(cStringSep).map((aEntry) => {
+    if (bTrimLeadingSpaces) aEntry = aEntry.replace(/^ +/, '');
+    return `"${aEntry.replace(/"/g, '""')}"`;
+  }).join(',');
+}
+
 export interface WorkbookContext {
   doc: ScDocument;
   docImport: ScDocumentImport;
@@ -67,6 +125,8 @@ export interface WorkbookContext {
   bytes(path: string): Uint8Array | undefined;
   /** The theme's colours (drawing objects). */
   theme: ThemeColors;
+  /** The workbook's tables (TableBuffer), created before the sheets are read. */
+  tables?: TableBuffer;
 }
 
 interface ColumnModel { mnFirst: number; mnLast: number; mfWidth: number; mnXfId: number; mnLevel: number; mbHidden: boolean; mbCollapsed: boolean }
@@ -150,6 +210,25 @@ export class WorksheetFragment {
   }
 
   private lose(s: string): void { this.mrCtx.lost.add(s); }
+  private mxCondFormats: CondFormatBuffer | null = null;
+  private readonly maAutoFilters = new AutoFilterBuffer();
+  /** The rows of the sheet's AutoFilter ranges: rows hidden in them are filtered (tdf#99913). */
+  private maFilterSpans: [number, number][] = [];
+  private getCondFormats(): CondFormatBuffer {
+    return this.mxCondFormats ??= new CondFormatBuffer({ doc: this.mrCtx.doc, nTab: this.mnTab, styles: this.mrCtx.styles, lost: this.mrCtx.lost,
+      ranges: (s) => this.mrCtx.addressConverter.convertToCellRangeList(s, this.mnTab) });
+  }
+
+  /** importBrk with WorksheetGlobals::setPageBreak (PageBreakModel; IsStartOfNewPage: a manual break). */
+  private importBrk(rAttribs: AttributeList, bRowBreak: boolean): void {
+    const mnColRow = rAttribs.getInteger('id', 0);
+    const mbManual = rAttribs.getBool('man', false);
+    if (mbManual && mnColRow > 0) {
+      const rDoc = this.mrCtx.doc;
+      if (bRowBreak) { if (mnColRow <= rDoc.MaxRow()) rDoc.SetRowBreak(mnColRow, this.mnTab, false, true); }
+      else if (mnColRow <= rDoc.MaxCol()) rDoc.SetColBreak(mnColRow, this.mnTab, false, true);
+    }
+  }
 
   /** initializeWorksheetImport: the default cell style for unused cells (created with the
       attributes of Excel's Normal style; Calc's default pattern uses "Default" already). */
@@ -180,7 +259,7 @@ export class WorksheetFragment {
         case 'sheetProtection': this.importSheetProtection(a); break;
         case 'protectedRanges': for (const c of kids(e, 'protectedRange')) this.importProtectedRange(attrs(c)); break;
         case 'scenarios': this.lose('Scenarios'); break;
-        case 'autoFilter': this.lose('AutoFilter'); break;
+        case 'autoFilter': this.maAutoFilters.createAutoFilter(e, (s) => this.mrCtx.addressConverter.convertToCellRange(s, this.mnTab), this.mrCtx.lost); break;
         case 'sortState': break;
         case 'dataConsolidate': this.lose('Data consolidation settings'); break;
         case 'customSheetViews': this.lose('Custom views'); break;
@@ -191,8 +270,8 @@ export class WorksheetFragment {
           }
           break;
         case 'phoneticPr': break;
-        case 'conditionalFormatting': this.lose('Conditional formatting'); break;
-        case 'dataValidations': this.lose('Data validation'); break;
+        case 'conditionalFormatting': this.getCondFormats().importConditionalFormatting(e); break;
+        case 'dataValidations': for (const v of kids(e, 'dataValidation')) this.importDataValidation(v, false); break;
         case 'hyperlinks':
           for (const h of kids(e, 'hyperlink')) {
             const ha = attrs(h);
@@ -209,7 +288,7 @@ export class WorksheetFragment {
           this.maPageSett.importHeaderFooter(a);
           for (const c of kids(e)) this.maPageSett.importHeaderFooterCharacters(textOf(c), ln(c));
           break;
-        case 'rowBreaks': case 'colBreaks': if (kids(e, 'brk').length) this.lose('Manual page breaks'); break;
+        case 'rowBreaks': case 'colBreaks': for (const b of kids(e, 'brk')) this.importBrk(attrs(b), ln(e) === 'rowBreaks'); break;
         case 'ignoredErrors': break;
         case 'cellWatches': this.lose('Cell watches'); break;
         case 'smartTags': break;
@@ -221,7 +300,7 @@ export class WorksheetFragment {
         case 'oleObjects': this.lose('OLE objects'); break;
         case 'controls': this.lose('Form controls'); break;
         case 'webPublishItems': break;
-        case 'tableParts': if (kids(e, 'tablePart').length) this.lose('Tables (database ranges)'); break;
+        case 'tableParts': break; // read before the sheets (TableBuffer)
         case 'extLst': this.importExtLst(e); break;
         case 'AlternateContent': case 'mc:AlternateContent': {
           const c = kid(e, 'mc:Choice') ?? childElements(e)[0];
@@ -264,12 +343,113 @@ export class WorksheetFragment {
     for (const ext of kids(e)) {
       for (const c of childElements(ext)) {
         const n = c.name.replace(/^.*:/, '');
-        if (n === 'conditionalFormattings') this.lose('Conditional formatting');
-        else if (n === 'dataValidations') this.lose('Data validation');
+        if (n === 'conditionalFormattings') {
+          // ExtConditionalFormattingContext: Excel 2010's rules (data bars, icon sets, formulas referring to other sheets)
+          for (const f of childElements(c)) if (f.name.replace(/^.*:/, '') === 'conditionalFormatting') this.getCondFormats().importExtConditionalFormatting(f);
+        }
+        else if (n === 'dataValidations') { for (const v of childElements(c)) if (v.name.replace(/^.*:/, '') === 'dataValidation') this.importDataValidation(v, true); }
         else if (n === 'sparklineGroups') this.lose('Sparklines');
         else if (n === 'slicerList') this.lose('Slicers');
         else if (n === 'protectedRanges') for (const r of childElements(c)) if (r.name.replace(/^.*:/, '') === 'protectedRange') this.importProtectedRange(attrs(r));
       }
+    }
+  }
+
+  /** DataValidationsContext (and ExtDataValidationsContext for the x14 element of the extLst):
+      the model of a dataValidation with its sqref and formulas (SetValidation). */
+  private importDataValidation(e: XmlElement, bExt: boolean): void {
+    const rAttribs = attrs(e);
+    // the local name (the x14, xm, mc and x12ac namespaces too)
+    const lname = (x: XmlElement) => x.name.replace(/^.*:/, '');
+    const lkid = (x: XmlElement, sName: string) => childElements(x).find((c) => lname(c) === sName);
+    const text = (x: XmlElement | undefined) => (x ? x.children.filter((c): c is string => typeof c === 'string').join('') : '');
+    let maSqref = rAttribs.getString('sqref', '')!;
+    let maFormula1 = '', maFormula2 = '';
+    let bFormula1Set = false, bFormula2Set = false;
+    for (const k of childElements(e)) {
+      switch (lname(k)) {
+        case 'formula1': maFormula1 = bExt ? text(lkid(k, 'f')) : text(k); bFormula1Set = true; break;
+        case 'formula2': maFormula2 = bExt ? text(lkid(k, 'f')) : text(k); bFormula2Set = true; break;
+        case 'sqref': if (bExt) maSqref = text(k); break;
+        case 'AlternateContent':
+          // the Choice's x12ac:list, else the Fallback's formulas
+          for (const alt of childElements(k)) {
+            for (const f of childElements(alt)) {
+              if (lname(alt) === 'Choice' && lname(f) === 'list') { maFormula1 = NormalizeOoxList(text(f)); bFormula1Set = true; }
+              else if (lname(alt) === 'Fallback' && lname(f) === 'formula1' && !bFormula1Set) { maFormula1 = text(f); bFormula1Set = true; }
+              else if (lname(alt) === 'Fallback' && lname(f) === 'formula2' && !bFormula2Set) { maFormula2 = text(f); bFormula2Set = true; }
+            }
+          }
+          break;
+      }
+    }
+    const maRanges = this.mrCtx.addressConverter.convertToCellRangeList(maSqref, this.mnTab);
+    if (!maRanges.length) return;
+    this.maValidations.push({
+      maRanges, msRef: maSqref, maFormula1, maFormula2,
+      maInputTitle: rAttribs.getXString('promptTitle', '')!,
+      maInputMessage: rAttribs.getXString('prompt', '')!,
+      maErrorTitle: rAttribs.getXString('errorTitle', '')!,
+      maErrorMessage: rAttribs.getXString('error', '')!,
+      mnType: rAttribs.getToken('type', 'none'),
+      mnOperator: rAttribs.getToken('operator', 'between'),
+      mnErrorStyle: rAttribs.getToken('errorStyle', 'stop'),
+      mbShowInputMsg: rAttribs.getBool('showInputMessage', false),
+      mbShowErrorMsg: rAttribs.getBool('showErrorMessage', false),
+      /*  The attribute showDropDown@dataValidation is in fact a "suppress
+      dropdown" flag, as it was in the BIFF format! ECMA specification
+      and attribute name are plain wrong! */
+      mbNoDropDown: rAttribs.getBool('showDropDown', false),
+      mbAllowBlank: rAttribs.getBool('allowBlank', false),
+    });
+  }
+
+  private readonly maValidations: ValidationModel[] = [];
+
+  /** WorksheetGlobals::finalizeValidationRanges with ScTableValidationObj::CreateValidationData:
+      each validation in the document's list, its key on its ranges. */
+  private finalizeValidationRanges(): void {
+    const rDoc = this.mrCtx.doc;
+    for (const validation of this.maValidations) {
+      // the source position: the first cell of the first range of the sqref
+      const aFirst = validation.maRanges[0]!.aStart;
+      const aSrcPos = new ScAddress(aFirst.Col(), aFirst.Row(), this.mnTab);
+      // convert validation type to API enum
+      let eType: ScValidationMode = ScValidationMode.SC_VALID_ANY;
+      switch (validation.mnType) {
+        case 'custom': eType = ScValidationMode.SC_VALID_CUSTOM; break;
+        case 'date': eType = ScValidationMode.SC_VALID_DATE; break;
+        case 'decimal': eType = ScValidationMode.SC_VALID_DECIMAL; break;
+        case 'list': eType = ScValidationMode.SC_VALID_LIST; break;
+        case 'none': eType = ScValidationMode.SC_VALID_ANY; break;
+        case 'textLength': eType = ScValidationMode.SC_VALID_TEXTLEN; break;
+        case 'time': eType = ScValidationMode.SC_VALID_TIME; break;
+        case 'whole': eType = ScValidationMode.SC_VALID_WHOLE; break;
+      }
+      // convert error alert style to API enum
+      let eAlertStyle: ScValidErrorStyle = ScValidErrorStyle.SC_VALERR_STOP;
+      switch (validation.mnErrorStyle) {
+        case 'information': eAlertStyle = ScValidErrorStyle.SC_VALERR_INFO; break;
+        case 'stop': eAlertStyle = ScValidErrorStyle.SC_VALERR_STOP; break;
+        case 'warning': eAlertStyle = ScValidErrorStyle.SC_VALERR_WARNING; break;
+      }
+      // condition operator
+      const eOperator = eType === ScValidationMode.SC_VALID_CUSTOM ? ScConditionMode.Direct : convertToInternalOperator(validation.mnOperator);
+      // condition formulas; process string list of a list validation (convert to list of string tokens)
+      let sFormula1 = validation.maFormula1;
+      if (eType === ScValidationMode.SC_VALID_LIST) sFormula1 = convertStringToStringList(sFormula1, ',', true);
+      const pData = new ScValidationData(eType, eOperator, sFormula1, validation.maFormula2, rDoc, aSrcPos, FormulaGrammar.GRAM_OOXML, FormulaGrammar.GRAM_OOXML);
+      pData.SetIgnoreBlank(validation.mbAllowBlank);
+      // convert dropdown style to API visibility constants
+      pData.SetListType(validation.mbNoDropDown ? TableValidationVisibility.INVISIBLE : TableValidationVisibility.UNSORTED);
+      // set strings for error / input even if disabled (and disable afterwards)
+      pData.SetInput(validation.maInputTitle, validation.maInputMessage);
+      if (!validation.mbShowInputMsg) pData.ResetInput();
+      pData.SetError(validation.maErrorTitle, validation.maErrorMessage, eAlertStyle);
+      if (!validation.mbShowErrorMsg) pData.ResetError();
+      // write back validation settings to cell range(s)
+      const nKey = rDoc.AddValidationEntry(pData);
+      for (const r of validation.maRanges) rDoc.ApplyPatternAreaTab(r.aStart.Col(), r.aStart.Row(), r.aEnd.Col(), r.aEnd.Row(), this.mnTab, { ATTR_VALIDDATA: nKey });
     }
   }
 
@@ -569,7 +749,15 @@ export class WorksheetFragment {
     for (const aPos of this.maBoolCells) if (rDoc.GetNumberFormat(aPos) === 'General') rDoc.SetNumberFormat(aPos, 'BOOLEAN');
     // merged ranges
     for (const r of this.maMerged) if (r.aStart.Col() !== r.aEnd.Col() || r.aStart.Row() !== r.aEnd.Row()) rDoc.DoMerge(r.aStart.Col(), r.aStart.Row(), r.aEnd.Col(), r.aEnd.Row(), nTab);
+    this.mxCondFormats?.finalizeImport();
     this.finalizeHyperlinkRanges();
+    this.finalizeValidationRanges();
+    this.maAutoFilters.finalizeImport(rDoc, nTab, this.mrCtx.lost, (aDestRange) => {
+      // WorkbookGlobals::createUnnamedDatabaseRangeObject
+      const pNewDBData = new ScDBData(STR_DB_LOCAL_NONAME, aDestRange.aStart.Tab(), aDestRange.aStart.Col(), aDestRange.aStart.Row(), aDestRange.aEnd.Col(), aDestRange.aEnd.Row());
+      rDoc.SetAnonymousDBData(aDestRange.aStart.Tab(), pNewDBData);
+      return pNewDBData;
+    });
 
     // page settings, view settings
     this.maPageSett.finalizeImport(rDoc, nTab, this.mrCtx.styles);
@@ -580,6 +768,14 @@ export class WorksheetFragment {
     this.mrCtx.viewSettings.setSheetViewSettings(nTab, aTable, xModel);
 
     this.convertColumns();
+    // TableBuffer::applyAutoFilters for the tables of this sheet
+    this.mrCtx.tables?.applyAutoFilters(rDoc, nTab, this.mrCtx.lost);
+    // tdf#99913 rows hidden by filter need extra flag
+    const pDBData = rDoc.GetAnonymousDBData(nTab);
+    if (pDBData && pDBData.HasAutoFilter()) { const r = pDBData.GetArea(); this.maFilterSpans.push([r.aStart.Row(), r.aEnd.Row()]); }
+    for (const rxDB of rDoc.GetDBCollection().getNamedDBs()) {
+      if (rxDB.GetTab() === nTab && rxDB.HasAutoFilter()) { const r = rxDB.GetArea(); this.maFilterSpans.push([r.aStart.Row(), r.aEnd.Row()]); }
+    }
     this.convertRows();
     this.finalizeSheetProtection();
     this.finalizeDrawingImport();
@@ -791,7 +987,16 @@ export class WorksheetFragment {
       if (rModel.mbCustomHeight) rDoc.SetManualHeight(nStartRow, nEndRow, this.mnTab, true);
     }
     // hidden rows: TODO: #108683# hide rows later?
-    if (rModel.mbHidden) rDoc.SetRowHidden(nStartRow, nEndRow, this.mnTab, true);
+    if (rModel.mbHidden) {
+      rDoc.SetRowHidden(nStartRow, nEndRow, this.mnTab, true);
+      for (const [nSpanStart, nSpanEnd] of this.maFilterSpans) {
+        // tdf#99913 rows hidden by filter need extra flag
+        if (nSpanStart <= nStartRow && nStartRow <= nSpanEnd) {
+          rDoc.SetRowFiltered(nStartRow, Math.min(nEndRow, nSpanEnd), this.mnTab, true);
+          break;
+        }
+      }
+    }
 
     // outline settings for this row range
     this.convertOutlines(orRowLevels, nStartRow, rModel.mnLevel, rModel.mbCollapsed, true);

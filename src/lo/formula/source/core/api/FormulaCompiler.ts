@@ -520,6 +520,15 @@ export class FormulaCompiler {
   HandleColRowName(): boolean { return true; }
   HandleDbData(): boolean { return true; }
   HandleTableRef(): boolean { return true; }
+
+  /** Whether the grammar has no TableRef syntax (ODFF, PODF), so the resulting reference is written. */
+  NeedsTableRefTransformation(): boolean {
+    // Currently only UI representations and OOXML export use Table structured
+    // references. Not defined in ODFF.
+    // Unnecessary to explicitly check for ODFF grammar as the ocTableRefOpen
+    // symbol is not defined there.
+    return !this.mxSymbols.getSymbol(OC.ocTableRefOpen) || FormulaGrammar.isPODF(this.meGrammar);
+  }
   PostProcessCode(): void {}
   AnnotateOperands(): void {}
   GetForceArrayParameter(_pToken: FormulaToken, _nParam: number): ParamClass { return ParamClass.Unknown; }
@@ -1368,6 +1377,38 @@ export class FormulaCompiler {
             break;
           case svIndex:
             rBuffer += this.CreateStringFromIndex(t);
+            if (t.GetOpCode() === ocTableRef && bAllowArrAdvance && this.NeedsTableRefTransformation()) {
+              // Suppress all TableRef related tokens, the resulting
+              // range was written by CreateStringFromIndex().
+              const p = this.maArrIterator.PeekNext();
+              if (p && p.GetOpCode() === OC.ocTableRefOpen) {
+                let nLevel = 0;
+                do {
+                  t = this.maArrIterator.Next();
+                  if (!t) break;
+                  // Switch cases correspond with those in
+                  // ScCompiler::HandleTableRef()
+                  switch (t.GetOpCode()) {
+                    case OC.ocTableRefOpen: ++nLevel; break;
+                    case OC.ocTableRefClose: --nLevel; break;
+                    case OC.ocTableRefItemAll:
+                    case OC.ocTableRefItemHeaders:
+                    case OC.ocTableRefItemData:
+                    case OC.ocTableRefItemTotals:
+                    case OC.ocTableRefItemThisRow:
+                    case ocSep:
+                    case ocPush:
+                    case OC.ocRange:
+                    case ocSpaces:
+                    case ocWhitespace:
+                      break;
+                    default:
+                      nLevel = 0;
+                      bNext = false;
+                  }
+                } while (nLevel);
+              }
+            }
             break;
           case svExternal: {
             // mapped or translated name of AddIns

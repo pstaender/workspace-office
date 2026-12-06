@@ -6,7 +6,7 @@
 // in a grammar (CreateStringFromSingleRef/DoubleRef/Index/Matrix and the conventions'
 // makeRefStr). NextSymbol keeps upstream's scanner state machine and character tables; the
 // i18n fallback for non-ASCII and quoted symbols (CharClass::parseAnyToken) is a reduced scanner.
-// Left out: external references and names, table (structured) references, database ranges,
+// Left out: external references and names,
 // column/row labels (ocColRowName), macros, legacy (non-UNO) add-ins, lambda (LET) names,
 // auto-correction and the implicit intersection optimisation.
 import { FormulaError } from '../../../../include/formula/errorcodes.ts';
@@ -20,12 +20,12 @@ import {
 } from '../../../../include/formula/opcode.ts';
 import { FormulaCompiler, type OpCodeMap } from '../../../../formula/source/core/api/FormulaCompiler.ts';
 import { GetAddInCollection } from './addincol.ts';
-import type { ScDBCollection } from './dbdata.ts';
+import { ScDBDataPortion, type ScDBCollection, type ScDBData } from './dbdata.ts';
 import { g_aAddInMap, type AddInMap } from './odffmap.ts';
 import {
   FORMULA_MAXJUMPCOUNT, FORMULA_MAXPARAMS, FormulaByteToken, FormulaDoubleToken, FormulaErrorToken, FormulaExternalToken, FormulaIndexToken, FormulaJumpToken,
   FormulaMissingToken, FormulaSpaceToken, FormulaStringOpToken, FormulaStringToken, FormulaToken, FormulaTokenArrayPlainIterator, ParamClass,
-  svDoubleRef, svSep, svSingleRef,
+  svDoubleRef, svError, svSep, svSingleRef,
 } from '../../../../formula/source/core/api/token.ts';
 import { stringToDouble } from '../../../../sal/rtl/math.ts';
 import { GetType as NFGetType, IsNumberFormat, SvNumFormatType } from '../../../../svl/source/numbers/zforlist.ts';
@@ -34,7 +34,7 @@ import { ScComplexRefData, ScSingleRefData } from '../../../inc/refdata.ts';
 import type { ScSheetLimits } from '../../../inc/sheetlimits.ts';
 import { ScParameterClassification } from './parclass.ts';
 import { ScMatrix } from './scmatrix.ts';
-import { ScDoubleRefToken, ScSingleRefToken, ScTokenArray, extendRangeReference } from './token.ts';
+import { ScDoubleRefToken, ScSingleRefToken, ScTableRefToken, ScTokenArray, extendRangeReference } from './token.ts';
 import type { ScRangeData, ScRangeName } from './rangenam.ts';
 
 /** The document as the compiler sees it: sheets, limits and named expressions. */
@@ -42,6 +42,12 @@ export interface ScCompilerDocument extends ScAddressDocument {
   GetRangeName(nTab?: number): ScRangeName | null;
   /** The database ranges (named ones are found by name in formulas). */
   GetDBCollection?(): ScDBCollection;
+  /** The database range at a cell (column names of structured references). */
+  GetDBAtCursor?(nCol: number, nRow: number, nTab: number, ePortion: ScDBDataPortion): ScDBData | null;
+  GetCellType?(nCol: number, nRow: number, nTab: number): number;
+  GetString?(nCol: number, nRow: number, nTab: number): string;
+  HasValueData?(nCol: number, nRow: number, nTab: number): boolean;
+  GetFormulaCell?(rPos: ScAddress): { GetCode(): { GetCodeLen(): number } } | null;
   IsExpandRefs(): boolean;
   IsImportingXML?(): boolean;
 }
@@ -617,6 +623,24 @@ export const ExtendedErrorDetection = { EXTENDED_ERROR_DETECTION_NONE: 0, EXTEND
 
 const MAXSTRLEN = 1024;
 
+/** '#', '[', ']' and '\'' are escaped with '\'' (unescapeTableRefColumnSpecifier) */
+function unescapeTableRefColumnSpecifier(rStr: string): string {
+  if (rStr.indexOf("'") < 0) return rStr;
+  let aBuf = '';
+  let bEscaped = false;
+  for (const c of rStr) {
+    if (bEscaped) { aBuf += c; bEscaped = false; } else if (c === "'") bEscaped = true; // unescaped escaping '\''
+    else aBuf += c;
+  }
+  return aBuf;
+}
+
+/** escapeTableRefColumnSpecifier: '#', '[', ']' and '\'' are escaped with '\''. */
+function escapeTableRefColumnSpecifier(rStr: string): string {
+  if (!/[#[\]']/.test(rStr)) return rStr;
+  return rStr.replace(/[#[\]']/g, (c) => "'" + c);
+}
+
 export class ScCompiler extends FormulaCompiler {
   private rDoc: ScCompilerDocument;
   private aPos: ScAddress;
@@ -635,6 +659,8 @@ export class ScCompiler extends FormulaCompiler {
   private mbCloseBrackets = true;
   private meExtendedErrorDetection: number = ExtendedErrorDetection.EXTENDED_ERROR_DETECTION_NONE;
   private maTabNames: string[] | null = null;
+  /** The structured references being parsed (TableRefEntry: the token and its bracket level). */
+  private maTableRefs: { mxToken: ScTableRefToken; mnLevel: number }[] = [];
 
   constructor(rDoc: ScCompilerDocument, rPos: ScAddress, rArr?: ScTokenArray | null, eGrammar: FormulaGrammar.Grammar = FormulaGrammar.GRAM_DEFAULT, bMatrixFlag = false) {
     super(rArr ?? null, bMatrixFlag);
@@ -834,7 +860,10 @@ export class ScCompiler extends FormulaCompiler {
         switch (eState) {
           case ScanState.ssGetChar: {
             // Order is important!
-            if (nMask & F.OdfLabelOp) {
+            if (this.eLastOp === ocTableRefOpen && c !== '[' && c !== '#' && c !== ']') {
+              pSym += c;
+              eState = ScanState.ssGetTableRefColumn;
+            } else if (nMask & F.OdfLabelOp) {
               // '!!' automatic intersection
               if (this.GetCharTableFlags(this.at(pSrc), '\0') & F.OdfLabelOp) {
                 if (!bAutoIntersection) {
@@ -868,8 +897,9 @@ export class ScCompiler extends FormulaCompiler {
               // external reference, ID in OOXML like [1]Sheet1!A1 or
               // Excel_A1 [filename]Sheet!A1 or Excel_R1C1
               // [filename]Sheet!R1C1 that needs to be scanned
-              // entirely, or can be ocTableRefOpen.
-              if (c === '[' && FormulaGrammar.isExcelSyntax(this.meGrammar) && this.eLastOp !== ocDBArea) {
+              // entirely, or can be ocTableRefOpen, of which the first
+              // transforms an ocDBArea into an ocTableRef.
+              if (c === '[' && FormulaGrammar.isExcelSyntax(this.meGrammar) && this.eLastOp !== ocDBArea && this.maTableRefs.length === 0) {
                 // [0]!Global_Range_Name, is a special case in OOXML
                 // syntax, where the '0' is referencing to self.
                 if (FormulaGrammar.isRefConventionOOXML(this.meGrammar) && this.at(pSrc) === '0' && this.at(pSrc + 1) === ']' && this.at(pSrc + 2) === '!') {
@@ -898,7 +928,9 @@ export class ScCompiler extends FormulaCompiler {
               eState = ScanState.ssGetString;
             } else if (nMask & F.CharErrConst) {
               pSym += c;
-              eState = ScanState.ssGetErrorConstant;
+              const nLevel = this.maTableRefs.length ? this.maTableRefs[this.maTableRefs.length - 1]!.mnLevel : 0;
+              if (nLevel === 2 || nLevel === 1) eState = ScanState.ssGetTableRefItem;
+              else eState = ScanState.ssGetErrorConstant;
             } else if (nMask & F.CharDontCare) {
               addWhitespace(c);
             } else if (nMask & F.CharIdent) {
@@ -1039,6 +1071,32 @@ export class ScCompiler extends FormulaCompiler {
               this.SetError(FormulaError.StringOverflow);
               eState = ScanState.ssStop;
             } else pSym += c;
+            break;
+          }
+          case ScanState.ssGetTableRefItem: {
+            // Scan whatever up to the next ']' closer.
+            if (c !== ']') {
+              if (pSym.length >= MAXSTRLEN) {
+                this.SetError(FormulaError.StringOverflow);
+                eState = ScanState.ssStop;
+              } else pSym += c;
+            } else {
+              --pSrc;
+              eState = ScanState.ssStop;
+            }
+            break;
+          }
+          case ScanState.ssGetTableRefColumn: {
+            // Scan whatever up to the next unescaped ']' closer.
+            if (c !== ']' || cLast === "'") {
+              if (pSym.length >= MAXSTRLEN) {
+                this.SetError(FormulaError.StringOverflow);
+                eState = ScanState.ssStop;
+              } else pSym += c;
+            } else {
+              --pSrc;
+              eState = ScanState.ssStop;
+            }
             break;
           }
           case ScanState.ssGetReference:
@@ -1368,12 +1426,26 @@ export class ScCompiler extends FormulaCompiler {
 
     for (;;) {
       const aOrg = this.cSymbol;
+
+      // Check for TableRef column specifier first, it may be anything.
+      if (this.cSymbol[0] !== '#' && this.maTableRefs.length && this.maTableRefs[this.maTableRefs.length - 1]!.mnLevel) {
+        if (this.ParseTableRefColumn(aOrg)) return true;
+        // Do not attempt to resolve as any other name.
+        aUpper = aOrg; // for ocBad
+        break; // do; create ocBad token or set error.
+      }
+
       this.mbRewind = false;
       aUpper = '';
 
       if (bAsciiNonAlnum) {
         aUpper = aOrg.toUpperCase();
         if (this.cSymbol[0] === '#') {
+          // Check for TableRef item specifiers first.
+          const nLevel = this.maTableRefs.length ? this.maTableRefs[this.maTableRefs.length - 1]!.mnLevel : 0;
+          if (nLevel === 2 || nLevel === 1) {
+            if (this.ParseTableRefItem(aUpper)) return true;
+          }
           // This can be either an error constant ...
           if (this.ParseErrorConstant(aUpper)) return true;
           // ... or some invalidated reference starting with #REF!
@@ -1910,6 +1982,319 @@ export class ScCompiler extends FormulaCompiler {
     return true;
   }
 
+  private GetTokenIfOpCode(eOp: OpCode): boolean {
+    const p = this.maArrIterator.PeekNextNoSpaces();
+    if (p && p.GetOpCode() === eOp) return this.GetToken();
+    return false;
+  }
+
+  /* Documentation on MS-Excel Table structured references:
+   * https://support.office.com/en-us/article/Use-structured-references-in-Excel-table-formulas-75fb07d3-826a-449c-b76f-363057e3d16f
+   * * as of Excel 2013
+   * [MS-XLSX]: Formulas https://msdn.microsoft.com/en-us/library/dd906358.aspx
+   * * look for structure-reference
+   */
+  override HandleTableRef(): boolean {
+    const pTR = this.mpToken instanceof ScTableRefToken ? this.mpToken : null;
+    if (!pTR) {
+      this.SetError(FormulaError.UnknownToken);
+      return true;
+    }
+
+    const pDBData = this.rDoc.GetDBCollection?.().getNamedDBs().findByIndex(pTR.GetIndex()) ?? null;
+    if (!pDBData) this.SetError(FormulaError.NoName);
+    else if (this.mbJumpCommandReorder) {
+      const aDBRange = pDBData.GetArea();
+      aDBRange.aEnd.SetTab(aDBRange.aStart.Tab());
+      let aRange = aDBRange.clone();
+      let nError: FormulaError = FormulaError.NONE;
+      let bForwardToClose = false;
+      const eItem = pTR.GetItem();
+      switch (eItem) {
+        case ScTableRefToken.TABLE: {
+          // The table name without items references the table data,
+          // without headers or totals.
+          if (pDBData.HasHeader()) aRange.aStart.IncRow();
+          if (pDBData.HasTotals()) aRange.aEnd.IncRow(-1);
+          if (aRange.aEnd.Row() < aRange.aStart.Row()) nError = FormulaError.NoRef;
+          bForwardToClose = true;
+          break;
+        }
+        case ScTableRefToken.ALL:
+          bForwardToClose = true;
+          break;
+        case ScTableRefToken.HEADERS:
+          if (pDBData.HasHeader()) aRange.aEnd.SetRow(aRange.aStart.Row());
+          else nError = FormulaError.NoRef;
+          bForwardToClose = true;
+          break;
+        case ScTableRefToken.DATA:
+        case ScTableRefToken.HEADERS_DATA:
+          if (eItem === ScTableRefToken.DATA && pDBData.HasHeader()) aRange.aStart.IncRow();
+          // [[fallthrough]]
+          if (pDBData.HasTotals()) aRange.aEnd.IncRow(-1);
+          if (aRange.aEnd.Row() < aRange.aStart.Row()) nError = FormulaError.NoRef;
+          bForwardToClose = true;
+          break;
+        case ScTableRefToken.TOTALS:
+          if (pDBData.HasTotals()) aRange.aStart.SetRow(aRange.aEnd.Row());
+          else nError = FormulaError.NoRef;
+          bForwardToClose = true;
+          break;
+        case ScTableRefToken.DATA_TOTALS:
+          if (pDBData.HasHeader()) aRange.aStart.IncRow();
+          if (aRange.aEnd.Row() < aRange.aStart.Row()) nError = FormulaError.NoRef;
+          bForwardToClose = true;
+          break;
+        case ScTableRefToken.THIS_ROW:
+          if (aRange.aStart.Row() <= this.aPos.Row() && this.aPos.Row() <= aRange.aEnd.Row()) {
+            aRange.aStart.SetRow(this.aPos.Row());
+            aRange.aEnd.SetRow(this.aPos.Row());
+          } else {
+            nError = FormulaError.NoValue;
+            // For *some* relative row reference in named
+            // expressions' thisrow special handling below.
+            aRange.aEnd.SetRow(aRange.aStart.Row());
+          }
+          bForwardToClose = true;
+          break;
+      }
+      let bColumnRange = false;
+      let bCol1Rel = false;
+      let bCol1RelName = false;
+      let nLevel = 0;
+      if (bForwardToClose && this.GetTokenIfOpCode(ocTableRefOpen)) {
+        ++nLevel;
+        const sOpen = 0, sItem = 1, sClose = 2, sSep = 3, sLast = 4, sStop = 5;
+        let eState = sOpen;
+        do {
+          const p = this.maArrIterator.PeekNextNoSpaces();
+          if (!p) eState = sStop;
+          else {
+            switch (p.GetOpCode()) {
+              case ocTableRefOpen:
+                eState = (eState === sOpen || eState === sSep) ? sOpen : sStop;
+                if (++nLevel > 2) {
+                  this.SetError(FormulaError.Pair);
+                  eState = sStop;
+                }
+                break;
+              case OC.ocTableRefItemAll:
+              case OC.ocTableRefItemHeaders:
+              case OC.ocTableRefItemData:
+              case OC.ocTableRefItemTotals:
+              case OC.ocTableRefItemThisRow:
+                eState = (eState === sOpen) ? sItem : sStop;
+                break;
+              case ocTableRefClose:
+                eState = (eState === sItem || eState === sClose) ? sClose : sStop;
+                if (eState !== sStop && --nLevel === 0) eState = sLast;
+                break;
+              case ocSep:
+                eState = (eState === sClose) ? sSep : sStop;
+                break;
+              case ocPush:
+                if (eState === sOpen && p.GetType() === svSingleRef) {
+                  bColumnRange = true;
+                  bCol1Rel = p.GetSingleRef()!.IsColRel();
+                  bCol1RelName = p.GetSingleRef()!.IsRelName();
+                  eState = sLast;
+                } else eState = sStop;
+                break;
+              case ocBad:
+                eState = sLast;
+                if (nError === FormulaError.NONE) nError = FormulaError.NoName;
+                break;
+              default:
+                eState = sStop;
+            }
+            if (eState !== sStop) this.GetToken();
+            if (eState === sLast) eState = sStop;
+          }
+        } while (eState !== sStop);
+      }
+      const pNew = new ScTokenArray(this.rDoc.GetSheetLimits());
+      if (nError === FormulaError.NONE || nError === FormulaError.NoValue) {
+        let bCol2Rel = false;
+        let bCol2RelName = false;
+        // The FormulaError::NoValue case generates a thisrow reference that can be
+        // used to save named expressions in A1 syntax notation.
+        if (bColumnRange) {
+          // Limit range to specified columns.
+          let aColRange = ScRange.Invalid();
+          switch (this.mpToken.GetType()) {
+            case svSingleRef: {
+              aColRange.aStart = aColRange.aEnd = (this.mpToken.GetSingleRef() as ScSingleRefData).toAbs(this.rDoc, this.aPos);
+              aColRange = new ScRange(aColRange.aStart, aColRange.aStart.clone());
+              if (this.GetTokenIfOpCode(ocTableRefClose) && (nLevel--) &&
+                  this.GetTokenIfOpCode(ocRange) &&
+                  this.GetTokenIfOpCode(ocTableRefOpen) && (++nLevel) &&
+                  this.GetTokenIfOpCode(ocPush)) {
+                if (this.mpToken.GetType() !== svSingleRef) aColRange = ScRange.Invalid();
+                else {
+                  aColRange.aEnd = (this.mpToken.GetSingleRef() as ScSingleRefData).toAbs(this.rDoc, this.aPos);
+                  aColRange.PutInOrder();
+                  bCol2Rel = this.mpToken.GetSingleRef()!.IsColRel();
+                  bCol2RelName = this.mpToken.GetSingleRef()!.IsRelName();
+                }
+              }
+              break;
+            }
+            default:
+            // nothing
+          }
+          // coverity[copy_paste_error : FALSE] - this is correct, aStart in both aDBRange uses
+          if (aColRange.aStart.Row() !== aDBRange.aStart.Row() || aColRange.aEnd.Row() !== aDBRange.aStart.Row()) aRange = ScRange.Invalid();
+          else {
+            aColRange.aEnd.SetRow(aRange.aEnd.Row());
+            aRange = aRange.Intersection(aColRange);
+          }
+        }
+        if (aRange.IsValid()) {
+          if (aRange.aStart.equals(aRange.aEnd)) {
+            const aRefData = new ScSingleRefData();
+            aRefData.InitFlags();
+            aRefData.SetColRel(bCol1Rel);
+            if (eItem === ScTableRefToken.THIS_ROW) {
+              aRefData.SetRowRel(true);
+              if (!bCol1RelName) bCol1RelName = !!this.pArr && this.pArr.IsFromRangeName();
+            }
+            aRefData.SetRelName(bCol1RelName);
+            aRefData.SetFlag3D(true);
+            if (nError !== FormulaError.NONE) {
+              aRefData.SetAddress(this.rDoc.GetSheetLimits(), aRange.aStart, aRange.aStart);
+              pTR.SetAreaRefRPN(new ScSingleRefToken(this.rDoc.GetSheetLimits(), aRefData)); // set reference at TableRef
+              pNew.Add(new FormulaErrorToken(nError)); // set error in RPN
+            } else {
+              aRefData.SetAddress(this.rDoc.GetSheetLimits(), aRange.aStart, this.aPos);
+              pTR.SetAreaRefRPN(pNew.AddSingleReference(aRefData));
+            }
+          } else {
+            const aRefData = new ScComplexRefData();
+            aRefData.InitFlags();
+            aRefData.Ref1.SetColRel(bCol1Rel);
+            aRefData.Ref2.SetColRel(bCol2Rel);
+            let bRelName = bCol1RelName || bCol2RelName;
+            if (eItem === ScTableRefToken.THIS_ROW) {
+              aRefData.Ref1.SetRowRel(true);
+              aRefData.Ref2.SetRowRel(true);
+              if (!bRelName) bRelName = !!this.pArr && this.pArr.IsFromRangeName();
+            }
+            aRefData.Ref1.SetRelName(bRelName);
+            aRefData.Ref2.SetRelName(bRelName);
+            aRefData.Ref1.SetFlag3D(true);
+            if (nError !== FormulaError.NONE) {
+              aRefData.SetRange(this.rDoc.GetSheetLimits(), aRange, aRange.aStart);
+              pTR.SetAreaRefRPN(new ScDoubleRefToken(this.rDoc.GetSheetLimits(), aRefData)); // set reference at TableRef
+              pNew.Add(new FormulaErrorToken(nError)); // set error in RPN
+            } else {
+              aRefData.SetRange(this.rDoc.GetSheetLimits(), aRange, this.aPos);
+              pTR.SetAreaRefRPN(pNew.AddDoubleReference(aRefData));
+            }
+          }
+        } else {
+          pTR.SetAreaRefRPN(pNew.Add(new FormulaErrorToken(FormulaError.NoRef)));
+        }
+      } else {
+        pTR.SetAreaRefRPN(pNew.Add(new FormulaErrorToken(nError)));
+      }
+      while (nLevel-- > 0) {
+        if (!this.GetTokenIfOpCode(ocTableRefClose)) this.SetError(FormulaError.Pair);
+      }
+      this.PushTokenArray(pNew, true);
+      return this.GetToken();
+    }
+    return true;
+  }
+
+  private ParseTableRefItem(rName: string): boolean {
+    let bItem = false;
+    const e = this.mxSymbols.getHashMap().get(rName);
+    if (e !== undefined) {
+      // Only called when there actually is a current TableRef, hence
+      // accessing maTableRefs.back() is safe.
+      const p = this.maTableRefs[this.maTableRefs.length - 1]!.mxToken;
+      switch (e) {
+        case OC.ocTableRefItemAll: bItem = true; p.AddItem(ScTableRefToken.ALL); break;
+        case OC.ocTableRefItemHeaders: bItem = true; p.AddItem(ScTableRefToken.HEADERS); break;
+        case OC.ocTableRefItemData: bItem = true; p.AddItem(ScTableRefToken.DATA); break;
+        case OC.ocTableRefItemTotals: bItem = true; p.AddItem(ScTableRefToken.TOTALS); break;
+        case OC.ocTableRefItemThisRow: bItem = true; p.AddItem(ScTableRefToken.THIS_ROW); break;
+        default:
+      }
+      if (bItem) this.maRawToken = new FormulaByteToken(e);
+    }
+    return bItem;
+  }
+
+  private ParseTableRefColumn(rName: string): boolean {
+    // Only called when there actually is a current TableRef, hence
+    // accessing maTableRefs.back() is safe.
+    const p = this.maTableRefs[this.maTableRefs.length - 1]!.mxToken;
+
+    const pDBData = this.rDoc.GetDBCollection?.().getNamedDBs().findByIndex(p.GetIndex()) ?? null;
+    if (!pDBData) return false;
+
+    const aName = unescapeTableRefColumnSpecifier(rName);
+
+    const aRange = pDBData.GetArea();
+    aRange.aEnd.SetTab(aRange.aStart.Tab());
+    aRange.aEnd.SetRow(aRange.aStart.Row());
+
+    // Prefer the stored internal table column name, which is also needed for
+    // named expressions during document load time when cell content isn't
+    // available yet. Also, avoiding a possible calculation step in case the
+    // header cell is a formula cell is "a good thing".
+    const nOffset = pDBData.GetColumnNameOffset(aName);
+    if (nOffset >= 0) {
+      // This is sneaky... we always use the top row of the database range,
+      // regardless of whether it is a header row or not. Code evaluating
+      // this reference must take that into account and may have to act
+      // differently if it is a header-less table. Which are two places,
+      // HandleTableRef() (no change necessary there) and
+      // CreateStringFromSingleRef() (must not fallback to cell lookup).
+      const aRef = new ScSingleRefData();
+      const aAdr = aRange.aStart.clone();
+      aAdr.IncCol(nOffset);
+      aRef.InitAddress(aAdr);
+      this.maRawToken = new ScSingleRefToken(this.rDoc.GetSheetLimits(), aRef);
+      return true;
+    }
+
+    if (pDBData.HasHeader() && this.rDoc.GetCellType && this.rDoc.GetString) {
+      // Quite similar to IsColRowName() but limited to one row of headers.
+      for (let nCol = aRange.aStart.Col(); nCol <= aRange.aEnd.Col(); nCol++) {
+        const nRow = aRange.aStart.Row(), nTab = aRange.aStart.Tab();
+        const eType = this.rDoc.GetCellType(nCol, nRow, nTab);
+        if (eType === 0) continue; // CELLTYPE_NONE: ScCellIterator skips empty cells
+        let bOk: boolean;
+        if (eType === 3) { // CELLTYPE_FORMULA
+          const pFC = this.rDoc.GetFormulaCell?.(new ScAddress(nCol, nRow, nTab));
+          bOk = !!pFC && pFC.GetCode().GetCodeLen() > 0 && !(nCol === this.aPos.Col() && nRow === this.aPos.Row() && nTab === this.aPos.Tab());
+        } else bOk = true;
+        const bHasString = eType === 2 || eType === 4 || (eType === 3 && !this.rDoc.HasValueData?.(nCol, nRow, nTab));
+        if (bOk && bHasString) {
+          const aStr = this.rDoc.GetString(nCol, nRow, nTab);
+          if (aStr.toUpperCase() === aName.toUpperCase()) {
+            // If this is successful and the internal column name
+            // lookup was not, it may be worth a warning.
+            /* XXX NOTE: we could init the column as relative so copying a
+             * formula across columns would point to the relative column,
+             * but do it absolute because:
+             * a) it makes the reference work in named expressions without
+             * having to distinguish
+             * b) Excel does it the same. */
+            const aRef = new ScSingleRefData();
+            aRef.InitAddress(new ScAddress(nCol, nRow, nTab));
+            this.maRawToken = new ScSingleRefToken(this.rDoc.GetSheetLimits(), aRef);
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
   private ParseBoolean(rName: string): boolean {
     const e = this.mxSymbols.getHashMap().get(rName);
     if (e !== undefined && (e === ocTrue || e === ocFalse)) {
@@ -1932,6 +2317,7 @@ export class ScCompiler extends FormulaCompiler {
   CompileString(rFormula: string): ScTokenArray {
     const aArr = new ScTokenArray(this.rDoc.GetSheetLimits());
     this.pArr = aArr;
+    this.maTableRefs = [];
     this.maArrIterator = new FormulaTokenArrayPlainIterator(aArr);
     this.aFormula = rFormula.replace(/^ +| +$/g, '');
     this.nSrcPos = 0;
@@ -2051,6 +2437,28 @@ export class ScCompiler extends FormulaCompiler {
         break;
       } else if (eLastOp === ocRange && pNewToken.GetOpCode() === ocPush && pNewToken.GetType() === svSingleRef) {
         aArr.MergeRangeReference(this.aPos);
+      } else if (eLastOp === ocDBArea && pNewToken.GetOpCode() === ocTableRefOpen) {
+        // PeekPrev( nIdx ) steps nIdx back to the previous token
+        const nIdx = aArr.GetLen() - 2;
+        const pPrev = nIdx >= 0 ? aArr.GetArray()[nIdx] ?? null : null;
+        if (pPrev && pPrev.GetOpCode() === ocDBArea) {
+          const pTableRefToken = new ScTableRefToken(pPrev.GetIndex(), ScTableRefToken.TABLE);
+          this.maTableRefs.push({ mxToken: pTableRefToken, mnLevel: 0 });
+          // pPrev may be dead hereafter.
+          aArr.ReplaceToken(nIdx, pTableRefToken);
+        }
+      }
+      switch (eOp) {
+        case ocTableRefOpen:
+          if (!this.maTableRefs.length) this.SetError(FormulaError.Pair);
+          else ++this.maTableRefs[this.maTableRefs.length - 1]!.mnLevel;
+          break;
+        case ocTableRefClose:
+          if (!this.maTableRefs.length) this.SetError(FormulaError.Pair);
+          else if (--this.maTableRefs[this.maTableRefs.length - 1]!.mnLevel === 0) this.maTableRefs.pop();
+          break;
+        default:
+          break;
       }
       this.eLastOp = this.maRawToken.GetOpCode();
     }
@@ -2205,6 +2613,18 @@ export class ScCompiler extends FormulaCompiler {
     const aRef = new ScComplexRefData();
     aRef.Ref1 = rRef;
     aRef.Ref2 = rRef;
+    let p: FormulaToken | null;
+    if (this.pArr && (p = this.maArrIterator.PeekPrevNoSpaces()) && p.GetOpCode() === ocTableRefOpen) {
+      let aStr = '';
+      const aAbs = rRef.toAbs(this.rDoc, this.aPos);
+      const pData = this.rDoc.GetDBAtCursor?.(aAbs.Col(), aAbs.Row(), aAbs.Tab(), ScDBDataPortion.AREA) ?? null;
+      if (pData) aStr = pData.GetTableColumnName(aAbs.Col());
+      if (!aStr) {
+        if (pData && pData.HasHeader()) aStr = this.rDoc.GetString?.(aAbs.Col(), aAbs.Row(), aAbs.Tab()) ?? ''; // TableRef falling back to cell
+        else aStr = aErrRef; // TableRef of empty header-less
+      }
+      return escapeTableRefColumnSpecifier(aStr);
+    }
     return this.pConv.makeRefStr(this.rDoc.GetSheetLimits(), this.meGrammar, this.aPos, aErrRef, this.GetSetupTabNames(), aRef, true, !!this.pArr && this.pArr.IsFromRangeName());
   }
 
@@ -2235,6 +2655,25 @@ export class ScCompiler extends FormulaCompiler {
       case ocDBArea: {
         const pDBData = this.rDoc.GetDBCollection?.().getNamedDBs().findByIndex(pToken.GetIndex());
         if (pDBData) aBuffer += pDBData.GetName();
+        break;
+      }
+      case OC.ocTableRef: {
+        if (this.NeedsTableRefTransformation()) {
+          // Write the resulting reference if TableRef is not supported.
+          const pRef = pToken instanceof ScTableRefToken ? pToken.GetAreaRefRPN() : null;
+          if (!(pToken instanceof ScTableRefToken) || !pRef) aBuffer += this.AppendErrorConstant(FormulaError.NoCode);
+          else {
+            switch (pRef.GetType()) {
+              case svSingleRef: aBuffer += this.CreateStringFromSingleRef(pRef); break;
+              case svDoubleRef: aBuffer += this.CreateStringFromDoubleRef(pRef); break;
+              case svError: aBuffer += this.AppendErrorConstant(pRef.GetError()); break;
+              default: aBuffer += this.AppendErrorConstant(FormulaError.NoCode);
+            }
+          }
+        } else {
+          const pDBData = this.rDoc.GetDBCollection?.().getNamedDBs().findByIndex(pToken.GetIndex());
+          if (pDBData) aBuffer += pDBData.GetName();
+        }
         break;
       }
       default:

@@ -5,14 +5,16 @@
 // filter (query) and subtotal parameters and the AutoFilter flag, and ScDBCollection, the
 // document's named and global anonymous ranges. The sheet-local anonymous range (the one an
 // AutoFilter or a sort on an unnamed area creates) lives at the sheet (ScTable::pDBDataNoName).
-// Reduced: no import parameters (database import), no refresh timer, no table column names and
-// attributes (structured references and table styles are not ported), no listening for header
-// changes.
+// The table column names (from the header row, RefreshTableColumnNames) and attributes, which an
+// XLSX table keeps. Reduced: no import parameters (database import), no refresh timer, no
+// listening for header changes (the names are refreshed where they are written), column
+// attributes are not adjusted when columns are inserted or deleted.
 import { ScRange, SCSIZE_MAX, type SCCOL, type SCROW, type SCSIZE, type SCTAB } from '../../../inc/address.ts';
+import { CellType } from '../../../inc/cellvalue.ts';
 import { ScQueryParam } from '../../../inc/queryparam.ts';
 import { ScSortParam } from '../../../inc/sortparam.ts';
 import { ScSubTotalParam } from '../../../inc/subtotalparam.ts';
-import type { UpdateRefMode } from '../../../inc/refupdatecontext.ts';
+import { UpdateRefMode } from '../../../inc/refupdatecontext.ts';
 import type { ScDocument } from '../data/document.ts';
 import { ScRefUpdate, ScRefUpdateRes } from './refupdat.ts';
 
@@ -26,6 +28,42 @@ export const ScDBDataPortion = {
   AREA: 1, ///< entire area
 } as const;
 export type ScDBDataPortion = (typeof ScDBDataPortion)[keyof typeof ScDBDataPortion];
+
+// TODO: this can be merged with struct TableColumnModel
+export interface TableColumnAttributes {
+  maTotalsFunction?: string | null;
+}
+
+/** xmlColumnPr attributes */
+export interface XmlColumnPrModel {
+  mnMapId: number;
+  msXpath: string;
+  msXmlDataType: string;
+  mbDenormalized: boolean;
+}
+
+export interface TableColumnModel {
+  mxXmlColumnPr?: XmlColumnPrModel | null; // Special settings for XML Column Properties.
+  maUniqueName: string; // unique name of the <tableColumn>
+}
+
+/** STR_COLUMN (the English text; the port has no resources) */
+const STR_COLUMN = 'Column';
+
+/** Set a numbered table column name at given nIndex, preventing duplicates, numbering starting at
+    nCount. If nCount==0 then the first attempt is made with an unnamed name and if already present
+    the next attempt with nCount=2, so "Original" and "Original2". No check whether nIndex is valid. */
+function SetTableColumnName(rVec: string[], nIndex: number, rName: string, nCount: number): void {
+  let aStr: string;
+  // TableColumnNameSearch: ScGlobal::GetTransliteration().isEqual (case-insensitive)
+  const aSearch = (s: string) => (rName2: string) => s.toUpperCase() === rName2.toUpperCase();
+  do {
+    if (nCount) aStr = rName + String(nCount);
+    else { aStr = rName; ++nCount; }
+    if (!rVec.some(aSearch(aStr))) { rVec[nIndex] = aStr; break; }
+    ++nCount;
+  } while (true);
+}
 
 export class ScDBData {
   private mpSortParam: ScSortParam;
@@ -51,6 +89,11 @@ export class ScDBData {
   private nIndex = 0; ///< unique index formulas
   private bAutoFilter = false; ///< AutoFilter? (not saved)
   private bModified = false; ///< is set/cleared for/by(?) UpdateReference
+  private aTableType = '';
+  private maTableColumnNames: string[] = []; ///< names of table columns
+  private maTableColumnAttributes: TableColumnAttributes[] = []; ///< attributes of table columns
+  private maTableColumnModel: TableColumnModel[] = [];
+  private mbTableColumnNamesDirty = true;
   private nFilteredRowCount: SCSIZE = SCSIZE_MAX;
 
   /** A new range (rName, nTab, area, bByR, bHasH, bTotals), or a copy of rData under rName. */
@@ -79,6 +122,11 @@ export class ScDBData {
       this.nIndex = rData.nIndex;
       this.bAutoFilter = rData.bAutoFilter;
       this.bModified = rData.bModified;
+      this.aTableType = rData.aTableType;
+      this.maTableColumnNames = [...rData.maTableColumnNames];
+      this.maTableColumnAttributes = rData.maTableColumnAttributes.map((x) => ({ ...x }));
+      this.maTableColumnModel = rData.maTableColumnModel.map((x) => ({ ...x }));
+      this.mbTableColumnNamesDirty = rData.mbTableColumnNamesDirty;
       this.nFilteredRowCount = rData.nFilteredRowCount;
     } else {
       this.mpSortParam = new ScSortParam();
@@ -100,6 +148,8 @@ export class ScDBData {
 
   /** Take over the settings of rData, keeping the name (operator=). */
   assign(rData: ScDBData): this {
+    const bHeaderRangeDiffers = (this.nTable !== rData.nTable || this.nStartCol !== rData.nStartCol ||
+      this.nEndCol !== rData.nEndCol || this.nStartRow !== rData.nStartRow);
     this.mpSortParam = new ScSortParam(rData.mpSortParam);
     this.mpQueryParam = new ScQueryParam(rData.mpQueryParam);
     this.mpSubTotal = new ScSubTotalParam(rData.mpSubTotal);
@@ -119,7 +169,14 @@ export class ScDBData {
     this.bDBSelection = rData.bDBSelection;
     this.nIndex = rData.nIndex;
     this.bAutoFilter = rData.bAutoFilter;
+    this.aTableType = rData.aTableType;
     this.nFilteredRowCount = rData.nFilteredRowCount;
+    if (bHeaderRangeDiffers) this.InvalidateTableColumnNames(true);
+    else {
+      this.maTableColumnNames = [...rData.maTableColumnNames];
+      this.maTableColumnAttributes = rData.maTableColumnAttributes.map((x) => ({ ...x }));
+      this.mbTableColumnNamesDirty = rData.mbTableColumnNamesDirty;
+    }
     return this;
   }
 
@@ -143,11 +200,16 @@ export class ScDBData {
   }
 
   SetArea(nTab: SCTAB, nCol1: SCCOL, nRow1: SCROW, nCol2: SCCOL, nRow2: SCROW): void {
+    const bHeaderRangeChange = (nTab !== this.nTable || nCol1 !== this.nStartCol || nCol2 !== this.nEndCol || nRow1 !== this.nStartRow);
     this.nTable = nTab;
     this.nStartCol = nCol1;
     this.nStartRow = nRow1;
     this.nEndCol = nCol2;
     this.nEndRow = nRow2;
+    if (bHeaderRangeChange) {
+      // Invalidate *after* new area has been set above to add the proper header range to dirty list.
+      this.InvalidateTableColumnNames(true);
+    }
   }
 
   MoveTo(nTab: SCTAB, nCol1: SCCOL, nRow1: SCROW, nCol2: SCCOL, nRow2: SCROW, nUpdateCol = -1): void {
@@ -315,6 +377,139 @@ export class ScDBData {
   HasImportSelection(): boolean { return this.bDBSelection; }
   SetImportSelection(bSet: boolean): void { this.bDBSelection = bSet; }
   HasAutoFilter(): boolean { return this.bAutoFilter; }
+
+  SetTableType(sTableType: string): void { this.aTableType = sTableType; }
+  GetTableType(): string { return this.aTableType; }
+
+  SetTableColumnNames(rNames: string[]): void {
+    this.maTableColumnNames = rNames;
+    this.mbTableColumnNamesDirty = false;
+  }
+  GetTableColumnNames(): readonly string[] { return this.maTableColumnNames; }
+  SetTableColumnAttributes(rAttributes: TableColumnAttributes[]): void { this.maTableColumnAttributes = rAttributes; }
+  GetTableColumnAttributes(): readonly TableColumnAttributes[] { return this.maTableColumnAttributes; }
+  SetTableColumnModel(rModel: TableColumnModel): void { this.maTableColumnModel.push(rModel); }
+  GetTableColumnModel(): readonly TableColumnModel[] { return this.maTableColumnModel; }
+  AreTableColumnNamesDirty(): boolean { return this.mbTableColumnNamesDirty; }
+
+  /** RefreshTableColumnNames( ScDocument* pDoc ): the names from the header row; empty ones keep
+      the previous name or become "Column#". */
+  RefreshTableColumnNames(pDoc: ScDocument | null): void {
+    const aNewNames: string[] = new Array<string>(this.nEndCol - this.nStartCol + 1).fill('');
+    let bHaveEmpty = false;
+    if (!this.HasHeader() || !pDoc) bHaveEmpty = true; // Assume we have empty ones and fill below.
+    else {
+      // ScHorizontalCellIterator over the header row only
+      let nLastColFilled = this.nStartCol - 1;
+      for (let nCol = this.nStartCol; nCol <= this.nEndCol; nCol++) {
+        const eType = pDoc.GetCellType(nCol, this.nStartRow, this.nTable);
+        if (eType === CellType.CELLTYPE_NONE) continue;
+        if (eType === CellType.CELLTYPE_STRING || eType === CellType.CELLTYPE_EDIT || (eType === CellType.CELLTYPE_FORMULA && !pDoc.HasValueData(nCol, this.nStartRow, this.nTable))) {
+          const aStr = pDoc.GetString(nCol, this.nStartRow, this.nTable);
+          if (!aStr) bHaveEmpty = true;
+          else {
+            SetTableColumnName(aNewNames, nCol - this.nStartCol, aStr, 0);
+            if (nLastColFilled < nCol - 1) bHaveEmpty = true;
+          }
+          nLastColFilled = nCol;
+        } else bHaveEmpty = true;
+      }
+      // empty cells after the last name (not caught by the gap test above, which would leave them nameless)
+      if (nLastColFilled < this.nEndCol) bHaveEmpty = true;
+    }
+
+    // Never leave us with empty names, try to remember previous name that might had been used to
+    // compile formulas, but only if same number of columns and no duplicates.
+    if (bHaveEmpty && aNewNames.length === this.maTableColumnNames.length) {
+      bHaveEmpty = false;
+      for (let i = 0, n = aNewNames.length; i < n; ++i) {
+        if (!aNewNames[i]) {
+          const rStr = this.maTableColumnNames[i]!;
+          if (!rStr) bHaveEmpty = true;
+          else SetTableColumnName(aNewNames, i, rStr, 0);
+        }
+      }
+    }
+
+    // If we still have empty ones then fill those with "Column#" with # starting at the column
+    // offset number. Still no duplicates of course.
+    if (bHaveEmpty) {
+      const aColumn = STR_COLUMN;
+      for (let i = 0, n = aNewNames.length; i < n; ++i) if (!aNewNames[i]) SetTableColumnName(aNewNames, i, aColumn, i + 1);
+    }
+
+    this.maTableColumnNames = aNewNames;
+    this.maTableColumnAttributes.length = this.maTableColumnNames.length;
+    for (let i = 0; i < this.maTableColumnAttributes.length; i++) this.maTableColumnAttributes[i] ??= {};
+    this.mbTableColumnNamesDirty = false;
+  }
+
+  /** maTableColumnNames = aNames; maTableColumnAttributes.resize(aNames.size()); and the dirty flag */
+  private restoreTableColumnNames(aNames: string[], bTableColumnNamesDirty: boolean): void {
+    this.maTableColumnNames = aNames;
+    this.maTableColumnAttributes.length = aNames.length;
+    for (let i = 0; i < aNames.length; i++) this.maTableColumnAttributes[i] ??= {};
+    this.mbTableColumnNamesDirty = bTableColumnNamesDirty;
+  }
+
+  AdjustTableColumnAttributes(eUpdateRefMode: UpdateRefMode, nDx: SCCOL, nCol1: SCCOL, nOldCol1: SCCOL, nOldCol2: SCCOL, nNewCol1: SCCOL, nNewCol2: SCCOL): void {
+    if (!this.maTableColumnNames.length) return;
+
+    const nDiff1 = nNewCol1 - nOldCol1;
+    const nDiff2 = nNewCol2 - nOldCol2;
+    if (nDiff1 === nDiff2) return; // not moved or entirely moved, nothing to do
+
+    let aNewNames: string[] = [];
+    let aNewAttributes: TableColumnAttributes[] = [];
+    if (eUpdateRefMode === UpdateRefMode.URM_INSDEL) {
+      if (nDx > 0) this.mbTableColumnNamesDirty = true; // inserted columns will have empty names
+
+      // nCol1 is the first column of the block that gets shifted, determine the head and tail
+      // elements that are to be copied for deletion or insertion.
+      const nHead = Math.max(nCol1 + Math.min(nDx, 0) - nOldCol1, 0);
+      const nTail = Math.max(nOldCol2 - nCol1 + 1, 0);
+      let n = nHead + nTail;
+      if (0 < n && n <= this.maTableColumnNames.length) {
+        if (nDx > 0) n += nDx;
+        aNewNames = new Array<string>(n).fill('');
+        aNewAttributes = Array.from({ length: n }, () => ({}));
+        // Copy head.
+        for (let i = 0; i < nHead; ++i) {
+          aNewNames[i] = this.maTableColumnNames[i]!;
+          aNewAttributes[i] = this.maTableColumnAttributes[i] ?? {};
+        }
+        // Copy tail, inserted middle range, if any, stays empty.
+        for (let i = n - nTail, j = this.maTableColumnNames.length - nTail; i < n; ++i, ++j) {
+          aNewNames[i] = this.maTableColumnNames[j]!;
+          aNewAttributes[i] = this.maTableColumnAttributes[j] ?? {};
+        }
+      }
+    } // else   empty aNewNames invalidates names/offsets
+
+    this.maTableColumnNames = aNewNames;
+    this.maTableColumnAttributes = aNewAttributes;
+    if (!this.maTableColumnNames.length) this.mbTableColumnNamesDirty = true;
+    if (this.mbTableColumnNamesDirty) this.InvalidateTableColumnNames(false); // preserve new column names array
+  }
+
+  /** InvalidateTableColumnNames: without a container's dirty list, the names are refreshed where
+      they are needed (RefreshTableColumnNames). */
+  InvalidateTableColumnNames(bSwapToEmptyNames: boolean): void {
+    this.mbTableColumnNamesDirty = true;
+    if (bSwapToEmptyNames && this.maTableColumnNames.length) this.maTableColumnNames = [];
+  }
+
+  GetColumnNameOffset(rName: string): number {
+    if (!this.maTableColumnNames.length) return -1;
+    return this.maTableColumnNames.findIndex((x) => x.toUpperCase() === rName.toUpperCase());
+  }
+
+  GetTableColumnName(nCol: SCCOL): string {
+    if (!this.maTableColumnNames.length) return '';
+    const nOffset = nCol - this.nStartCol;
+    if (nOffset < 0 || this.maTableColumnNames.length <= nOffset) return '';
+    return this.maTableColumnNames[nOffset]!;
+  }
   SetAutoFilter(bSet: boolean): void { this.bAutoFilter = bSet; }
   IsModified(): boolean { return this.bModified; }
   SetModified(bMod: boolean): void { this.bModified = bMod; }
@@ -346,7 +541,12 @@ export class ScDBData {
     if (bChanged) {
       // SetArea() invalidates column names, but it is the same column range
       // just on a different sheet; remember and set new.
+      const aNames = [...this.maTableColumnNames];
+      const bTableColumnNamesDirty = this.mbTableColumnNamesDirty;
+      // Same column range.
       this.MoveTo(nTab, aRange.aStart.Col(), aRange.aStart.Row(), aRange.aEnd.Col(), aRange.aEnd.Row());
+      // Do not use SetTableColumnNames() because that resets mbTableColumnNamesDirty.
+      this.restoreTableColumnNames(aNames, bTableColumnNamesDirty);
     }
 
     //  MoveTo() invalidates column names via SetArea(); adjust, remember and set new.
@@ -364,10 +564,16 @@ export class ScDBData {
     let bDoUpdate = eRet !== ScRefUpdateRes.UR_NOTHING;
 
     if (bDoUpdate && eRet !== ScRefUpdateRes.UR_INVALID) {
+      // MoveTo() invalidates column names via SetArea(); adjust, remember and set new.
+      this.AdjustTableColumnAttributes(eUpdateRefMode, nDx, nCol1, nOldCol1, nOldCol2, r.theCol1, r.theCol2);
+      const aNames = [...this.maTableColumnNames];
+      const bTableColumnNamesDirty = this.mbTableColumnNamesDirty;
       // tdf#48025, tdf#141946: update the column index of the filter criteria,
       // when the deleted/inserted columns are inside the data range
       if (this.HasAutoFilter() && r.theCol1 - nOldCol1 !== r.theCol2 - nOldCol2) this.MoveTo(r.theTab1, r.theCol1, r.theRow1, r.theCol2, r.theRow2, nCol1);
       else this.MoveTo(r.theTab1, r.theCol1, r.theRow1, r.theCol2, r.theRow2);
+      // Do not use SetTableColumnNames() because that resets mbTableColumnNamesDirty.
+      this.restoreTableColumnNames(aNames, bTableColumnNamesDirty);
     }
 
     const aRangeAdvSource = this.GetAdvancedQuerySource();

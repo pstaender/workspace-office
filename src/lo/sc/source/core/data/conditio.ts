@@ -187,6 +187,15 @@ export class ScConditionEntry {
   /** The formula or constant of an expression (for the dialogs and the file formats). */
   GetFormula1(): ScTokenArray | null { return this.pFormula1; }
   GetFormula2(): ScTokenArray | null { return this.pFormula2; }
+  /** CreateFlatCopiedTokenArray: the formula of an expression, or its constant as a token array. */
+  CreateFlatCopiedTokenArray(nIndex: 0 | 1): ScTokenArray {
+    const pFormula = nIndex === 0 ? this.pFormula1 : this.pFormula2;
+    if (pFormula) return pFormula.Clone();
+    const pRet = new ScTokenArray(this.mrDoc);
+    if (nIndex === 0 ? this.bIsStr1 : this.bIsStr2) pRet.AddString(nIndex === 0 ? this.aStrVal1 : this.aStrVal2);
+    else pRet.AddDouble(nIndex === 0 ? this.nVal1 : this.nVal2);
+    return pRet;
+  }
 
   /** A single constant is remembered as value or string, not as formula (SimplifyCompiledFormula). */
   private SimplifyCompiledFormula(n: 1 | 2): void {
@@ -630,7 +639,8 @@ export class ScConditionEntry {
     if (bEq) {
       const f1 = (p: ScTokenArray | null, q: ScTokenArray | null) => (!p && !q) || (!!p && !!q && p.GetLen() === q.GetLen() && p.GetArray().every((t, i) => t.equals(q.GetArray()[i]!)));
       bEq = f1(this.pFormula1, r.pFormula1) && f1(this.pFormula2, r.pFormula2);
-      if (!bIgnoreSrcPos) bEq = bEq && this.aSrcPos.equals(r.aSrcPos);
+      // for formulas, the reference positions must be compared, too
+      if (!bIgnoreSrcPos && (this.pFormula1 || this.pFormula2)) bEq = bEq && this.aSrcPos.equals(r.aSrcPos);
       if (bEq) bEq = (this.pFormula1 || this.nVal1 === r.nVal1) && (this.pFormula2 || this.nVal2 === r.nVal2) && this.aStrVal1 === r.aStrVal1 && this.aStrVal2 === r.aStrVal2;
     }
     return !!bEq;

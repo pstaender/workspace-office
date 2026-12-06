@@ -188,8 +188,8 @@ describe('XLSX import (subsequent_filters_test)', () => {
   });
 
   it('reports what it does not import', async () => {
-    expect((await load('xlsx/dataValidity.xlsx')).lost).toContain('Data validation');
-    expect((await load('xlsx/autofilter.xlsx')).lost).toContain('AutoFilter');
+    expect((await load('xlsx/dataValidity.xlsx')).lost).toEqual([]); // validation is read (calc-validation.test.ts)
+    expect((await load('xlsx/autofilter.xlsx')).lost).toEqual([]); // calc-xlsx-autofilter.test.ts
   });
 
   it('reads the view settings: active sheet, frozen panes', async () => {

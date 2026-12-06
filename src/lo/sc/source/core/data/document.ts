@@ -2489,8 +2489,9 @@ export class ScDocument {
       (GetFilterEntries): with bFiltering, entries in rows another column's filter hides are
       marked hidden. */
   GetFilterEntries(nCol: SCCOL, nRow: SCROW, nTab: SCTAB, rFilterEntries: ScFilterEntries): void {
-    if (!this.HasTable(nTab) || !this.pDBCollection) return;
-    const pDBData = this.pDBCollection.GetDBAtCursor(nCol, nRow, nTab, ScDBDataPortion.AREA); //!??
+    // (upstream's collection always exists; the sheet's anonymous range is found without named ones)
+    if (!this.HasTable(nTab)) return;
+    const pDBData = this.GetDBCollection().GetDBAtCursor(nCol, nRow, nTab, ScDBDataPortion.AREA); //!??
     if (!pDBData) return;
     // Do not extend DBArea automatically in case of Table Styles with Total row
     if (!pDBData.HasTotals() && pDBData.GetName() === STR_DB_LOCAL_NONAME) pDBData.ExtendDataArea(this);

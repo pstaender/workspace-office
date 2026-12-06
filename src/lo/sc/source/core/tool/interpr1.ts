@@ -37,7 +37,7 @@ import { ScQueryParam } from '../../../inc/queryparam.ts';
 import { div as sc_div } from '../../../inc/math.ts';
 import { GetCollator, getDataIgnoreCase } from '../data/queryevaluator.ts';
 import { LookupSearchMode, ScCountIfCellIterator, ScQueryCellIterator } from '../data/queryiter.ts';
-import { CheckTabQuotes, GetDocTabPos } from './compiler.ts';
+import { CheckTabQuotes, GetDocTabPos, ScCompiler } from './compiler.ts';
 import { KahanSum } from './kahan.ts';
 import { ScRangeStringConverter } from './rangeutl.ts';
 import { approxEqual as rtl_math_approxEqual } from '../../../../sal/rtl/math.ts';
@@ -3078,7 +3078,7 @@ ScInterpreter.Register(OC.ocTextSplit, ScInterpreter.prototype.ScTextSplit);
 // search (SearchVectorForValue). Left out: external references, the lookup cache
 // (ScLookupCache, every lookup queries the cells), the sorted range cache of the binary search
 // modes of XLOOKUP/XMATCH on cell ranges (they search linearly, which gives the same result on
-// sorted data), database ranges and table structured references in INDIRECT, the VBA mode.
+// sorted data), external names in INDIRECT, the VBA mode.
 
 declare module './interpr4.ts' {
   interface ScInterpreter {
@@ -5032,6 +5032,8 @@ ScInterpreter.prototype.ScIndirect = function (this: ScInterpreter): void {
   const nTab = this.aPos.Tab();
 
   let bTableRefNamed = false;
+  let nTableRefNamedIndex = -1;
+  let sTabRefStr = '';
 
   // Named expressions and DB range names need to be tried first, as older 1K
   // columns allowed names that would now match a 16k columns cell address.
@@ -5043,8 +5045,8 @@ ScInterpreter.prototype.ScIndirect = function (this: ScInterpreter): void {
     // relative references.
     const aRange = pData.IsReference(this.aPos);
     if (!aRange) {
-      const sTabRefStr = pData.GetSymbol();
-      bTableRefNamed = lcl_IsTableStructuredRef(sTabRefStr).bTableRef;
+      sTabRefStr = pData.GetSymbol();
+      ({ bTableRef: bTableRefNamed, nIndex: nTableRefNamedIndex } = lcl_IsTableStructuredRef(sTabRefStr));
       // if bTableRefNamed is true, we have a name that maps to a table structured reference.
       // Such a case is handled below.
       break;
@@ -5057,7 +5059,30 @@ ScInterpreter.prototype.ScIndirect = function (this: ScInterpreter): void {
     return;
   } while (false);
 
-  // Database ranges (ScDBCollection) are not ported.
+  do {
+    if (bTableRefNamed) break;
+
+    const aName = sRefStr.toUpperCase();
+    const rDBs = this.mrDoc.GetDBCollection().getNamedDBs();
+    const pData = rDBs.findByUpperName(aName);
+    if (!pData) break;
+
+    const aRange = pData.GetArea();
+
+    // In Excel, specifying a table name without [] resolves to the
+    // same as with [], a range that excludes header and totals
+    // rows and contains only data rows. Do the same.
+    if (pData.HasHeader()) aRange.aStart.IncRow();
+    if (pData.HasTotals()) aRange.aEnd.IncRow(-1);
+
+    if (aRange.aStart.Row() > aRange.aEnd.Row()) break;
+
+    if (aRange.aStart.equals(aRange.aEnd)) this.PushSingleRef(aRange.aStart.Col(), aRange.aStart.Row(), aRange.aStart.Tab());
+    else this.PushDoubleRef(aRange.aStart.Col(), aRange.aStart.Row(), aRange.aStart.Tab(), aRange.aEnd.Col(), aRange.aEnd.Row(), aRange.aEnd.Tab());
+
+    // success!
+    return;
+  } while (false);
 
   const aRefAd = new ScRefAddress();
   const aRefAd2 = new ScRefAddress();
@@ -5076,7 +5101,47 @@ ScInterpreter.prototype.ScIndirect = function (this: ScInterpreter): void {
       this.PushTempTokenWithoutError(new ScSingleRefToken(this.mrDoc.GetSheetLimits(), aRef));
     }
   } else {
-    // It may be even a TableRef or an external name. Neither is ported.
+    // It may be even a TableRef or an external name (external names are not ported).
+    // Anything else that resolves to one reference could be added
+    // here, but we don't want to compile every arbitrary string. This
+    // is already nasty enough...
+    let bTableRef = bTableRefNamed;
+    if (!bTableRefNamed) bTableRef = lcl_IsTableStructuredRef(sRefStr).bTableRef;
+    void nTableRefNamedIndex;
+    if (bTableRef) {
+      do {
+        const aComp = new ScCompiler(this.mrDoc, this.aPos, null, FormulaGrammar.mergeToGrammar(this.mrDoc.GetGrammar(), eConv)); // SetRefConvention( eConv)
+        const pTokArr = aComp.CompileString(bTableRefNamed ? sTabRefStr : sRefStr);
+
+        if (pTokArr.GetCodeError() !== FormulaError.NONE || !pTokArr.GetLen()) break;
+
+        // Whatever... use only the specific case.
+        if (!pTokArr.HasOpCode(OC.ocTableRef)) break;
+
+        aComp.SetTokenArray(pTokArr);
+        aComp.CompileTokenArray();
+
+        // A syntactically valid reference will generate exactly
+        // one RPN token, a reference or error. Discard everything
+        // else as error.
+        if (pTokArr.GetCodeLen() !== 1) break;
+
+        const xTok = pTokArr.FirstRPNToken();
+        if (!xTok) break;
+
+        switch (xTok.GetType()) {
+          case svSingleRef:
+          case svDoubleRef:
+          case svError:
+            this.PushTokenRef(xTok);
+            // success!
+            return;
+          default:
+          // nothing
+        }
+      } while (false);
+    }
+
     this.PushError(FormulaError.NoRef);
   }
 };

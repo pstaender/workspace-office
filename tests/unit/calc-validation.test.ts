@@ -150,3 +150,68 @@ describe('validity in ODS', () => {
     expect(l.map((e) => e.GetString())).toEqual(['one', 'two']);
   });
 });
+
+describe('validity in XLSX', () => {
+  const DATA = new URL('../../upstream/core/sc/qa/unit/data/', import.meta.url);
+  const load = async (f: string) => {
+    const { readFileSync } = await import('node:fs');
+    const { ImportXLSX } = await import('../../src/lo/sc/source/filter/oox/xlsx.ts');
+    return ImportXLSX(new Uint8Array(readFileSync(new URL(f, DATA))));
+  };
+  const summary = async (doc: import('../../src/lo/sc/source/core/data/document.ts').ScDocument, nCol: number, nRow: number, nTab: number) => {
+    const { FormulaGrammar } = await import('../../src/lo/include/formula/grammar.ts');
+    const v = doc.GetValidationEntry(doc.GetAttr(nCol, nRow, nTab, 'ATTR_VALIDDATA'))!;
+    return { eMode: v.GetDataMode(), sFormula1: v.GetExpression(v.GetSrcPos(), 0, FormulaGrammar.GRAM_ODFF), bDropDown: v.GetListType() !== 0, error: v.GetErrMsg() };
+  };
+
+  test('testDataValidityXLSX', async () => {
+    const { doc: sh, lost } = await load('xlsx/dataValidity.xlsx');
+    expect(lost).toEqual([]);
+    const doc = sh.GetDocument();
+    const cells = (aBase: ScAddress, r: ScRange) => {
+      const nKey = doc.GetAttr(aBase.Col(), aBase.Row(), aBase.Tab(), 'ATTR_VALIDDATA');
+      expect(nKey).toBeGreaterThan(0);
+      for (let i = r.aStart.Col(); i <= r.aEnd.Col(); i++) for (let j = r.aStart.Row(); j <= r.aEnd.Row(); j++) expect(doc.GetAttr(i, j, aBase.Tab(), 'ATTR_VALIDDATA')).toBe(nKey);
+    };
+    cells(new ScAddress(2, 6, 0), new ScRange(2, 2, 0, 2, 6, 0));
+    cells(new ScAddress(2, 3, 1), new ScRange(2, 3, 1, 6, 7, 1));
+    cells(new ScAddress(2, 2, 2), new ScRange(2, 2, 2, 2, 6, 2));
+    // as the ODS test expects them
+    expect(await summary(doc, 2, 6, 0)).toEqual({ eMode: ScValidationMode.SC_VALID_DECIMAL, sFormula1: '3.14', bDropDown: true, error: { bShow: true, aTitle: 'Too small', aMsg: 'The number you are trying to enter is not greater than 3.14! Are you sure you want to enter it anyway?', eStyle: ScValidErrorStyle.SC_VALERR_WARNING } });
+    expect(doc.GetValidationEntry(doc.GetAttr(2, 2, 2, 'ATTR_VALIDDATA'))!.GetOperation()).toBe(ScConditionMode.Direct);
+    expect((await summary(doc, 2, 2, 2)).sFormula1).toBe('ISTEXT([.C3])');
+  });
+
+  test('lists: Excel 2010\'s x12ac:list (tdf#90104) and the x14 extension (tdf#104310)', async () => {
+    const a = (await load('xlsx/tdf90104.xlsx')).doc.GetDocument();
+    expect((await summary(a, 0, 0, 0)).sFormula1).toBe('"1";"2,3";"4";"5,6"');
+    const b = (await load('xlsx/tdf104310.xlsx')).doc.GetDocument();
+    for (let r = 0; r < 5; r++) expect((await summary(b, 2, r, 0)).sFormula1).toBe('[$Sheet1.$A$1:.$A$5]');
+  });
+
+  test('survive a round trip, written as LibreOffice writes them (XclExpDV)', async () => {
+    const { ExportXLSX, ImportXLSX } = await import('../../src/lo/sc/source/filter/oox/xlsx.ts');
+    const { readZip } = await import('../../src/lo/package/source/zipapi/zip.ts');
+    for (const f of ['xlsx/dataValidity.xlsx', 'xlsx/tdf90104.xlsx', 'xlsx/tdf104310.xlsx']) {
+      const { doc: sh } = await load(f);
+      const xlsx = await ExportXLSX(sh);
+      const sh2 = (await ImportXLSX(xlsx)).doc;
+      const d1 = sh.GetDocument(), d2 = sh2.GetDocument();
+      for (let t = 0; t < d1.GetTableCount(); t++) for (let c = 0; c < 8; c++) for (let r = 0; r < 10; r++) {
+        const k1 = d1.GetAttr(c, r, t, 'ATTR_VALIDDATA'), k2 = d2.GetAttr(c, r, t, 'ATTR_VALIDDATA');
+        expect(!!k1).toBe(!!k2);
+        if (k1) expect(d2.GetValidationEntry(k2)!.EqualEntries(d1.GetValidationEntry(k1)!)).toBe(true);
+      }
+      if (f === 'xlsx/dataValidity.xlsx') {
+        // LibreOffice's own export of the file (sheet 1)
+        const sheet = new TextDecoder().decode((await readZip(xlsx)).get('xl/worksheets/sheet1.xml')!);
+        expect(/<dataValidations.*<\/dataValidations>/.exec(sheet)![0]).toBe('<dataValidations count="1"><dataValidation allowBlank="true" error="The number you are trying to enter is not greater than 3.14! Are you sure you want to enter it anyway?" errorStyle="warning" errorTitle="Too small" operator="greaterThan" showDropDown="false" showErrorMessage="true" showInputMessage="false" sqref="C3:C7" type="decimal"><formula1>3.14</formula1><formula2>0</formula2></dataValidation></dataValidations>');
+      }
+      if (f === 'xlsx/tdf90104.xlsx') {
+        const sheet = new TextDecoder().decode((await readZip(xlsx)).get('xl/worksheets/sheet1.xml')!);
+        expect(sheet).toContain('<x12ac:list>1,&quot;2,3&quot;,4,&quot;5,6&quot;</x12ac:list>');
+      }
+    }
+  });
+});
+

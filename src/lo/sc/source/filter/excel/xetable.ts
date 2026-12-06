@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
 // @upstream sc/source/filter/excel/xetable.cxx reduced
 // @upstream sc/source/filter/excel/xltools.cxx partial
-// XclExpCellTable: a worksheet part. sheetFormatPr (the default row height and the most used
-// column width, XclExpDefcolwidth), cols (XclExpColinfo: widths in digits of the default font as
+// XclExpCellTable: a worksheet part. sheetFormatPr (the most used row height and flags as the
+// default row, XclExpRowBuffer::Finalize, and the most used column width, XclExpDefcolwidth), cols (XclExpColinfo: widths in digits of the default font as
 // XclExpColinfo::SaveXml computes them, hidden, the column's default XF), sheetData (XclExpRow
+// (GetOrCreateRow: a row for every row of the used area and 1000 more, then one where the height,
+// visibility or outline changes; equal empty rows repeated, rows equal to the default left out)
 // with number, string, rich string and formula cells, cached formula results as
 // XclXmlUtils::GetFormulaTypeAndValue gives them, array formulas, blank cells with formats),
-// mergeCells, hyperlinks and the notes' legacyDrawing, and the outline levels of columns and rows
+// mergeCells, conditionalFormatting (XclExpCondFormatBuffer), dataValidations (XclExpDval), hyperlinks and the notes' legacyDrawing, and the outline levels of columns and rows
 // (XclExpOutlineBuffer). Reduced: there
 // are no row default formats (every formatted cell gets its own c element); shared formulas are
 // written as single formulas; cells hidden by a filter and the dimension's used area as upstream
@@ -21,9 +23,10 @@ import type { ScDocument } from '../../core/data/document.ts';
 import { SC_OL_MAXDEPTH, type ScOutlineArray } from '../../core/data/olinetab.ts';
 import type { ScPatternAttr } from '../../../inc/patattr.ts';
 import { CRFlags } from '../../../inc/global.ts';
+import { ScRange } from '../../../inc/address.ts';
 import { SvNumFormatType } from '../../../../svl/source/numbers/zformat.ts';
 import { FormatOoxAddress } from '../oox/addressconverter.ts';
-import { SaveHyperlinksXml, XclExpSst, type XclExpHyperlink } from './xecontent.ts';
+import { SaveCondFormatsXml, SaveHyperlinksXml, XclExpDval, XclExpSst, type XclExpHyperlink } from './xecontent.ts';
 import type { XclExpNote } from './xeescher.ts';
 import { ToARGB, type XclExpXFBuffer } from './xestyle.ts';
 
@@ -115,6 +118,42 @@ class XclExpOutlineBuffer {
   }
 }
 
+const EXC_DEFROW_DEFAULTHEIGHT = 255;
+
+/** XclExpDefaultRowData: the default row height and flags. */
+interface XclExpDefaultRowData { mnHeight: number; mbHidden: boolean; mbUnsynced: boolean }
+
+/** XclExpRow: the settings of one row (or of mnXclRowRpt equal empty rows) and its cells' columns. */
+class XclExpRow {
+  maCols: number[] = [];
+  mnXclRowRpt = 1;
+  mbEnabled = true;
+  readonly mnXclRow: number;
+  readonly mbHidden: boolean;
+  readonly mnHeight: number;
+  readonly mbUnsynced: boolean;
+  readonly mnOutlineLevel: number;
+  readonly mbCollapsed: boolean;
+  constructor(nXclRow: number, bHidden: boolean, nHeight: number, bUserHeight: boolean, nLevel: number, bCollapsed: boolean) {
+    this.mnXclRow = nXclRow;
+    this.mbHidden = bHidden;
+    this.mnHeight = nHeight;
+    this.mbUnsynced = bUserHeight;
+    this.mnOutlineLevel = nLevel;
+    this.mbCollapsed = bCollapsed;
+  }
+  IsEmpty(): boolean { return this.maCols.length === 0; }
+  /** Only the flags hidden and unsynced may differ from the default (no outline level, collapsed or row format). */
+  IsDefaultable(): boolean { return this.mnOutlineLevel === 0 && !this.mbCollapsed && this.IsEmpty(); }
+  DefaultData(): XclExpDefaultRowData { return { mnHeight: this.mnHeight, mbHidden: this.mbHidden, mbUnsynced: this.mbUnsynced }; }
+  DisableIfDefault(rDefRowData: XclExpDefaultRowData): void {
+    this.mbEnabled = !this.IsDefaultable()
+      || this.mnHeight !== rDefRowData.mnHeight
+      || this.mbHidden !== rDefRowData.mbHidden
+      || this.mbUnsynced !== rDefRowData.mbUnsynced;
+  }
+}
+
 export const GetXclColumnWidth = (nScWidth: number, nScCharWidth: number) => Math.max(0, Math.min(0xffff, Math.trunc(((nScWidth + 0.5) * 256.0) / nScCharWidth)));
 
 /** lcl_GetErrorString (xestream.cxx) with XclTools::GetXclErrorCode */
@@ -153,7 +192,7 @@ export interface XclExpSheetResult { xml: string; hyperlinkRels: string[]; notes
 
 /** The worksheet part (without the closing legacyDrawing, which the caller inserts). */
 export function SaveCellTableXml(rDoc: ScDocument, nTab: number, rXF: XclExpXFBuffer, rSst: XclExpSst,
-  aHeadXml: { sheetPr: string; sheetViews: string; afterData: string; page: string; drawingRel?: string }, nNotesRel: string | null): XclExpSheetResult {
+  aHeadXml: { sheetPr: string; sheetViews: string; afterData: string; page: string; drawingRel?: string; tableParts?: string }, nNotesRel: string | null): XclExpSheetResult {
   const pTab = rDoc.FetchTable(nTab)!;
   const nMaxCol = rDoc.MaxCol(), nMaxRow = rDoc.MaxRow();
   const pDefPattern = rDoc.GetDefPattern();
@@ -213,30 +252,108 @@ export function SaveCellTableXml(rDoc: ScDocument, nTab: number, rXF: XclExpXFBu
       nStart = e.nEndRow + 1;
     }
   });
-  // row heights and flags
+  // *** rows *** (XclExpRowBuffer)
   const rState = pTab.GetRowHeightsState();
-  const nDefHeight = rState.heights.getValue(nMaxRow);
-  const bDefHidden = rState.hidden.getValue(nMaxRow);
-  const bDefManual = (rState.flags.getValue(nMaxRow) & CRFlags.ManualSize) !== 0;
-  for (const r of rState.heights.runs(0, nMaxRow)) if (r.mnValue !== nDefHeight) for (let n = r.mnPos1; n <= r.mnPos2; n++) if (!aRows.has(n)) aRows.set(n, new Set());
-  for (const r of rState.hidden.runs(0, nMaxRow)) if (r.mnValue !== bDefHidden) for (let n = r.mnPos1; n <= r.mnPos2; n++) if (!aRows.has(n)) aRows.set(n, new Set());
-  for (const r of rState.flags.runs(0, nMaxRow)) if (((r.mnValue & CRFlags.ManualSize) !== 0) !== bDefManual) for (let n = r.mnPos1; n <= r.mnPos2; n++) if (!aRows.has(n)) aRows.set(n, new Set());
-
   const { aLevel: aRowLevel, aCollapsed: aRowCollapsed } = new XclExpOutlineBuffer(rDoc, nTab, true).Collect();
-  aRowLevel.forEach((nLevel, n) => { if ((nLevel > 0 || aRowCollapsed[n]) && n <= nMaxRow && !aRows.has(n)) aRows.set(n, new Set()); });
   const nRowLevels = new XclExpOutlineBuffer(rDoc, nTab, true).GetHighestLevel();
+  const aRowMap: XclExpRow[] = [];
+  // XclExpRowBuffer::GetOrCreateRow (the rows are requested in ascending order)
+  const GetOrCreateRow = (nXclRow: number, bRowAlwaysEmpty: boolean): XclExpRow => {
+    const pLast = aRowMap.at(-1);
+    if (pLast && pLast.mnXclRow === nXclRow) return pLast;
+    let nFrom = pLast ? pLast.mnXclRow + 1 : 0;
+    let pPrevEntry = pLast ?? null;
+    // create the missing rows first
+    while (nFrom <= nXclRow) {
+      // only create RowMap entries if it is first row in spreadsheet,
+      // if it is the desired row, or for rows that differ from previous.
+      const aHidden = rState.hidden.getRangeData(nFrom);
+      // Always get the actual row height even if the manual size flag is
+      // not set, to correctly export the heights of rows with wrapped
+      // texts.
+      const aHeight = rState.heights.getRangeData(nFrom);
+      const bHidden = aHidden.mnValue, nHeight = aHeight.mnValue;
+      if (!pPrevEntry || nFrom === nXclRow
+        || pPrevEntry.mbCollapsed
+        || pPrevEntry.mnOutlineLevel !== 0
+        || (bRowAlwaysEmpty && !pPrevEntry.IsEmpty())
+        || bHidden !== pPrevEntry.mbHidden
+        || nHeight !== pPrevEntry.mnHeight) {
+        const p = new XclExpRow(nFrom, bHidden, nHeight, (rState.flags.getValue(nFrom) & CRFlags.ManualSize) !== 0, aRowLevel[nFrom] ?? 0, aRowCollapsed[nFrom] ?? false);
+        aRowMap.push(p);
+        pPrevEntry = p;
+        ++nFrom;
+      } else {
+        // nothing the conditions test changes before the end of these runs
+        nFrom = Math.min(aHidden.mnPos2, aHeight.mnPos2, nXclRow - 1) + 1;
+      }
+    }
+    return aRowMap.at(-1)!;
+  };
+  // find used area (non-empty cells)
+  const aTableArea = rDoc.GetPrintArea(nTab, true);
+  // check extra blank rows to avoid of losing their not default settings (workaround for tdf#41425)
+  const nLastIterScRow = Math.min((aTableArea.bFound ? aTableArea.nEndRow : 0) + 1000, nMaxRow);
+  // ScUsedAreaIterator gives every row of the used area (the cells with the default format too,
+  // which XclExpRow::Finalize removes again), so each of them gets its row
+  const aCellRows = [...aRows.keys()].sort((a, b) => a - b);
+  for (let nRow = 0, i = 0; nRow <= nLastIterScRow || i < aCellRows.length;) {
+    if (i < aCellRows.length && aCellRows[i]! <= nRow) {
+      const n = aCellRows[i++]!;
+      GetOrCreateRow(n, false).maCols = [...aRows.get(n)!].sort((a, b) => a - b);
+      nRow = Math.max(nRow, n + 1);
+    } else if (nRow <= nLastIterScRow) GetOrCreateRow(nRow++, false);
+    else nRow = aCellRows[i]!;
+  }
+  // create missing row settings for rows anyhow flagged or with outlines (CreateRows: up to the last row)
+  GetOrCreateRow(nMaxRow, true);
+
+  // *** Default row format *** (XclExpRowBuffer::Finalize)
+  const aDefRowMap = new Map<string, number>();
+  let aMaxDefData: XclExpDefaultRowData = { mnHeight: EXC_DEFROW_DEFAULTHEIGHT, mbHidden: false, mbUnsynced: false };
+  let nMaxDefCount = 0;
+  const count = (aDefData: XclExpDefaultRowData, n: number) => {
+    const sKey = `${aDefData.mnHeight}|${aDefData.mbHidden}|${aDefData.mbUnsynced}`;
+    const rnDefCount = (aDefRowMap.get(sKey) ?? 0) + n;
+    aDefRowMap.set(sKey, rnDefCount);
+    if (rnDefCount > nMaxDefCount) { nMaxDefCount = rnDefCount; aMaxDefData = aDefData; }
+  };
+  // only look for default format in existing rows, if there are more than unused
+  // if the row is hidden, then row xml must be created even if it not contain cells
+  let pPrev: XclExpRow | null = null;
+  const aRepeated: XclExpRow[] = [];
+  for (const rRow of aRowMap) {
+    if (rRow.IsDefaultable()) count(rRow.DefaultData(), 1);
+    if (pPrev) {
+      if (pPrev.IsDefaultable()) {
+        // if the previous row we processed is not
+        // defaultable then afaict the rows in between are
+        // not used ( and not repeatable )
+        const nRpt = rRow.mnXclRow - pPrev.mnXclRow;
+        if (nRpt > 1) aRepeated.push(pPrev);
+        pPrev.mnXclRowRpt = nRpt;
+        count(pPrev.DefaultData(), pPrev.mnXclRowRpt - 1);
+      }
+    }
+    pPrev = rRow;
+  }
+  const rDefRowData = aMaxDefData;
+  // now disable repeating extra (empty) rows that are equal to the default row
+  for (const rpRow of aRepeated) {
+    if (rpRow.mnXclRowRpt > 1 && rpRow.mnHeight === rDefRowData.mnHeight && rpRow.mbHidden === rDefRowData.mbHidden) rpRow.mnXclRowRpt = 1;
+  }
+  // disable unused rows
+  for (const rRow of aRowMap) rRow.DisableIfDefault(rDefRowData);
 
   const aMerged: string[] = [];
   const aLinks: XclExpHyperlink[] = [];
   let nMinRow = -1, nMaxUsedRow = -1, nMinCol = nMaxCol + 1, nMaxUsedCol = -1;
   let dataXml = '';
-  for (const nRow of [...aRows.keys()].sort((a, b) => a - b)) {
-    const nHeight = rState.heights.getValue(nRow);
-    const bHidden = rState.hidden.getValue(nRow);
-    const bManual = (rState.flags.getValue(nRow) & CRFlags.ManualSize) !== 0;
+  for (const rRow of aRowMap) {
+    if (!rRow.mbEnabled) continue;
+    const nRow = rRow.mnXclRow;
     let rowXml = '';
-    const aRowCols = [...aRows.get(nRow)!].sort((a, b) => a - b);
-    for (const nCol of aRowCols) {
+    for (const nCol of rRow.maCols) {
       const pCol = aCols[nCol]!;
       const pPattern = pCol.GetPattern(nRow);
       const nXF = rXF.Insert(pPattern);
@@ -271,8 +388,24 @@ export function SaveCellTableXml(rDoc: ScDocument, nTab: number, rXF: XclExpXFBu
       nMinCol = Math.min(nMinCol, nCol); nMaxUsedCol = Math.max(nMaxUsedCol, nCol);
     }
     if (rowXml) { if (nMinRow < 0) nMinRow = nRow; nMaxUsedRow = nRow; }
-    dataXml += `<row r="${nRow + 1}"${aRowCols.length ? ` spans="${aRowCols[0]! + 1}:${aRowCols[aRowCols.length - 1]! + 1}"` : ''} ht="${nHeight / 20}" hidden="${ToPsz(bHidden)}" customHeight="${ToPsz(bManual)}" outlineLevel="${aRowLevel[nRow] ?? 0}" collapsed="${ToPsz(aRowCollapsed[nRow] ?? false)}">${rowXml}</row>`;
+    // XclExpRow::SaveXml
+    for (let i = 0; i < rRow.mnXclRowRpt; ++i) {
+      dataXml += `<row r="${nRow + 1 + i}" customFormat="false" ht="${rRow.mnHeight / 20}" hidden="${ToPsz(rRow.mbHidden)}" customHeight="${ToPsz(rRow.mbUnsynced)}" outlineLevel="${rRow.mnOutlineLevel}" collapsed="${ToPsz(rRow.mbCollapsed)}">${i === 0 ? rowXml : ''}</row>`;
+    }
   }
+
+  // data validation: the cells of the used area with a validation (ATTR_VALIDDATA)
+  const mxDval = new XclExpDval();
+  aCols.forEach((pCol, nCol) => {
+    let nStart = 0;
+    for (const e of pCol.pAttrArray.GetEntries()) {
+      const nScHandle = e.pPattern.GetItem('ATTR_VALIDDATA');
+      const nEnd = Math.min(e.nEndRow, nLastIterScRow);
+      if (nScHandle && nStart <= nEnd) mxDval.InsertCellRange(new ScRange(nCol, nStart, nTab, nCol, nEnd, nTab), nScHandle);
+      nStart = e.nEndRow + 1;
+      if (nStart > nLastIterScRow) break;
+    }
+  });
 
   // notes
   const aNotes: XclExpNote[] = [];
@@ -287,20 +420,23 @@ export function SaveCellTableXml(rDoc: ScDocument, nTab: number, rXF: XclExpXFBu
     + aHeadXml.sheetPr
     + `<dimension ref="${aDim}"/>`
     + aHeadXml.sheetViews
-    + `<sheetFormatPr defaultColWidth="${fDefColWidth}" defaultRowHeight="${nDefHeight / 20}" customHeight="${ToPsz(bDefManual)}" zeroHeight="${ToPsz(bDefHidden)}" outlineLevelRow="${nRowLevels}" outlineLevelCol="${aColOutline.GetHighestLevel()}"/>`
+    + `<sheetFormatPr defaultColWidth="${fDefColWidth}" defaultRowHeight="${rDefRowData.mnHeight / 20}" customHeight="${ToPsz(rDefRowData.mbUnsynced)}" zeroHeight="${ToPsz(rDefRowData.mbHidden)}" outlineLevelRow="${nRowLevels}" outlineLevelCol="${aColOutline.GetHighestLevel()}"/>`
     + (colsXml ? `<cols>${colsXml}</cols>` : '')
     + `<sheetData>${dataXml}</sheetData>`
     + aHeadXml.afterData
     + (aMerged.length ? `<mergeCells count="${aMerged.length}">${aMerged.map((r) => `<mergeCell ref="${r}"/>`).join('')}</mergeCells>` : '')
+    + SaveCondFormatsXml(rDoc, nTab, (n) => rXF.GetDxfId(n))
+    + mxDval.SaveXml(rDoc)
     + hyperlinks
     + aHeadXml.page
     + (aHeadXml.drawingRel ? `<drawing r:id="${aHeadXml.drawingRel}"/>` : '')
     + (nNotesRel && aNotes.length ? `<legacyDrawing r:id="${nNotesRel}"/>` : '')
+    + (aHeadXml.tableParts ?? '')
     + '</worksheet>';
   return { xml, hyperlinkRels, notes: aNotes };
 }
 
-/** The sheetPr element: the tab colour and fitToPage. */
-export function SaveSheetPrXml(rTabColor: string | null, bFitToPages: boolean): string {
-  return `<sheetPr filterMode="false">${rTabColor ? `<tabColor rgb="${ToARGB(rTabColor)}"/>` : ''}<pageSetUpPr fitToPage="${ToPsz(bFitToPages)}"/></sheetPr>`;
+/** The sheetPr element: the filter mode (XclExpTabFilter::HasFilterMode), the tab colour and fitToPage. */
+export function SaveSheetPrXml(rTabColor: string | null, bFitToPages: boolean, bFilterMode = false): string {
+  return `<sheetPr filterMode="${ToPsz(bFilterMode)}">${rTabColor ? `<tabColor rgb="${ToARGB(rTabColor)}"/>` : ''}<pageSetUpPr fitToPage="${ToPsz(bFitToPages)}"/></sheetPr>`;
 }
