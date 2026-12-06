@@ -136,7 +136,7 @@ export class ScValidationData extends ScConditionEntry {
   /** for undo */
   EqualEntries(r: ScValidationData): boolean {
     //  test same parameters (excluding Key)
-    return this.IsEqual(r, true) && this.eDataMode === r.eDataMode && this.bShowInput === r.bShowInput && this.bShowError === r.bShowError
+    return this.IsEqual(r, false) && this.eDataMode === r.eDataMode && this.bShowInput === r.bShowInput && this.bShowError === r.bShowError
       && this.eErrorStyle === r.eErrorStyle && this.mnListType === r.mnListType && this.aInputTitle === r.aInputTitle && this.aInputMessage === r.aInputMessage
       && this.aErrorTitle === r.aErrorTitle && this.aErrorMessage === r.aErrorMessage;
   }
