@@ -8,7 +8,8 @@
 // user-defined cell styles), without the BIFF record limits and the built-in XF records of the
 // binary format; every number format gets an identifier from 164 on as upstream does, with the
 // format code kept (the port's formats are codes) except BOOLEAN, which becomes Excel's
-// "TRUE";"TRUE";"FALSE"; the differential formats (dxfs) are empty.
+// "TRUE";"TRUE";"FALSE". XclExpDxfs: the differential formats of the conditional formats' cell
+// styles (the colour filter and pivot table dxfs are not made: neither is in the model).
 import { escapeXml } from '../../../../xmloff/source/core/xmlparse.ts';
 import { encodeXString } from '../../../../oox/source/helper/attributelist.ts';
 import type { ScPatternAttr } from '../../../inc/patattr.ts';
@@ -78,6 +79,9 @@ export class XclExpXFBuffer {
   private maCellXfs: string[] = [];
   private maCellIndex = new Map<ScPatternAttr, number>();
   private maCellKeys = new Map<string, number>();
+  /** XclExpDxfs: maDxf, maStyleNameToDxfId */
+  private maDxf: string[] = [];
+  private maStyleNameToDxfId = new Map<string, number>();
   /** The default font's character widths (XclRoot::GetCharWidth and GetSpaceWidth), twips. */
   readonly mnCharWidth: number;
   readonly mnSpaceWidth: number;
@@ -91,11 +95,88 @@ export class XclExpXFBuffer {
     this.mnDefFontHeight = pDef ? pDef.GetItem('ATTR_FONT_HEIGHT') : SC_POOL_DEFAULTS.ATTR_FONT_HEIGHT;
     this.mnCharWidth = GetDigitWidthTwips(this.maDefFontName, this.mnDefFontHeight);
     this.mnSpaceWidth = GetSpaceWidthTwips(this.maDefFontName, this.mnDefFontHeight);
+    // the differential formats first (XclExpRoot creates XclExpDxfs before the XF buffer's
+    // Initialize), so their number formats take the first identifiers
+    this.InsertDxfs();
     // the default style is the first style XF, the default pattern the first cell XF
     if (pDef) this.InsertStyle(pDef);
     for (const s of rDoc.GetStyleSheetPool().GetStyles(SfxStyleFamily.Para)) if (s.IsUserDefined()) this.InsertStyle(s);
     this.Insert(rDoc.GetDefPattern());
   }
+
+  /** XclExpDxfs::XclExpDxfs: a dxf for each cell style of a conditional format entry. */
+  private InsertDxfs(): void {
+    let nDxfId = 0;
+    const nTables = this.mrDoc.GetTableCount();
+    for (let nTab = 0; nTab < nTables; ++nTab) {
+      // Conditional formatting
+      const pList = this.mrDoc.GetCondFormList(nTab);
+      if (!pList) continue;
+      for (const rxItem of pList) {
+        for (let nFormatEntry = 0; nFormatEntry < rxItem.size(); ++nFormatEntry) {
+          const pEntry = rxItem.GetEntry(nFormatEntry);
+          if (!pEntry) continue;
+          const aStyleName = pEntry.GetStyle();
+          if (this.maStyleNameToDxfId.has(aStyleName)) continue;
+          this.maStyleNameToDxfId.set(aStyleName, nDxfId);
+          const pStyle = this.mrDoc.GetStyleSheetPool().Find(aStyleName, SfxStyleFamily.Para);
+          if (!pStyle) continue;
+          this.fillDxfFrom(pStyle);
+          nDxfId++;
+        }
+      }
+    }
+  }
+
+  /** XclExpDxfs::fillDxfFrom and XclExpDxf::SaveXml: the font, number format and background set
+      in the style or its parents (GetItemIfSet and CheckItem( bDeep ) search the parent sets), the
+      alignment, border and protection set in the style itself (CheckItems with bStyle false). */
+  private fillDxfFrom(rStyle: ScStyleSheet): void {
+    const aChain: ScStyleSheet[] = [];
+    const rPool = this.mrDoc.GetStyleSheetPool();
+    for (let p: ScStyleSheet | null = rStyle; p && !aChain.includes(p); p = p.GetParent() ? rPool.Find(p.GetParent(), SfxStyleFamily.Para) : null) aChain.push(p);
+    const rItemSet: Partial<ScItems> = {};
+    for (const p of aChain.reverse()) Object.assign(rItemSet, p.GetItemSet());
+    const isSet = (k: ScItemId) => rItemSet[k] !== undefined;
+    let xml = '<dxf>';
+    // XclExpDxfFont (ScPatternAttr::GetDxfFont)
+    let font = '';
+    if (isSet('ATTR_FONT')) {
+      const aFontName = rItemSet.ATTR_FONT!;
+      if (aFontName) font += `<name val="${escapeXml(aFontName)}"/>`;
+      // no charset (the port's fonts have no text encoding); the family as the XFs' fonts give it
+      font += '<family val="2"/>';
+    }
+    if (isSet('ATTR_FONT_WEIGHT')) font += `<b val="${rItemSet.ATTR_FONT_WEIGHT ? 1 : 0}"/>`;
+    if (isSet('ATTR_FONT_POSTURE')) font += `<i val="${rItemSet.ATTR_FONT_POSTURE ? 1 : 0}"/>`;
+    if (isSet('ATTR_FONT_CROSSEDOUT')) font += `<strike val="${rItemSet.ATTR_FONT_CROSSEDOUT ? 1 : 0}"/>`;
+    if (isSet('ATTR_FONT_CONTOUR')) font += `<outline val="${rItemSet.ATTR_FONT_CONTOUR ? 1 : 0}"/>`;
+    if (isSet('ATTR_FONT_SHADOWED')) font += `<shadow val="${rItemSet.ATTR_FONT_SHADOWED ? 1 : 0}"/>`;
+    if (isSet('ATTR_FONT_COLOR') && rItemSet.ATTR_FONT_COLOR) font += `<color rgb="${ToARGB(rItemSet.ATTR_FONT_COLOR)}"/>`;
+    if (isSet('ATTR_FONT_HEIGHT')) font += `<sz val="${Math.trunc(rItemSet.ATTR_FONT_HEIGHT! / 20)}"/>`;
+    if (isSet('ATTR_FONT_UNDERLINE')) font += `<u val="${({ none: 'none', double: 'double' } as Record<string, string>)[rItemSet.ATTR_FONT_UNDERLINE!] ?? 'single'}"/>`;
+    if (font) xml += `<font>${font}</font>`;
+    // XclExpNumFmt
+    if (isSet('ATTR_VALUE_FORMAT')) {
+      const aCode = GetFormatCode(rItemSet.ATTR_VALUE_FORMAT!);
+      xml += `<numFmt numFmtId="${this.InsertNumFmt(aCode)}" formatCode="${escapeXml(encodeXString(aCode))}"/>`;
+    }
+    // XclExpColor: the background as the pattern fill's background colour
+    if (isSet('ATTR_BACKGROUND')) {
+      const c = rItemSet.ATTR_BACKGROUND;
+      // writeComplexColor writes nothing for a transparent colour
+      xml += `<fill><patternFill>${c ? `<bgColor rgb="${ToARGB(c)}"/>` : ''}</patternFill></fill>`;
+    }
+    const rOwnSet = rStyle.GetItemSet() as Partial<ScItems>;
+    const isOwn = (k: ScItemId) => rOwnSet[k] !== undefined;
+    if (ALIGN_ITEMS.some(isOwn)) xml += this.Alignment(rStyle);
+    if (BORDER_ITEMS.some(isOwn)) xml += this.BorderXml(rStyle);
+    if (isOwn('ATTR_PROTECTION')) xml += this.Protection(rStyle);
+    this.maDxf.push(xml + '</dxf>');
+  }
+
+  /** XclExpDxfs::GetDxfId: the dxf of a cell style, -1 without one. */
+  GetDxfId(rStyleName: string): number { return this.maStyleNameToDxfId.get(rStyleName) ?? -1; }
 
   /** XclExpFontBuffer::Insert: the font index of the effective font items. */
   private InsertFont(r: ItemSource): number {
@@ -133,6 +214,14 @@ export class XclExpXFBuffer {
   }
 
   private InsertBorder(r: ItemSource): number {
+    const s = this.BorderXml(r);
+    let i = this.maBorders.indexOf(s);
+    if (i < 0) { i = this.maBorders.length; this.maBorders.push(s); }
+    return i;
+  }
+
+  /** XclExpCellBorder::SaveXml */
+  private BorderXml(r: ItemSource): string {
     const box = r.GetItem('ATTR_BORDER');
     const tlbr = r.GetItem('ATTR_BORDER_TLBR'), bltr = r.GetItem('ATTR_BORDER_BLTR');
     const line = (el: string, l: SvxBorderLine | null) => {
@@ -142,10 +231,7 @@ export class XclExpXFBuffer {
     // one diagonal line element for both directions (Excel has one diagonal line style)
     const diag = tlbr ?? bltr;
     const bDiagTLtoBR = lclGetBorderLine(tlbr) !== 'none', bDiagBLtoTR = lclGetBorderLine(bltr) !== 'none';
-    const s = `<border diagonalUp="${ToPsz(bDiagBLtoTR)}" diagonalDown="${ToPsz(bDiagTLtoBR)}">${line('left', box.left)}${line('right', box.right)}${line('top', box.top)}${line('bottom', box.bottom)}${line('diagonal', bDiagTLtoBR || bDiagBLtoTR ? diag : null)}</border>`;
-    let i = this.maBorders.indexOf(s);
-    if (i < 0) { i = this.maBorders.length; this.maBorders.push(s); }
-    return i;
+    return `<border diagonalUp="${ToPsz(bDiagBLtoTR)}" diagonalDown="${ToPsz(bDiagTLtoBR)}">${line('left', box.left)}${line('right', box.right)}${line('top', box.top)}${line('bottom', box.bottom)}${line('diagonal', bDiagTLtoBR || bDiagBLtoTR ? diag : null)}</border>`;
   }
 
   /** XclExpCellAlign::FillFromItemSet and SaveXml */
@@ -214,7 +300,7 @@ export class XclExpXFBuffer {
       + '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
       + list('numFmts', numFmts) + list('fonts', this.maFonts) + list('fills', this.maFills) + list('borders', this.maBorders)
       + list('cellStyleXfs', this.maStyleXfs) + list('cellXfs', this.maCellXfs) + list('cellStyles', this.maCellStyles)
-      + '<dxfs count="0"/><tableStyles count="0" defaultTableStyle="TableStyleMedium2" defaultPivotStyle="PivotStyleLight16"/>'
+      + (this.maDxf.length ? list('dxfs', this.maDxf) : '<dxfs count="0"/>') + '<tableStyles count="0" defaultTableStyle="TableStyleMedium2" defaultPivotStyle="PivotStyleLight16"/>'
       + '</styleSheet>';
   }
 }

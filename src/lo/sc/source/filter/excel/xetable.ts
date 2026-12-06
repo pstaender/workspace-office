@@ -8,7 +8,7 @@
 // visibility or outline changes; equal empty rows repeated, rows equal to the default left out)
 // with number, string, rich string and formula cells, cached formula results as
 // XclXmlUtils::GetFormulaTypeAndValue gives them, array formulas, blank cells with formats),
-// mergeCells, dataValidations (XclExpDval), hyperlinks and the notes' legacyDrawing, and the outline levels of columns and rows
+// mergeCells, conditionalFormatting (XclExpCondFormatBuffer), dataValidations (XclExpDval), hyperlinks and the notes' legacyDrawing, and the outline levels of columns and rows
 // (XclExpOutlineBuffer). Reduced: there
 // are no row default formats (every formatted cell gets its own c element); shared formulas are
 // written as single formulas; cells hidden by a filter and the dimension's used area as upstream
@@ -26,7 +26,7 @@ import { CRFlags } from '../../../inc/global.ts';
 import { ScRange } from '../../../inc/address.ts';
 import { SvNumFormatType } from '../../../../svl/source/numbers/zformat.ts';
 import { FormatOoxAddress } from '../oox/addressconverter.ts';
-import { SaveHyperlinksXml, XclExpDval, XclExpSst, type XclExpHyperlink } from './xecontent.ts';
+import { SaveCondFormatsXml, SaveHyperlinksXml, XclExpDval, XclExpSst, type XclExpHyperlink } from './xecontent.ts';
 import type { XclExpNote } from './xeescher.ts';
 import { ToARGB, type XclExpXFBuffer } from './xestyle.ts';
 
@@ -425,6 +425,7 @@ export function SaveCellTableXml(rDoc: ScDocument, nTab: number, rXF: XclExpXFBu
     + `<sheetData>${dataXml}</sheetData>`
     + aHeadXml.afterData
     + (aMerged.length ? `<mergeCells count="${aMerged.length}">${aMerged.map((r) => `<mergeCell ref="${r}"/>`).join('')}</mergeCells>` : '')
+    + SaveCondFormatsXml(rDoc, nTab, (n) => rXF.GetDxfId(n))
     + mxDval.SaveXml(rDoc)
     + hyperlinks
     + aHeadXml.page

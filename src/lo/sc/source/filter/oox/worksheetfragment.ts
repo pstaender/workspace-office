@@ -40,6 +40,7 @@ import { ScValidationData, ScValidationMode, ScValidErrorStyle, TableValidationV
 import { childElements, type XmlElement } from '../../../../xmloff/source/core/xmlparse.ts';
 import type { AttributeList } from '../../../../oox/source/helper/attributelist.ts';
 import { AddressConverter, parseOoxAddress2d } from './addressconverter.ts';
+import { CondFormatBuffer } from './condformatbuffer.ts';
 import { PageSettings } from './pagesettings.ts';
 import { RichString, type SharedStringsBuffer } from './richstring.ts';
 import { attrs, kid, kids, ln, XlsColor, type StylesBuffer } from './stylesbuffer.ts';
@@ -204,6 +205,11 @@ export class WorksheetFragment {
   }
 
   private lose(s: string): void { this.mrCtx.lost.add(s); }
+  private mxCondFormats: CondFormatBuffer | null = null;
+  private getCondFormats(): CondFormatBuffer {
+    return this.mxCondFormats ??= new CondFormatBuffer({ doc: this.mrCtx.doc, nTab: this.mnTab, styles: this.mrCtx.styles, lost: this.mrCtx.lost,
+      ranges: (s) => this.mrCtx.addressConverter.convertToCellRangeList(s, this.mnTab) });
+  }
 
   /** importBrk with WorksheetGlobals::setPageBreak (PageBreakModel; IsStartOfNewPage: a manual break). */
   private importBrk(rAttribs: AttributeList, bRowBreak: boolean): void {
@@ -256,7 +262,7 @@ export class WorksheetFragment {
           }
           break;
         case 'phoneticPr': break;
-        case 'conditionalFormatting': this.lose('Conditional formatting'); break;
+        case 'conditionalFormatting': this.getCondFormats().importConditionalFormatting(e); break;
         case 'dataValidations': for (const v of kids(e, 'dataValidation')) this.importDataValidation(v, false); break;
         case 'hyperlinks':
           for (const h of kids(e, 'hyperlink')) {
@@ -329,7 +335,10 @@ export class WorksheetFragment {
     for (const ext of kids(e)) {
       for (const c of childElements(ext)) {
         const n = c.name.replace(/^.*:/, '');
-        if (n === 'conditionalFormattings') this.lose('Conditional formatting');
+        if (n === 'conditionalFormattings') {
+          // ExtConditionalFormattingContext: Excel 2010's rules (data bars, icon sets, formulas referring to other sheets)
+          for (const f of childElements(c)) if (f.name.replace(/^.*:/, '') === 'conditionalFormatting') this.getCondFormats().importExtConditionalFormatting(f);
+        }
         else if (n === 'dataValidations') { for (const v of childElements(c)) if (v.name.replace(/^.*:/, '') === 'dataValidation') this.importDataValidation(v, true); }
         else if (n === 'sparklineGroups') this.lose('Sparklines');
         else if (n === 'slicerList') this.lose('Slicers');
@@ -732,6 +741,7 @@ export class WorksheetFragment {
     for (const aPos of this.maBoolCells) if (rDoc.GetNumberFormat(aPos) === 'General') rDoc.SetNumberFormat(aPos, 'BOOLEAN');
     // merged ranges
     for (const r of this.maMerged) if (r.aStart.Col() !== r.aEnd.Col() || r.aStart.Row() !== r.aEnd.Row()) rDoc.DoMerge(r.aStart.Col(), r.aStart.Row(), r.aEnd.Col(), r.aEnd.Row(), nTab);
+    this.mxCondFormats?.finalizeImport();
     this.finalizeHyperlinkRanges();
     this.finalizeValidationRanges();
 

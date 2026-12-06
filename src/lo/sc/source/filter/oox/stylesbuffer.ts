@@ -591,16 +591,19 @@ export class Fill {
   /** Not a plain or solid fill: the cell background is an approximation. */
   mbApproximated = false;
   private readonly mrStyles: StylesBuffer;
+  private readonly mbDxf: boolean;
 
-  constructor(rStyles: StylesBuffer) { this.mrStyles = rStyles; }
+  constructor(rStyles: StylesBuffer, bDxf = false) { this.mrStyles = rStyles; this.mbDxf = bDxf; }
 
   importFill(rFill: XmlElement): void {
     const p = kid(rFill, 'patternFill');
     if (p) {
-      // importPatternFill
+      // importPatternFill (PatternFillModel( mbDxf ): in a dxf only what is given is used)
       const fg = new XlsColor(); fg.setIndexed(OOX_COLOR_WINDOWTEXT);
       const bg = new XlsColor(); bg.setIndexed(OOX_COLOR_WINDOWBACK);
-      this.mxPatternModel = { maPatternColor: fg, maFillColor: bg, mnPattern: attrs(p).getToken('patternType', 'none'), mbPattColorUsed: true, mbFillColorUsed: true, mbPatternUsed: true };
+      const bUsed = !this.mbDxf;
+      this.mxPatternModel = { maPatternColor: fg, maFillColor: bg, mnPattern: attrs(p).getToken('patternType', 'none'), mbPattColorUsed: bUsed, mbFillColorUsed: bUsed, mbPatternUsed: bUsed };
+      if (this.mbDxf) this.mxPatternModel.mbPatternUsed = attrs(p).hasAttribute('patternType');
       const f = kid(p, 'fgColor'), b = kid(p, 'bgColor');
       if (f) { this.mxPatternModel.maPatternColor.importColor(attrs(f)); this.mxPatternModel.mbPattColorUsed = true; }
       if (b) { this.mxPatternModel.maFillColor.importColor(attrs(b)); this.mxPatternModel.mbFillColorUsed = true; }
@@ -620,6 +623,16 @@ export class Fill {
   finalizeImport(): void {
     if (this.mxPatternModel) {
       const rModel = this.mxPatternModel;
+      // finalize the OOXML data struct
+      if (this.mbDxf) {
+        if (rModel.mbFillColorUsed && (!rModel.mbPatternUsed || rModel.mnPattern === 'solid')) {
+          rModel.maPatternColor = rModel.maFillColor;
+          rModel.mnPattern = 'solid';
+          rModel.mbPattColorUsed = rModel.mbPatternUsed = true;
+        } else if (!rModel.mbFillColorUsed && !rModel.mbPattColorUsed && rModel.mbPatternUsed && rModel.mnPattern === 'solid') {
+          rModel.mbPatternUsed = false;
+        }
+      }
       // convert to API fill settings
       this.mbUsed = rModel.mbPatternUsed;
       if (rModel.mnPattern === 'none') {
@@ -671,6 +684,64 @@ export class Fill {
   fillToItemSet(rItemSet: ScItemSet, bSkipPoolDefs: boolean): void {
     if (!this.mbUsed) return;
     PutItem(rItemSet, 'ATTR_BACKGROUND', this.mbTransparent ? null : this.mnColor, bSkipPoolDefs);
+  }
+}
+
+// Dxf ------------------------------------------------------------------------
+
+/** Dxf: a differential format (dxfs in styles.xml) of conditional formatting and table styles:
+    only the properties it gives (font, number format, alignment, protection, border, fill). */
+export class Dxf {
+  private mxFont: Font | null = null;
+  private mxNumFmtCode: string | null = null;
+  private mxAlignment: Alignment | null = null;
+  private mxProtection: Protection | null = null;
+  private mxBorder: Border | null = null;
+  private mxFill: Fill | null = null;
+  private readonly mrStyles: StylesBuffer;
+  constructor(rStyles: StylesBuffer) { this.mrStyles = rStyles; }
+
+  /** DxfContext: the children of a dxf element. */
+  importDxf(rDxf: XmlElement): void {
+    for (const e of childElements(rDxf)) {
+      switch (ln(e)) {
+        case 'font': this.mxFont = new Font(this.mrStyles, true); this.mxFont.importFont(e); break;
+        case 'numFmt': this.importNumFmt(attrs(e)); break;
+        case 'alignment': this.mxAlignment = new Alignment(this.mrStyles); this.mxAlignment.importAlignment(attrs(e)); break;
+        case 'protection': this.mxProtection = new Protection(); this.mxProtection.importProtection(attrs(e)); break;
+        case 'border': this.mxBorder = new Border(this.mrStyles, true); this.mxBorder.importBorder(e); break;
+        case 'fill': this.mxFill = new Fill(this.mrStyles, true); this.mxFill.importFill(e); break;
+      }
+    }
+  }
+
+  /** importNumFmt: don't propagate number formats defined in Dxf entries (their ids may clash
+      with the global ones); only the format code is kept. */
+  private importNumFmt(rAttribs: AttributeList): void {
+    this.mxNumFmtCode = rAttribs.getXString('formatCode', '')!;
+  }
+
+  finalizeImport(): void {
+    if (this.mxFont) this.mxFont.finalizeImport();
+    let bRTL = false;
+    // number format already finalized by the number formats buffer
+    if (this.mxAlignment) {
+      this.mxAlignment.finalizeImport();
+      // how do we detect RTL when text dir is OOX_XF_CONTEXT? ( seems you
+      // would need access to the cell content, which we don't here )
+      if (this.mxAlignment.maModel.mnTextDir === OOX_XF_TEXTDIR_RTL) bRTL = true;
+    }
+    if (this.mxBorder) this.mxBorder.finalizeImport(bRTL);
+    if (this.mxFill) this.mxFill.finalizeImport();
+  }
+
+  fillToItemSet(rSet: ScItemSet): void {
+    if (this.mxFont) this.mxFont.fillToItemSet(rSet, false);
+    if (this.mxNumFmtCode) PutItem(rSet, 'ATTR_VALUE_FORMAT', this.mxNumFmtCode, false);
+    if (this.mxAlignment) this.mxAlignment.fillToItemSet(rSet, false);
+    if (this.mxProtection) this.mxProtection.fillToItemSet(rSet, false);
+    if (this.mxBorder) this.mxBorder.fillToItemSet(rSet, false);
+    if (this.mxFill) this.mxFill.fillToItemSet(rSet, false);
   }
 }
 
@@ -1047,6 +1118,9 @@ export class StylesBuffer {
   private readonly mrTheme: ThemeBuffer;
   private maPalette = new ColorPalette();
   private maNumFmts = new NumberFormatsBuffer();
+  private readonly maDxfs: Dxf[] = [];
+  private readonly maDxfStyles = new Map<number, string>();
+  private readonly maExtDxfs: Dxf[] = [];
   private maFonts: Font[] = [];
   private maBorders: Border[] = [];
   private maFills: Fill[] = [];
@@ -1097,7 +1171,7 @@ export class StylesBuffer {
           for (const c of kids(e, 'cellStyle')) this.maCellStyles.importCellStyle(attrs(c));
           break;
         case 'dxfs':
-          // differential formats are used by conditional formatting and table styles only
+          for (const c of kids(e, 'dxf')) { const x = new Dxf(this); this.maDxfs.push(x); x.importDxf(c); }
           break;
       }
     }
@@ -1119,6 +1193,8 @@ export class StylesBuffer {
     for (const x of this.maCellXfs) x.finalizeImport();
     // built-in and user defined cell styles
     this.maCellStyles.finalizeImport();
+    // differential formatting (for conditional formatting)
+    for (const d of this.maDxfs) d.finalizeImport();
   }
 
   /** The colour of an XlsColor (Color::getColor): nAuto for automatic colours. */
@@ -1165,6 +1241,61 @@ export class StylesBuffer {
   }
 
   createCellStyle(nXfId: number): string { return this.maCellStyles.createCellStyle(nXfId); }
+
+  /** createExtDxf: the dxf of an Excel 2010 cfRule (x14:dxf), finalized; returns its index. */
+  createExtDxf(rDxf: XmlElement): number {
+    const xDxf = new Dxf(this);
+    xDxf.importDxf(rDxf);
+    xDxf.finalizeImport();
+    this.maExtDxfs.push(xDxf);
+    return this.maExtDxfs.length - 1;
+  }
+
+  /** createExtDxfStyle: the cell style "ExtConditionalStyle_<n>" of an extension dxf. */
+  createExtDxfStyle(nDxfId: number): string {
+    let rStyleName = '';
+    const pDxf = this.maExtDxfs[nDxfId];
+    if (pDxf) {
+      rStyleName = `ExtConditionalStyle_${nDxfId + 1}`;
+      // Create a cell style. This may overwrite an existing style if
+      // one with the same name exists.
+      const rPool = this.mrDoc.GetStyleSheetPool();
+      const rStyleSheet = rPool.Find(rStyleName, SfxStyleFamily.Para) ?? rPool.Make(rStyleName, SfxStyleFamily.Para);
+      rStyleSheet.SetParent('');
+      const rStyleItemSet: ScItemSet = {};
+      pDxf.fillToItemSet(rStyleItemSet);
+      rStyleSheet.SetItemSet(rStyleItemSet);
+    }
+    // on error: fallback to default style
+    if (!rStyleName) rStyleName = this.maCellStyles.getDefaultStyleName();
+    return rStyleName;
+  }
+
+  /** createDxfStyle: the cell style "ConditionalStyle_<n>" of a dxf (created once), or the
+      default style without one. */
+  createDxfStyle(nDxfId: number): string {
+    let rStyleName = this.maDxfStyles.get(nDxfId) ?? '';
+    if (rStyleName) return rStyleName;
+    const pDxf = this.maDxfs[nDxfId];
+    if (pDxf) {
+      // FIXME: How can we know whether this dxf is for conditional formatting,
+      // not for color filter? Currently this style is created for each dxf
+      // (which might only be used by color filter)
+      rStyleName = `ConditionalStyle_${nDxfId + 1}`;
+      // Create a cell style. This may overwrite an existing style if
+      // one with the same name exists.
+      const rPool = this.mrDoc.GetStyleSheetPool();
+      const rStyleSheet = rPool.Find(rStyleName, SfxStyleFamily.Para) ?? rPool.Make(rStyleName, SfxStyleFamily.Para);
+      rStyleSheet.SetParent('');
+      const rStyleItemSet: ScItemSet = {};
+      pDxf.fillToItemSet(rStyleItemSet);
+      rStyleSheet.SetItemSet(rStyleItemSet);
+    }
+    // on error: fallback to default style
+    if (!rStyleName) rStyleName = this.maCellStyles.getDefaultStyleName();
+    this.maDxfStyles.set(nDxfId, rStyleName);
+    return rStyleName;
+  }
   getDefaultStyleName(): string { return this.maCellStyles.getDefaultStyleName(); }
   getCellStyleSheet(nXfId: number): ScStyleSheet | null { return this.maCellStyles.getCellStyleSheet(nXfId); }
 

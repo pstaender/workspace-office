@@ -4,19 +4,23 @@
 // XclExpSst (the shared string table, sharedStrings.xml, with rich text runs of edit cells as
 // XclExpString's formatting runs) and XclExpHyperlink (the hyperlinks of a sheet, external targets
 // as relations, document-internal ones as locations) and XclExpDval (the data validations of a
-// sheet with their ranges). Reduced: conditional formatting and the web queries of xecontent.cxx
-// are not exported; ScRangeList::Join (and so the order of a validation's ranges) is simplified.
+// sheet with their ranges) and XclExpCondFormatBuffer (the conditional formats of a sheet,
+// XclExpCondfmt with its XclExpCF rules). Reduced: the web queries of xecontent.cxx are not
+// exported; ScRangeList::Join (and so the order of a validation's ranges) is simplified; colour
+// scales, data bars, icon sets and date conditions are not in the model, and every entry is a
+// plain condition (no Excel 2010 extension list entries); the BIFF records are not written.
 import { escapeXml } from '../../../../xmloff/source/core/xmlparse.ts';
+import { GetInputLineString } from '../../../../svl/source/numbers/zforlist.ts';
 import { encodeXString } from '../../../../oox/source/helper/attributelist.ts';
 import type { EditCharAttribs, EditTextObject } from '../../../../editeng/source/editeng/editobj.ts';
 import type { ScPatternAttr } from '../../../inc/patattr.ts';
 import { ToARGB } from './xestyle.ts';
 import { FormulaGrammar } from '../../../../include/formula/grammar.ts';
 import { ocPush, ocSep, ocSpaces, ocWhitespace } from '../../../../include/formula/opcode.ts';
-import { svString } from '../../../../formula/source/core/api/token.ts';
-import { ScRefFlags, type ScRange } from '../../../inc/address.ts';
+import { svDouble, svString } from '../../../../formula/source/core/api/token.ts';
+import { ScAddress, ScColToAlpha, ScRefFlags, type ScRange } from '../../../inc/address.ts';
 import { ScRangeList } from '../../../inc/rangelst.ts';
-import { ScConditionMode } from '../../core/data/conditio.ts';
+import { ScConditionMode, type ScCondFormatEntry } from '../../core/data/conditio.ts';
 import type { ScDocument } from '../../core/data/document.ts';
 import { ScValidationMode, ScValidErrorStyle, TableValidationVisibility } from '../../core/data/validat.ts';
 import type { ScTokenArray } from '../../core/tool/token.ts';
@@ -283,4 +287,129 @@ export class XclExpDval {
     if (!aList.length) return '';
     return `<dataValidations count="${aList.length}">${aList.map((d) => d.SaveXml(rDoc)).join('')}</dataValidations>`;
   }
+}
+
+// Conditional formatting ----------------------------------------------------
+
+function GetOperatorString(eMode: ScConditionMode): { pRet: string | null; bFrmla2: boolean } {
+  switch (eMode) {
+    case ScConditionMode.Equal: return { pRet: 'equal', bFrmla2: false };
+    case ScConditionMode.Less: return { pRet: 'lessThan', bFrmla2: false };
+    case ScConditionMode.Greater: return { pRet: 'greaterThan', bFrmla2: false };
+    case ScConditionMode.EqLess: return { pRet: 'lessThanOrEqual', bFrmla2: false };
+    case ScConditionMode.EqGreater: return { pRet: 'greaterThanOrEqual', bFrmla2: false };
+    case ScConditionMode.NotEqual: return { pRet: 'notEqual', bFrmla2: false };
+    case ScConditionMode.Between: return { pRet: 'between', bFrmla2: true };
+    case ScConditionMode.NotBetween: return { pRet: 'notBetween', bFrmla2: true };
+    case ScConditionMode.BeginsWith: return { pRet: 'beginsWith', bFrmla2: false };
+    case ScConditionMode.EndsWith: return { pRet: 'endsWith', bFrmla2: false };
+    case ScConditionMode.ContainsText: return { pRet: 'containsText', bFrmla2: false };
+    case ScConditionMode.NotContainsText: return { pRet: 'notContains', bFrmla2: false };
+  }
+  return { pRet: null, bFrmla2: false };
+}
+
+function GetTypeString(eMode: ScConditionMode): string {
+  switch (eMode) {
+    case ScConditionMode.Direct: return 'expression';
+    case ScConditionMode.Top10: case ScConditionMode.TopPercent: case ScConditionMode.Bottom10: case ScConditionMode.BottomPercent: return 'top10';
+    case ScConditionMode.AboveAverage: case ScConditionMode.BelowAverage: case ScConditionMode.AboveEqualAverage: case ScConditionMode.BelowEqualAverage: return 'aboveAverage';
+    case ScConditionMode.NotDuplicate: return 'uniqueValues';
+    case ScConditionMode.Duplicate: return 'duplicateValues';
+    case ScConditionMode.Error: return 'containsErrors';
+    case ScConditionMode.NoError: return 'notContainsErrors';
+    case ScConditionMode.BeginsWith: return 'beginsWith';
+    case ScConditionMode.EndsWith: return 'endsWith';
+    case ScConditionMode.ContainsText: return 'containsText';
+    case ScConditionMode.NotContainsText: return 'notContainsText';
+  }
+  return 'cellIs';
+}
+
+const IsTopBottomRule = (eMode: ScConditionMode) => eMode === ScConditionMode.Top10 || eMode === ScConditionMode.Bottom10
+  || eMode === ScConditionMode.TopPercent || eMode === ScConditionMode.BottomPercent;
+
+const IsTextRule = (eMode: ScConditionMode) => eMode === ScConditionMode.BeginsWith || eMode === ScConditionMode.EndsWith
+  || eMode === ScConditionMode.ContainsText || eMode === ScConditionMode.NotContainsText;
+
+function RequiresFormula(eMode: ScConditionMode): boolean {
+  if (IsTopBottomRule(eMode)) return false;
+  else if (IsTextRule(eMode)) return false;
+  switch (eMode) {
+    case ScConditionMode.NoError: case ScConditionMode.Error: case ScConditionMode.Duplicate: case ScConditionMode.NotDuplicate: return false;
+  }
+  return true;
+}
+
+const RequiresFixedFormula = (eMode: ScConditionMode) => eMode === ScConditionMode.NoError || eMode === ScConditionMode.Error || IsTextRule(eMode);
+
+function GetFixedFormula(eMode: ScConditionMode, rAddress: ScAddress, rText: string): string {
+  const aPos = `${ScColToAlpha(rAddress.Col())}${rAddress.Row() + 1}`;
+  // double quotes in rText need to be escaped
+  const aText = rText.replace(/"/g, '""');
+  switch (eMode) {
+    case ScConditionMode.Error: return `ISERROR(${aPos})`;
+    case ScConditionMode.NoError: return `NOT(ISERROR(${aPos}))`;
+    case ScConditionMode.BeginsWith: return `LEFT(${aPos},LEN("${aText}"))="${aText}"`;
+    case ScConditionMode.EndsWith: return `RIGHT(${aPos},LEN("${aText}"))="${aText}"`;
+    case ScConditionMode.ContainsText: return `NOT(ISERROR(SEARCH("${aText}",${aPos})))`;
+    case ScConditionMode.NotContainsText: return `ISERROR(SEARCH("${aText}",${aPos}))`;
+  }
+  return '';
+}
+
+/** XclExpCFImpl::SaveXml: one cfRule. */
+function SaveCFXml(rDoc: ScDocument, rFormatEntry: ScCondFormatEntry, nPriority: number, aOrigin: ScAddress, nDxfId: number): string {
+  const eOperation = rFormatEntry.GetOperation();
+  const bAboveAverage = eOperation === ScConditionMode.AboveAverage || eOperation === ScConditionMode.AboveEqualAverage;
+  const bEqualAverage = eOperation === ScConditionMode.AboveEqualAverage || eOperation === ScConditionMode.BelowEqualAverage;
+  const bBottom = eOperation === ScConditionMode.Bottom10 || eOperation === ScConditionMode.BottomPercent;
+  const bPercent = eOperation === ScConditionMode.TopPercent || eOperation === ScConditionMode.BottomPercent;
+  let aRank = '0';
+  // position and formula grammar are not important, we only store a number there
+  if (IsTopBottomRule(eOperation)) aRank = rFormatEntry.GetExpression(new ScAddress(0, 0, 0), 0);
+  let aText = '';
+  if (IsTextRule(eOperation)) {
+    // we need to write the text without quotes: the string from the token array
+    const pTokenArray = rFormatEntry.CreateFlatCopiedTokenArray(0);
+    const t = pTokenArray.GetArray()[0];
+    if (t) aText = t.GetType() === svDouble ? GetInputLineString(t.GetDouble(), 'General', 'en-US') : t.GetString();
+  }
+  const { pRet, bFrmla2 } = GetOperatorString(eOperation);
+  const ToPsz10 = (b: boolean) => (b ? '1' : '0');
+  let xml = `<cfRule type="${GetTypeString(eOperation)}" priority="${nPriority + 1}"${pRet ? ` operator="${pRet}"` : ''}`
+    + ` aboveAverage="${ToPsz10(bAboveAverage)}" equalAverage="${ToPsz10(bEqualAverage)}" bottom="${ToPsz10(bBottom)}" percent="${ToPsz10(bPercent)}"`
+    + ` rank="${escapeXml(aRank)}" text="${escapeXml(aText)}" dxfId="${nDxfId}">`;
+  // Set correct tab for maOrigin from GetValidSrcPos() of the format-entry.
+  const aSrcPos = rFormatEntry.GetSrcPos();
+  if (RequiresFixedFormula(eOperation)) {
+    xml += `<formula>${escapeXml(GetFixedFormula(eOperation, aOrigin, aText))}</formula>`;
+  } else if (RequiresFormula(eOperation)) {
+    xml += `<formula>${escapeXml(rFormatEntry.GetExpression(aSrcPos, 0, FormulaGrammar.GRAM_OOXML))}</formula>`;
+    if (bFrmla2) xml += `<formula>${escapeXml(rFormatEntry.GetExpression(aSrcPos, 1, FormulaGrammar.GRAM_OOXML))}</formula>`;
+  }
+  return xml + '</cfRule>';
+}
+
+/** XclExpCondFormatBuffer::SaveXml: the conditionalFormatting elements of a sheet (XclExpCondfmt). */
+export function SaveCondFormatsXml(rDoc: ScDocument, nTab: number, GetDxfId: (rStyleName: string) => number): string {
+  const pCondFmtList = rDoc.GetCondFormList(nTab);
+  if (!pCondFmtList) return '';
+  let xml = '';
+  let rIndex = 0;
+  for (const rCondFormat of pCondFmtList) {
+    const aScRanges = rCondFormat.GetRange();
+    if (!aScRanges.size()) continue;
+    const aOrigin = aScRanges.Combine().aStart;
+    let aCFList = '';
+    for (let nIndex = 0; nIndex < rCondFormat.size(); ++nIndex) {
+      const pFormatEntry = rCondFormat.GetEntry(nIndex);
+      if (pFormatEntry) aCFList += SaveCFXml(rDoc, pFormatEntry, ++rIndex, aOrigin, GetDxfId(pFormatEntry.GetStyle()));
+    }
+    // IsValidForXml
+    if (!aCFList) continue;
+    const msSeqRef = aScRanges.Format(rDoc, ScRefFlags.VALID, FormulaGrammar.CONV_XL_OOX, ' ', true);
+    xml += `<conditionalFormatting sqref="${msSeqRef}">${aCFList}</conditionalFormatting>`;
+  }
+  return xml;
 }

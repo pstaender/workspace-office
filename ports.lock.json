@@ -635,6 +635,11 @@
     "src/lo/sc/source/filter/oox/addressconverter.ts": {
       "sc/source/filter/oox/addressconverter.cxx": "35e7ee9c5da281ad5247e109e2198fcddc516e10"
     },
+    "src/lo/sc/source/filter/oox/condformatbuffer.ts": {
+      "sc/source/filter/oox/condformatbuffer.cxx": "20426cc4393f16d0d6b9f71de6b6044fce68ab17",
+      "sc/source/filter/oox/condformatcontext.cxx": "6f3f988d8abe99425f2810e599603126b6a5b4af",
+      "sc/source/filter/oox/extlstcontext.cxx": "b75bd8fad4a40f906d1f7ef5b4f0ed862cda7ad4"
+    },
     "src/lo/sc/source/filter/oox/defnamesbuffer.ts": {
       "sc/source/filter/oox/defnamesbuffer.cxx": "7b2ebe3edd9345f0dc09a07fd588384b7d97befc"
     },
