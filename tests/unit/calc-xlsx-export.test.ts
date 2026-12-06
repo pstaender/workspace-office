@@ -189,6 +189,23 @@ describe('XLSX export (subsequent_export_test)', () => {
     expect(rows).toEqual(['1 12.8 false false', '2 12.8 false false', '3 22.7 false true', '4 22.7 false true', '5 12.8 false false']);
   });
 
+  it('keeps manual page breaks (XclExpPageBreaks, WorksheetFragment::importBrk)', async () => {
+    const sh = new ScDocShell();
+    const doc = sh.GetDocument();
+    doc.SetValue(0, 0, 0, 1);
+    doc.SetRowBreak(10, 0, false, true);
+    doc.SetRowBreak(25, 0, false, true);
+    doc.SetColBreak(3, 0, false, true);
+    const xlsx = await ExportXLSX(sh);
+    const sheet = await part(xlsx, 'xl/worksheets/sheet1.xml');
+    expect(sheet).toContain('<rowBreaks count="2" manualBreakCount="2"><brk id="10" man="true" max="16383" min="0"/><brk id="25" man="true" max="16383" min="0"/></rowBreaks>');
+    expect(sheet).toContain('<colBreaks count="1" manualBreakCount="1"><brk id="3" man="true" max="65535" min="0"/></colBreaks>');
+    const { doc: sh2, lost } = await ImportXLSX(xlsx);
+    expect(lost).toEqual([]);
+    expect(sh2.GetDocument().GetAllRowBreaks(0, false, true)).toEqual([10, 25]);
+    expect(sh2.GetDocument().GetAllColBreaks(0, false, true)).toEqual([3]);
+  });
+
   it('keeps an imported document lossless (values, formulas, formats, page and view settings)', async () => {
     const src = new Uint8Array(readFileSync(new URL('xlsx/universal-content.xlsx', DATA)));
     const r1 = await ImportXLSX(src);

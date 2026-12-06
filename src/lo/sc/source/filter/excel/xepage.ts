@@ -3,9 +3,9 @@
 // @upstream sc/source/filter/excel/xehelper.cxx partial
 // @upstream sc/source/filter/excel/xlpage.cxx partial
 // XclExpPageSettings: the page style of a sheet as printOptions, pageMargins, pageSetup and
-// headerFooter, with XclExpHFConverter (xehelper.cxx) for the header and footer codes (&L &C &R,
+// headerFooter and the manual page breaks (XclExpPageBreaks), with XclExpHFConverter (xehelper.cxx) for the header and footer codes (&L &C &R,
 // fields as &P &N &D &T &A &F, font name and style, size, underline, colour, strikeout, super- and
-// subscript). Reduced: page breaks and the background graphic are not written; the paper size is
+// subscript). Reduced: the background graphic is not written; the paper size is
 // matched with msfilter's table (getMSPaperSizeIndex) and written as width and height when no
 // Excel paper fits; a font style is written whenever bold or italic change (upstream needs the
 // font list for that); the first page number is written whenever it is set.
@@ -140,6 +140,15 @@ export class XclExpHFConverter {
 const hfOf = (it: ScPageHFItem) => [it.pLeftArea, it.pCenterArea, it.pRightArea] as const;
 
 /** XclExpPageSettings::SaveXml: the page setup elements of a sheet, and fitToPage for sheetPr. */
+/** XclExpPageBreaks::SaveXml */
+function XclExpPageBreaksXml(sElement: string, rPageBreaks: number[], nMaxPos: number): string {
+  if (!rPageBreaks.length) return '';
+  const sNumPageBreaks = String(rPageBreaks.length);
+  return `<${sElement} count="${sNumPageBreaks}" manualBreakCount="${sNumPageBreaks}">`
+    + rPageBreaks.map((n) => `<brk id="${n}" man="true" max="${nMaxPos}" min="0"/>`).join('')
+    + `</${sElement}>`;
+}
+
 export function SavePageSettingsXml(rDoc: ScDocument, nTab: number, rDefFontName: string, nDefFontHeight: number): { xml: string; bFitToPages: boolean } {
   const pStyle = rDoc.GetStyleSheetPool().Find(rDoc.GetPageStyle(nTab), SfxStyleFamily.Page);
   const get = <K extends keyof ScItems>(k: K): ScItems[K] => (pStyle ? pStyle.GetItem(k) : SC_POOL_DEFAULTS[k]);
@@ -233,5 +242,19 @@ export function SavePageSettingsXml(rDoc: ScDocument, nTab: number, rDefFontName
   if (mbUseEvenHF) xml += el('evenHeader', hf.headerEven) + el('evenFooter', hf.footerEven);
   if (mbUseFirstHF) xml += el('firstHeader', hf.headerFirst) + el('firstFooter', hf.footerFirst);
   xml += '</headerFooter>';
+
+  // *** page breaks ***
+  const nMaxRow = 0xffff;
+  const maHorPageBreaks: number[] = [];
+  for (const nRow of rDoc.GetAllRowBreaks(nTab, false, true)) {
+    if (nRow > nMaxRow) break;
+    maHorPageBreaks.push(nRow);
+  }
+  // Excel allows only up to 1026 page breaks.  Trim any excess page breaks.
+  maHorPageBreaks.splice(1026);
+  const maVerPageBreaks = rDoc.GetAllColBreaks(nTab, false, true);
+  // XclExpPageBreaks (the maximum is GetXclMaxPos's column, and its row as a sal_uInt16)
+  xml += XclExpPageBreaksXml('rowBreaks', maHorPageBreaks, rDoc.MaxCol() & 0xffff);
+  xml += XclExpPageBreaksXml('colBreaks', maVerPageBreaks, rDoc.MaxRow() & 0xffff);
   return { xml, bFitToPages: mbFitToPages };
 }

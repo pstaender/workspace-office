@@ -12,7 +12,7 @@
 // custom heights), the cells of sheetData (numbers, shared and inline strings, rich text,
 // booleans and errors as formulas as upstream, ISO dates, formulas with their cached results,
 // shared formulas, array formulas), the cell, row and column formats (XFs), merged cells,
-// hyperlinks, cell notes (comments part, shown state from the VML drawing), sheet protection
+// hyperlinks, manual page breaks, cell notes (comments part, shown state from the VML drawing), sheet protection
 // (with its password hashes, options and protected ranges) and the page settings. Reduced: the formula buffer keeps formula strings
 // (compiled in the OOXML grammar) instead of token sequences; cached error results are
 // recalculated; boolean cells and boolean formula results without a number format get the
@@ -151,6 +151,17 @@ export class WorksheetFragment {
 
   private lose(s: string): void { this.mrCtx.lost.add(s); }
 
+  /** importBrk with WorksheetGlobals::setPageBreak (PageBreakModel; IsStartOfNewPage: a manual break). */
+  private importBrk(rAttribs: AttributeList, bRowBreak: boolean): void {
+    const mnColRow = rAttribs.getInteger('id', 0);
+    const mbManual = rAttribs.getBool('man', false);
+    if (mbManual && mnColRow > 0) {
+      const rDoc = this.mrCtx.doc;
+      if (bRowBreak) { if (mnColRow <= rDoc.MaxRow()) rDoc.SetRowBreak(mnColRow, this.mnTab, false, true); }
+      else if (mnColRow <= rDoc.MaxCol()) rDoc.SetColBreak(mnColRow, this.mnTab, false, true);
+    }
+  }
+
   /** initializeWorksheetImport: the default cell style for unused cells (created with the
       attributes of Excel's Normal style; Calc's default pattern uses "Default" already). */
   initializeImport(): void {
@@ -209,7 +220,7 @@ export class WorksheetFragment {
           this.maPageSett.importHeaderFooter(a);
           for (const c of kids(e)) this.maPageSett.importHeaderFooterCharacters(textOf(c), ln(c));
           break;
-        case 'rowBreaks': case 'colBreaks': if (kids(e, 'brk').length) this.lose('Manual page breaks'); break;
+        case 'rowBreaks': case 'colBreaks': for (const b of kids(e, 'brk')) this.importBrk(attrs(b), ln(e) === 'rowBreaks'); break;
         case 'ignoredErrors': break;
         case 'cellWatches': this.lose('Cell watches'); break;
         case 'smartTags': break;
