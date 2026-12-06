@@ -175,6 +175,20 @@ describe('XLSX export (subsequent_export_test)', () => {
     expect(cols.every((c) => c.includes('customWidth="true"'))).toBe(true);
   });
 
+  it('writes the most common row height and visibility as the default (XclExpRowBuffer::Finalize)', async () => {
+    // compared with LibreOffice's own XLSX of the same sheet: B2 = 5, rows 3-4 400 twips high, rows 6 to the end hidden
+    const sh = new ScDocShell();
+    const doc = sh.GetDocument();
+    doc.SetValue(1, 1, 0, 5);
+    doc.SetRowHeightRange(2, 3, 0, 454);
+    doc.SetManualHeight(2, 3, 0, true);
+    doc.SetRowHidden(5, doc.MaxRow(), 0, true);
+    const sheet = await part(await ExportXLSX(sh), 'xl/worksheets/sheet1.xml');
+    expect(/<sheetFormatPr [^>]*>/.exec(sheet)![0]).toContain('defaultRowHeight="12.8" customHeight="false" zeroHeight="true"');
+    const rows = [...sheet.matchAll(/<row r="(\d+)"[^>]* ht="([^"]*)" hidden="(\w+)" customHeight="(\w+)"/g)].map((m) => m.slice(1).join(' '));
+    expect(rows).toEqual(['1 12.8 false false', '2 12.8 false false', '3 22.7 false true', '4 22.7 false true', '5 12.8 false false']);
+  });
+
   it('keeps an imported document lossless (values, formulas, formats, page and view settings)', async () => {
     const src = new Uint8Array(readFileSync(new URL('xlsx/universal-content.xlsx', DATA)));
     const r1 = await ImportXLSX(src);
