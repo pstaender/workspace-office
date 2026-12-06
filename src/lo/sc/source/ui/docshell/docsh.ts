@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 // @upstream sc/source/ui/inc/docsh.hxx reduced
+// @upstream sc/source/ui/docshell/docsh.cxx partial
 // @upstream sc/source/ui/docshell/docsh3.cxx reduced
 // @upstream sc/source/ui/docshell/docsh4.cxx partial
 // @upstream sc/source/ui/docshell/docsh5.cxx partial
@@ -198,6 +199,12 @@ export class ScDocShell {
     // SfxObjectShell::SetModified, which broadcasts the change.
     this.m_bIsModified = false;
     this.SetModified();
+  }
+
+  /** SetDrawModified: the drawing objects changed: the document is modified (no recalculation) and, without SfxBindings, the grid repaints. */
+  SetDrawModified(): void {
+    this.SetModified();
+    this.PostPaintGridAll();
   }
 
   /** ErrorMessage: remembered for the UI instead of a message box. */

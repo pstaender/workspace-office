@@ -19,7 +19,8 @@
 // BOOLEAN format (the port shows a formula's result type through the cell format only); a row
 // format is applied to the used columns only (beyond them it is reported); the outline groups of
 // rows and columns are made on the outline array directly (groupColumnsOrRows, upstream through
-// XSheetOutline); conditional formatting, data validation, autofilters, tables, drawings, charts, controls,
+// XSheetOutline); the drawing part is read by DrawingFragment; conditional formatting, data
+// validation, autofilters, tables, charts, controls,
 // sparklines and other unsupported parts are reported through `lost`; the BIFF12 records are not
 // read.
 import { FormulaGrammar } from '../../../../include/formula/grammar.ts';
@@ -41,6 +42,8 @@ import { RichString, type SharedStringsBuffer } from './richstring.ts';
 import { attrs, kid, kids, ln, XlsColor, type StylesBuffer } from './stylesbuffer.ts';
 import { Unit, type UnitConverter } from './unitconverter.ts';
 import { SheetViewSettings, type ViewSettings } from './viewsettings.ts';
+import { ImportDrawingFragment } from './drawingfragment.ts';
+import type { ThemeColors } from '../../../../oox/source/drawingml/color.ts';
 
 /** The services a worksheet import uses (WorkbookHelper's getters). */
 export interface WorkbookContext {
@@ -60,6 +63,10 @@ export interface WorkbookContext {
   rels(part: string): Map<string, { type: string; target: string; external: boolean }>;
   /** Calc sheet names by the names in the file (for hyperlink locations). */
   sheetNames: string[];
+  /** The bytes of a package part (pictures). */
+  bytes(path: string): Uint8Array | undefined;
+  /** The theme's colours (drawing objects). */
+  theme: ThemeColors;
 }
 
 interface ColumnModel { mnFirst: number; mnLast: number; mfWidth: number; mnXfId: number; mnLevel: number; mbHidden: boolean; mbCollapsed: boolean }
@@ -266,16 +273,22 @@ export class WorksheetFragment {
     }
   }
 
+  /** The drawing part, read when the columns and rows have their sizes (finalizeDrawingImport). */
+  private maDrawingPath: string | undefined;
   private importDrawing(aTarget: string | undefined): void {
+    this.maDrawingPath = aTarget;
+  }
+
+  /** WorksheetHelper::finalizeDrawingImport: the drawing part's shapes (DrawingFragment). */
+  private finalizeDrawingImport(): void {
+    const aTarget = this.maDrawingPath;
     if (!aTarget) return;
-    let bChart = false, bOther = false;
-    for (const [, rel] of this.mrCtx.rels(aTarget)) {
-      if (/\/chart$/.test(rel.type)) bChart = true;
-      else bOther = true;
-    }
-    const x = this.mrCtx.text(aTarget) ?? '';
-    if (bChart) this.lose('Charts');
-    if (bOther || /<xdr:sp\b|<xdr:cxnSp\b|<xdr:pic\b|<xdr:grpSp\b/.test(x.replace(/<xdr:graphicFrame[\s\S]*?<\/xdr:graphicFrame>/g, ''))) this.lose('Images and drawing objects');
+    const root = this.mrCtx.xml(aTarget);
+    const wsDr = root ? childElements(root)[0] : undefined;
+    if (!wsDr) return;
+    ImportDrawingFragment({
+      doc: this.mrCtx.doc, nTab: this.mnTab, theme: this.mrCtx.theme, bytes: (p) => this.mrCtx.bytes(p), rels: this.mrCtx.rels(aTarget), lost: this.mrCtx.lost,
+    }, wsDr);
   }
 
   private importSheetFormatPr(rAttribs: AttributeList): void {
@@ -569,6 +582,7 @@ export class WorksheetFragment {
     this.convertColumns();
     this.convertRows();
     this.finalizeSheetProtection();
+    this.finalizeDrawingImport();
   }
 
   // worksheetsettings.cxx

@@ -84,16 +84,21 @@ spelling (automatic spell checking with the misspelled words marked in the cells
 right-click, Tools > Spelling through the sheet or the selection), with Writer's dictionaries and user dictionary;
 rich text in cells (bold, italic, underline, strikeout, colour, font, size, superscript and subscript for part of the
 text, kept when the text is edited) and hyperlinks (Insert > Hyperlink, edit, remove, copy and open them, Ctrl+click,
-links to cells and named ranges), in ODS and XLSX.
+links to cells and named ranges), in ODS and XLSX;
+images and drawing objects (Insert > Image, the basic, arrow, symbol, star, callout and flowchart shapes, lines;
+moving and resizing them with the mouse or the arrow keys, anchoring to the page, the cell or the cell resizing with it,
+arrange, flip, the background layer, line and fill colour, line width and style; cell anchored objects follow inserted
+and deleted rows and columns), shown, printed and exported as PDF, in ODS and XLSX.
 
 | Calc: not ported yet | |
 | --- | --- |
 | Protection | the Retype Password dialog: a sheet protected in Excel with a SHA-512 password keeps its password in XLSX, but is saved to ODS (also the copy kept in the browser) protected without a password; Excel's protected ranges with their own passwords do not move when rows or columns are inserted |
-| Files | the Text Import dialog; printing notes pages, the PDF export's options and embedded fonts; in XLSX, content the model lacks (charts, images, conditional formatting, validation, AutoFilter, pivot tables, tables, macros) is reported and left out |
+| Files | the Text Import dialog; printing notes pages, the PDF export's options and embedded fonts; in XLSX, content the model lacks (charts, conditional formatting, validation, AutoFilter, pivot tables, tables, macros) is reported and left out |
 | Cells | Rotated and stacked text, shrink to fit, the HYPERLINK function, Format > Character for part of a cell's text; moving, resizing and formatting comment captions; in validity, macros on errors; in conditional formatting, colour scales, data bars, icon sets and date conditions (reported as lost when a file has them) and the easy-condition submenu |
 | Data | Pivot tables (and their grouping through Group and Show Details), Data > More Filters > Advanced Filter, filtering by colour and the date tree in the AutoFilter, Refresh Range (RepeatDB), the output of a filter elsewhere keeping the formats and sizing the range, sort and import settings of database ranges in ODS |
 | Sheet | Define Label Range (and labels in formulas), Insert External Data, Sheet Events (macros); Insert Sheet from File cannot link the sheets to the file; Fill Sheets without its operations and Skip empty cells |
-| View | Split windows that are not frozen, dragging page breaks in the page break view, page break lines in the normal view, print preview, charts and drawing objects, the Navigator and the sidebar, the Function Wizard |
+| View | Split windows that are not frozen, dragging page breaks in the page break view, page break lines in the normal view, print preview, charts, the Navigator and the sidebar, the Function Wizard |
+| Drawing objects | Text editing in shapes (their text is shown, kept and saved), groups, text boxes, form controls, OLE objects, line ends and gradient, hatch or bitmap fills (reported as lost when a file has them), rotating with the mouse, the Position and Size, Line and Area dialogs, the sidebar's properties; in XLSX, rich text in shapes |
 | Formula options | Other separators than Calc's own (the formula syntax can be chosen) |
 | Spelling | Spell checking while a cell is edited (the browser's own applies there), Tools > Thesaurus, Hangul/Hanja and Chinese conversion, the cell language in the status bar |
 

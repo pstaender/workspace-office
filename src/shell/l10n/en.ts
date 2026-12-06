@@ -928,6 +928,7 @@ const en: Catalogue = {
   'app.calc': 'Calc Spreadsheet', 'app.calc.description': 'Tables, calculations, lists: ODS, Excel and CSV',
   // Calc
   "ribbon.newSpreadsheet": "New Spreadsheet",
+  "calc.image.unreadable": "This image could not be read. Calc can insert PNG, JPEG, GIF, WebP, AVIF, SVG, BMP, TIFF, WMF and EMF images.",
   "calc.cantOpen": "{name}: this file type cannot be opened yet.",
   "calc.cellInput": "Cell input",
   "calc.functions": "Functions",

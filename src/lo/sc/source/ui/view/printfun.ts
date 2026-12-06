@@ -12,8 +12,10 @@
 // document twips (nScaleX = nScaleY = 1) under a scale of the zoom (InitModes), where upstream
 // paints in 1/100 mm through aLogicMode, aOffsetMode and aTwipMode. Headers and footers are laid
 // out without an edit engine (HFLayout below: each paragraph is one line of runs in the cell
-// fonts, without wrapping). Left out: notes pages (CountNotePages, PrintNotes), the drawing layer
-// (objects, charts and form controls), the page shadow, background graphics, the preview
+// fonts, without wrapping). The drawing layer's images and shapes are printed
+// (ScOutputData::PrintDrawingLayer) through the grid window's painter, their images through the
+// caller's fnGraphic. Left out: notes pages (CountNotePages, PrintNotes), charts and form
+// controls, the page shadow, background graphics, the preview
 // location data, the printer's page offset, tagged PDF, the print dialog's paper size override
 // and DrawToDev.
 import { ScRange, SCCOL_REPEAT_NONE, SCROW_REPEAT_NONE, type SCCOL, type SCROW, type SCTAB } from '../../../inc/address.ts';
@@ -27,6 +29,9 @@ import type { EditTextObject, EditCharAttribs } from '../../../../editeng/source
 import { cssFont, type FontDesc, type TextMeasurer } from '../../../../vcl/source/outdev/text.ts';
 import type { ScDocument } from '../../core/data/document.ts';
 import { FillInfo } from '../../core/data/fillinfo.ts';
+import { SC_LAYER_BACK, SC_LAYER_HIDDEN, convertMm100ToTwip } from '../../core/data/drwlayer.ts';
+import { SdrObjKind, type SdrGraphic } from '../../../../svx/source/svdraw/svdobj.ts';
+import { PaintSdrObject } from './gridwin4.ts';
 import { CalcFieldValue, ScHeaderFieldData } from '../../core/tool/editutil.ts';
 import type { ScDocShell } from '../docshell/docsh.ts';
 import type { ScPageBreakData } from '../docshell/pagedata.ts';
@@ -1104,6 +1109,8 @@ export class ScPrintFunc {
 
     if (this.aTableParam.bCellContent) aOutputData.DrawBackground();
 
+    this.PrintDrawingLayer(true, nX1, nY1, nX2, nY2, nScrX, nScrY);
+
     if (this.aTableParam.bCellContent) {
       aOutputData.DrawFrame();
       aOutputData.DrawStrings();
@@ -1111,6 +1118,8 @@ export class ScPrintFunc {
     }
 
     if (this.aTableParam.bGrid) aOutputData.DrawGrid(true); // no page breaks
+
+    this.PrintDrawingLayer(false, nX1, nY1, nX2, nY2, nScrX, nScrY);
   }
 
   /** Mirror margins? */
@@ -1422,6 +1431,39 @@ export class ScPrintFunc {
   SetClearFlag(bFlag: boolean): void { this.bClearWin = bFlag; }
   SetUseStyleColor(bFlag: boolean): void { this.bUseStyleColor = bFlag; }
   SetRenderFlag(bFlag: boolean): void { this.bIsRender = bFlag; }
+  /** The images of graphics on the device (an SVG or PDF image reference), null to leave one out. */
+  fnGraphic: ((g: SdrGraphic) => CanvasImageSource | null) | undefined = undefined;
+
+  /**
+   * ScOutputData::PrintDrawingLayer: the objects of a layer (the back layer, or the others but the
+   * hidden one) in the area, clipped to it; graphics with "Objects/Images", shapes with "Drawing
+   * Objects" of the sheet's print options.
+   */
+  private PrintDrawingLayer(bBack: boolean, nX1: SCCOL, nY1: SCROW, nX2: SCCOL, nY2: SCROW, nScrX: number, nScrY: number): void {
+    const rDoc = this.rDoc, nTab = this.nPrintTab;
+    const pPage = rDoc.GetDrawLayer()?.GetPage(nTab);
+    if (!pPage || !pPage.GetObjCount() || !this.pDev) return;
+    rDoc.SetDrawPageSize(nTab);
+    const nOffX = rDoc.GetColOffset(nX1, nTab), nOffY = rDoc.GetRowOffset(nY1, nTab);
+    const nW = rDoc.GetColWidthRange(nX1, nX2, nTab), nH = rDoc.GetRowHeightRange(nY1, nY2, nTab);
+    const ctx = this.pDev;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(nScrX, nScrY, nW * this.nScaleX, nH * this.nScaleY);
+    ctx.clip();
+    for (const pObj of pPage) {
+      if ((pObj.GetLayer() === SC_LAYER_BACK) !== bBack || pObj.GetLayer() === SC_LAYER_HIDDEN || !pObj.IsVisible()) continue;
+      const bGraphic = pObj.GetObjIdentifier() === SdrObjKind.Graphic;
+      if (bGraphic ? !this.aTableParam.bObjects : !this.aTableParam.bDrawings) continue;
+      const r = pObj.GetLogicRect();
+      const x = nScrX + (convertMm100ToTwip(r.Left()) - nOffX) * this.nScaleX, y = nScrY + (convertMm100ToTwip(r.Top()) - nOffY) * this.nScaleY;
+      const w = convertMm100ToTwip(r.GetWidth()) * this.nScaleX, h = convertMm100ToTwip(r.GetHeight()) * this.nScaleY;
+      // only those in the area
+      if (x > nScrX + nW * this.nScaleX || y > nScrY + nH * this.nScaleY || x + w < nScrX || y + h < nScrY) continue;
+      PaintSdrObject(ctx, pObj, x, y, w, h, this.nScaleX, this.pMeasurer, this.fnGraphic);
+    }
+    ctx.restore();
+  }
   /** The device the next DoPrint paints on (a new page of an SVG or PDF). */
   SetDevice(pNewDev: ScRenderContext | null): void { this.pDev = pNewDev; }
 

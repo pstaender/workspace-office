@@ -206,7 +206,7 @@ export async function ImportXLSX(bytes: Uint8Array, bRepairPackage = false): Pro
   const ctx: WorkbookContext = {
     doc: rDoc, docImport, styles: aStyles, strings: aStrings, unitConverter: aUnitConverter,
     addressConverter: new AddressConverter(rDoc.GetSheetLimits()), viewSettings: aViewSettings, lost, bMSODocument,
-    xml, text, rels, sheetNames: aSheetNames,
+    xml, text, rels, sheetNames: aSheetNames, bytes: part, theme: aTheme.maColors,
   };
   const nActive = aViewSettings.getActiveCalcSheet(rDoc.GetTableCount());
   for (const { nTab, part, type } of aSheetParts) {

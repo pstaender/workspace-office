@@ -10,6 +10,46 @@ import { ScMarkType } from '@lo/sc/source/ui/view/viewdata.ts';
 import { PDFExportEnvironment, PrintSVGPages, SVGPrintEnvironment, type PrintPage } from '@shell/print.ts';
 import type { Controller } from './controller.ts';
 import { t } from '@shell/i18n.ts';
+import { BrowserBlob, ImportBitmap } from '@lo/vcl/source/graphic/Manager.ts';
+import type { PDFImage } from '@lo/vcl/source/pdf/pdfwriter_impl.ts';
+import type { SdrGraphic } from '@lo/svx/source/svdraw/svdobj.ts';
+
+/** The graphics of the drawing layers. */
+function DocumentGraphics(c: Controller): SdrGraphic[] {
+  const rDoc = c.sh.GetDocument();
+  const pLayer = rDoc.GetDrawLayer();
+  const out = new Set<SdrGraphic>();
+  for (let nTab = 0; pLayer && nTab < rDoc.GetTableCount(); nTab++) for (const pObj of pLayer.GetPage(nTab) ?? []) if (pObj.mpGraphic) out.add(pObj.mpGraphic);
+  return [...out];
+}
+
+/** The graphics as blob: URLs for the SVG pages' images (revoke them after printing). */
+async function GraphicURLs(c: Controller): Promise<Map<SdrGraphic, string>> {
+  const urls = new Map<SdrGraphic, string>();
+  for (const g of DocumentGraphics(c)) {
+    try { urls.set(g, URL.createObjectURL(await BrowserBlob(g.maData, g.maMimeType))); } catch { /* an image the browser cannot read is left out */ }
+  }
+  return urls;
+}
+
+/** The graphics as the PDF writer's images (their pixels, with the alpha channel). */
+async function GraphicPDFImages(c: Controller): Promise<Map<SdrGraphic, PDFImage>> {
+  const out = new Map<SdrGraphic, PDFImage>();
+  for (const g of DocumentGraphics(c)) {
+    try {
+      const b = await ImportBitmap(g.maData, g.maMimeType);
+      const cv = new OffscreenCanvas(b.width, b.height);
+      const cx = cv.getContext('2d')!;
+      cx.drawImage(b, 0, 0);
+      b.close();
+      const data = cx.getImageData(0, 0, cv.width, cv.height).data;
+      const n = cv.width * cv.height, rgb = new Uint8Array(n * 3), alpha = new Uint8Array(n);
+      for (let i = 0; i < n; i++) { rgb[i * 3] = data[i * 4]!; rgb[i * 3 + 1] = data[i * 4 + 1]!; rgb[i * 3 + 2] = data[i * 4 + 2]!; alpha[i] = data[i * 4 + 3]!; }
+      out.set(g, { width: cv.width, height: cv.height, rgb, alpha });
+    } catch { /* left out */ }
+  }
+  return out;
+}
 
 /** What to print: Calc's print options of the print dialog (ScPrintUIOptions). */
 export interface CalcPrintChoice {
@@ -58,9 +98,11 @@ export async function PrintDocument(c: Controller, choice: CalcPrintChoice): Pro
   if (c.edit) c.commitEdit('none');
   await document.fonts.ready;
   PreparePrint(c);
-  const pages = RenderSVGPages(c, RenderOptions(c, choice));
-  if (!pages.length) { c.setMessage(t('calc.print.nothing')); return; }
-  await PrintSVGPages(pages);
+  const urls = await GraphicURLs(c);
+  const options = { ...RenderOptions(c, choice), fnGraphic: (g: SdrGraphic) => { const href = urls.get(g); return href ? ({ svgHref: href } as unknown as CanvasImageSource) : null; } };
+  const pages = RenderSVGPages(c, options);
+  if (!pages.length) { urls.forEach((u) => URL.revokeObjectURL(u)); c.setMessage(t('calc.print.nothing')); return; }
+  await PrintSVGPages(pages, () => urls.forEach((u) => URL.revokeObjectURL(u)));
 }
 
 /** File > Export as PDF: the pages through the PDF writer. */
@@ -68,7 +110,8 @@ export async function ExportPDF(c: Controller, choice: CalcPrintChoice): Promise
   if (c.edit) c.commitEdit('none');
   await document.fonts.ready;
   PreparePrint(c);
-  const options = RenderOptions(c, choice);
+  const images = await GraphicPDFImages(c);
+  const options = { ...RenderOptions(c, choice), fnGraphic: (g: SdrGraphic) => { const i = images.get(g); return i ? ({ pdfImage: i } as unknown as CanvasImageSource) : null; } };
   const model = new ScModelObj(c.sh);
   const writer = new PDFWriterImpl(PDFExportEnvironment(), c.sh.m_xDocProps.getTitle() || c.name);
   const n = model.getRendererCount(options);

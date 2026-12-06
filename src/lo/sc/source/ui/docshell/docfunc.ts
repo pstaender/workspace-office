@@ -977,6 +977,8 @@ export class ScDocFunc {
       // pRefUndoDoc is filled in InsertCol / InsertRow
 
       pUndoData = new ScRefUndoData(rDoc);
+
+      rDoc.BeginDrawUndo();
     }
 
     // #i8302 : we unmerge overwhelming ranges, before insertion all the actions are put in the same ListAction
@@ -1329,6 +1331,23 @@ export class ScDocFunc {
       pRefUndoDoc.InitUndo(rDoc, 0, nTabCount - 1);
 
       pUndoData = new ScRefUndoData(rDoc);
+
+      rDoc.BeginDrawUndo();
+    }
+
+    switch (eCmd) {
+      case DelCellCmd.CellsUp:
+      case DelCellCmd.CellsLeft:
+        rDoc.DeleteObjectsInArea(nStartCol, nStartRow, nEndCol, nEndRow, aMark, true);
+        break;
+      case DelCellCmd.Rows:
+        rDoc.DeleteObjectsInArea(0, nStartRow, rDoc.MaxCol(), nEndRow, aMark, true);
+        break;
+      case DelCellCmd.Cols:
+        rDoc.DeleteObjectsInArea(nStartCol, 0, nEndCol, rDoc.MaxRow(), aMark, true);
+        break;
+      default:
+        break;
     }
 
     switch (eCmd) {
@@ -1518,6 +1537,8 @@ export class ScDocFunc {
       pUndoDoc.SetTabProtection(nTab, rDoc.GetTabProtection(nTab));
 
       pUndoData = new ScRefUndoData(rDoc);
+
+      rDoc.BeginDrawUndo(); //  DeleteTab creates a SdrUndoDelPage
     }
 
     if (rDoc.DeleteTab(nTab)) {

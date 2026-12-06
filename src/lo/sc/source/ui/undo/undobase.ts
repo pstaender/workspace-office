@@ -6,7 +6,8 @@
 // the row heights afterwards), ScMoveUndo (an action that moved cells: restores the formulas
 // whose references changed, from its reference undo document) and ScUndoWrapper. Left out: the
 // view (cursor, selection and sheet switching after undo, ShowTable, ShowBlock and
-// SetViewMarkData only check the paint lock), the drawing layer undo, the detective undo, the
+// SetViewMarkData only check the paint lock), the drawing layer undo of other than ScMoveUndo (the
+// draw undo of ScMoveUndo keeps snapshots of the pages, see ScDrawLayer), the detective undo, the
 // view shell ids.
 import type { ScRange, SCTAB } from '../../../inc/address.ts';
 import { InsertDeleteFlags } from '../../../inc/global.ts';
@@ -22,6 +23,7 @@ import { ScMF } from '../../../inc/scitems.ts';
 import { ScQueryParam } from '../../../inc/queryparam.ts';
 import { ScSortParam } from '../../../inc/sortparam.ts';
 import { ScSubTotalParam } from '../../../inc/subtotalparam.ts';
+import type { ScDrawUndoSnapshot } from '../../core/data/drwlayer.ts';
 
 export class ScSimpleUndo extends SfxUndoAction {
   protected rDocShell: ScDocShell;
@@ -164,6 +166,8 @@ export class ScMultiBlockUndo extends ScSimpleUndo {
 export class ScMoveUndo extends ScSimpleUndo {
   protected pRefUndoDoc: ScDocument | null;
   protected pRefUndoData: ScRefUndoData | null;
+  /** The drawing layer's changes (GetSdrUndoAction: the recording begun with BeginDrawUndo). */
+  protected pDrawUndo: ScDrawUndoSnapshot | null;
 
   constructor(rDocSh: ScDocShell, pRefDoc: ScDocument | null, pRefData: ScRefUndoData | null) {
     super(rDocSh);
@@ -171,6 +175,7 @@ export class ScMoveUndo extends ScSimpleUndo {
     this.pRefUndoData = pRefData;
     const rDoc = this.rDocShell.GetDocument();
     if (this.pRefUndoData) this.pRefUndoData.DeleteUnchanged(rDoc);
+    this.pDrawUndo = rDoc.GetDrawLayer()?.GetCalcUndo() ?? null;
   }
 
   private UndoRef(): void {
@@ -189,8 +194,16 @@ export class ScMoveUndo extends ScSimpleUndo {
   }
 
   protected override EndUndo(): void {
+    const pLayer = this.rDocShell.GetDocument().GetDrawLayer();
+    if (this.pDrawUndo && pLayer) this.pDrawUndo.Undo(pLayer); // must also be called when pointer is null
     if (this.pRefUndoDoc) this.UndoRef();
     super.EndUndo();
+  }
+
+  protected override EndRedo(): void {
+    const pLayer = this.rDocShell.GetDocument().GetDrawLayer();
+    if (this.pDrawUndo && pLayer) this.pDrawUndo.Redo(pLayer);
+    super.EndRedo();
   }
 }
 

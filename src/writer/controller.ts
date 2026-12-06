@@ -17,8 +17,8 @@ import { SwDoc, type SwChangeRange, type SwFlyClip, type SwViewData } from '@lo/
 import { CH_TXTATR_BREAKWORD } from '@lo/sw/inc/hintids.ts';
 import { SwWrtShell } from '@lo/sw/source/uibase/wrtsh/wrtsh.ts';
 import { CanvasTextMeasurer, GetFontStacksGeneration, SetFontFamilies, cssFont } from '@lo/vcl/source/outdev/text.ts';
-import { GetPrefSize, GraphicManager, ImportBitmap, SetSvgDecoder } from '@lo/vcl/source/graphic/Manager.ts';
-import { IsEMF, IsWMF } from '@lo/vcl/source/filter/wmf/wmf.ts';
+import { GetPrefSize, GraphicManager, ImportBitmap } from '@lo/vcl/source/graphic/Manager.ts';
+import { graphicMime, IMAGE_ACCEPT } from '@shell/graphics.ts';
 import { ExecuteGrfFilter, GrfFilterTable } from '@lo/svx/source/dialog/grfflt.ts';
 import { ExportODT, ImportODT, type ImportResult } from '@lo/sw/source/filter/xml/odt.ts';
 import { DateTimeNow } from '@lo/sfx2/source/doc/SfxDocumentMetaData.ts';
@@ -91,26 +91,6 @@ export const WRITER: AppDescription = {
   ],
   openAccept: '.odt,.ott,.docx,.dotx,.doc,.dot,.txt,.md,.markdown,.html,.htm,.xhtml',
 };
-
-/** The graphic's mime type: the file's, or WMF and EMF by their header (browsers do not name them alike). */
-const graphicMime = (data: Uint8Array, type: string): string => (IsWMF(data) ? 'image/x-wmf' : IsEMF(data) ? 'image/x-emf' : type || 'image/png');
-
-// createImageBitmap does not decode SVG in every browser (graphics in SVG, and WMF and EMF drawn
-// as SVG): an image element decodes it, drawn on a canvas of the requested size.
-SetSvgDecoder(async (svg, width, height) => {
-  const url = URL.createObjectURL(svg);
-  try {
-    const img = new Image();
-    img.src = url;
-    await img.decode();
-    const w = width ?? (img.naturalWidth || 300), h = height ?? (img.naturalHeight || 150);
-    const cv = new OffscreenCanvas(w, h);
-    cv.getContext('2d')!.drawImage(img, 0, 0, w, h);
-    return cv.transferToImageBitmap();
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-});
 
 /** The font names a document uses: in its defaults, styles and text (for the font list). */
 function documentFontsOf(doc: SwDoc): Set<string> {
@@ -1125,7 +1105,7 @@ export class Controller extends AppController<SwDoc, Exclude<DialogId, null>, Vi
   insertImageFromDisk(): void {
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = 'image/png,image/jpeg,image/gif,image/webp,image/avif,image/svg+xml,image/bmp,image/tiff,.tif,.tiff,.wmf,.emf';
+    input.accept = IMAGE_ACCEPT;
     input.onchange = () => { if (input.files?.[0]) void this.insertImageFile(input.files[0]); };
     input.click();
   }
@@ -1141,7 +1121,7 @@ export class Controller extends AppController<SwDoc, Exclude<DialogId, null>, Vi
   replaceImageFromDisk(): void {
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = 'image/png,image/jpeg,image/gif,image/webp,image/avif,image/svg+xml,image/bmp,image/tiff,.tif,.tiff,.wmf,.emf';
+    input.accept = IMAGE_ACCEPT;
     input.onchange = async () => {
       const file = input.files?.[0];
       if (!file) return;

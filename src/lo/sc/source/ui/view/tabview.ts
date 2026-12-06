@@ -13,9 +13,10 @@
 // selection or the visible area changed (CursorPosChanged, SelectionChanged, the paint calls).
 // Sheet protection's options to select locked or unlocked cells apply when moving the cursor; left
 // out: the same for extending the selection (moveCursorByProtRule), split windows that are
-// not frozen (SC_SPLIT_NORMAL), the LibreOfficeKit paths, drawing objects, the hint windows of
+// not frozen (SC_SPLIT_NORMAL), the LibreOfficeKit paths, the hint windows of
 // validation and the auto-fill mark's position caches. The page break preview keeps its page break
-// data (UpdatePageBreakData); the grid window paints it.
+// data (UpdatePageBreakData); the grid window paints it. The drawing objects' view (pDrawView,
+// MakeDrawView) drops its marks when the sheet changes.
 import { ScRange, type SCCOL, type SCROW, type SCTAB } from '../../../inc/address.ts';
 import { HasAttrFlags, ScDirection, ScMoveDirection } from '../../../inc/global.ts';
 import { ScTableProtectionOption } from '../../../inc/tabprotection.ts';
@@ -25,6 +26,7 @@ import type { ScDocument } from '../../core/data/document.ts';
 import type { ScDocShell } from '../docshell/docsh.ts';
 import { ScPageBreakData } from '../docshell/pagedata.ts';
 import { ScPrintFunc } from './printfun.ts';
+import { ScDrawView } from './drawview.ts';
 import {
   SC_SPLIT_BOTTOM, SC_SPLIT_BOTTOMLEFT, SC_SPLIT_BOTTOMRIGHT, SC_SPLIT_LEFT, SC_SPLIT_RIGHT, SC_SPLIT_TOP, SC_SPLIT_TOPLEFT, SC_SPLIT_TOPRIGHT,
   ScFollowMode, ScRefType, ScSplitMode, ScViewData, WhichH, WhichV, type ScHSplitPos, type ScSplitPos, type ScVSplitPos,
@@ -181,6 +183,10 @@ export class ScTabView {
   }
 
   GetViewData(): ScViewData { return this.aViewData; }
+
+  private pDrawView: ScDrawView | null = null;
+  /** The drawing objects' view (made on first use, MakeDrawView). */
+  GetScDrawView(): ScDrawView { return (this.pDrawView ??= new ScDrawView(this.aViewData)); }
 
   AddListener(l: ScTabViewListener): () => void {
     this.maListeners.push(l);
@@ -1340,6 +1346,7 @@ export class ScTabView {
     }
 
     this.DoneBlockMode();
+    this.pDrawView?.UnmarkAll(); // the page shown changes (HideSdrPage, ShowSdrPage)
     this.aViewData.SetTabNo(nTab);
     const rMark = this.aViewData.GetMarkData();
     if (bExtendSelection) rMark.SelectTable(nTab, true);

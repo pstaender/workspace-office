@@ -925,6 +925,7 @@ const de: Catalogue = {
   'app.calc': 'Calc-Tabelle', 'app.calc.description': 'Tabellen, Berechnungen, Listen: ODS, Excel und CSV',
   // Calc
   "ribbon.newSpreadsheet": "Neue Tabelle",
+  "calc.image.unreadable": "Dieses Bild konnte nicht gelesen werden. Calc kann PNG-, JPEG-, GIF-, WebP-, AVIF-, SVG-, BMP-, TIFF-, WMF- und EMF-Bilder einfügen.",
   "calc.cantOpen": "{name}: dieser Dateityp kann noch nicht geöffnet werden.",
   "calc.cellInput": "Zelleingabe",
   "calc.functions": "Funktionen",

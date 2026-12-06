@@ -4,10 +4,10 @@
 // XclExpXmlStream::exportDocument: the XLSX package. ExcDocument::WriteXml writes the workbook
 // (workbookPr, bookViews, sheets, definedNames, calcPr), the styles and shared strings, and for
 // every sheet ExcTable::WriteXml's worksheet part with its relations (hyperlinks, comments and
-// their VML drawing); the document properties go through oox's XmlFilterBase. Reduced: no theme,
-// drawings, charts, pivot tables, external links, autofilters, conditional formatting or data
-// validation (none of them is in the model); the template and macro-enabled variants are not
-// written.
+// their VML drawing, the drawing part of its objects with their media); the document properties go
+// through oox's XmlFilterBase. Reduced: no theme, charts, pivot tables, external links,
+// autofilters, conditional formatting or data validation (none of them is in the model); the
+// template and macro-enabled variants are not written.
 import { escapeXml } from '../../../../xmloff/source/core/xmlparse.ts';
 import { encodeXString } from '../../../../oox/source/helper/attributelist.ts';
 import { writeZip, type ZipEntry } from '../../../../package/source/zipapi/zip.ts';
@@ -17,7 +17,7 @@ import type { ScDocShell } from '../../ui/docshell/docsh.ts';
 import type { ScViewSettings } from '../xml/ods.ts';
 import { SaveDefinedNamesXml } from './xename.ts';
 import { SaveSheetProtectionXml, SaveWorkbookProtectionXml } from './excrecds.ts';
-import { SaveCommentsVml, SaveCommentsXml } from './xeescher.ts';
+import { SaveCommentsVml, SaveCommentsXml, SaveDrawingXml } from './xeescher.ts';
 import { XclExpSst } from './xecontent.ts';
 import { SavePageSettingsXml } from './xepage.ts';
 import { XclExpXFBuffer } from './xestyle.ts';
@@ -56,15 +56,40 @@ export async function ExportXLSX(sh: ScDocShell, viewSettings?: ScViewSettings):
   const wbRels: { id: string; type: string; target: string }[] = [];
   let sheetsXml = '';
   let nDrawing = 0;
+  // the media of the drawing parts (XclExpImgData): one part per picture, shared by equal graphics
+  const aMedia = new Map<Uint8Array, string>();
+  const aMediaExts = new Map<string, string>();
+  let nDrawingPart = 0;
   for (let nTab = 0; nTab < nTabs; nTab++) {
     const aName = aNames[nTab]!;
     const sheetRels: { id: string; type: string; target: string; external?: boolean }[] = [];
     const page = SavePageSettingsXml(rDoc, nTab, rXF.maDefFontName, rXF.mnDefFontHeight);
+    // the drawing part of the sheet's objects
+    const drawingRels: { id: string; type: string; target: string }[] = [];
+    const drawingXml = SaveDrawingXml(rDoc, nTab, (m) => {
+      let path = aMedia.get(m.aData);
+      if (!path) {
+        path = `xl/media/image${aMedia.size + 1}.${m.aExt}`;
+        aMedia.set(m.aData, path);
+        aMediaExts.set(m.aExt, m.aMime);
+        files.push({ name: path, data: m.aData });
+      }
+      const id = `rId${drawingRels.length + 1}`;
+      drawingRels.push({ id, type: `${NS_REL}/image`, target: `../media/${path.slice('xl/media/'.length)}` });
+      return id;
+    });
+    if (drawingXml) {
+      const n = ++nDrawingPart;
+      add(`xl/drawings/drawing${n}.xml`, drawingXml, 'application/vnd.openxmlformats-officedocument.drawing+xml');
+      if (drawingRels.length) add(`xl/drawings/_rels/drawing${n}.xml.rels`, relsXml(drawingRels));
+      sheetRels.push({ id: 'rIdDrawing', type: `${NS_REL}/drawing`, target: `../drawings/drawing${n}.xml` });
+    }
     const head = {
       sheetPr: SaveSheetPrXml(rDoc.GetTabBgColor(nTab), page.bFitToPages),
       sheetViews: SaveSheetViewXml(viewSettings, aName, nTab === nActive, rDoc.IsLayoutRTL(nTab)),
       afterData: SaveSheetProtectionXml(rDoc, nTab),
       page: page.xml,
+      drawingRel: drawingXml ? 'rIdDrawing' : undefined,
     };
     const res = SaveCellTableXml(rDoc, nTab, rXF, rSst, head, 'rIdVml');
     res.hyperlinkRels.forEach((t, i) => sheetRels.push({ id: `rIdLink${i + 1}`, type: `${NS_REL}/hyperlink`, target: t, external: true }));
@@ -118,6 +143,7 @@ export async function ExportXLSX(sh: ScDocShell, viewSettings?: ScViewSettings):
     + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
     + '<Default Extension="xml" ContentType="application/xml"/>'
     + '<Default Extension="vml" ContentType="application/vnd.openxmlformats-officedocument.vmlDrawing"/>'
+    + [...aMediaExts].map(([e, t]) => `<Default Extension="${e}" ContentType="${t}"/>`).join('')
     + overrides.map(([p, t]) => `<Override PartName="${p}" ContentType="${t}"/>`).join('')
     + '</Types>';
   return writeZip([{ name: '[Content_Types].xml', data: enc.encode(contentTypes) }, ...files]);
