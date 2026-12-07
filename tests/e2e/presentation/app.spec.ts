@@ -212,3 +212,39 @@ test('the menus, context menus and the ribbon render without errors', async ({ p
   }
   expect(errors).toEqual([]);
 });
+
+test('pinch zoom zooms the slide about the pointer, not the page', async ({ page }) => {
+  const errors = await fresh(page);
+  const zoom = () => model<number>(page, 'c.viewZoom()');
+  const box = (await page.getByTestId('slide-canvas').boundingBox())!;
+  const before = await zoom();
+  // a trackpad pinch reaches the page as wheel events with ctrlKey set
+  const [px, py] = [box.x + box.width * 0.25, box.y + box.height * 0.25];
+  await page.mouse.move(px, py);
+  await page.keyboard.down('Control');
+  await page.mouse.wheel(0, -30);
+  await page.keyboard.up('Control');
+  await expect.poll(zoom).toBeGreaterThan(before);
+  expect(await model<boolean>(page, 'c.zoomFit')).toBe(false);
+  // the slide point under the pointer stayed there
+  const after = (await page.getByTestId('slide-canvas').boundingBox())!;
+  expect(Math.abs((px - after.x) / after.width - 0.25)).toBeLessThan(0.02);
+  expect(Math.abs((py - after.y) / after.height - 0.25)).toBeLessThan(0.02);
+
+  // a touch screen's pinch: two fingers moving apart
+  const zoomed = await zoom();
+  await page.getByTestId('slide-view').evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    const touches = (d: number) => [new Touch({ identifier: 1, target: el, clientX: cx - d, clientY: cy }), new Touch({ identifier: 2, target: el, clientX: cx + d, clientY: cy })];
+    const fire = (type: string, d: number) => el.dispatchEvent(new TouchEvent(type, { touches: touches(d), targetTouches: touches(d), changedTouches: touches(d), bubbles: true, cancelable: true }));
+    fire('touchstart', 50);
+    fire('touchmove', 75);
+    fire('touchmove', 100);
+    el.dispatchEvent(new TouchEvent('touchend', { touches: [], bubbles: true }));
+  });
+  await expect.poll(zoom).toBeGreaterThan(zoomed * 1.8);
+  // the browser's own zoom stayed untouched
+  expect(await page.evaluate(() => window.visualViewport?.scale ?? 1)).toBe(1);
+  expect(errors).toEqual([]);
+});

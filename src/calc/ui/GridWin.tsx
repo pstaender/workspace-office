@@ -22,6 +22,7 @@ import { FillDir, ScSizeMode } from '@lo/sc/inc/global.ts';
 import { IsFormulaText } from '@lo/sc/source/ui/app/inputhdl.ts';
 import { useFormulaAssist } from './FormulaAssist.tsx';
 import { isMac } from './labels.ts';
+import { attachPinchZoom } from '@shell/ui/pinchzoom.ts';
 import { commandForKeyEvent } from '@shell/ui/registry.ts';
 import { dispatch } from '../commands.ts';
 import { ContextMenu } from '@shell/ui/Bars.tsx';
@@ -389,15 +390,9 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     inputRef.current?.focus({ preventScroll: true });
     const ro = new ResizeObserver(() => { schedule(); });
     ro.observe(rootRef.current!);
-    // Ctrl+wheel zooms (the browser would zoom the page)
-    const wheel = (e: WheelEvent) => {
-      if (!(e.ctrlKey || e.metaKey)) return;
-      e.preventDefault();
-      c.setZoom(c.view.GetViewData().GetZoomX() * (e.deltaY < 0 ? 1.1 : 1 / 1.1));
-    };
-    const root = rootRef.current!;
-    root.addEventListener('wheel', wheel, { passive: false });
-    return () => { ro.disconnect(); root.removeEventListener('wheel', wheel); };
+    // Pinch zoom (trackpad, touch screen, Ctrl+wheel) zooms the sheet, not the page
+    const detachPinch = attachPinchZoom(rootRef.current!, (factor) => c.setZoom(c.view.GetViewData().GetZoomX() * factor), isMac);
+    return () => { ro.disconnect(); detachPinch(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

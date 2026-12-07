@@ -8,6 +8,8 @@ import { Controller } from '../controller.ts';
 import { dispatch, outlineLevel } from '../commands.ts';
 import { commandForKeyEvent } from '@shell/ui/registry.ts';
 import { ContextMenu } from '@shell/ui/Bars.tsx';
+import { attachPinchZoom } from '@shell/ui/pinchzoom.ts';
+import { isMac } from './labels.ts';
 import { fontStack } from '@lo/vcl/source/outdev/text.ts';
 import { hitObject, paintSlide, paragraphStyle, TEXT_LEFT_DIST, TEXT_LOWER_DIST, TEXT_RIGHT_DIST, TEXT_UPPER_DIST } from '../render.ts';
 import { PresObjKind } from '@lo/sd/inc/pres.ts';
@@ -28,11 +30,26 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
   const editor = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
 
+  /** The slide point (1/100 mm) kept under the pointer or the fingers while pinch zooming, and where it is in the window. */
+  const zoomAnchor = useRef<{ x: number; y: number; clientX: number; clientY: number } | null>(null);
   useEffect(() => {
     const el = wrap.current!;
+    // Pinch zoom (trackpad, touch screen, Ctrl+wheel) zooms the slide about the point under the
+    // pointer or the fingers, not the page
+    const detachPinch = attachPinchZoom(el, (factor, clientX, clientY) => {
+      const cv = canvas.current;
+      if (!cv) return;
+      // several events can arrive before a paint: the first anchor's slide point is kept
+      if (!zoomAnchor.current) {
+        const r = cv.getBoundingClientRect();
+        const s = slideFit(c).scale;
+        zoomAnchor.current = { x: (clientX - r.left) / s, y: (clientY - r.top) / s, clientX, clientY };
+      } else Object.assign(zoomAnchor.current, { clientX, clientY });
+      c.setZoom(c.viewZoom() * factor);
+    }, isMac);
     const ro = new ResizeObserver(() => { c.viewSize = { w: el.clientWidth, h: el.clientHeight }; c.notify(); });
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => { ro.disconnect(); detachPinch(); };
   }, [c]);
 
   useEffect(() => {
@@ -47,6 +64,16 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
   const contentW = Math.max(c.viewSize.w, p.GetWidth() * fit.scale + 2 * Controller.VIEW_MARGIN);
   const contentH = Math.max(c.viewSize.h, p.GetHeight() * fit.scale + 2 * Controller.VIEW_MARGIN);
   const pEdited = c.editedObject();
+
+  // after a pinch zoom, the view scrolls so the anchored slide point is under the pointer again
+  useLayoutEffect(() => {
+    const a = zoomAnchor.current, el = wrap.current;
+    if (!a || !el) return;
+    zoomAnchor.current = null;
+    const r = el.getBoundingClientRect();
+    el.scrollLeft = fit.x + a.x * fit.scale - (a.clientX - r.left);
+    el.scrollTop = fit.y + a.y * fit.scale - (a.clientY - r.top);
+  });
 
   // the slide painted at the device's resolution (through the ref, not state: it runs after every edit)
   useLayoutEffect(() => {

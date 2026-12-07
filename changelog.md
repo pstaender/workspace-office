@@ -7,6 +7,9 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
 
 ### Added
 
+- Pinch zoom in every app (src/shell/ui/pinchzoom.ts): trackpad pinches (Ctrl+wheel, Safari's
+  gestures) and two-finger pinches on touch screens zoom the document, the sheet or the slide, never
+  the page; Presentation zooms about the point under the fingers
 - Presentation opens PowerPoint presentations (PPTX, PPTM, PPSX, POTX, POTM) as copies kept as ODP:
   a reduced port of oox's PowerPoint import (`src/lo/oox/source/ppt/pptimport.ts`, with the package
   relations in `src/lo/oox/source/core/relations.ts`) bringing the slides with their layouts, the
