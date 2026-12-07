@@ -29,8 +29,7 @@
 
   .slide-view { flex: 1 1 auto; min-width: 0; position: relative; overflow: auto; outline: none; background: light-dark(oklch(93% 0.004 260), oklch(22% 0.006 260)); }
   .slide-scroll { position: relative; }
-  .slide-page { position: absolute; box-shadow: 0 2px 10px oklch(0% 0 0 / 0.25); pointer-events: none; }
-  .slide-canvas { position: absolute; display: block; }
+  .slide-canvas { position: absolute; display: block; box-shadow: 0 2px 10px oklch(0% 0 0 / 0.25); }
   .text-editor {
     position: absolute; z-index: 2; box-sizing: border-box; display: flex; flex-direction: column; outline: 1px dashed light-dark(#555, #aaa);
     background: transparent; color: #000; white-space: pre-wrap; overflow-wrap: break-word; line-height: normal; cursor: text;

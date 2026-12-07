@@ -25,7 +25,7 @@ async function fresh(page: Page) {
 /** Clicks into the object of the current slide at an index (its middle). */
 async function clickObject(page: Page, i: number) {
   const r = await model<[number, number, number, number]>(page, `(() => { const r = [...c.slide()][${i}].GetLogicRect(); return [r.Left(), r.Top(), r.GetWidth(), r.GetHeight()]; })()`);
-  const box = (await page.getByTestId('slide-page').boundingBox())!;
+  const box = (await page.getByTestId('slide-canvas').boundingBox())!;
   const w = await model<number>(page, 'c.slide().GetWidth()');
   const s = box.width / w;
   await page.mouse.click(box.x + (r[0] + r[2] / 2) * s, box.y + (r[1] + r[3] / 2) * s);
@@ -197,7 +197,7 @@ test('the menus, context menus and the ribbon render without errors', async ({ p
   await page.getByRole('menuitem', { name: /Title Only/ }).click();
   expect(await model<number>(page, 'c.slide().GetAutoLayout()')).toBe(19);
   // the slide's and the slide pane's context menus
-  const box = (await page.getByTestId('slide-page').boundingBox())!;
+  const box = (await page.getByTestId('slide-canvas').boundingBox())!;
   await page.mouse.click(box.x + 20, box.y + box.height - 20, { button: 'right' });
   await expect(page.getByRole('menu', { name: 'Context menu' })).toBeVisible();
   await page.keyboard.press('Escape');
@@ -216,7 +216,7 @@ test('the menus, context menus and the ribbon render without errors', async ({ p
 test('pinch zoom zooms the slide about the pointer, not the page', async ({ page }) => {
   const errors = await fresh(page);
   const zoom = () => model<number>(page, 'c.viewZoom()');
-  const box = (await page.getByTestId('slide-page').boundingBox())!;
+  const box = (await page.getByTestId('slide-canvas').boundingBox())!;
   const before = await zoom();
   // a trackpad pinch reaches the page as wheel events with ctrlKey set
   const [px, py] = [box.x + box.width * 0.25, box.y + box.height * 0.25];
@@ -227,7 +227,7 @@ test('pinch zoom zooms the slide about the pointer, not the page', async ({ page
   await expect.poll(zoom).toBeGreaterThan(before);
   expect(await model<boolean>(page, 'c.zoomFit')).toBe(false);
   // the slide point under the pointer stayed there
-  const after = (await page.getByTestId('slide-page').boundingBox())!;
+  const after = (await page.getByTestId('slide-canvas').boundingBox())!;
   expect(Math.abs((px - after.x) / after.width - 0.25)).toBeLessThan(0.02);
   expect(Math.abs((py - after.y) / after.height - 0.25)).toBeLessThan(0.02);
 
