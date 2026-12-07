@@ -1,0 +1,605 @@
+// SPDX-License-Identifier: MPL-2.0
+// @upstream oox/source/ppt/pptimport.cxx reduced
+// @upstream oox/source/ppt/presentationfragmenthandler.cxx reduced
+// @upstream oox/source/ppt/slidepersist.cxx partial
+// @upstream oox/source/ppt/pptshape.cxx reduced
+// @upstream oox/source/ppt/slidefragmenthandler.cxx reduced
+// @upstream oox/source/ppt/layoutfragmenthandler.cxx reduced
+// @upstream oox/source/ppt/slidemastertextstylescontext.cxx reduced
+// PowerPointImport::importDocument for the OOXML presentation formats (PPTX, PPTM, POTX, POTM,
+// PPSX): presentation.xml (the slide and notes size, the slides), each slide with its layout and
+// master (the layout's type becomes the slide's AutoLayout, as SlidePersist::getLayoutFromValueToken
+// says), the placeholders of the slides (title, subtitle, body and object placeholders become
+// presentation objects with their text and paragraph levels, placed where the slide, its layout
+// or its master put them, as PPTShape::addShape finds the placeholder to inherit from), the notes
+// pages' text, the slide names and hidden slides, the document properties, and the first master's
+// text styles (txStyles) and theme fonts as the presentation styles of the layout.
+// Reduced: the import runs on parsed XML trees instead of SAX contexts, onto the ported sd model
+// (only one master page; presentation objects only). Not imported, and reported through `lost`:
+// pictures, other shapes, text boxes, tables, charts, diagrams, OLE and media objects, groups, the
+// masters' and layouts' own objects and other masters, backgrounds, transitions, animations,
+// comments, custom shows, macros, hyperlinks, fields (their text is kept), and the character
+// formatting and line spacing the presentation styles do not give (the title's and subtitle's font size,
+// alignment and anchor are kept on the object).
+import { BrokenPackageError, readZip } from '../../../package/source/zipapi/zip.ts';
+import { childElements, type XmlElement } from '../../../xmloff/source/core/xmlparse.ts';
+import { ReadAppProperties, ReadCoreProperties, ReadCustomProperties } from '../docprop/docprophandler.ts';
+import { GetColor, ReadThemeColors, type ThemeColors } from '../drawingml/color.ts';
+import { localName, OoxPackage } from '../core/relations.ts';
+import { RecodeBullet } from '../../../unotools/source/misc/fontcvt.ts';
+import { SfxDocumentMetaData } from '../../../sfx2/source/doc/SfxDocumentMetaData.ts';
+import { Point, Rectangle, Size } from '../../../tools/source/generic/gen.ts';
+import { SdDrawDocument } from '../../../sd/source/core/drawdoc.ts';
+import type { SdPage } from '../../../sd/source/core/sdpage.ts';
+import { SfxStyleFamily, type SdStyleItems, type SvxNumberFormat } from '../../../sd/source/core/stlpool.ts';
+import { DrawDocShell } from '../../../sd/source/ui/docshell/docshell.ts';
+import { PageKind, PresObjKind } from '../../../sd/inc/pres.ts';
+import * as S from '../../../sd/inc/strings.ts';
+import { AutoLayout } from '../../../include/xmloff/autolayout.ts';
+import { OutlinerMode, OutlinerParaObject, type OutlinerParagraph } from '../../../editeng/source/outliner/outlobj.ts';
+import { SdrTextVertAdjust, SvxAdjust, type SdrObject, type SdrTextItems } from '../../../svx/source/svdraw/svdobj.ts';
+
+export interface ImportPPTXResult { doc: DrawDocShell; lost: string[]; template: boolean }
+
+/** The content types of the main part (filter/source/config/fragments/types). */
+const MAIN_TEMPLATE = ['application/vnd.openxmlformats-officedocument.presentationml.template.main+xml', 'application/vnd.ms-powerpoint.template.macroEnabled.main+xml'];
+const MAIN_MACRO = ['application/vnd.ms-powerpoint.presentation.macroEnabled.main+xml', 'application/vnd.ms-powerpoint.template.macroEnabled.main+xml', 'application/vnd.ms-powerpoint.slideshow.macroEnabled.main+xml'];
+
+/** EMU (English Metric Units, 1/360000 cm) in 1/100 mm (oox's convertEmuToHmm). */
+const convertEmuToHmm = (n: number): number => Math.round(n / 360);
+/** 1/100 pt (DrawingML's text sizes and spacings) in 1/100 mm. */
+const convertPointToMm100 = (n: number): number => Math.round((n * 2540) / 7200);
+
+// --- XML access ---
+
+const kids = (e: XmlElement | undefined, name?: string): XmlElement[] => (e ? childElements(e).filter((c) => name === undefined || localName(c) === name) : []);
+const kid = (e: XmlElement | undefined, name: string): XmlElement | undefined => kids(e, name)[0];
+const path = (e: XmlElement | undefined, ...names: string[]): XmlElement | undefined => names.reduce<XmlElement | undefined>((x, n) => kid(x, n), e);
+const attr = (e: XmlElement | undefined, name: string): string | undefined => e?.attrs.get(name);
+const num = (e: XmlElement | undefined, name: string): number | undefined => {
+  const v = attr(e, name);
+  if (v === undefined) return undefined;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : undefined;
+};
+const textOf = (e: XmlElement | undefined): string => (e ? e.children.map((c) => (typeof c === 'string' ? c : '')).join('') : '');
+
+/**
+ * The children of a shape tree, with mc:AlternateContent resolved as oox's fragment handlers do
+ * for the namespaces they know: its first mc:Choice for PowerPoint 2010's p14 and a14 (whose
+ * content is usually what the fallback shows too), else the mc:Fallback.
+ */
+function treeChildren(e: XmlElement | undefined): XmlElement[] {
+  const out: XmlElement[] = [];
+  for (const c of kids(e)) {
+    if (localName(c) !== 'AlternateContent') { out.push(c); continue; }
+    const pick = kid(c, 'Fallback') ?? kid(c, 'Choice');
+    out.push(...kids(pick));
+  }
+  return out;
+}
+
+// --- slide layouts ---
+
+/** SlidePersist::getLayoutFromValueToken: the AutoLayout of a slide layout's type (ST_SlideLayoutType). */
+export function getLayoutFromValueToken(sType: string | undefined): AutoLayout {
+  let nLayout = 20; // 20 == blank (so many magic numbers :-( the description at com.sun.star.presentation.DrawPage.Layout does not help)
+  switch (sType) {
+    case 'blank': nLayout = 20; break;
+    case 'chart': nLayout = 2; break;
+    case 'chartAndTx': nLayout = 7; break;
+    case 'clipArtAndTx': nLayout = 9; break;
+    case 'clipArtAndVertTx': nLayout = 30; break;
+    case 'fourObj': nLayout = 18; break;
+    case 'obj': nLayout = 11; break;
+    case 'objAndTx': nLayout = 13; break;
+    case 'objOverTx': nLayout = 14; break;
+    case 'tbl': nLayout = 8; break;
+    case 'title': nLayout = 0; break;
+    case 'titleOnly': nLayout = 19; break;
+    case 'twoObj':
+    case 'twoColTx': nLayout = 3; break;
+    case 'twoObjAndObj':
+    case 'twoObjAndTx': nLayout = 15; break;
+    case 'twoObjOverTx': nLayout = 16; break;
+    case 'tx': nLayout = 1; break;
+    case 'txAndChart': nLayout = 4; break;
+    case 'txAndClipArt':
+    case 'txAndMedia': nLayout = 6; break;
+    case 'txAndObj': nLayout = 10; break;
+    case 'objAndTwoObj':
+    case 'txAndTwoObj': nLayout = 12; break;
+    case 'txOverObj': nLayout = 17; break;
+    case 'vertTitleAndTx': nLayout = 28; break;
+    case 'vertTitleAndTxOverChart': nLayout = 27; break;
+    case 'vertTx': nLayout = 29; break;
+    case 'objOnly': nLayout = 32; break;
+    case 'twoTxTwoObj':
+    case 'objTx':
+    case 'picTx':
+    case 'secHead':
+    case 'mediaAndTx':
+    case 'dgm':
+    case 'cust':
+    default:
+      nLayout = 20;
+  }
+  return nLayout as AutoLayout;
+}
+
+// --- placeholders ---
+
+/** A shape's placeholder (p:nvPr/p:ph): its type (ST_PlaceholderType, "obj" when not given) and index. */
+interface Placeholder { type: string; idx: string | undefined; sp: XmlElement }
+
+function placeholderOf(sp: XmlElement): Placeholder | null {
+  const nv = kids(sp).find((k) => /^nv.*Pr$/.test(localName(k)));
+  const ph = path(nv, 'nvPr', 'ph');
+  if (!ph) return null;
+  return { type: attr(ph, 'type') ?? 'obj', idx: attr(ph, 'idx'), sp };
+}
+
+/** The placeholders of a layout's or master's shape tree. */
+const placeholdersOf = (root: XmlElement | undefined): Placeholder[] =>
+  treeChildren(path(root, 'cSld', 'spTree')).filter((e) => localName(e) === 'sp').map(placeholderOf).filter((p): p is Placeholder => !!p);
+
+/** Placeholder types that are titles, and the master's placeholder a type inherits from. */
+const isTitle = (t: string) => t === 'title' || t === 'ctrTitle';
+const masterType = (t: string): string => (isTitle(t) ? 'title' : t === 'subTitle' || t === 'obj' || t === 'body' ? 'body' : t);
+
+/**
+ * PPTShape::findPlaceholderByIndex and findPlaceholder: the placeholder of a layout (by index,
+ * else by type) or of a master (by type) a slide's placeholder inherits from.
+ */
+function findPlaceholder(list: Placeholder[], ph: Placeholder, bMaster: boolean): Placeholder | undefined {
+  if (!bMaster && ph.idx !== undefined) {
+    const byIdx = list.find((p) => p.idx === ph.idx);
+    if (byIdx) return byIdx;
+  }
+  const t = bMaster ? masterType(ph.type) : ph.type;
+  return list.find((p) => (bMaster ? masterType(p.type) : p.type) === t) ?? (isTitle(t) ? list.find((p) => isTitle(p.type)) : undefined);
+}
+
+/** A shape's position and size (p:spPr/a:xfrm) in 1/100 mm. */
+function xfrmRect(sp: XmlElement | undefined): Rectangle | undefined {
+  const x = path(sp, 'spPr', 'xfrm');
+  const off = kid(x, 'off'), ext = kid(x, 'ext');
+  const nx = num(off, 'x'), ny = num(off, 'y'), cx = num(ext, 'cx'), cy = num(ext, 'cy');
+  if (nx === undefined || ny === undefined || cx === undefined || cy === undefined) return undefined;
+  return Rectangle.FromPointSize(new Point(convertEmuToHmm(nx), convertEmuToHmm(ny)), new Size(convertEmuToHmm(cx), convertEmuToHmm(cy)));
+}
+
+// --- text styles ---
+
+/** The theme's fonts: a:fontScheme's major (+mj-lt) and minor (+mn-lt) Latin typefaces. */
+interface ThemeFonts { major: string | undefined; minor: string | undefined }
+
+function readThemeFonts(theme: XmlElement | undefined): ThemeFonts {
+  const fs = path(theme, 'themeElements', 'fontScheme');
+  return { major: attr(path(fs, 'majorFont', 'latin'), 'typeface') || undefined, minor: attr(path(fs, 'minorFont', 'latin'), 'typeface') || undefined };
+}
+
+const resolveTypeface = (s: string | undefined, fonts: ThemeFonts): string | undefined =>
+  s === '+mj-lt' ? fonts.major : s === '+mn-lt' ? fonts.minor : s?.startsWith('+') ? undefined : s || undefined;
+
+const ADJUST: Record<string, SvxAdjust> = { l: SvxAdjust.Left, ctr: SvxAdjust.Center, r: SvxAdjust.Right, just: SvxAdjust.Block, dist: SvxAdjust.Block };
+const ANCHOR: Record<string, SdrTextVertAdjust> = { t: SdrTextVertAdjust.SDRTEXTVERTADJUST_TOP, ctr: SdrTextVertAdjust.SDRTEXTVERTADJUST_CENTER, b: SdrTextVertAdjust.SDRTEXTVERTADJUST_BOTTOM };
+
+/** A level of a list style (a:lvlNpPr, or a paragraph's a:pPr): what the presentation styles keep. */
+interface LevelProps { sz?: number; font?: string; algn?: SvxAdjust; bold?: boolean; italic?: boolean; color?: string; spcBef?: number; marL?: number; indent?: number; bullet?: string | null; buSzPct?: number }
+
+/** TextParagraphPropertiesContext, as far as kept: a level's (or a paragraph's) properties. */
+function readLevel(p: XmlElement | undefined, fonts: ThemeFonts, theme: ThemeColors): LevelProps {
+  const out: LevelProps = {};
+  if (!p) return out;
+  const algn = attr(p, 'algn');
+  if (algn && ADJUST[algn] !== undefined) out.algn = ADJUST[algn];
+  const marL = num(p, 'marL'), indent = num(p, 'indent');
+  if (marL !== undefined) out.marL = convertEmuToHmm(marL);
+  if (indent !== undefined) out.indent = convertEmuToHmm(indent);
+  const pts = num(path(p, 'spcBef', 'spcPts'), 'val');
+  if (pts !== undefined) out.spcBef = convertPointToMm100(pts);
+  if (kid(p, 'buNone')) out.bullet = null;
+  const buChar = attr(kid(p, 'buChar'), 'char');
+  if (buChar !== undefined) out.bullet = RecodeBullet(buChar);
+  else if (kid(p, 'buAutoNum')) out.bullet = '•';
+  const pct = num(kid(p, 'buSzPct'), 'val');
+  if (pct !== undefined) out.buSzPct = Math.round(pct / 1000);
+  const r = kid(p, 'defRPr');
+  if (r) {
+    const sz = num(r, 'sz');
+    if (sz !== undefined) out.sz = convertPointToMm100(sz);
+    const font = resolveTypeface(attr(kid(r, 'latin'), 'typeface'), fonts);
+    if (font) out.font = font;
+    if (attr(r, 'b') !== undefined) out.bold = attr(r, 'b') === '1' || attr(r, 'b') === 'true';
+    if (attr(r, 'i') !== undefined) out.italic = attr(r, 'i') === '1' || attr(r, 'i') === 'true';
+    const color = GetColor(kid(r, 'solidFill'), theme);
+    if (color) out.color = color;
+  }
+  return out;
+}
+
+/** TextListStyle::apply: a list style's levels (a:lstStyle, p:titleStyle, p:bodyStyle …), the later ones winning. */
+function readListStyle(e: XmlElement | undefined, fonts: ThemeFonts, theme: ThemeColors): LevelProps[] {
+  const out: LevelProps[] = [];
+  for (let i = 0; i < 9; i++) out.push(readLevel(kid(e, `lvl${i + 1}pPr`), fonts, theme));
+  return out;
+}
+const mergeLevels = (...lists: (LevelProps[] | undefined)[]): LevelProps[] =>
+  Array.from({ length: 9 }, (_, i) => Object.assign({}, ...lists.map((l) => l?.[i] ?? {})) as LevelProps);
+
+/** The presentation style items of a level. */
+function styleItems(l: LevelProps): SdStyleItems {
+  const s: SdStyleItems = {};
+  if (l.font) s.EE_CHAR_FONTINFO = l.font;
+  if (l.sz !== undefined) s.EE_CHAR_FONTHEIGHT = l.sz;
+  if (l.bold !== undefined) s.EE_CHAR_WEIGHT = l.bold;
+  if (l.italic !== undefined) s.EE_CHAR_ITALIC = l.italic;
+  if (l.color) s.EE_CHAR_COLOR = l.color;
+  if (l.algn !== undefined) s.EE_PARA_JUST = l.algn;
+  if (l.spcBef !== undefined) s.EE_PARA_ULSPACE_UPPER = l.spcBef;
+  return s;
+}
+
+/** SlideMasterTextStylesContext and setTextMasterStyles: the master's text styles as the layout's presentation styles. */
+function applyMasterStyles(rDoc: SdDrawDocument, master: XmlElement, fonts: ThemeFonts, theme: ThemeColors): void {
+  const pPool = rDoc.GetStyleSheetPool();
+  const sPrefix = S.STR_LAYOUT_DEFAULT_NAME + S.SD_LT_SEPARATOR;
+  const put = (sName: string, items: SdStyleItems) => { const p = pPool.Find(sPrefix + sName, SfxStyleFamily.Page); if (p) p.PutItems(items); };
+  const tx = kid(master, 'txStyles');
+  const masterPhs = placeholdersOf(master);
+  const titlePh = masterPhs.find((p) => isTitle(p.type));
+  const bodyPh = masterPhs.find((p) => p.type === 'body');
+  // the master placeholders' own list styles and text body properties apply over txStyles
+  const title = mergeLevels(readListStyle(kid(tx, 'titleStyle'), fonts, theme), readListStyle(path(titlePh?.sp, 'txBody', 'lstStyle'), fonts, theme));
+  const body = mergeLevels(readListStyle(kid(tx, 'bodyStyle'), fonts, theme), readListStyle(path(bodyPh?.sp, 'txBody', 'lstStyle'), fonts, theme));
+  const notes = readListStyle(kid(tx, 'otherStyle'), fonts, theme);
+
+  const titleItems = styleItems(title[0]!);
+  const titleAnchor = attr(path(titlePh?.sp, 'txBody', 'bodyPr'), 'anchor');
+  if (titleAnchor && ANCHOR[titleAnchor] !== undefined) titleItems.SDRATTR_TEXT_VERTADJUST = ANCHOR[titleAnchor];
+  put(S.STR_LAYOUT_TITLE, titleItems);
+  // the subtitle takes the body's first level, centred as PowerPoint's title layouts place it
+  const subtitle = styleItems(body[0]!);
+  delete subtitle.EE_PARA_ULSPACE_UPPER;
+  put(S.STR_LAYOUT_SUBTITLE, subtitle);
+
+  // the outline's levels, and their bullets on the first level's style (the SvxNumBulletItem)
+  const bodyPr = path(bodyPh?.sp, 'txBody', 'bodyPr');
+  const aBullets: SvxNumberFormat[] = [];
+  const prev = pPool.GetResolvedItems(pPool.Find(`${sPrefix}${S.STR_LAYOUT_OUTLINE} 1`, SfxStyleFamily.Page)).EE_PARA_NUMBULLET ?? [];
+  body.forEach((l, i) => {
+    const items = styleItems(l);
+    if (i === 0) {
+      const anchor = attr(bodyPr, 'anchor');
+      if (anchor && ANCHOR[anchor] !== undefined) items.SDRATTR_TEXT_VERTADJUST = ANCHOR[anchor];
+      if (kid(bodyPr, 'normAutofit')) items.SDRATTR_TEXT_FITTOSIZE_AUTOFIT = true;
+    }
+    put(`${S.STR_LAYOUT_OUTLINE} ${i + 1}`, items);
+    const d = prev[i];
+    aBullets.push({
+      cBullet: l.bullet === null ? '' : l.bullet ?? d?.cBullet ?? '•',
+      nBulletRelSize: l.buSzPct ?? 100,
+      nAbsLSpace: l.marL ?? d?.nAbsLSpace ?? 0,
+      nFirstLineOffset: l.indent ?? d?.nFirstLineOffset ?? 0,
+    });
+  });
+  put(`${S.STR_LAYOUT_OUTLINE} 1`, { EE_PARA_NUMBULLET: aBullets });
+  put(S.STR_LAYOUT_NOTES, styleItems(notes[0]!));
+}
+
+// --- text bodies ---
+
+/** What a run's formatting has that the presentation styles do not give. */
+function runFormattingLost(r: XmlElement | undefined, level: LevelProps, fonts: ThemeFonts, theme: ThemeColors): boolean {
+  if (!r) return false;
+  const on = (n: string) => { const v = attr(r, n); return v === '1' || v === 'true'; };
+  if (on('b') !== !!level.bold && attr(r, 'b') !== undefined) return true;
+  if (on('i') !== !!level.italic && attr(r, 'i') !== undefined) return true;
+  if ((attr(r, 'u') ?? 'none') !== 'none') return true;
+  if ((attr(r, 'strike') ?? 'noStrike') !== 'noStrike') return true;
+  if (num(r, 'baseline')) return true;
+  const sz = num(r, 'sz');
+  if (sz !== undefined && level.sz !== undefined && Math.abs(convertPointToMm100(sz) - level.sz) > 2) return true;
+  const font = resolveTypeface(attr(kid(r, 'latin'), 'typeface'), fonts);
+  if (font && level.font && font !== level.font) return true;
+  const color = GetColor(kid(r, 'solidFill'), theme);
+  if (color && color.toLowerCase() !== (level.color ?? '#000000').toLowerCase()) return true;
+  if (kid(r, 'highlight') || kid(r, 'gradFill')) return true;
+  return false;
+}
+
+/**
+ * TextBody and TextParagraph: a text body's paragraphs, each a:br starting a new paragraph of the
+ * same level (as the ODF import does with line breaks); in an outline, the level and whether
+ * the paragraph has its bullet.
+ */
+function readParagraphs(txBody: XmlElement | undefined, bOutline: boolean, levels: LevelProps[], fonts: ThemeFonts, theme: ThemeColors, lost: Set<string>): OutlinerParagraph[] {
+  const out: OutlinerParagraph[] = [];
+  for (const p of kids(txBody, 'p')) {
+    const pPr = kid(p, 'pPr');
+    const nLvl = Math.min(8, Math.max(0, num(pPr, 'lvl') ?? 0));
+    const level = levels[nLvl] ?? {};
+    const own = readLevel(pPr, fonts, theme);
+    const bBullet = own.bullet !== undefined ? own.bullet !== null : level.bullet !== null;
+    const push = (aText: string) => {
+      if (!bOutline) out.push({ aText, nDepth: -1 });
+      else out.push(bBullet ? { aText, nDepth: nLvl } : { aText, nDepth: nLvl, bBulletState: false });
+    };
+    let s = '';
+    for (const r of kids(p)) {
+      const n = localName(r);
+      if (n === 'r' || n === 'fld') {
+        s += textOf(kid(r, 't'));
+        if (n === 'fld') lost.add('Fields');
+        const rPr = kid(r, 'rPr');
+        if (runFormattingLost(rPr, level, fonts, theme)) lost.add('Text formatting');
+        if (kid(rPr, 'hlinkClick')) lost.add('Hyperlinks');
+      } else if (n === 'br') { push(s); s = ''; }
+    }
+    push(s);
+  }
+  return out;
+}
+
+// --- shapes ---
+
+/** The presentation object kind of a placeholder type on a slide (PPTShape::addShape's service names). */
+function presObjKindOf(sType: string, bNotes: boolean): PresObjKind | null {
+  switch (sType) {
+    case 'title':
+    case 'ctrTitle': return PresObjKind.Title;
+    case 'subTitle': return PresObjKind.Text;
+    case 'obj': return PresObjKind.Outline;
+    case 'body': return bNotes ? PresObjKind.Notes : PresObjKind.Outline;
+    default: return null;
+  }
+}
+
+/** The kind of content a non-placeholder shape is, for `lost`. */
+function lostName(e: XmlElement): string | null {
+  switch (localName(e)) {
+    case 'pic': return 'Pictures';
+    case 'graphicFrame': {
+      const uri = attr(path(e, 'graphic', 'graphicData'), 'uri') ?? '';
+      if (uri.endsWith('/table')) return 'Tables';
+      if (uri.endsWith('/chart')) return 'Charts';
+      if (uri.endsWith('/diagram')) return 'SmartArt diagrams';
+      return 'OLE objects';
+    }
+    case 'sp': case 'cxnSp': case 'grpSp': return 'Drawing objects';
+    case 'contentPart': return 'Ink';
+    default: return null;
+  }
+}
+
+interface SlideContext {
+  layoutPhs: Placeholder[];
+  masterPhs: Placeholder[];
+  layoutRoot: XmlElement | undefined;
+  masterRoot: XmlElement | undefined;
+  bodyLevels: LevelProps[];
+  titleLevels: LevelProps[];
+  fonts: ThemeFonts;
+  theme: ThemeColors;
+}
+
+/**
+ * SlidePersist::createXShapes for a slide or notes page: its placeholders become presentation
+ * objects (PPTShape::addShape); the other shapes are reported as lost.
+ */
+function createShapes(rPage: SdPage, root: XmlElement | undefined, cx: SlideContext, bNotes: boolean, lost: Set<string>): void {
+  const tree = path(root, 'cSld', 'spTree');
+  for (const e of treeChildren(tree)) {
+    const n = localName(e);
+    if (n === 'nvGrpSpPr' || n === 'grpSpPr' || n === 'extLst') continue;
+    const ph = n === 'sp' ? placeholderOf(e) : null;
+    const eKind = ph ? presObjKindOf(ph.type, bNotes) : null;
+    if (!ph || eKind === null) {
+      // footers, dates and slide numbers belong to the master; the notes page's slide image is its own
+      if (ph && (['dt', 'ftr', 'sldNum', 'hdr', 'sldImg'].includes(ph.type))) {
+        if (!bNotes && ph.type !== 'sldImg' && readParagraphs(kid(e, 'txBody'), false, [], cx.fonts, cx.theme, new Set()).some((p) => p.aText)) lost.add('Headers and footers');
+        continue;
+      }
+      // an empty picture, chart, table or media placeholder of the slide is not content
+      const name = ph ? null : lostName(e);
+      if (name) lost.add(name);
+      continue;
+    }
+    if (bNotes && eKind !== PresObjKind.Notes) continue;
+    const layoutPh = bNotes ? undefined : findPlaceholder(cx.layoutPhs, ph, false);
+    const masterPh = bNotes ? undefined : findPlaceholder(cx.masterPhs, ph, true);
+    // the position: the slide's own, else its layout placeholder's, else its master placeholder's
+    const aRect = xfrmRect(e) ?? xfrmRect(layoutPh?.sp) ?? xfrmRect(masterPh?.sp);
+    const bodyPr = path(e, 'txBody', 'bodyPr');
+    const vert = attr(bodyPr, 'vert') ?? attr(path(layoutPh?.sp, 'txBody', 'bodyPr'), 'vert');
+    const bVertical = vert === 'vert' || vert === 'eaVert' || vert === 'vert270';
+    let pObj: SdrObject | null;
+    if (eKind === PresObjKind.Notes) {
+      pObj = rPage.GetPresObj(PresObjKind.Notes) ?? rPage.CreatePresObj(PresObjKind.Notes, false, aRect ?? rPage.GetLayoutRect());
+    } else {
+      pObj = rPage.CreatePresObj(eKind, bVertical, aRect ?? (eKind === PresObjKind.Title ? rPage.GetTitleRect() : rPage.GetLayoutRect()));
+    }
+    if (!pObj) continue;
+    if (aRect && eKind !== PresObjKind.Notes) pObj.SetLogicRect(aRect);
+
+    // the levels: the master's text styles, then the master's, the layout's and the slide's list styles
+    const lst = (sp: XmlElement | undefined) => readListStyle(path(sp, 'txBody', 'lstStyle'), cx.fonts, cx.theme);
+    const base = eKind === PresObjKind.Title ? cx.titleLevels : cx.bodyLevels;
+    const levels = mergeLevels(base, lst(masterPh?.sp), lst(layoutPh?.sp), lst(e));
+    const aParas = readParagraphs(kid(e, 'txBody'), eKind === PresObjKind.Outline, levels, cx.fonts, cx.theme, lost);
+    if (aParas.every((p) => !p.aText)) {
+      // an empty placeholder shows its prompt
+      if (!pObj.IsEmptyPresObj()) rPage.RestoreDefaultText(pObj);
+    } else {
+      const eMode = eKind === PresObjKind.Outline ? OutlinerMode.OutlineObject : eKind === PresObjKind.Title ? OutlinerMode.TitleObject : OutlinerMode.TextObject;
+      pObj.SetOutlinerParaObject(new OutlinerParaObject(aParas, eMode));
+      pObj.SetEmptyPresObj(false);
+    }
+    if (eKind === PresObjKind.Notes) continue;
+
+    // the object's own items: the title's and subtitle's size and alignment (of the first
+    // paragraph), and the anchor, as the slide, its layout and master give them
+    const items: SdrTextItems = {};
+    const anchor = attr(bodyPr, 'anchor') ?? attr(path(layoutPh?.sp, 'txBody', 'bodyPr'), 'anchor') ?? attr(path(masterPh?.sp, 'txBody', 'bodyPr'), 'anchor');
+    // TextBodyProperties: DrawingML's text is anchored at the top unless a body says otherwise
+    items.SDRATTR_TEXT_VERTADJUST = ANCHOR[anchor ?? 't'] ?? SdrTextVertAdjust.SDRTEXTVERTADJUST_TOP;
+    if (eKind !== PresObjKind.Outline) {
+      const p0 = kid(kid(e, 'txBody'), 'p');
+      const own = readLevel(kid(p0, 'pPr'), cx.fonts, cx.theme);
+      const algn = own.algn ?? levels[0]!.algn;
+      if (algn !== undefined) items.EE_PARA_JUST = algn;
+      const r0 = kids(p0).find((r) => localName(r) === 'r');
+      const sz = num(kid(r0, 'rPr'), 'sz');
+      const nSize = sz !== undefined ? convertPointToMm100(sz) : levels[0]!.sz;
+      if (nSize !== undefined) items.EE_CHAR_FONTHEIGHT = nSize;
+    }
+    pObj.SetMergedItemSet(items);
+  }
+}
+
+/** Whether a background (p:bg) is anything other than plain white. */
+function hasBackground(root: XmlElement | undefined, theme: ThemeColors): boolean {
+  const bg = path(root, 'cSld', 'bg');
+  if (!bg) return false;
+  const pr = kid(bg, 'bgPr');
+  if (pr) {
+    if (kid(pr, 'noFill')) return false;
+    const solid = kid(pr, 'solidFill');
+    if (!solid) return true;
+    return (GetColor(solid, theme) ?? '#ffffff').toLowerCase() !== '#ffffff';
+  }
+  const ref = kid(bg, 'bgRef');
+  return (GetColor(ref, theme) ?? '#ffffff').toLowerCase() !== '#ffffff';
+}
+
+// --- the document ---
+
+/** bRepairPackage: the MediaDescriptor's RepairPackage, which reads a broken package's entries from their local headers. */
+export async function ImportPPTX(bytes: Uint8Array, bRepairPackage = false): Promise<ImportPPTXResult> {
+  // An encrypted document is an OLE compound file, not a zip; so is the binary PowerPoint format.
+  if (bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0) throw new Error('This presentation is password-protected or in the old binary PowerPoint format (.ppt), which cannot be opened yet.');
+  let files = await readZip(bytes, bRepairPackage);
+  if ([...files.keys()].some((n) => n.includes('\\'))) {
+    if (!bRepairPackage) throw new BrokenPackageError('Invalid part names in the package');
+    files = new Map([...files].map(([k, v]) => [k.replace(/\\/g, '/'), v]));
+  }
+  const pkg = new OoxPackage(files);
+  const lost = new Set<string>();
+
+  // the main part: the package's officeDocument relationship, usually ppt/presentation.xml
+  const aMainPath = pkg.getFragmentPathFromFirstType('', 'officeDocument') || 'ppt/presentation.xml';
+  const presentation = pkg.getRoot(aMainPath);
+  if (!presentation || localName(presentation) !== 'presentation') throw new Error('This file has no presentation part, so it is not a PowerPoint presentation.');
+  const aMainType = pkg.getContentType(aMainPath);
+  const bTemplate = MAIN_TEMPLATE.includes(aMainType);
+  if (MAIN_MACRO.includes(aMainType) || pkg.hasRelationOfType(aMainPath, 'vbaProject')) lost.add('Macros');
+  if (kid(presentation, 'custShowLst') && kids(kid(presentation, 'custShowLst')).length) lost.add('Custom slide shows');
+
+  // OOXMLDocumentPropertiesImporter
+  const aDocProps = new SfxDocumentMetaData();
+  const props = (t: string) => { const p = pkg.getFragmentPathFromFirstType('', t); return p ? pkg.getRoot(p) : undefined; };
+  const core = props('core-properties'), app = props('extended-properties'), custom = props('custom-properties');
+  if (core) ReadCoreProperties(aDocProps, core);
+  if (app) ReadAppProperties(aDocProps, app);
+  if (custom) ReadCustomProperties(aDocProps, custom);
+
+  const pDoc = new SdDrawDocument();
+  pDoc.CreateFirstPages();
+  pDoc.StopWorkStartupDelay();
+  const pMaster = pDoc.GetMasterSdPage(0, PageKind.Standard)!;
+  const pFirst = pDoc.GetSdPage(0, PageKind.Standard)!;
+
+  // the slide size (p:sldSz)
+  const sldSz = kid(presentation, 'sldSz');
+  const cx = num(sldSz, 'cx'), cy = num(sldSz, 'cy');
+  if (cx && cy) {
+    const aSize = new Size(convertEmuToHmm(cx), convertEmuToHmm(cy));
+    if (aSize.Width() !== pFirst.GetWidth() || aSize.Height() !== pFirst.GetHeight()) {
+      // a slide size of its own: the master's presentation objects are made again for it
+      for (const p of [pMaster, pFirst]) p.SetSize(aSize);
+      for (let i = pMaster.GetObjCount() - 1; i >= 0; i--) pMaster.RemoveObject(i);
+      pFirst.SetAutoLayout(AutoLayout.AUTOLAYOUT_TITLE, true, true);
+    }
+  }
+
+  // the masters (only the first is imported: the others are lost)
+  const masterIds = kids(kid(presentation, 'sldMasterIdLst'), 'sldMasterId');
+  const aMasterPaths = masterIds.map((m) => pkg.getFragmentPathFromRelId(aMainPath, attr(m, 'r:id') ?? '')).filter((p) => p);
+  const aMasterPath = aMasterPaths[0] ?? '';
+  const masterRoot = aMasterPath ? pkg.getRoot(aMasterPath) : undefined;
+  const themeRoot = aMasterPath ? pkg.getRoot(pkg.getFragmentPathFromFirstType(aMasterPath, 'theme')) : undefined;
+  const theme = ReadThemeColors(themeRoot);
+  const fonts = readThemeFonts(themeRoot);
+  const masterPhs = placeholdersOf(masterRoot);
+  if (masterRoot) {
+    applyMasterStyles(pDoc, masterRoot, fonts, theme);
+    // the master's title and outline areas
+    const t = xfrmRect(masterPhs.find((p) => isTitle(p.type))?.sp), b = xfrmRect(masterPhs.find((p) => p.type === 'body')?.sp);
+    if (t) pMaster.GetPresObj(PresObjKind.Title)?.SetLogicRect(t);
+    if (b) pMaster.GetPresObj(PresObjKind.Outline)?.SetLogicRect(b);
+    if (treeChildren(path(masterRoot, 'cSld', 'spTree')).some((e) => lostName(e) && !(localName(e) === 'sp' && placeholderOf(e)))) lost.add('Master slides');
+    if (hasBackground(masterRoot, theme)) lost.add('Slide backgrounds');
+  }
+  const tx = kid(masterRoot, 'txStyles');
+  const titleLevels = readListStyle(kid(tx, 'titleStyle'), fonts, theme);
+  const bodyLevels = readListStyle(kid(tx, 'bodyStyle'), fonts, theme);
+
+  // the slides (PresentationFragmentHandler::finalizeImport, importSlide)
+  const slideIds = kids(kid(presentation, 'sldIdLst'), 'sldId');
+  let pPrev: SdPage | null = null;
+  let nSlide = 0;
+  for (const sld of slideIds) {
+    const aSlidePath = pkg.getFragmentPathFromRelId(aMainPath, attr(sld, 'r:id') ?? '');
+    const slide = aSlidePath ? pkg.getRoot(aSlidePath) : undefined;
+    if (!slide) continue;
+    const aLayoutPath = pkg.getFragmentPathFromFirstType(aSlidePath, 'slideLayout');
+    const layoutRoot = aLayoutPath ? pkg.getRoot(aLayoutPath) : undefined;
+    const aSlideMaster = aLayoutPath ? pkg.getFragmentPathFromFirstType(aLayoutPath, 'slideMaster') : '';
+    if (aSlideMaster && aSlideMaster !== aMasterPath) lost.add('Master slides');
+    // LayoutFragmentHandler: the layout's type (ST_SlideLayoutType, "cust" when not given)
+    const eLayout = getLayoutFromValueToken(attr(layoutRoot, 'type') ?? 'cust');
+    let pPage: SdPage;
+    if (nSlide === 0) pPage = pFirst;
+    else {
+      const n = pDoc.CreatePage(pPrev!, PageKind.Standard, '', '', eLayout, AutoLayout.AUTOLAYOUT_NOTES, true, true);
+      pPage = pDoc.GetSdPage(n, PageKind.Standard)!;
+    }
+    // importSlide: setting the layout adds its presentation objects, then every shape is removed
+    // and the slide's own are created
+    pPage.SetAutoLayout(eLayout, true);
+    for (let i = pPage.GetObjCount() - 1; i >= 0; i--) pPage.RemoveObject(i);
+
+    const sName = attr(kid(slide, 'cSld'), 'name');
+    if (sName) {
+      pPage.SetName(sName);
+      pDoc.GetSdPage(nSlide, PageKind.Notes)?.SetName(sName);
+    }
+    if (attr(slide, 'show') === '0' || attr(slide, 'show') === 'false') pPage.SetExcluded(true);
+    if (kid(slide, 'transition') || kids(slide, 'AlternateContent').some((a) => treeChildren(a).some((x) => localName(x) === 'transition'))) lost.add('Slide transitions');
+    if (path(slide, 'timing', 'tnLst')) lost.add('Animations');
+    if (hasBackground(slide, theme)) lost.add('Slide backgrounds');
+    if (pkg.hasRelationOfType(aSlidePath, 'comments')) lost.add('Comments');
+    if (layoutRoot && treeChildren(path(layoutRoot, 'cSld', 'spTree')).some((e) => lostName(e) && !(localName(e) === 'sp' && placeholderOf(e)))) lost.add('Master slides');
+
+    const cxt: SlideContext = { layoutPhs: placeholdersOf(layoutRoot), masterPhs, layoutRoot, masterRoot, bodyLevels, titleLevels, fonts, theme };
+    createShapes(pPage, slide, cxt, false, lost);
+
+    // the notes page
+    const aNotesPath = pkg.getFragmentPathFromFirstType(aSlidePath, 'notesSlide');
+    const pNotes = pDoc.GetSdPage(nSlide, PageKind.Notes);
+    if (aNotesPath && pNotes) createShapes(pNotes, pkg.getRoot(aNotesPath), cxt, true, lost);
+    pPrev = pPage;
+    nSlide++;
+  }
+  if (aMasterPaths.length > 1) lost.add('Master slides');
+  pDoc.UnselectAllPages();
+  if (nSlide) pDoc.SetSelected(pFirst, true);
+
+  const sh = new DrawDocShell(pDoc);
+  sh.m_xDocProps = aDocProps;
+  // the undo of building the document is not the user's
+  sh.GetUndoManager().Clear();
+  sh.SetUnmodified();
+  return { doc: sh, lost: [...lost], template: bTemplate };
+}

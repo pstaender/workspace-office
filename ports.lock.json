@@ -240,6 +240,9 @@
       "offapi/com/sun/star/sheet/MemberResultFlags.idl": "9004f65a651aad6e38cd099d52b99af64844e4b0",
       "offapi/com/sun/star/sheet/TableFilterField.idl": "7e00efc2a73f3b53f2366aa7f26ee8ca6a1eb913"
     },
+    "src/lo/oox/source/core/relations.ts": {
+      "oox/source/core/relations.cxx": "2fd3f4e5d103a862a13e4f7a03d6e19eef648ae6"
+    },
     "src/lo/oox/source/core/xmlfilterbase.ts": {
       "oox/source/core/xmlfilterbase.cxx": "e4a1bd000b32ed2e621397141af0d5c264129d17"
     },
@@ -296,6 +299,15 @@
     "src/lo/oox/source/mathml/importutils.ts": {
       "include/oox/mathml/importutils.hxx": "8aae6fe318b7794b6a99b64ce9229f16caf263b6",
       "oox/source/mathml/importutils.cxx": "4f6c243b9970267a2748a98701e6636f4cfa6cd6"
+    },
+    "src/lo/oox/source/ppt/pptimport.ts": {
+      "oox/source/ppt/layoutfragmenthandler.cxx": "f845d9e8f65296fc0ab23ba5a6bbb47529d59d37",
+      "oox/source/ppt/pptimport.cxx": "8aaeee6977b16be4584e4bacc65f0c11ffd37540",
+      "oox/source/ppt/pptshape.cxx": "10ae157ee1fb9c69d81b3904a3217ec7bf84c0ae",
+      "oox/source/ppt/presentationfragmenthandler.cxx": "4e6d7edd510ee46fbd91d4c4ddf6f370073cad32",
+      "oox/source/ppt/slidefragmenthandler.cxx": "f7e5c63539edb86d1fae665f92d2d4ea27197bcf",
+      "oox/source/ppt/slidemastertextstylescontext.cxx": "42f164f09c51a704c909174d47f149c3a5645939",
+      "oox/source/ppt/slidepersist.cxx": "5ec9913e80a8fee2a4bea3db1a09360297bf07ea"
     },
     "src/lo/package/source/manifest/ManifestExport.ts": {
       "package/source/manifest/ManifestExport.cxx": "57fccbd31c1cf4e11e8e9a2760ff2c57b7efaaca"

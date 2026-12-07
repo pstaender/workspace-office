@@ -123,7 +123,11 @@ levels (Tab, Shift+Tab, Promote and Demote) and their bullets, autofit shrinking
 and redo; the slide show from the first or the current slide (F5, Shift+F5) in full screen,
 skipping hidden slides; printing the slides; zoom; ODP and OTP open and save (slides, their names,
 layouts, hidden state, the placeholders' text and paragraph levels, the slide size, the presentation
-styles, notes text), autosave and versions as in Writer.
+styles, notes text), autosave and versions as in Writer; PowerPoint presentations (PPTX, PPTM, PPSX,
+and the templates POTX and POTM) open as copies kept as ODP (`src/lo/oox/source/ppt`: the slides
+with their layouts, the placeholders' text and levels where the slide, its layout or master place
+them, the master's text styles and the theme's fonts as the presentation styles, the notes, hidden
+slides, the slide size and the document properties; what is left out is listed when the file opens).
 
 | Presentation: not ported yet | |
 | --- | --- |
@@ -131,7 +135,7 @@ styles, notes text), autosave and versions as in Writer.
 | Content | Pictures, shapes, tables, charts, media and text boxes on slides (an ODP with them opens as a copy listing what was left out); master slide objects (backgrounds, logos, date, footer and slide number fields) |
 | Text | Character and paragraph formatting of the placeholders' text (the presentation styles apply; Format menu), fields, hyperlinks, numbered lists, spelling while editing in the edit view (the browser's own applies), find and replace |
 | Slide show | Transitions, animations, custom slide shows, rehearse timings, the presenter console, the slide show settings |
-| Files | PowerPoint (PPTX, PPT) import and export, PDF export, ODP features beyond the above (master pages other than one, slide backgrounds, transitions) |
+| Files | PowerPoint export, the old binary format (PPT), PowerPoint content beyond the placeholders' text (see Content; line spacing and character formatting are not imported), PDF export, ODP features beyond the above (master pages other than one, slide backgrounds, transitions) |
 
 **Opening a file with unsupported content:** the missing content is listed in a notice, and the
 document opens as a copy, so saving can never overwrite your original file. Word documents always

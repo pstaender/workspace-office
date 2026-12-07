@@ -162,6 +162,28 @@ test('an ODP presentation opens and saves', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test('a PowerPoint presentation opens as a copy kept as ODP', async ({ page }) => {
+  await page.addInitScript(() => { delete (window as { showOpenFilePicker?: unknown }).showOpenFilePicker; delete (window as { showSaveFilePicker?: unknown }).showSaveFilePicker; });
+  const errors = await fresh(page);
+  const bytes = readFileSync(new URL('../../../specs/presentation/powerpoint.pptx', import.meta.url));
+  await page.getByTestId('slide-view').focus();
+  await page.keyboard.press(`${mod}+o`);
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: /Open file from this computer/ }).click();
+  await (await chooser).setFiles({ name: 'powerpoint.pptx', mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', buffer: bytes });
+  await expect.poll(() => count(page)).toBe(3);
+  expect(await texts(page, 0)).toEqual(['Quarterly Review', 'Workspace Office|December 2026']);
+  expect((await texts(page, 1))[1]).toBe('Where we are|\tSlides and layouts|\tText and outlines|What comes next|Questions');
+  expect(await model<boolean>(page, 'c.slide(2).IsExcluded()')).toBe(true);
+  // 16:9
+  expect(await model<number>(page, 'c.slide(0).GetWidth()')).toBe(33867);
+  // kept in the browser, never written back to the PowerPoint file: downloaded as ODP
+  const download = page.waitForEvent('download');
+  await page.evaluate(() => (globalThis as unknown as { __presentation: { download(n: string, f: string): Promise<void> } }).__presentation.download('powerpoint', 'odp'));
+  expect((await download).suggestedFilename()).toBe('powerpoint.odp');
+  expect(errors).toEqual([]);
+});
+
 test('the menus, context menus and the ribbon render without errors', async ({ page }) => {
   const errors = await fresh(page);
   for (const name of ['File', 'Edit', 'View', 'Insert', 'Format', 'Slide', 'Slide Show']) {

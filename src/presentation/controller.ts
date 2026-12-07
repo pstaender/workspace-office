@@ -12,6 +12,7 @@ import { ResetFromTemplate } from '@lo/sfx2/source/doc/objcont.ts';
 import { CanvasTextMeasurer, GetFontStacksGeneration } from '@lo/vcl/source/outdev/text.ts';
 import { DrawDocShell } from '@lo/sd/source/ui/docshell/docshell.ts';
 import { ExportODP, ImportODP, MIME_ODP, MIME_OTP } from '@lo/sd/source/filter/xml/sdxmlwrp.ts';
+import { ImportPPTX } from '@lo/oox/source/ppt/pptimport.ts';
 import { PageKind, PresObjKind } from '@lo/sd/inc/pres.ts';
 import type { SdPage } from '@lo/sd/source/core/sdpage.ts';
 import type { SdDrawDocument } from '@lo/sd/source/core/drawdoc.ts';
@@ -32,6 +33,7 @@ export type DialogId = ShellDialogId | 'renameslide' | 'gotoslide';
 /** Where a presentation was left: the current slide. */
 export interface ViewPosition { slide: number }
 
+const MIME_PPTX = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
 const saveTypes: AppFileType[] = [
   { id: 'odp', label: 'ODF Presentation (.odp)', description: 'OpenDocument Presentation', mime: MIME_ODP, exts: ['odp'] },
   { id: 'otp', label: 'ODF Presentation Template (.otp)', description: 'OpenDocument Presentation Template', mime: MIME_OTP, exts: ['otp'] },
@@ -43,8 +45,8 @@ export const PRESENTATION: AppDescription = {
   docType: saveTypes[0]!,
   templateType: saveTypes[1]!,
   saveTypes,
-  openTypes: [{ description: 'Presentations', accept: { [MIME_ODP]: ['.odp'], [MIME_OTP]: ['.otp'] } }],
-  openAccept: '.odp,.otp',
+  openTypes: [{ description: 'Presentations', accept: { [MIME_ODP]: ['.odp'], [MIME_OTP]: ['.otp'], [MIME_PPTX]: ['.pptx'], 'application/vnd.openxmlformats-officedocument.presentationml.template': ['.potx'], 'application/vnd.openxmlformats-officedocument.presentationml.slideshow': ['.ppsx'], 'application/vnd.ms-powerpoint.presentation.macroEnabled.12': ['.pptm'], 'application/vnd.ms-powerpoint.template.macroEnabled.12': ['.potm'] } }],
+  openAccept: '.odp,.otp,.pptx,.pptm,.ppsx,.potx,.potm',
 };
 
 /** sd's strings by their English text, as the keys of the shell's catalogues (`sd.STR_PAGE`). */
@@ -134,6 +136,7 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
   protected async importFile(file: File, handle: FileHandle | null): Promise<boolean> {
     const base = file.name.replace(/\.[^.]+$/, '');
     const bTemplate = /\.otp$/i.test(file.name);
+    if (/\.p(pt|ot)[xm]$|\.ppsx$/i.test(file.name)) return this.importPowerPoint(file, base);
     if (!/\.od[p]$/i.test(file.name) && !bTemplate) {
       this.setMessage(t('presentation.cantOpen', { name: file.name }));
       return false;
@@ -152,6 +155,21 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
       this.install(doc, base, newId(), keep ? handle : null, storage ?? null, file.lastModified, template, encryptionData ?? null);
     }
     if (lost.length) this.openedAsCopy(lost);
+    return true;
+  }
+  /**
+   * PowerPoint files (PPTX, PPTM, PPSX, and the templates POTX, POTM) are never written back, as
+   * Writer's Word and Calc's Excel files: they are kept in the browser as ODP. A template opens as
+   * a new document. An encrypted presentation is an OLE storage: its password is asked for first.
+   */
+  private async importPowerPoint(file: File, base: string): Promise<boolean> {
+    const { bytes: data, encryptionData } = await this.decryptOOXML(new Uint8Array(await file.arrayBuffer()), file.name);
+    const r = await this.importPackage(file.name, (repair) => ImportPPTX(data, repair));
+    if (!r) return false;
+    const { doc, lost, template } = r.result as Awaited<ReturnType<typeof ImportPPTX>>;
+    if (template || /\.pot[xm]$/i.test(file.name)) ResetFromTemplate(doc, doc.m_xDocProps.getTitle() || base, file.name);
+    this.install(doc, base, newId(), null, null, undefined, false, encryptionData);
+    this.openedAsCopy(lost);
     return true;
   }
   /** Presentation writes only its own formats. */

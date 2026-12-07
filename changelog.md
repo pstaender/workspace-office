@@ -7,6 +7,12 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
 
 ### Added
 
+- Presentation opens PowerPoint presentations (PPTX, PPTM, PPSX, POTX, POTM) as copies kept as ODP:
+  a reduced port of oox's PowerPoint import (`src/lo/oox/source/ppt/pptimport.ts`, with the package
+  relations in `src/lo/oox/source/core/relations.ts`) bringing the slides with their layouts, the
+  placeholders' text and levels and their positions, the master's text styles and the theme's fonts,
+  the notes, hidden slides, the slide size and the document properties; what it leaves out
+  (pictures, shapes, tables, transitions, animations …) is listed when the file opens
 - The suite layout: the repository is the monorepo of Workspace Office's apps. The shared web shell
   is in `src/shell/`, Writer in `src/writer/` (formerly `src/app/`); the build makes one page per app
   (Writer at `writer/`) and a Start Center at the root listing them; one service worker caches the
