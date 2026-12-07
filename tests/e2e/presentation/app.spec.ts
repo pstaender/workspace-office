@@ -56,6 +56,38 @@ test('a new presentation has a title slide whose placeholders are filled in plac
   expect(errors).toEqual([]);
 });
 
+test('text typed outside the paragraph blocks stays on one line, and a click puts the caret where it is', async ({ page }) => {
+  const errors = await fresh(page);
+  await clickObject(page, 0);
+  await expect(page.getByTestId('text-editor')).toBeFocused();
+  // Firefox types after the editor's blocks when the caret is there: that text continues the
+  // last paragraph, with the caret in it, so what follows does not become a paragraph of its own
+  await page.evaluate(() => {
+    const el = document.querySelector('[data-testid=text-editor]')!;
+    const n = el.appendChild(document.createTextNode('Hello'));
+    const r = document.createRange();
+    r.setStart(n, 5);
+    getSelection()!.removeAllRanges();
+    getSelection()!.addRange(r);
+    el.dispatchEvent(new InputEvent('input', { bubbles: true }));
+  });
+  await page.keyboard.type(' world');
+  await page.keyboard.press('Escape');
+  expect(await texts(page)).toEqual(['Hello world', '']);
+
+  // a click into the text puts the caret there (at the start of the title's first word)
+  const r = await model<[number, number, number, number]>(page, '(() => { const r = [...c.slide()][0].GetLogicRect(); return [r.Left(), r.Top(), r.GetWidth(), r.GetHeight()]; })()');
+  const box = (await page.getByTestId('slide-canvas').boundingBox())!;
+  const scale = box.width / await model<number>(page, 'c.slide().GetWidth()');
+  await page.mouse.click(box.x + (r[0] + r[2] / 2) * scale, box.y + (r[1] + r[3] / 2) * scale);
+  await expect(page.getByTestId('text-editor')).toBeFocused();
+  // the caret is inside the text, not at its end
+  const offset = await page.evaluate(() => { const s = getSelection()!; return s.anchorNode?.nodeType === Node.TEXT_NODE ? s.anchorOffset : -1; });
+  expect(offset).toBeGreaterThan(0);
+  expect(offset).toBeLessThan('Hello world'.length);
+  expect(errors).toEqual([]);
+});
+
 test('slides are inserted, outlined, moved, hidden, renamed and deleted', async ({ page }) => {
   const errors = await fresh(page);
   await page.getByTestId('slide-view').focus();

@@ -26,6 +26,8 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const editor = useRef<HTMLDivElement>(null);
+  /** Where the click that started the text edit was (client coordinates): the caret goes there. */
+  const editClick = useRef<{ x: number; y: number } | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
@@ -119,10 +121,14 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
     }));
     restyle();
     el.focus({ preventScroll: true });
-    // the caret at the end of the text
+    // the caret where the object was clicked, else at the end of the text; always inside a
+    // paragraph block (Firefox would type outside the blocks otherwise)
+    const at = editClick.current;
+    editClick.current = null;
+    const r = (at && !o.IsEmptyPresObj() && caretRangeAt(at.x, at.y, el)) || endOfText(el);
     const sel = window.getSelection();
-    sel?.selectAllChildren(el);
-    sel?.collapseToEnd();
+    sel?.removeAllRanges();
+    sel?.addRange(r);
   }, [editedKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useLayoutEffect(() => { restyle(); }, [fit.scale, version]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -139,7 +145,7 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
     const o = hitObject(c.slide(), x, y);
     if (o && o === pEdited) return;
     e.preventDefault();
-    if (o) c.beginTextEdit(o);
+    if (o) { editClick.current = { x: e.clientX, y: e.clientY }; c.beginTextEdit(o); }
     else { c.endTextEdit(); wrap.current?.focus({ preventScroll: true }); }
   };
 
@@ -210,14 +216,60 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
   );
 }
 
-/** The editor's paragraph blocks (a stray text node is wrapped into one). */
+/** A caret position inside a paragraph block of the editor at a client point; null when there is none. */
+function caretRangeAt(x: number, y: number, el: HTMLElement): Range | null {
+  const d = document as Document & { caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null; caretRangeFromPoint?: (x: number, y: number) => Range | null };
+  let r: Range | null = null;
+  if (d.caretPositionFromPoint) {
+    const p = d.caretPositionFromPoint(x, y);
+    if (p) { r = document.createRange(); r.setStart(p.offsetNode, p.offset); }
+  } else if (d.caretRangeFromPoint) r = d.caretRangeFromPoint(x, y);
+  if (!r || r.startContainer === el || !el.contains(r.startContainer)) return null;
+  r.collapse(true);
+  return r;
+}
+
+/** The caret at the end of the editor's last paragraph block (before an empty block's <br>). */
+function endOfText(el: HTMLElement): Range {
+  const blocks = blocksOf(el);
+  const last = blocks[blocks.length - 1] ?? el;
+  const r = document.createRange();
+  if (last.lastChild instanceof HTMLBRElement) r.setStartBefore(last.lastChild);
+  else { r.selectNodeContents(last); r.collapse(false); }
+  return r;
+}
+
+/**
+ * The editor's paragraph blocks. Text or inline elements typed outside a block (a browser may put
+ * them there) join the block before them, or become one, the caret staying where it was.
+ */
 function blocksOf(el: HTMLElement): HTMLElement[] {
-  for (const n of [...el.childNodes]) {
-    if (n.nodeType === Node.TEXT_NODE || (n instanceof HTMLElement && n.tagName !== 'DIV' && n.tagName !== 'P')) {
-      const d = document.createElement('div');
-      d.dataset.depth = '0';
-      el.replaceChild(d, n);
-      d.appendChild(n);
+  const isBlock = (n: Node) => n instanceof HTMLElement && (n.tagName === 'DIV' || n.tagName === 'P');
+  if ([...el.childNodes].some((n) => !isBlock(n))) {
+    const sel = window.getSelection();
+    const saved = sel && sel.rangeCount ? sel.getRangeAt(0).cloneRange() : null;
+    let run: HTMLElement | null = null;
+    for (const n of [...el.childNodes]) {
+      if (isBlock(n)) { run = null; continue; }
+      // an empty text node is dropped
+      if (n.nodeType === Node.TEXT_NODE && !n.textContent && n !== saved?.startContainer) { n.remove(); continue; }
+      if (!run) {
+        // text after a block continues it; before the first block it starts one
+        const prev = n.previousSibling;
+        if (prev instanceof HTMLElement && isBlock(prev)) {
+          run = prev;
+          if (run.lastChild instanceof HTMLBRElement) run.lastChild.remove();
+        } else {
+          run = document.createElement('div');
+          run.dataset.depth = '0';
+          el.insertBefore(run, n);
+        }
+      }
+      run.appendChild(n);
+    }
+    // the nodes are the same: a caret in them is put back where it was
+    if (saved && sel && el.contains(saved.startContainer) && saved.startContainer !== el) {
+      try { sel.removeAllRanges(); sel.addRange(saved); } catch { /* the caret's node is gone */ }
     }
   }
   return [...el.children] as HTMLElement[];
