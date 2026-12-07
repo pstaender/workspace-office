@@ -27,6 +27,10 @@ export function slideFit(c: Controller): { scale: number; x: number; y: number }
 export function SlideView({ c, version }: { c: Controller; version: number }) {
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
+  /** The slide's place in the view (the canvas paints only its visible part). */
+  const page = useRef<HTMLDivElement>(null);
+  /** Paints the visible part of the slide (on scrolling too). */
+  const paint = useRef<() => void>(() => {});
   const editor = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
 
@@ -37,11 +41,11 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
     // Pinch zoom (trackpad, touch screen, Ctrl+wheel) zooms the slide about the point under the
     // pointer or the fingers, not the page
     const detachPinch = attachPinchZoom(el, (factor, clientX, clientY) => {
-      const cv = canvas.current;
-      if (!cv) return;
+      const pg = page.current;
+      if (!pg) return;
       // several events can arrive before a paint: the first anchor's slide point is kept
       if (!zoomAnchor.current) {
-        const r = cv.getBoundingClientRect();
+        const r = pg.getBoundingClientRect();
         const s = slideFit(c).scale;
         zoomAnchor.current = { x: (clientX - r.left) / s, y: (clientY - r.top) / s, clientX, clientY };
       } else Object.assign(zoomAnchor.current, { clientX, clientY });
@@ -49,7 +53,10 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
     }, isMac);
     const ro = new ResizeObserver(() => { c.viewSize = { w: el.clientWidth, h: el.clientHeight }; c.notify(); });
     ro.observe(el);
-    return () => { ro.disconnect(); detachPinch(); };
+    let frame = 0;
+    const onScroll = () => { frame ||= requestAnimationFrame(() => { frame = 0; paint.current(); }); };
+    el.addEventListener('scroll', onScroll, { passive: true });
+    return () => { ro.disconnect(); detachPinch(); el.removeEventListener('scroll', onScroll); cancelAnimationFrame(frame); };
   }, [c]);
 
   useEffect(() => {
@@ -77,17 +84,25 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
 
   // the slide painted at the device's resolution (through the ref, not state: it runs after every edit)
   useLayoutEffect(() => {
-    const cv = canvas.current;
-    if (!cv) return;
-    const dpr = window.devicePixelRatio || 1;
-    const w = Math.ceil(p.GetWidth() * fit.scale), h = Math.ceil(p.GetHeight() * fit.scale);
-    cv.width = Math.ceil(w * dpr);
-    cv.height = Math.ceil(h * dpr);
-    cv.style.width = `${w}px`;
-    cv.style.height = `${h}px`;
-    const ctx = cv.getContext('2d')!;
-    ctx.setTransform(dpr * fit.scale, 0, 0, dpr * fit.scale, 0, 0);
-    paintSlide(ctx, c.measurer, c.doc, p, { bEditView: true, pEdited });
+    // Only the part of the slide in the window is painted: a zoomed slide's whole canvas would be
+    // too large to paint at every zoom step (and to keep in memory)
+    paint.current = () => {
+      const cv = canvas.current, el = wrap.current;
+      if (!cv || !el) return;
+      const dpr = window.devicePixelRatio || 1;
+      const w = p.GetWidth() * fit.scale, h = p.GetHeight() * fit.scale;
+      const left = Math.max(fit.x, Math.floor(el.scrollLeft)), top = Math.max(fit.y, Math.floor(el.scrollTop));
+      const right = Math.min(fit.x + w, Math.ceil(el.scrollLeft + el.clientWidth)), bottom = Math.min(fit.y + h, Math.ceil(el.scrollTop + el.clientHeight));
+      const vw = Math.max(0, Math.ceil(right - left)), vh = Math.max(0, Math.ceil(bottom - top));
+      cv.width = Math.ceil(vw * dpr);
+      cv.height = Math.ceil(vh * dpr);
+      Object.assign(cv.style, { left: `${left}px`, top: `${top}px`, width: `${vw}px`, height: `${vh}px` });
+      if (!vw || !vh) return;
+      const ctx = cv.getContext('2d')!;
+      ctx.setTransform(dpr * fit.scale, 0, 0, dpr * fit.scale, (fit.x - left) * dpr, (fit.y - top) * dpr);
+      paintSlide(ctx, c.measurer, c.doc, p, { bEditView: true, pEdited });
+    };
+    paint.current();
   });
 
   // the edited text from the editor's blocks
@@ -155,7 +170,7 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
   useLayoutEffect(() => { restyle(); }, [fit.scale, version]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const toSlide = (e: { clientX: number; clientY: number }) => {
-    const r = canvas.current!.getBoundingClientRect();
+    const r = page.current!.getBoundingClientRect();
     return { x: (e.clientX - r.left) / fit.scale, y: (e.clientY - r.top) / fit.scale };
   };
 
@@ -225,7 +240,8 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
       data-testid="slide-view" onKeyDown={onKeyDown} onMouseDown={onMouseDown}
       onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY }); }}>
       <div className="slide-scroll" style={{ width: contentW, height: contentH }}>
-        <canvas ref={canvas} className="slide-canvas" data-testid="slide-canvas" style={{ left: fit.x, top: fit.y }} />
+        <div ref={page} className="slide-page" data-testid="slide-page" style={{ left: fit.x, top: fit.y, width: p.GetWidth() * fit.scale, height: p.GetHeight() * fit.scale }} />
+        <canvas ref={canvas} className="slide-canvas" data-testid="slide-canvas" />
         {editorBox && (
           <div ref={editor} className="text-editor" contentEditable suppressContentEditableWarning spellCheck
             data-testid="text-editor" role="textbox" aria-multiline="true" style={editorBox}
