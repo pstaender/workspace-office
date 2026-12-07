@@ -293,11 +293,19 @@
       "oox/source/drawingml/lineproperties.cxx": "d52bf07498eede73bbc12cadb3c989a094301a77",
       "oox/source/export/drawingml.cxx": "67e73f0be67acfdd1fcefe34fd133b86ea261f87"
     },
+    "src/lo/oox/source/drawingml/shape.ts": {
+      "oox/source/drawingml/graphicshapecontext.cxx": "da7b40603cdf4f591c0a1f6896c0437dc3633659",
+      "oox/source/drawingml/shape.cxx": "9a5c729f91bb6ea8803816d9ddcd952f65dac7af",
+      "oox/source/drawingml/shapecontext.cxx": "91983e9d5413bb466fceb5c5540df0d66bfc8bff"
+    },
     "src/lo/oox/source/export/chartexport.ts": {
       "oox/source/export/chartexport.cxx": "3947280295817269f6c5459fb243a7d77fa9ef0a"
     },
     "src/lo/oox/source/export/drawingml.ts": {
       "oox/source/export/drawingml.cxx": "67e73f0be67acfdd1fcefe34fd133b86ea261f87"
+    },
+    "src/lo/oox/source/export/shapes.ts": {
+      "oox/source/export/shapes.cxx": "4adb4f2a187cd968a6dcfb8a202c00e4a772a7d2"
     },
     "src/lo/oox/source/export/ThemeExport.ts": {
       "oox/source/export/ThemeExport.cxx": "e91f0ae5edc843822c80d4e87b87c08182898fdd"
@@ -1991,6 +1999,12 @@
     "src/lo/xmloff/source/core/xmlparse.ts": {
       "sax/source/fastparser/fastparser.cxx": "74445897255461ae209ac1d800534229d153aedf",
       "xmloff/source/core/xmltkmap.cxx": "5e95afc44296e24375b01a709545d5cb98b5b885"
+    },
+    "src/lo/xmloff/source/core/xmluconv.ts": {
+      "xmloff/source/core/xmluconv.cxx": "abeb2c610bae2a3b0be973be7674ebe4fb4dbd7b"
+    },
+    "src/lo/xmloff/source/draw/shapeexport.ts": {
+      "xmloff/source/draw/shapeexport.cxx": "5a17e37b0d7522386edbb7a4c30be65eab15affb"
     },
     "src/lo/xmloff/source/draw/ximpcustomshape.ts": {
       "xmloff/source/draw/shapeexport.cxx": "5a17e37b0d7522386edbb7a4c30be65eab15affb",

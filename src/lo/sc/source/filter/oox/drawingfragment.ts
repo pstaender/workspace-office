@@ -9,22 +9,19 @@
 // flips) and shapes (xdr:sp with a preset or custom geometry, solid fill, outline, flips,
 // rotation and text as plain paragraphs, xdr:cxnSp as a line) and charts (xdr:graphicFrame with
 // c:chart: the chart part, ChartGraphicDataContext, its references resolved to the document's
-// cells), with their name, description and hidden state. Reduced: no oox::drawingml shape model
-// (the shape attributes are read directly into the port's SdrShape); groups, other graphic
-// frames (OLE objects, SmartArt, the chart types of Excel 2016), linked
-// pictures, cropping, picture effects, gradient and pattern fills, line ends, text formatting and
-// the 90 degree rotation correction of the anchor are left out and reported.
+// cells), with their name, description and hidden state, read by oox's shape contexts
+// (oox/source/drawingml/shape.ts). Reduced: what those leave out, other graphic frames (OLE
+// objects, SmartArt, the chart types of Excel 2016) and the 90 degree rotation correction of the
+// anchor are left out and reported.
 import { childElements, parseXml, type XmlElement } from '../../../../xmloff/source/core/xmlparse.ts';
 import { ImportChartSpace } from '../../../../oox/source/drawingml/chart/chartspaceconverter.ts';
 import type { ChartModel } from '../../../../chart2/source/model/main/ChartModel.ts';
 import { ScRange } from '../../../inc/address.ts';
 import { ScChart2DataSequence } from '../../ui/unoobj/chart2uno.ts';
-import { GetColor, type ThemeColors } from '../../../../oox/source/drawingml/color.ts';
-import { ImportCustGeom } from '../../../../oox/source/drawingml/customshapegeometry.ts';
-import { GetCustomShapeContent } from '../../../../svx/source/customshapes/EnhancedCustomShapeGeometry.ts';
+import type { ThemeColors } from '../../../../oox/source/drawingml/color.ts';
+import { findDeep, ImportShape as ImportDrawingMLShape } from '../../../../oox/source/drawingml/shape.ts';
 import { Rectangle } from '../../../../tools/source/generic/gen.ts';
 import { SdrObject, SdrObjKind } from '../../../../svx/source/svdraw/svdobj.ts';
-import type { SdrShape } from '../../../../sw/inc/frmfmt.ts';
 import { ScDrawLayer } from '../../core/data/drwlayer.ts';
 import type { ScDocument } from '../../core/data/document.ts';
 
@@ -51,11 +48,6 @@ const textOf = (e: XmlElement | undefined): string => (e ? e.children.map((c) =>
 
 type AnchorType = 'absolute' | 'oneCell' | 'twoCell';
 interface CellAnchorModel { mnCol: number; mnRow: number; mnColOffset: number; mnRowOffset: number }
-
-const MIME_BY_EXT: Record<string, string> = {
-  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', svg: 'image/svg+xml', bmp: 'image/bmp',
-  tif: 'image/tiff', tiff: 'image/tiff', webp: 'image/webp', wmf: 'image/x-wmf', emf: 'image/x-emf',
-};
 
 /** DrawingFragment: the shapes of a drawing part, put onto the sheet's page in their order. */
 export function ImportDrawingFragment(rCxt: DrawingContext, rRoot: XmlElement): void {
@@ -151,119 +143,19 @@ export function lclCreateDataSequence(doc: ScDocument, sFormula: string, bInclud
   return aRanges.length ? new ScChart2DataSequence(doc, aRanges, bIncludeHiddenCells) : null;
 }
 
-function findDeep(e: XmlElement | undefined, name: string): XmlElement | undefined {
-  if (!e) return undefined;
-  for (const c of childElements(e)) {
-    if (ln(c) === name) return c;
-    const f = findDeep(c, name);
-    if (f) return f;
-  }
-  return undefined;
-}
-
-/** The shape contexts (oox::drawingml::ShapeContext, GraphicShapeContext, ConnectorShapeContext) for one shape element. */
+/** The shape contexts (oox's ImportShape), with ChartGraphicDataContext for a chart's graphic frame. */
 function ImportShape(rCxt: DrawingContext, el: XmlElement, aRect: Rectangle): SdrObject | null {
-  const { lost, theme } = rCxt;
-  let e = el;
-  if (ln(e) === 'AlternateContent') {
-    // mc:AlternateContent: the choice (shapes of newer versions), else the fallback
-    const c = kid(e, 'Choice') ?? kid(e, 'Fallback');
-    const inner = c && childElements(c)[0];
-    if (!inner) return null;
-    e = inner;
-  }
-  const kind = ln(e);
-  if (kind === 'grpSp') { lost.add('Grouped shapes'); return null; }
-  if (kind === 'graphicFrame') {
-    const gd = findDeep(e, 'graphicData');
-    const uri = gd?.attrs.get('uri') ?? '';
-    // ChartGraphicDataContext: the chart part of c:chart's r:id
-    const pChart = /chart$/.test(uri) ? ImportChartPart(rCxt, kid(gd, 'chart')?.attrs.get('r:id')) : null;
-    if (!pChart) { lost.add(/chartex/.test(uri) ? 'Charts of the types new in Excel 2016 (box and whisker, funnel, treemap, waterfall …)' : /chart/.test(uri) ? 'Charts' : /diagram/.test(uri) ? 'SmartArt' : 'OLE objects'); return null; }
-    const pObj = new SdrObject(SdrObjKind.OLE2, aRect);
-    pObj.mpChart = pChart;
-    pObj.maPersistName = rCxt.doc.InitDrawLayer().GetNewPersistName();
-    const cNvPr = findDeep(kid(e, 'nvGraphicFramePr'), 'cNvPr');
-    if (cNvPr?.attrs.get('name')) pObj.SetName(cNvPr.attrs.get('name')!);
-    if (cNvPr?.attrs.get('descr')) pObj.SetDescription(cNvPr.attrs.get('descr')!);
-    if (cNvPr?.attrs.get('title')) pObj.SetTitle(cNvPr.attrs.get('title')!);
-    if (cNvPr?.attrs.get('hidden') === '1' || cNvPr?.attrs.get('hidden') === 'true') pObj.SetVisible(false);
-    return pObj;
-  }
-  // xdr:nvSpPr / nvPicPr / nvCxnSpPr: the name, description and hidden state
-  const cNvPr = findDeep(childElements(e).find((c) => /^nv/.test(ln(c))), 'cNvPr');
-  const spPr = kid(e, 'spPr');
-  const xfrm = kid(spPr, 'xfrm');
-  const bFlipH = xfrm?.attrs.get('flipH') === '1' || xfrm?.attrs.get('flipH') === 'true';
-  const bFlipV = xfrm?.attrs.get('flipV') === '1' || xfrm?.attrs.get('flipV') === 'true';
-  const nRot = num(xfrm?.attrs.get('rot')) / 60000;
-  let pObj: SdrObject;
-  if (kind === 'pic') {
-    const blip = findDeep(kid(e, 'blipFill'), 'blip');
-    const rid = blip?.attrs.get('r:embed');
-    const rel = rid ? rCxt.rels.get(rid) : undefined;
-    const data = rel && !rel.external ? rCxt.bytes(rel.target) : undefined;
-    if (!data) { lost.add(blip?.attrs.get('r:link') || rel?.external ? 'Linked images' : 'Images'); return null; }
-    if (kid(kid(e, 'blipFill'), 'srcRect') && Object.values(Object.fromEntries(kid(kid(e, 'blipFill'), 'srcRect')!.attrs)).some((v) => v !== '0')) lost.add('Image cropping');
-    if (nRot || bFlipH || bFlipV) lost.add('Rotated and flipped images (shown unrotated)');
-    const ext = /\.([a-z0-9]+)$/i.exec(rel!.target)?.[1]?.toLowerCase() ?? '';
-    pObj = new SdrObject(SdrObjKind.Graphic, aRect);
-    pObj.mpGraphic = { maData: data, maMimeType: MIME_BY_EXT[ext] ?? 'image/png' };
-  } else if (kind === 'sp' || kind === 'cxnSp') {
-    const style = kid(e, 'style');
-    const prst = kid(spPr, 'prstGeom')?.attrs.get('prst') ?? (kind === 'cxnSp' ? 'line' : 'rect');
-    let type = `ooxml-${prst}`;
-    const custGeom = kid(spPr, 'custGeom');
-    const ext = kid(xfrm, 'ext');
-    const aGeometry = custGeom ? ImportCustGeom(custGeom, num(ext?.attrs.get('cx')), num(ext?.attrs.get('cy'))) : null;
-    if (custGeom) type = aGeometry ? 'ooxml-non-primitive' : 'ooxml-rect';
-    else if (prst === 'line' || prst === 'straightConnector1') type = 'line';
-    else if (!GetCustomShapeContent(type)) { lost.add(`Shapes of the type "${prst}" (shown as rectangles)`); type = 'ooxml-rect'; }
-    const shape: SdrShape = { m_sType: type, m_aFill: null, m_aLine: null };
-    if (aGeometry) shape.m_aGeometry = aGeometry;
-    // a:avLst: each guide sets the adjustment value of its name
-    const names = GetCustomShapeContent(type)?.adjustNames ?? [];
-    for (const gd of childElements(kid(kid(spPr, 'prstGeom'), 'avLst') ?? { name: '', attrs: new Map(), children: [] })) {
-      const k = names.indexOf(gd.attrs.get('name') ?? ''), v = /^val\s+(-?\d+)/.exec(gd.attrs.get('fmla') ?? '');
-      if (k >= 0 && v) (shape.m_aAdjust ??= [])[k] = parseInt(v[1]!, 10);
-    }
-    // the fill: noFill, solidFill, else the style's fill reference
-    const ref = (name: string) => { const r = kid(style, name); return r && r.attrs.get('idx') !== '0' ? GetColor(r, theme) : null; };
-    if (type !== 'line') {
-      if (kid(spPr, 'noFill')) shape.m_aFill = null;
-      else if (kid(spPr, 'solidFill')) shape.m_aFill = GetColor(kid(spPr, 'solidFill'), theme);
-      else if (kid(spPr, 'gradFill') || kid(spPr, 'pattFill') || kid(spPr, 'blipFill')) {
-        lost.add('Gradient, pattern and picture fills (shown in the fill colour)');
-        shape.m_aFill = GetColor(findDeep(kid(spPr, 'gradFill') ?? kid(spPr, 'pattFill'), 'srgbClr') ?? findDeep(kid(spPr, 'gradFill') ?? kid(spPr, 'pattFill'), 'schemeClr'), theme) ?? ref('fillRef');
-      } else shape.m_aFill = ref('fillRef');
-    }
-    const lnEl = kid(spPr, 'ln');
-    const lineColor = lnEl && kid(lnEl, 'noFill') ? null : GetColor(kid(lnEl, 'solidFill'), theme) ?? ref('lnRef');
-    // EMU to twips: 635 EMU a twip
-    if (lineColor) shape.m_aLine = { color: lineColor, width: Math.round(num(lnEl?.attrs.get('w') ?? '9525') / 635) };
-    if (kid(lnEl, 'headEnd') && kid(lnEl, 'headEnd')!.attrs.get('type') !== 'none') lost.add('Line ends');
-    if (kid(lnEl, 'tailEnd') && kid(lnEl, 'tailEnd')!.attrs.get('type') !== 'none') lost.add('Line ends');
-    if (bFlipH) shape.m_bFlipH = true;
-    if (bFlipV) shape.m_bFlipV = true;
-    if (nRot) shape.m_nRotate = nRot;
-    const bodyPr = findDeep(kid(e, 'txBody'), 'bodyPr');
-    const anchor = bodyPr?.attrs.get('anchor');
-    if (anchor === 't') shape.m_eTextVertAdjust = 'top';
-    else if (anchor === 'b') shape.m_eTextVertAdjust = 'bottom';
-    pObj = new SdrObject(type === 'line' ? SdrObjKind.Line : SdrObjKind.CustomShape, aRect);
-    pObj.mpShape = shape;
-    const txBody = kid(e, 'txBody');
-    if (txBody) pObj.maText = childElements(txBody).filter((p) => ln(p) === 'p').map((p) => childElements(p).filter((r) => ln(r) === 'r' || ln(r) === 'br' || ln(r) === 'fld').map((r) => (ln(r) === 'br' ? '\n' : textOf(kid(r, 't')))).join('')).join('\n');
-  } else return null;
-  if (cNvPr) {
-    const sName = cNvPr.attrs.get('name');
-    if (sName) pObj.SetName(sName);
-    const sDescr = cNvPr.attrs.get('descr');
-    if (sDescr) pObj.SetDescription(sDescr);
-    const sTitle = cNvPr.attrs.get('title');
-    if (sTitle) pObj.SetTitle(sTitle);
-    if (cNvPr.attrs.get('hidden') === '1' || cNvPr.attrs.get('hidden') === 'true') pObj.SetVisible(false);
-  }
-  return pObj;
+  return ImportDrawingMLShape({
+    ...rCxt,
+    graphicFrame: (e, aFrameRect) => {
+      const gd = findDeep(e, 'graphicData');
+      // ChartGraphicDataContext: the chart part of c:chart's r:id
+      const pChart = /chart$/.test(gd?.attrs.get('uri') ?? '') ? ImportChartPart(rCxt, kid(gd, 'chart')?.attrs.get('r:id')) : null;
+      if (!pChart) return null;
+      const pObj = new SdrObject(SdrObjKind.OLE2, aFrameRect);
+      pObj.mpChart = pChart;
+      pObj.maPersistName = rCxt.doc.InitDrawLayer().GetNewPersistName();
+      return pObj;
+    },
+  }, el, aRect);
 }
-
