@@ -134,6 +134,8 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
   /** The error alert of an invalid input while it is shown, and what to do with the answer. */
   /** The conditional format the Condition dialog edits (0 for a new one). */
   condFormatKey = 0;
+  /** The kind of entry a new conditional format starts with (the Format > Conditional command). */
+  condFormatType: import('./ui/DataDialogs.tsx').CondFormatDialogType = 'condition';
   validityError: { err: ScValidationError; resolve: (bOk: boolean) => void } | null = null;
   /** The open Pivot Table Layout dialog's state (ScTabViewShell's pDialogDPObject and the dialog). */
   pivotLayout: PivotLayout | null = null;

@@ -92,7 +92,7 @@ export class XlsColor {
   equals(r: XlsColor): boolean { return this.meType === r.meType && this.mnValue === r.mnValue && this.mfTint === r.mfTint; }
 }
 
-const hex6 = (n: number) => `#${(n & 0xffffff).toString(16).padStart(6, '0')}`;
+export const hex6 = (n: number) => `#${(n & 0xffffff).toString(16).padStart(6, '0')}`;
 
 /** Default color table for BIFF8/BIFF12/OOXML (spnDefColors8). */
 const PALETTE_EGA_COLORS_LIGHT = [0x000000, 0xffffff, 0xff0000, 0x00ff00, 0x0000ff, 0xffff00, 0xff00ff, 0x00ffff];
@@ -150,7 +150,7 @@ export class ThemeBuffer {
 }
 
 /** Color::addExcelTintTransformation and getColor: a colour with the tint as lumMod/lumOff. */
-function applyTint(rHex: string, fTint: number): string {
+export function applyTint(rHex: string, fTint: number): string {
   if (!fTint) return rHex;
   const nValue = Math.max(0, Math.min(100000, Math.round(Math.abs(fTint) * 100000)));
   const children: XmlElement[] = [{ name: 'a:lumMod', attrs: new Map([['val', String(100000 - nValue)]]), children: [] }];

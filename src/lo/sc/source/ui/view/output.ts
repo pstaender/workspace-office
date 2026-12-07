@@ -17,12 +17,16 @@
 // adjacent borders are simplified, diagonal lines are drawn plainly); conditional formatting,
 // data bars, icon sets, sparklines, shadows, change tracking marks, the page break
 // lines of the normal view (the page break mode's gray cells outside the print ranges are kept),
-// the syntax highlighting mode, shrink to fit and tagged PDF are left out. The spell check marks
+// the syntax highlighting mode, shrink to fit and tagged PDF are left out. Conditional formats'
+// colour scales, data bars and icon sets are painted per cell (drawCells, without joining equal
+// neighbours); a data bar's gradient is drawn as strips of colour, and the icons are the
+// caller's images (mpIconSetBitmap, for the document's IconSetBitmapMap). The spell check marks
 // (the edit engine's wavy lines under misspelled words) are drawn under the words the
 // SpellCheckContext reports, in both text paths.
 import { ScAddress, type SCCOL, type SCROW, type SCSIZE, type SCTAB } from '../../../inc/address.ts';
 import { CELLTYPE_EDIT, CELLTYPE_FORMULA, CELLTYPE_STRING, CELLTYPE_VALUE, ScRefCellValue } from '../../../inc/cellvalue.ts';
-import { ScClipMark, type RowInfo, type ScTableInfo } from '../../../inc/fillinfo.ts';
+import { ScClipMark, type RowInfo, type ScDataBarInfo, type ScIconSetInfo, type ScTableInfo } from '../../../inc/fillinfo.ts';
+import { ScIconSetFormat } from '../../core/data/colorscale.ts';
 import { HasAttrFlags } from '../../../inc/global.ts';
 import type { ScPatternAttr } from '../../../inc/patattr.ts';
 import { ScMF, type SvxBorderLine, type SvxCellHorJustify, type SvxCellVerJustify, type SvxMarginItem } from '../../../inc/scitems.ts';
@@ -82,6 +86,96 @@ export interface OutputAreaParam {
 }
 
 /** tools::Rectangle with inclusive right and bottom. */
+const lcl_rgb = (c: string): [number, number, number] => {
+  const n = parseInt(c.replace('#', '').slice(0, 6), 16) || 0;
+  return [(n >> 16) & 0xff, (n >> 8) & 0xff, n & 0xff];
+};
+
+/** A data bar in the cell's rectangle: its length from the zero position, with a gradient to white
+    (Gradient LINEAR from the colour to COL_TRANSPARENT, drawn as strips) or plain, and the axis. */
+function drawDataBars(rRenderContext: ScRenderContext, pOldDataBarInfo: ScDataBarInfo, rRect: Rect, nOneX: number, nOneY: number): void {
+  let nPosZero = 0;
+  const aPaintRect = rRect.clone();
+  aPaintRect.SetTop(aPaintRect.Top() + 2 * nOneY);
+  aPaintRect.SetBottom(aPaintRect.Bottom() - 2 * nOneY);
+  aPaintRect.AdjustLeft(2 * nOneX);
+  aPaintRect.AdjustRight(-(2 * nOneX));
+  if (pOldDataBarInfo.mnZero) {
+    // need to calculate null point in cell
+    const nLength = aPaintRect.Right() - aPaintRect.Left();
+    nPosZero = Math.trunc(aPaintRect.Left() + (nLength * pOldDataBarInfo.mnZero) / 100.0);
+  } else {
+    nPosZero = aPaintRect.Left();
+  }
+
+  if (pOldDataBarInfo.mnLength < 0) {
+    aPaintRect.SetRight(nPosZero);
+    const nLength = nPosZero - aPaintRect.Left();
+    aPaintRect.SetLeft(nPosZero + Math.trunc((nLength * pOldDataBarInfo.mnLength) / 100.0));
+  } else if (pOldDataBarInfo.mnLength > 0) {
+    aPaintRect.SetLeft(nPosZero);
+    const nLength = aPaintRect.Right() - nPosZero;
+    aPaintRect.SetRight(nPosZero + Math.trunc((nLength * pOldDataBarInfo.mnLength) / 100.0));
+  } else return;
+
+  const nW = aPaintRect.Right() - aPaintRect.Left();
+  const nH = aPaintRect.Bottom() - aPaintRect.Top();
+  if (nW <= 0 || nH <= 0) return;
+  if (pOldDataBarInfo.mbGradient) {
+    // from the colour at the zero position to white at the bar's end
+    const c = lcl_rgb(pOldDataBarInfo.maColor);
+    const nSteps = Math.max(1, Math.min(64, Math.ceil(nW / nOneX)));
+    for (let i = 0; i < nSteps; i++) {
+      const f = i / nSteps;
+      const mix = c.map((v) => Math.round(v + (255 - v) * f));
+      rRenderContext.fillStyle = `rgb(${mix[0]},${mix[1]},${mix[2]})`;
+      const a = (nW * i) / nSteps, b = (nW * (i + 1)) / nSteps;
+      // a strip overlaps the next by half a pixel, so that no gap shows between them
+      if (pOldDataBarInfo.mnLength < 0) rRenderContext.fillRect(aPaintRect.Right() - b, aPaintRect.Top(), b - a + nOneX / 2, nH);
+      else rRenderContext.fillRect(aPaintRect.Left() + a, aPaintRect.Top(), b - a + nOneX / 2, nH);
+    }
+  } else {
+    rRenderContext.fillStyle = pOldDataBarInfo.maColor;
+    rRenderContext.fillRect(aPaintRect.Left(), aPaintRect.Top(), nW, nH);
+  }
+
+  //draw axis
+  if (!(pOldDataBarInfo.mnZero && pOldDataBarInfo.mnZero !== 100)) return;
+
+  rRenderContext.save();
+  rRenderContext.strokeStyle = pOldDataBarInfo.maAxisColor;
+  rRenderContext.lineWidth = nOneX;
+  rRenderContext.setLineDash([3 * nOneY, 3 * nOneY]);
+  rRenderContext.beginPath();
+  rRenderContext.moveTo(nPosZero + nOneX / 2, rRect.Top());
+  rRenderContext.lineTo(nPosZero + nOneX / 2, rRect.Bottom());
+  rRenderContext.stroke();
+  rRenderContext.restore();
+}
+
+/** An icon set's icon at the cell's bottom left, as high as the cell's font (10 pt without one). */
+function drawIconSets(rRenderContext: ScRenderContext, pOldIconSetInfo: ScIconSetInfo, rRect: Rect, nOneX: number, nOneY: number, nPPTY: number,
+  fnBitmap: ((sName: string) => CanvasImageSource | null) | null): void {
+  const eType = pOldIconSetInfo.eIconSetType;
+  const nIndex = pOldIconSetInfo.nIconIndex;
+  const rIcon = fnBitmap?.(ScIconSetFormat.getIconName(eType, nIndex)) ?? null;
+  if (!rIcon) return;
+
+  let aHeight = 200 * nPPTY; // 10 pt
+
+  if (pOldIconSetInfo.mnHeight) aHeight = pOldIconSetInfo.mnHeight * nPPTY;
+
+  // the icons are square
+  const aWidth = aHeight;
+
+  rRenderContext.save();
+  rRenderContext.beginPath();
+  rRenderContext.rect(rRect.Left(), rRect.Top(), rRect.GetWidth(), rRect.GetHeight());
+  rRenderContext.clip();
+  (rRenderContext as unknown as CanvasRenderingContext2D).drawImage(rIcon, rRect.Left() + 2 * nOneX, rRect.Bottom() - 2 * nOneY - aHeight, aWidth, aHeight);
+  rRenderContext.restore();
+}
+
 export class Rect {
   nLeft: number;
   nTop: number;
@@ -379,6 +473,8 @@ export class ScOutputData {
   mnOneY = 1;
   /** The document's background (svtools DOCCOLOR). */
   maDocColor = '#ffffff';
+  /** The image of an icon set's icon by its name (ScIconSetFormat::getBitmap), null while it loads. */
+  mpIconSetBitmap: ((sName: string) => CanvasImageSource | null) | null = null;
   /** The view's zoom (maZoomX), for the size of the note marks. */
   maZoomX = 1;
   /** The comment indicator's colour (svtools::CALCCOMMENTS) and the grid colour around it (svtools::CALCGRID). */
@@ -693,12 +789,17 @@ export class ScOutputData {
 
           let pBackground = pInfo.maBackground;
           if (this.mbPagebreakMode && !pInfo.bPrinted) pBackground = PROTECTED_BACKGROUND;
-          if (pBackground) {
-            // The rectangle covers the grid lines around the cell (one pixel above and left).
-            ctx.fillStyle = pBackground;
-            const x1 = Math.min(nPosX, nNewPosX) - 1, x2 = Math.max(nPosX, nNewPosX) - 1;
+          // a colour scale's colour comes before the background (drawCells)
+          const pColor = pInfo.mxColorScale;
+          // The rectangle covers the grid lines around the cell (one pixel above and left).
+          const x1 = Math.min(nPosX, nNewPosX) - 1, x2 = Math.max(nPosX, nNewPosX) - 1;
+          if (pColor ?? pBackground) {
+            ctx.fillStyle = (pColor ?? pBackground)!;
             ctx.fillRect(x1, nPosY - 1, x2 - x1 + 1, nRowHeight + 1);
           }
+          const aRect = new Rect(x1, nPosY - 1, x2, nPosY + nRowHeight - 1);
+          if (pInfo.pDataBar) drawDataBars(ctx, pInfo.pDataBar, aRect, this.mnOneX, this.mnOneY);
+          if (pInfo.pIconSet) drawIconSets(ctx, pInfo.pIconSet, aRect, this.mnOneX, this.mnOneY, this.mnPPTY, this.mpIconSetBitmap);
 
           nPosX = nNewPosX;
         }
@@ -1270,6 +1371,12 @@ export class ScOutputData {
           //  don't output the cell that's being edited
 
           if (bDoCell && this.mbEditMode && nCellX === this.mnEditCol && nCellY === this.mnEditRow) bDoCell = false;
+
+          // skip text in cell if data bar/icon set is set and only value selected
+          if (bDoCell) {
+            if (pInfo.pDataBar && !pInfo.pDataBar.mbShowValue) bDoCell = false;
+            if (pInfo.pIconSet && !pInfo.pIconSet.mbShowValue) bDoCell = false;
+          }
 
           //  output the cell text
 

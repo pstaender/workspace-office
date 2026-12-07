@@ -415,6 +415,7 @@ export function SaveCellTableXml(rDoc: ScDocument, nTab: number, rXF: XclExpXFBu
   const aDim = nMinRow < 0 ? 'A1' : `${FormatOoxAddress(nMinCol, nMinRow)}:${FormatOoxAddress(nMaxUsedCol, nMaxUsedRow)}`;
   const hyperlinkRels: string[] = [];
   const hyperlinks = SaveHyperlinksXml(aLinks, (t) => { hyperlinkRels.push(t); return `rIdLink${hyperlinkRels.length}`; });
+  const aCondFormats = SaveCondFormatsXml(rDoc, nTab, (n) => rXF.GetDxfId(n));
   const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
     + '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
     + aHeadXml.sheetPr
@@ -425,13 +426,15 @@ export function SaveCellTableXml(rDoc: ScDocument, nTab: number, rXF: XclExpXFBu
     + `<sheetData>${dataXml}</sheetData>`
     + aHeadXml.afterData
     + (aMerged.length ? `<mergeCells count="${aMerged.length}">${aMerged.map((r) => `<mergeCell ref="${r}"/>`).join('')}</mergeCells>` : '')
-    + SaveCondFormatsXml(rDoc, nTab, (n) => rXF.GetDxfId(n))
+    + aCondFormats.xml
     + mxDval.SaveXml(rDoc)
     + hyperlinks
     + aHeadXml.page
     + (aHeadXml.drawingRel ? `<drawing r:id="${aHeadXml.drawingRel}"/>` : '')
     + (nNotesRel && aNotes.length ? `<legacyDrawing r:id="${nNotesRel}"/>` : '')
     + (aHeadXml.tableParts ?? '')
+    // XclExtLst
+    + (aCondFormats.ext ? `<extLst>${aCondFormats.ext}</extLst>` : '')
     + '</worksheet>';
   return { xml, hyperlinkRels, notes: aNotes };
 }

@@ -13,7 +13,17 @@ import { SearchType } from '@lo/unotools/source/i18n/textsearch.ts';
 import { ScDBData, STR_DB_LOCAL_NONAME } from '@lo/sc/source/core/tool/dbdata.ts';
 import { ScDBDocFunc } from '@lo/sc/source/ui/docshell/dbdocfun.ts';
 import { ScAddress } from '@lo/sc/inc/address.ts';
-import { ScCondFormatEntry, ScConditionMode, ScConditionalFormat } from '@lo/sc/source/core/data/conditio.ts';
+import {
+  ScCondDateFormatEntry, ScCondFormatDateType, ScCondFormatEntry, ScConditionMode, ScConditionalFormat, ScFormatEntryType, type ScFormatEntry,
+} from '@lo/sc/source/core/data/conditio.ts';
+import {
+  ScAxisPosition, ScColorScaleEntry, ScColorScaleEntryType, ScColorScaleFormat, ScDataBarFormat, ScDataBarFormatData, ScIconSetFormat,
+  ScIconSetFormatData, ScIconSetType,
+} from '@lo/sc/source/core/data/colorscale.ts';
+import { IsNumberFormat } from '@lo/svl/source/numbers/zforlist.ts';
+import { FormulaGrammar } from '@lo/include/formula/grammar.ts';
+import type { ScDocument } from '@lo/sc/source/core/data/document.ts';
+import { iconSetURL } from '../iconsets.ts';
 import { ScRangeList } from '@lo/sc/inc/rangelst.ts';
 import { ScDocFunc } from '@lo/sc/source/ui/docshell/docfunc.ts';
 import { ScValidationData, ScValidationMode, ScValidErrorStyle, TableValidationVisibility } from '@lo/sc/source/core/data/validat.ts';
@@ -511,11 +521,171 @@ const condArgs = (op: ScConditionMode): number => {
   return 1;
 };
 
-interface CondRow { id: number; op: ScConditionMode; e1: string; e2: string; style: string }
+/** The kinds of entries (the type box: All Cells with its colour formats, Cell value is,
+    Formula is, Date is). */
+type CondKind = 'value' | 'formula' | 'date' | 'scale2' | 'scale3' | 'databar' | 'iconset';
+/** A limit of a colour scale or data bar: its type, its value or formula and its colour. */
+interface ScaleRow { type: ScColorScaleEntryType; value: string; color: string }
+/** A threshold of an icon set (ScIconSetFrmtDataEntry): its comparison, type (Value, Percent,
+    Percentile, Formula) and value. */
+interface IconRow { mode: ScConditionMode; type: number; value: string }
+interface CondRow {
+  id: number; kind: CondKind; op: ScConditionMode; e1: string; e2: string; style: string;
+  date: ScCondFormatDateType; scale: ScaleRow[]; bar: ScDataBarFormatData; iconType: ScIconSetType; icons: IconRow[];
+}
 
-/** Format > Conditional > Condition (ScCondFormatDlg): the conditions of a range, each a cell
-    value condition or a formula, applying a cell style; new for the selection, or the format at
-    the cursor (c.condFormatKey). Colour scales, data bars, icon sets and dates are not offered. */
+const { COLORSCALE_AUTO, COLORSCALE_MIN, COLORSCALE_MAX, COLORSCALE_PERCENTILE, COLORSCALE_VALUE, COLORSCALE_PERCENT, COLORSCALE_FORMULA } = ScColorScaleEntryType;
+/** The entry types of the colscalemin/-middle/-max boxes (TypeIdMap). */
+const SCALE_TYPES: [ScColorScaleEntryType, string][] = [
+  [COLORSCALE_AUTO, 'calc.cfsAutomatic'], [COLORSCALE_MIN, 'calc.cfsMin'], [COLORSCALE_MAX, 'calc.cfsMax'], [COLORSCALE_PERCENTILE, 'calc.cfsPercentile'],
+  [COLORSCALE_VALUE, 'calc.cfsValue'], [COLORSCALE_PERCENT, 'calc.cfsPercent'], [COLORSCALE_FORMULA, 'calc.cfsFormula'],
+];
+const DATE_TYPES = ['Today', 'Yesterday', 'Tomorrow', 'Last7Days', 'ThisWeek', 'LastWeek', 'NextWeek', 'ThisMonth', 'LastMonth', 'NextMonth', 'ThisYear', 'LastYear', 'NextYear'];
+const ICON_SET_TYPES = ['3Arrows', '3ArrowsGray', '3Flags', '3TrafficLights1', '3TrafficLights2', '3Signs', '3Symbols', '3Symbols2', '3Smilies', '3Stars', '3Triangles',
+  '3ColorSmilies', '4Arrows', '4ArrowsGray', '4RedToBlack', '4Rating', '4TrafficLights', '5Arrows', '5ArrowsGray', '5Rating', '5Quarters', '5Boxes'];
+/** conditionaliconset.ui's conditionMode and listbox. */
+const ICON_MODES: [ScConditionMode, string][] = [
+  [ScConditionMode.Equal, '='], [ScConditionMode.Less, '<'], [ScConditionMode.Greater, '>'], [ScConditionMode.EqLess, '<='], [ScConditionMode.EqGreater, '>='], [ScConditionMode.NotEqual, '<>'],
+];
+const ICON_TYPES = ['calc.cfsValue', 'calc.cfsPercent', 'calc.cfsPercentile', 'calc.cfsFormula'];
+const ICON_TYPE_OF: ScColorScaleEntryType[] = [COLORSCALE_VALUE, COLORSCALE_PERCENT, COLORSCALE_PERCENTILE, COLORSCALE_FORMULA];
+
+/** convertNumberToString */
+const numberText = (n: number) => String(n);
+/** SvNumberFormatter::IsNumberFormat: the value of a text (0 if it is none). */
+const numberOf = (s: string) => IsNumberFormat(s.trim(), 'en-US')?.value ?? 0;
+/** A formula as the dialog shows it (without the formula cell's '='). */
+const formulaText = (e: ScColorScaleEntry) => e.GetFormula(FormulaGrammar.GRAM_DEFAULT).replace(/^=/, '');
+
+/** SetColorScaleEntryTypes, SetDataBarEntryTypes: a limit for the dialog. */
+const scaleRow = (e: ScColorScaleEntry): ScaleRow => ({
+  type: e.GetType(),
+  value: e.GetType() === COLORSCALE_FORMULA ? formulaText(e) : e.GetType() >= COLORSCALE_PERCENTILE ? numberText(e.GetValue()) : '',
+  color: e.GetColor(),
+});
+/** SetColorScaleEntry and createColorScaleEntry: a limit from the dialog. */
+function scaleEntry(r: ScaleRow, rDoc: ScDocument, rPos: ScAddress): ScColorScaleEntry {
+  const pEntry = new ScColorScaleEntry();
+  pEntry.SetType(r.type);
+  if (r.type === COLORSCALE_PERCENTILE || r.type === COLORSCALE_VALUE || r.type === COLORSCALE_PERCENT) pEntry.SetValue(numberOf(r.value));
+  else if (r.type === COLORSCALE_FORMULA) pEntry.SetFormula(r.value, rDoc, rPos);
+  pEntry.SetColor(r.color);
+  return pEntry;
+}
+
+/** The defaults of a new entry of a kind (ScColorScale2FrmtEntry::Init, ScColorScale3FrmtEntry::Init,
+    ScDataBarFrmtEntry::Init, ScIconSetFrmtEntry's IconSetTypeHdl, ScDateFrmtEntry). */
+function newRow(id: number, kind: CondKind, style: string): CondRow {
+  const bar = new ScDataBarFormatData();
+  bar.mpLowerLimit = new ScColorScaleEntry(); bar.mpLowerLimit.SetType(COLORSCALE_AUTO);
+  bar.mpUpperLimit = new ScColorScaleEntry(); bar.mpUpperLimit.SetType(COLORSCALE_AUTO);
+  bar.maPositiveColor = '#2a6099';
+  const r: CondRow = { id, kind, op: ScConditionMode.Equal, e1: '', e2: '', style, date: ScCondFormatDateType.TODAY, scale: [], bar, iconType: ScIconSetType.IconSet_3Arrows, icons: iconRows(ScIconSetType.IconSet_3Arrows) };
+  if (kind === 'formula') r.op = ScConditionMode.Direct;
+  if (kind === 'scale2') r.scale = [{ type: COLORSCALE_MIN, value: '', color: '#ffff6d' }, { type: COLORSCALE_MAX, value: '', color: '#77bc65' }];
+  if (kind === 'scale3') r.scale = [{ type: COLORSCALE_MIN, value: '', color: '#ff0000' }, { type: COLORSCALE_PERCENTILE, value: '50', color: '#ffff00' }, { type: COLORSCALE_MAX, value: '', color: '#00a933' }];
+  if (kind === 'databar') r.scale = [{ type: COLORSCALE_AUTO, value: '', color: '#000000' }, { type: COLORSCALE_AUTO, value: '', color: '#000000' }];
+  return r;
+}
+/** The thresholds of a new icon set: "greater than or equal" at evenly spaced percents. */
+function iconRows(eType: ScIconSetType): IconRow[] {
+  const n = ScIconSetFormat.getIconSetElements(eType);
+  return Array.from({ length: n }, (_, i) => ({ mode: ScConditionMode.EqGreater, type: 1, value: String(Math.round((100 * i) / n)) }));
+}
+
+/** ScCondFormatList::init: an existing entry for the dialog. */
+function rowOf(id: number, e: ScFormatEntry, aSrc: ScAddress, style: string): CondRow | null {
+  if (e instanceof ScCondFormatEntry) {
+    const r = newRow(id, e.GetOperation() === ScConditionMode.Direct ? 'formula' : 'value', e.GetStyle());
+    return { ...r, op: e.GetOperation(), e1: e.GetExpression(aSrc, 0), e2: e.HasSecondExpression() ? e.GetExpression(aSrc, 1) : '' };
+  }
+  if (e instanceof ScCondDateFormatEntry) return { ...newRow(id, 'date', e.GetStyleName() || style), date: e.GetDateType() };
+  if (e instanceof ScColorScaleFormat) return { ...newRow(id, e.size() === 2 ? 'scale2' : 'scale3', style), scale: [...e].map(scaleRow) };
+  if (e instanceof ScDataBarFormat) {
+    const bar = new ScDataBarFormatData(e.GetDataBarData());
+    return { ...newRow(id, 'databar', style), bar, scale: [scaleRow(bar.mpLowerLimit), scaleRow(bar.mpUpperLimit)] };
+  }
+  if (e instanceof ScIconSetFormat) {
+    const d = e.GetIconSetData();
+    const icons = d.m_Entries.map((x) => ({
+      mode: x.GetMode(), type: Math.max(0, ICON_TYPE_OF.indexOf(x.GetType())),
+      value: x.GetType() === COLORSCALE_FORMULA ? formulaText(x) : numberText(x.GetValue()),
+    }));
+    return { ...newRow(id, 'iconset', style), iconType: d.eIconSetType, icons };
+  }
+  return null;
+}
+
+/** The GetEntry of an entry of the dialog. */
+function entryOf(r: CondRow, rDoc: ScDocument, aFirst: ScAddress, pOld: ScFormatEntry | null): ScFormatEntry {
+  switch (r.kind) {
+    case 'date': {
+      const pNewEntry = new ScCondDateFormatEntry(rDoc);
+      pNewEntry.SetDateType(r.date);
+      pNewEntry.SetStyleName(r.style);
+      return pNewEntry;
+    }
+    case 'scale2': case 'scale3': {
+      const pColorScale = new ScColorScaleFormat(rDoc);
+      for (const x of r.scale) pColorScale.AddEntry(scaleEntry(x, rDoc, aFirst));
+      return pColorScale;
+    }
+    case 'databar': {
+      const d = new ScDataBarFormatData(r.bar);
+      d.mpLowerLimit = scaleEntry(r.scale[0]!, rDoc, aFirst);
+      d.mpUpperLimit = scaleEntry(r.scale[1]!, rDoc, aFirst);
+      const pDataBar = new ScDataBarFormat(rDoc);
+      pDataBar.SetDataBarData(d);
+      return pDataBar;
+    }
+    case 'iconset': {
+      const pFormat = new ScIconSetFormat(rDoc);
+      // the options the dialog does not show (reverse, show value, custom icons) stay
+      const pData = pOld instanceof ScIconSetFormat && pOld.GetIconSetData().eIconSetType === r.iconType ? new ScIconSetFormatData(pOld.GetIconSetData()) : new ScIconSetFormatData();
+      pData.eIconSetType = r.iconType;
+      pData.m_Entries = r.icons.map((x) => {
+        // ScIconSetFrmtDataEntry::CreateEntry
+        const pEntry = new ScColorScaleEntry();
+        pEntry.SetValue(numberOf(x.value));
+        pEntry.SetType(ICON_TYPE_OF[x.type]!);
+        if (x.type === 3) pEntry.SetFormula(x.value, rDoc, aFirst);
+        pEntry.SetMode(x.mode);
+        return pEntry;
+      });
+      pFormat.SetIconSetData(pData);
+      return pFormat;
+    }
+    default: {
+      const n = r.op === ScConditionMode.Direct ? 1 : condArgs(r.op);
+      return new ScCondFormatEntry(r.op, n >= 1 ? r.e1 : '', n >= 2 ? r.e2 : '', rDoc, aFirst, r.style);
+    }
+  }
+}
+
+/** The kind a Format > Conditional command opens the dialog with (condformat::dialog). */
+export type CondFormatDialogType = 'condition' | 'colorscale' | 'databar' | 'iconset' | 'date';
+const KIND_OF_TYPE: Record<CondFormatDialogType, CondKind> = { condition: 'value', colorscale: 'scale3', databar: 'databar', iconset: 'iconset', date: 'date' };
+
+/** A colour scale's or data bar's limit: type, value and (for colour scales) colour. */
+function ScaleLimit({ label, r, set, auto, noMin, noMax, color }: {
+  label: string; r: ScaleRow; set: (r: ScaleRow) => void; auto: boolean; noMin?: boolean; noMax?: boolean; color: boolean;
+}) {
+  // the Automatic type is not available for colour scales; "min" needs no "max" and vice versa
+  const types = SCALE_TYPES.filter(([e]) => (auto || e !== COLORSCALE_AUTO) && !(noMax && e === COLORSCALE_MAX) && !(noMin && e === COLORSCALE_MIN));
+  return (
+    <div className="calc-cond-scale">
+      <span>{label}</span>
+      <select aria-label={`${label} ${t('calc.cfEntryType')}`} value={r.type} onChange={(e) => set({ ...r, type: Number(e.target.value) as ScColorScaleEntryType })}>
+        {types.map(([e, k]) => <option key={e} value={e}>{t(k)}</option>)}
+      </select>
+      <input aria-label={`${label} ${t('calc.value')}`} value={r.value} disabled={r.type <= COLORSCALE_MAX} onChange={(e) => set({ ...r, value: e.target.value })} />
+      {color && <input type="color" aria-label={`${label} ${t('calc.cfEntryColor')}`} value={r.color} onChange={(e) => set({ ...r, color: e.target.value })} />}
+    </div>
+  );
+}
+
+/** Format > Conditional > Condition, Color Scale, Data Bar, Icon Set, Date (ScCondFormatDlg): the
+    entries of a range, new for the selection, or the format at the cursor (c.condFormatKey). */
 function CondFormat({ c }: { c: Controller }) {
   const v = c.view.GetViewData();
   const rDoc = c.sh.GetDocument();
@@ -533,63 +703,143 @@ function CondFormat({ c }: { c: Controller }) {
     return l.Format(rDoc, ScRefFlags.VALID);
   });
   const styles = rDoc.GetStyleSheetPool().GetStyles().map((st) => st.GetName());
+  const defStyle = styles.includes('Accent') ? 'Accent' : styles[0]!;
   const aSrc = pOld?.GetRange().front()?.aStart ?? aPos;
-  let nextId = 1;
+  const [olds] = useState<(ScFormatEntry | null)[]>(() => (pOld ? Array.from({ length: pOld.size() }, (_, i) => pOld.GetEntry(i)) : []));
   const [rows, setRows] = useState<CondRow[]>(() => {
     const out: CondRow[] = [];
-    for (let i = 0; pOld && i < pOld.size(); i++) {
-      const e = pOld.GetEntry(i)!;
-      out.push({ id: nextId++, op: e.GetOperation(), e1: e.GetExpression(aSrc, 0), e2: e.HasSecondExpression() ? e.GetExpression(aSrc, 1) : '', style: e.GetStyle() });
-    }
-    if (!out.length) out.push({ id: nextId++, op: ScConditionMode.Equal, e1: '', e2: '', style: styles.includes('Accent') ? 'Accent' : styles[0]! });
+    olds.forEach((e, i) => { const r = e && rowOf(i + 1, e, aSrc, defStyle); if (r) out.push(r); });
+    if (!out.length) out.push(newRow(1, KIND_OF_TYPE[c.condFormatType], defStyle));
     return out;
   });
   const [err, setErr] = useState('');
   const set = (i: number, r: Partial<CondRow>) => setRows(rows.map((x, j) => (j === i ? { ...x, ...r } : x)));
+  const setScale = (i: number, k: number, x: ScaleRow) => set(i, { scale: rows[i]!.scale.map((y, j) => (j === k ? x : y)) });
+  const setBar = (i: number, f: (d: ScDataBarFormatData) => void) => { const d = new ScDataBarFormatData(rows[i]!.bar); f(d); set(i, { bar: d }); };
+  const setIcon = (i: number, k: number, x: Partial<IconRow>) => set(i, { icons: rows[i]!.icons.map((y, j) => (j === k ? { ...y, ...x } : y)) });
+  const kindOfType = (k: CondKind) => (k === 'value' ? 'value' : k === 'formula' ? 'formula' : k === 'date' ? 'date' : 'all');
   return (
     <FormDialog c={c} title={t('calc.conditionalFormatting')} wide onSubmit={(f) => {
       const aRanges = new ScRangeList();
       const nFlags = aRanges.Parse(String(f.get('range') ?? ''), rDoc, undefined, nTab);
       if (!(nFlags & ScRefFlags.VALID) || !aRanges.size()) { setErr(t('calc.invalidRange')); return false; }
       const aFirst = aRanges.front()!.aStart;
-      const pFormat = new ScConditionalFormat(0, rDoc);
+      // ScDataBarSettingsDlg's check
       for (const r of rows) {
-        const n = r.op === ScConditionMode.Direct ? 1 : condArgs(r.op);
-        pFormat.AddEntry(new ScCondFormatEntry(r.op, n >= 1 ? r.e1 : '', n >= 2 ? r.e2 : '', rDoc, aFirst, r.style));
+        if (r.kind !== 'databar') continue;
+        const [lo, hi] = r.scale;
+        if (lo!.type === hi!.type && (lo!.type === COLORSCALE_VALUE || lo!.type === COLORSCALE_PERCENT || lo!.type === COLORSCALE_PERCENTILE) && numberOf(lo!.value) >= numberOf(hi!.value)) {
+          setErr(t('calc.dbMinMax'));
+          return false;
+        }
       }
+      const pFormat = new ScConditionalFormat(0, rDoc);
+      rows.forEach((r) => pFormat.AddEntry(entryOf(r, rDoc, aFirst, olds[r.id - 1] ?? null)));
       new ScDocFunc(c.sh).ReplaceConditionalFormat(nKey, pFormat, nTab, aRanges);
       c.notify();
     }}>
       <div className="calc-cond-rows">
         {rows.map((r, i) => {
           const n = r.op === ScConditionMode.Direct ? 1 : condArgs(r.op);
+          const nType = kindOfType(r.kind);
+          const replace = (kind: CondKind) => set(i, { ...newRow(r.id, kind, r.style), id: r.id });
           return (
             <fieldset key={r.id} data-testid={`cond-${i}`}>
               <legend>{t('calc.conditionN', { n: i + 1 })}</legend>
               <div className="calc-cond-line">
-                <select aria-label={t('calc.conditionType')} value={r.op === ScConditionMode.Direct ? 'formula' : 'value'}
-                  onChange={(e) => set(i, { op: e.target.value === 'formula' ? ScConditionMode.Direct : ScConditionMode.Equal })}>
+                <select aria-label={t('calc.conditionType')} value={nType}
+                  onChange={(e) => replace(e.target.value === 'all' ? 'scale3' : e.target.value as CondKind)}>
+                  <option value="all">{t('calc.cfAllCells')}</option>
                   <option value="value">{t('calc.cfCellValue')}</option>
                   <option value="formula">{t('calc.cfFormula')}</option>
+                  <option value="date">{t('calc.cfDateIs')}</option>
                 </select>
-                {r.op !== ScConditionMode.Direct && (
+                {nType === 'all' && (
+                  <select aria-label={t('calc.cfColorFormat')} value={r.kind} onChange={(e) => replace(e.target.value as CondKind)}>
+                    <option value="scale2">{t('calc.cfColorScale2')}</option>
+                    <option value="scale3">{t('calc.cfColorScale3')}</option>
+                    <option value="databar">{t('calc.cfDataBar')}</option>
+                    <option value="iconset">{t('calc.cfIconSet')}</option>
+                  </select>
+                )}
+                {r.kind === 'value' && (
                   <select aria-label={t('calc.condition')} value={r.op} onChange={(e) => set(i, { op: Number(e.target.value) as ScConditionMode })}>
                     {COND_OPS.map(([op, k]) => <option key={op} value={op}>{t(k)}</option>)}
                   </select>
                 )}
-                {n >= 1 && <input aria-label={t('calc.value')} value={r.e1} onChange={(e) => set(i, { e1: e.target.value })} />}
-                {n >= 2 && <input aria-label={t('calc.value2')} value={r.e2} onChange={(e) => set(i, { e2: e.target.value })} />}
+                {(r.kind === 'value' || r.kind === 'formula') && n >= 1 && <input aria-label={t('calc.value')} value={r.e1} onChange={(e) => set(i, { e1: e.target.value })} />}
+                {r.kind === 'value' && n >= 2 && <input aria-label={t('calc.value2')} value={r.e2} onChange={(e) => set(i, { e2: e.target.value })} />}
+                {r.kind === 'date' && (
+                  <select aria-label={t('calc.cfDateIs')} value={r.date} onChange={(e) => set(i, { date: Number(e.target.value) as ScCondFormatDateType })}>
+                    {DATE_TYPES.map((d, k) => <option key={d} value={k}>{t(`calc.cfd${d}`)}</option>)}
+                  </select>
+                )}
+                {r.kind === 'iconset' && (
+                  <select aria-label={t('calc.cfIconSet')} value={r.iconType} onChange={(e) => { const eType = Number(e.target.value) as ScIconSetType; set(i, { iconType: eType, icons: iconRows(eType) }); }}>
+                    {ICON_SET_TYPES.map((d, k) => <option key={d} value={k}>{t(`calc.is${d}`)}</option>)}
+                  </select>
+                )}
               </div>
-              <Field label={t('calc.applyStyle')}>
-                <select value={r.style} onChange={(e) => set(i, { style: e.target.value })}>
-                  {styles.map((st) => <option key={st} value={st}>{st}</option>)}
-                </select>
-              </Field>
+              {(r.kind === 'value' || r.kind === 'formula' || r.kind === 'date') && (
+                <Field label={t('calc.applyStyle')}>
+                  <select value={r.style} onChange={(e) => set(i, { style: e.target.value })}>
+                    {styles.map((st) => <option key={st} value={st}>{st}</option>)}
+                  </select>
+                </Field>
+              )}
+              {(r.kind === 'scale2' || r.kind === 'scale3' || r.kind === 'databar') && (
+                <div className="calc-cond-scales">
+                  <ScaleLimit label={t('calc.cfMinimum')} r={r.scale[0]!} set={(x) => setScale(i, 0, x)} auto={r.kind === 'databar'} noMax color={r.kind !== 'databar'} />
+                  {r.kind === 'scale3' && <ScaleLimit label={t('calc.cfMiddle')} r={r.scale[1]!} set={(x) => setScale(i, 1, x)} auto={false} color />}
+                  <ScaleLimit label={t('calc.cfMaximum')} r={r.scale[r.scale.length - 1]!} set={(x) => setScale(i, r.scale.length - 1, x)} auto={r.kind === 'databar'} noMin color={r.kind !== 'databar'} />
+                </div>
+              )}
+              {r.kind === 'databar' && (
+                // ScDataBarSettingsDlg (databaroptions.ui), the entry values aside
+                <details className="calc-cond-bar">
+                  <summary>{t('calc.cfMoreOptions').replace(/\.\.\.$|…$/, '')}</summary>
+                  <Field label={t('calc.dbPositive')}><input type="color" value={r.bar.maPositiveColor} onChange={(e) => setBar(i, (d) => { d.maPositiveColor = e.target.value; })} /></Field>
+                  <Field label={t('calc.dbNegative')}><input type="color" value={r.bar.mxNegativeColor ?? '#ff0000'} onChange={(e) => setBar(i, (d) => { d.mxNegativeColor = e.target.value; })} /></Field>
+                  <Field label={t('calc.dbFill')}>
+                    <select value={r.bar.mbGradient ? 'g' : 'c'} onChange={(e) => setBar(i, (d) => { d.mbGradient = e.target.value === 'g'; })}>
+                      <option value="c">{t('calc.dbFillColor')}</option>
+                      <option value="g">{t('calc.dbFillGradient')}</option>
+                    </select>
+                  </Field>
+                  <Field label={t('calc.dbAxisPosition')}>
+                    <select value={r.bar.meAxisPosition} onChange={(e) => setBar(i, (d) => { d.meAxisPosition = Number(e.target.value) as ScAxisPosition; })}>
+                      <option value={ScAxisPosition.AUTOMATIC}>{t('calc.cfsAutomatic')}</option>
+                      <option value={ScAxisPosition.MIDDLE}>{t('calc.dbAxisMiddle')}</option>
+                      <option value={ScAxisPosition.NONE}>{t('calc.dbAxisNone')}</option>
+                    </select>
+                  </Field>
+                  <Field label={t('calc.dbAxisColor')}><input type="color" value={r.bar.maAxisColor} onChange={(e) => setBar(i, (d) => { d.maAxisColor = e.target.value; })} /></Field>
+                  <Field label={t('calc.dbMinLength')}><input type="number" min={0} max={100} value={r.bar.mnMinLength} onChange={(e) => setBar(i, (d) => { d.mnMinLength = Number(e.target.value) || 0; })} /></Field>
+                  <Field label={t('calc.dbMaxLength')}><input type="number" min={0} max={100} value={r.bar.mnMaxLength} onChange={(e) => setBar(i, (d) => { d.mnMaxLength = Number(e.target.value) || 0; })} /></Field>
+                  <Check name={`onlybar${i}`} label={t('calc.dbOnlyBar')} checked={r.bar.mbOnlyBar} onChange={(b) => setBar(i, (d) => { d.mbOnlyBar = b; })} />
+                </details>
+              )}
+              {r.kind === 'iconset' && (
+                <div className="calc-cond-icons">
+                  {r.icons.map((x, k) => (
+                    <div key={k} className="calc-cond-icon" data-testid={`icon-${i}-${k}`}>
+                      <img alt="" src={iconSetURL(ScIconSetFormat.getIconName(r.iconType, k))} width={16} height={16} />
+                      <select aria-label={`${t('calc.condition')} ${k + 1}`} value={x.mode} onChange={(e) => setIcon(i, k, { mode: Number(e.target.value) as ScConditionMode })}>
+                        {ICON_MODES.map(([m, s]) => <option key={m} value={m}>{s}</option>)}
+                      </select>
+                      <input aria-label={`${t('calc.value')} ${k + 1}`} value={x.value} onChange={(e) => setIcon(i, k, { value: e.target.value })} />
+                      <select aria-label={`${t('calc.cfEntryType')} ${k + 1}`} value={x.type} onChange={(e) => setIcon(i, k, { type: Number(e.target.value) })}>
+                        {ICON_TYPES.map((s, j) => <option key={s} value={j}>{t(s)}</option>)}
+                      </select>
+                    </div>
+                  ))}
+                </div>
+              )}
               <button type="button" disabled={rows.length < 2} onClick={() => setRows(rows.filter((_, j) => j !== i))}>{t('calc.remove')}</button>
             </fieldset>
           );
         })}
-        <button type="button" onClick={() => setRows([...rows, { id: Math.max(...rows.map((x) => x.id)) + 1, op: ScConditionMode.Equal, e1: '', e2: '', style: rows[rows.length - 1]!.style }])}>{t('calc.add')}</button>
+        <button type="button" onClick={() => setRows([...rows, newRow(Math.max(...rows.map((x) => x.id), olds.length) + 1, 'value', rows[rows.length - 1]!.style)])}>{t('calc.add')}</button>
       </div>
       <Field label={t('calc.cellRange')}><input name="range" defaultValue={aRange} /></Field>
       {err && <p role="alert">{err}</p>}
@@ -606,9 +856,16 @@ function CondFormatManager({ c }: { c: Controller }) {
   const pList = rDoc.GetCondFormList(nTab);
   const formats = pList ? [...pList] : [];
   const [sel, setSel] = useState(formats[0]?.GetKey() ?? 0);
+  // ScCondFormatHelper::GetExpression
   const describe = (f: ScConditionalFormat) => {
     const e = f.GetEntry(0);
-    if (!e) return '';
+    switch (e?.GetType()) {
+      case ScFormatEntryType.Databar: return t('calc.cfDataBarDesc');
+      case ScFormatEntryType.Colorscale: return t('calc.cfColorScaleDesc');
+      case ScFormatEntryType.Iconset: return t('calc.cfIconSetDesc');
+      case ScFormatEntryType.Date: return `${t('calc.cfDateIs')} ${t(`calc.cond${DATE_TYPES[(e as ScCondDateFormatEntry).GetDateType()]}`)}`;
+    }
+    if (!(e instanceof ScCondFormatEntry)) return '';
     const aSrc = f.GetRange().front()?.aStart ?? new ScAddress(0, 0, nTab);
     if (e.GetOperation() === ScConditionMode.Direct) return `${t('calc.cfFormula')} ${e.GetExpression(aSrc, 0)}`;
     const op = COND_OPS.find(([o]) => o === e.GetOperation());
@@ -629,7 +886,7 @@ function CondFormatManager({ c }: { c: Controller }) {
           </tbody>
         </table>
         <footer>
-          <button type="button" onClick={() => { c.condFormatKey = 0; c.setDialog('condformat'); }}>{t('calc.add')}</button>
+          <button type="button" onClick={() => { c.condFormatKey = 0; c.condFormatType = 'condition'; c.setDialog('condformat'); }}>{t('calc.add')}</button>
           <button type="button" disabled={!sel} onClick={() => { c.condFormatKey = sel; c.setDialog('condformat'); }}>{t('calc.edit')}</button>
           <button type="button" disabled={!sel} onClick={() => {
             new ScDocFunc(c.sh).ReplaceConditionalFormat(sel, null, nTab, new ScRangeList());

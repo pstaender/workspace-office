@@ -96,7 +96,7 @@ export class ScValidationData extends ScConditionEntry {
     this.eDataMode = eMode;
   }
 
-  Clone(rNew?: ScDocument): ScValidationData { return new ScValidationData(this, undefined, undefined, undefined, rNew); }
+  override Clone(rNew?: ScDocument): ScValidationData { return new ScValidationData(this, undefined, undefined, undefined, rNew); }
 
   ResetInput(): void { this.bShowInput = false; }
   ResetError(): void { this.bShowError = false; }

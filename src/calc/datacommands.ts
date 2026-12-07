@@ -8,6 +8,7 @@ import type { CommandTable } from '@shell/commands.ts';
 import { t } from '@shell/i18n.ts';
 import { ScTableProtectionOption } from '@lo/sc/inc/tabprotection.ts';
 import { errorText, type Controller } from './controller.ts';
+import type { CondFormatDialogType } from './ui/DataDialogs.tsx';
 import { ScGetDBMode, ScGetDBSelection } from '@lo/sc/inc/global.ts';
 import { ScDBDataPortion } from '@lo/sc/source/core/tool/dbdata.ts';
 import { SCSIZE_MAX, ScAddress } from '@lo/sc/inc/address.ts';
@@ -33,6 +34,8 @@ function done(c: Controller): void {
 }
 
 /** The key of the first conditional format of the cursor cell, 0 for none. */
+/** The Conditional Formatting dialog for a new format starting with an entry of a kind. */
+const openCondFormat = (c: Controller, eType: CondFormatDialogType) => { c.condFormatKey = 0; c.condFormatType = eType; c.setDialog('condformat'); };
 const condFormatAtCursor = (c: Controller): number => { const { nCol, nRow, nTab } = cur(c); return c.sh.GetDocument().GetAttr(nCol, nRow, nTab, 'ATTR_CONDITIONAL')[0] ?? 0; };
 
 /** A protected sheet without its AutoFilter option disables the filters (cellsh2.cxx's GetDBState). */
@@ -204,11 +207,16 @@ export const DATA_COMMANDS: CommandTable<Controller> = {
     enabled: (c) => { const p = dbAtCursor(c); return notEditing(c) && !!p && p.GetQueryParam().FindAllEntriesByField(cur(c).nCol).length > 0; },
   },
   // SID_POPUP_EASY_CONDITIONAL_FORMAT / SID_OPENDLG_CONDFRMT: Format > Conditional > Condition (a new format)
-  '.uno:ConditionalFormatConditionMenu': { exec: (c) => { c.condFormatKey = 0; c.setDialog('condformat'); }, enabled: notEditing },
-  '.uno:ConditionalFormatDialog': { exec: (c) => { c.condFormatKey = 0; c.setDialog('condformat'); }, enabled: notEditing },
+  '.uno:ConditionalFormatConditionMenu': { exec: (c) => openCondFormat(c, 'condition'), enabled: notEditing },
+  '.uno:ConditionalFormatDialog': { exec: (c) => openCondFormat(c, 'condition'), enabled: notEditing },
+  // SID_OPENDLG_COLORSCALE, SID_OPENDLG_DATABAR, SID_OPENDLG_ICONSET, SID_OPENDLG_CONDDATE: a new format of that kind
+  '.uno:ColorScaleFormatDialog': { exec: (c) => openCondFormat(c, 'colorscale'), enabled: notEditing },
+  '.uno:DataBarFormatDialog': { exec: (c) => openCondFormat(c, 'databar'), enabled: notEditing },
+  '.uno:IconSetFormatDialog': { exec: (c) => openCondFormat(c, 'iconset'), enabled: notEditing },
+  '.uno:CondDateFormatDialog': { exec: (c) => openCondFormat(c, 'date'), enabled: notEditing },
   // SID_OPENDLG_CURRENTCONDFRMT: the format at the cursor
   '.uno:CurrentConditionalFormatDialog': {
-    exec: (c) => { c.condFormatKey = condFormatAtCursor(c); c.setDialog('condformat'); },
+    exec: (c) => { c.condFormatKey = condFormatAtCursor(c); c.condFormatType = 'condition'; c.setDialog('condformat'); },
     enabled: (c) => notEditing(c) && condFormatAtCursor(c) !== 0,
   },
   // SID_OPENDLG_CONDFRMT_MANAGER

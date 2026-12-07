@@ -1100,6 +1100,7 @@ export class ScPrintFunc {
 
     const aOutputData = new ScOutputData(pDev, ScOutputType.OUTTYPE_PRINTER, aTabInfo, this.rDoc, this.nPrintTab, nScrX, nScrY, nX1, nY1, nX2, nY2, this.nScaleX, this.nScaleY, this.pMeasurer);
     aOutputData.mnOneX = aOutputData.mnOneY = this.OnePixel();
+    aOutputData.mpIconSetBitmap = this.fnIconSet ?? null;
 
     aOutputData.SetShowFormulas(this.aTableParam.bFormulas);
     aOutputData.SetShowNullValues(this.aTableParam.bNullVals);
@@ -1433,6 +1434,8 @@ export class ScPrintFunc {
   SetRenderFlag(bFlag: boolean): void { this.bIsRender = bFlag; }
   /** The images of graphics on the device (an SVG or PDF image reference), null to leave one out. */
   fnGraphic: ((g: SdrGraphic) => CanvasImageSource | null) | undefined = undefined;
+  /** The images of the icon sets' icons on the device, by name, null to leave one out. */
+  fnIconSet: ((sName: string) => CanvasImageSource | null) | undefined = undefined;
 
   /**
    * ScOutputData::PrintDrawingLayer: the objects of a layer (the back layer, or the others but the

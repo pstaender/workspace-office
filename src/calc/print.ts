@@ -13,6 +13,8 @@ import { t } from '@shell/i18n.ts';
 import { BrowserBlob, ImportBitmap } from '@lo/vcl/source/graphic/Manager.ts';
 import type { PDFImage } from '@lo/vcl/source/pdf/pdfwriter_impl.ts';
 import type { SdrGraphic } from '@lo/svx/source/svdraw/svdobj.ts';
+import { iconSetPDFImages, iconSetSvgImage } from './iconsets.ts';
+import { ScFormatEntryType } from '@lo/sc/source/core/data/conditio.ts';
 
 /** The graphics of the drawing layers. */
 function DocumentGraphics(c: Controller): SdrGraphic[] {
@@ -49,6 +51,17 @@ async function GraphicPDFImages(c: Controller): Promise<Map<SdrGraphic, PDFImage
     } catch { /* left out */ }
   }
   return out;
+}
+
+/** Whether a sheet has a conditional format with an icon set. */
+function HasIconSets(c: Controller): boolean {
+  const rDoc = c.sh.GetDocument();
+  for (let nTab = 0; nTab < rDoc.GetTableCount(); nTab++) {
+    for (const f of rDoc.GetCondFormList(nTab) ?? []) {
+      for (let i = 0; i < f.size(); i++) if (f.GetEntry(i)?.GetType() === ScFormatEntryType.Iconset) return true;
+    }
+  }
+  return false;
 }
 
 /** What to print: Calc's print options of the print dialog (ScPrintUIOptions). */
@@ -99,7 +112,7 @@ export async function PrintDocument(c: Controller, choice: CalcPrintChoice): Pro
   await document.fonts.ready;
   PreparePrint(c);
   const urls = await GraphicURLs(c);
-  const options = { ...RenderOptions(c, choice), fnGraphic: (g: SdrGraphic) => { const href = urls.get(g); return href ? ({ svgHref: href } as unknown as CanvasImageSource) : null; } };
+  const options = { ...RenderOptions(c, choice), fnGraphic: (g: SdrGraphic) => { const href = urls.get(g); return href ? ({ svgHref: href } as unknown as CanvasImageSource) : null; }, fnIconSet: iconSetSvgImage };
   const pages = RenderSVGPages(c, options);
   if (!pages.length) { urls.forEach((u) => URL.revokeObjectURL(u)); c.setMessage(t('calc.print.nothing')); return; }
   await PrintSVGPages(pages, () => urls.forEach((u) => URL.revokeObjectURL(u)));
@@ -111,7 +124,12 @@ export async function ExportPDF(c: Controller, choice: CalcPrintChoice): Promise
   await document.fonts.ready;
   PreparePrint(c);
   const images = await GraphicPDFImages(c);
-  const options = { ...RenderOptions(c, choice), fnGraphic: (g: SdrGraphic) => { const i = images.get(g); return i ? ({ pdfImage: i } as unknown as CanvasImageSource) : null; } };
+  const icons = HasIconSets(c) ? await iconSetPDFImages() : new Map<string, PDFImage>();
+  const options = {
+    ...RenderOptions(c, choice),
+    fnGraphic: (g: SdrGraphic) => { const i = images.get(g); return i ? ({ pdfImage: i } as unknown as CanvasImageSource) : null; },
+    fnIconSet: (sName: string) => { const i = icons.get(sName); return i ? ({ pdfImage: i } as unknown as CanvasImageSource) : null; },
+  };
   const model = new ScModelObj(c.sh);
   const writer = new PDFWriterImpl(PDFExportEnvironment(), c.sh.m_xDocProps.getTitle() || c.name);
   const n = model.getRendererCount(options);

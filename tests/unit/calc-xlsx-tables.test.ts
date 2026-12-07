@@ -137,7 +137,7 @@ describe('XLSX table export (as LibreOffice writes it)', () => {
     const { doc } = await xlsx('tdf105272.xlsx');
     const z = await readZip(await ExportXLSX(doc));
     const dec = (n: string) => new TextDecoder().decode(z.get(n));
-    expect(dec('xl/worksheets/sheet1.xml')).toContain('<tableParts><tablePart r:id="rIdTable1"/></tableParts></worksheet>');
+    expect(dec('xl/worksheets/sheet1.xml')).toMatch(/<tableParts><tablePart r:id="rIdTable1"\/><\/tableParts>(<extLst>.*<\/extLst>)?<\/worksheet>/);
     expect(dec('xl/worksheets/_rels/sheet1.xml.rels')).toContain('Target="../tables/table1.xml"');
     expect(dec('[Content_Types].xml')).toContain('<Override PartName="/xl/tables/table1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"/>');
     expect(dec('xl/worksheets/sheet1.xml')).toContain("<f aca=\"false\">Table1[[#This Row],[Total]]/Table1[[#This Row],['# Athletes]]</f>");

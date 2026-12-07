@@ -35,6 +35,7 @@ import type { ScShownLink } from '@lo/sc/source/ui/view/output.ts';
 import { ScDrawView, type SdrHdlKind } from '@lo/sc/source/ui/view/drawview.ts';
 import { Rectangle } from '@lo/tools/source/generic/gen.ts';
 import { createShape, graphicImage } from '../drawing.ts';
+import { iconSetImage } from '../iconsets.ts';
 
 /** The pointer over a drawing object's handle (SdrHdl's pointer). */
 const HDL_CURSOR: Record<SdrHdlKind, string> = {
@@ -224,7 +225,7 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
         spellCheckCxt: c.spellCheckContext(), shownLinks: shownLinks.current,
         editCell, rangeFinder: c.rangeFinder?.maEntries, copySource: c.copySource, colors, pageBreakMode, listValPos: listValPos(),
         noteOverlay: c.noteOverlay?.aPos ?? null, noteEdit: c.noteEdit?.aPos ?? null, noteEditText: c.noteEdit?.text, formatNoteDate,
-        drawView: c.view.GetScDrawView(), graphic: (g) => graphicImage(c, g), drawDragRect: dragRect.current?.ePos === ePos ? dragRect.current.r : null,
+        drawView: c.view.GetScDrawView(), graphic: (g) => graphicImage(c, g), iconSet: (s) => iconSetImage(c, s), drawDragRect: dragRect.current?.ePos === ePos ? dragRect.current.r : null,
       });
     }
     // the frozen panes' separating lines

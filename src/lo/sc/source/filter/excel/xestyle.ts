@@ -17,6 +17,7 @@ import { SC_POOL_DEFAULTS, type ScItemId, type ScItems, type SvxBorderLine } fro
 import { SfxStyleFamily, type ScStyleSheet } from '../../../inc/stlsheet.ts';
 import { STR_STYLENAME_STANDARD } from '../../../inc/stlpool.ts';
 import type { ScDocument } from '../../core/data/document.ts';
+import { ScCondDateFormatEntry, ScCondFormatEntry } from '../../core/data/conditio.ts';
 import { GetDigitWidthTwips, GetSpaceWidthTwips } from '../oox/unitconverter.ts';
 
 /** Reads items as a pattern or style gives them (the effective value). */
@@ -115,8 +116,8 @@ export class XclExpXFBuffer {
       for (const rxItem of pList) {
         for (let nFormatEntry = 0; nFormatEntry < rxItem.size(); ++nFormatEntry) {
           const pEntry = rxItem.GetEntry(nFormatEntry);
-          if (!pEntry) continue;
-          const aStyleName = pEntry.GetStyle();
+          const aStyleName = pEntry instanceof ScCondFormatEntry ? pEntry.GetStyle() : pEntry instanceof ScCondDateFormatEntry ? pEntry.GetStyleName() : '';
+          if (!aStyleName) continue;
           if (this.maStyleNameToDxfId.has(aStyleName)) continue;
           this.maStyleNameToDxfId.set(aStyleName, nDxfId);
           const pStyle = this.mrDoc.GetStyleSheetPool().Find(aStyleName, SfxStyleFamily.Para);

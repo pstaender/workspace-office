@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: MPL-2.0
 // @upstream sc/source/filter/excel/xecontent.cxx reduced
 // @upstream sc/source/filter/excel/xestring.cxx reduced
+// @upstream sc/source/filter/excel/xeextlst.cxx partial
 // XclExpSst (the shared string table, sharedStrings.xml, with rich text runs of edit cells as
 // XclExpString's formatting runs) and XclExpHyperlink (the hyperlinks of a sheet, external targets
 // as relations, document-internal ones as locations) and XclExpDval (the data validations of a
 // sheet with their ranges) and XclExpCondFormatBuffer (the conditional formats of a sheet,
-// XclExpCondfmt with its XclExpCF rules). Reduced: the web queries of xecontent.cxx are not
-// exported; ScRangeList::Join (and so the order of a validation's ranges) is simplified; colour
-// scales, data bars, icon sets and date conditions are not in the model, and every entry is a
-// plain condition (no Excel 2010 extension list entries); the BIFF records are not written.
+// XclExpCondfmt with its XclExpCF, XclExpColorScale, XclExpDataBar, XclExpIconSet and
+// XclExpDateFormat rules, and from xeextlst.cxx the Excel 2010 extension list entries of data bars
+// and icon sets (XclExpExtConditionalFormatting, XclExpExtCfRule, XclExpExtDataBar,
+// XclExpExtIconSet). Reduced: the web queries of xecontent.cxx are not exported; ScRangeList::Join
+// (and so the order of a validation's ranges) is simplified; every condition is a plain one (the
+// model has no ExtCondition entries); the BIFF records are not written.
 import { escapeXml } from '../../../../xmloff/source/core/xmlparse.ts';
 import { GetInputLineString } from '../../../../svl/source/numbers/zforlist.ts';
 import { encodeXString } from '../../../../oox/source/helper/attributelist.ts';
@@ -20,7 +23,10 @@ import { ocPush, ocSep, ocSpaces, ocWhitespace } from '../../../../include/formu
 import { svDouble, svString } from '../../../../formula/source/core/api/token.ts';
 import { ScAddress, ScColToAlpha, ScRefFlags, type ScRange } from '../../../inc/address.ts';
 import { ScRangeList } from '../../../inc/rangelst.ts';
-import { ScConditionMode, type ScCondFormatEntry } from '../../core/data/conditio.ts';
+import { ScCondDateFormatEntry, ScCondFormatDateType, ScConditionMode, ScCondFormatEntry, ScFormatEntryType, type ScFormatEntry } from '../../core/data/conditio.ts';
+import {
+  ScAxisPosition, ScColorScaleEntryType, ScIconSetFormat, ScIconSetType, type ScColorScaleEntry, type ScColorScaleFormat, type ScDataBarFormat,
+} from '../../core/data/colorscale.ts';
 import type { ScDocument } from '../../core/data/document.ts';
 import { ScValidationMode, ScValidErrorStyle, TableValidationVisibility } from '../../core/data/validat.ts';
 import type { ScTokenArray } from '../../core/tool/token.ts';
@@ -376,7 +382,6 @@ function SaveCFXml(rDoc: ScDocument, rFormatEntry: ScCondFormatEntry, nPriority:
     if (t) aText = t.GetType() === svDouble ? GetInputLineString(t.GetDouble(), 'General', 'en-US') : t.GetString();
   }
   const { pRet, bFrmla2 } = GetOperatorString(eOperation);
-  const ToPsz10 = (b: boolean) => (b ? '1' : '0');
   let xml = `<cfRule type="${GetTypeString(eOperation)}" priority="${nPriority + 1}"${pRet ? ` operator="${pRet}"` : ''}`
     + ` aboveAverage="${ToPsz10(bAboveAverage)}" equalAverage="${ToPsz10(bEqualAverage)}" bottom="${ToPsz10(bBottom)}" percent="${ToPsz10(bPercent)}"`
     + ` rank="${escapeXml(aRank)}" text="${escapeXml(aText)}" dxfId="${nDxfId}">`;
@@ -391,25 +396,229 @@ function SaveCFXml(rDoc: ScDocument, rFormatEntry: ScCondFormatEntry, nPriority:
   return xml + '</cfRule>';
 }
 
-/** XclExpCondFormatBuffer::SaveXml: the conditionalFormatting elements of a sheet (XclExpCondfmt). */
-export function SaveCondFormatsXml(rDoc: ScDocument, nTab: number, GetDxfId: (rStyleName: string) => number): string {
+const ToPsz10 = (b: boolean) => (b ? '1' : '0');
+/** OString::number(double) */
+const OStringNumber = (n: number): string => String(n).replace(/e\+?/, 'E');
+
+/** getTimePeriodString */
+function getTimePeriodString(eType: ScCondFormatDateType): string | null {
+  switch (eType) {
+    case ScCondFormatDateType.TODAY: return 'today';
+    case ScCondFormatDateType.YESTERDAY: return 'yesterday';
+    case ScCondFormatDateType.TOMORROW: return 'tomorrow';
+    case ScCondFormatDateType.THISWEEK: return 'thisWeek';
+    case ScCondFormatDateType.LASTWEEK: return 'lastWeek';
+    case ScCondFormatDateType.NEXTWEEK: return 'nextWeek';
+    case ScCondFormatDateType.THISMONTH: return 'thisMonth';
+    case ScCondFormatDateType.LASTMONTH: return 'lastMonth';
+    case ScCondFormatDateType.NEXTMONTH: return 'nextMonth';
+    case ScCondFormatDateType.LAST7DAYS: return 'last7Days';
+  }
+  return null;
+}
+
+/** XclExpDateFormat::SaveXml */
+function SaveDateFormatXml(rFormatEntry: ScCondDateFormatEntry, nPriority: number, nDxfId: number): string {
+  // only write the supported entries into OOXML
+  const sTimePeriod = getTimePeriodString(rFormatEntry.GetDateType());
+  if (!sTimePeriod) return '';
+  return `<cfRule type="timePeriod" priority="${nPriority + 1}" timePeriod="${sTimePeriod}" dxfId="${nDxfId}"></cfRule>`;
+}
+
+/** getColorScaleType (xecontent.cxx) */
+function getColorScaleType(rEntry: ScColorScaleEntry, bFirst: boolean): string {
+  switch (rEntry.GetType()) {
+    case ScColorScaleEntryType.COLORSCALE_MIN: return 'min';
+    case ScColorScaleEntryType.COLORSCALE_MAX: return 'max';
+    case ScColorScaleEntryType.COLORSCALE_PERCENT: return 'percent';
+    case ScColorScaleEntryType.COLORSCALE_FORMULA: return 'formula';
+    case ScColorScaleEntryType.COLORSCALE_AUTO: return bFirst ? 'min' : 'max';
+    case ScColorScaleEntryType.COLORSCALE_PERCENTILE: return 'percentile';
+  }
+  return 'num';
+}
+
+/** The value of a cfvo: its formula (XclXmlUtils::ToOUString: in the OOXML grammar, without the
+    formula cell's '=') or its number. */
+const CfvoValue = (rEntry: ScColorScaleEntry): string =>
+  (rEntry.GetType() === ScColorScaleEntryType.COLORSCALE_FORMULA ? rEntry.GetFormula(FormulaGrammar.GRAM_OOXML).replace(/^=/, '') : OStringNumber(rEntry.GetValue()));
+
+/** XclExpCfvo::SaveXml */
+function SaveCfvoXml(rEntry: ScColorScaleEntry, bFirst = true): string {
+  return `<cfvo type="${getColorScaleType(rEntry, bFirst)}" val="${escapeXml(CfvoValue(rEntry))}"${rEntry.GetMode() !== ScConditionMode.EqGreater ? ' gte="0"' : ''}></cfvo>`;
+}
+
+/** XclExpColScaleCol::SaveXml */
+const SaveColScaleColXml = (rColor: string) => `<color rgb="${ToARGB(rColor)}"></color>`;
+
+/** XclExpColorScale::SaveXml */
+function SaveColorScaleXml(rFormat: ScColorScaleFormat, nPriority: number): string {
+  let maCfvoList = '', maColList = '';
+  for (const rxColorScaleEntry of rFormat) {
+    // exact position is not important, we allow only absolute refs
+    maCfvoList += SaveCfvoXml(rxColorScaleEntry);
+    maColList += SaveColScaleColXml(rxColorScaleEntry.GetColor());
+  }
+  return `<cfRule type="colorScale" priority="${nPriority + 1}"><colorScale>${maCfvoList}${maColList}</colorScale></cfRule>`;
+}
+
+/** XclExpDataBar::SaveXml */
+function SaveDataBarXml(rFormat: ScDataBarFormat, nPriority: number, maGUID: string): string {
+  const d = rFormat.GetDataBarData();
+  return `<cfRule type="dataBar" priority="${nPriority + 1}">`
+    + `<dataBar showValue="${ToPsz10(!d.mbOnlyBar)}" minLength="${Math.trunc(d.mnMinLength)}" maxLength="${Math.trunc(d.mnMaxLength)}">`
+    + SaveCfvoXml(d.mpLowerLimit, true) + SaveCfvoXml(d.mpUpperLimit, false) + SaveColScaleColXml(d.maPositiveColor)
+    + '</dataBar>'
+    // extLst entries for Excel 2010 and 2013
+    + '<extLst><ext xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" uri="{B025F937-C7B1-47D3-B67F-A62EFF666E3E}">'
+    + `<x14:id>${maGUID}</x14:id></ext></extLst></cfRule>`;
+}
+
+/** XclExpIconSet::SaveXml */
+function SaveIconSetXml(rFormat: ScIconSetFormat, nPriority: number): string {
+  const d = rFormat.GetIconSetData();
+  let maCfvoList = '';
+  // exact position is not important, we allow only absolute refs
+  for (const itr of rFormat) maCfvoList += SaveCfvoXml(itr);
+  return `<cfRule type="iconSet" priority="${nPriority + 1}">`
+    + `<iconSet iconSet="${ScIconSetFormat.getIconSetName(d.eIconSetType)}"${!d.mbShowValue ? ' showValue="0"' : ''}${d.mbReverse ? ' reverse="1"' : ''}>`
+    + maCfvoList + '</iconSet></cfRule>';
+}
+
+/** generateGUIDString: a random GUID, upper case in braces. */
+const generateGUIDString = (): string => `{${crypto.randomUUID().toUpperCase()}}`;
+
+/** XclExpExtCondFormatData */
+interface XclExpExtCondFormatData { nPriority: number; aGUID: string; pEntry: ScFormatEntry }
+
+/** getColorScaleType (xeextlst.cxx) */
+function getExtColorScaleType(eType: number, bFirst: boolean): string {
+  switch (eType) {
+    case ScColorScaleEntryType.COLORSCALE_MIN: return 'min';
+    case ScColorScaleEntryType.COLORSCALE_MAX: return 'max';
+    case ScColorScaleEntryType.COLORSCALE_PERCENT: return 'percent';
+    case ScColorScaleEntryType.COLORSCALE_FORMULA: return 'formula';
+    case ScColorScaleEntryType.COLORSCALE_AUTO: return bFirst ? 'autoMin' : 'autoMax';
+    case ScColorScaleEntryType.COLORSCALE_PERCENTILE: return 'percentile';
+  }
+  return 'num';
+}
+
+/** XclExpExtCfvo::SaveXml */
+function SaveExtCfvoXml(rEntry: ScColorScaleEntry, bFirst: boolean): string {
+  const meType = rEntry.GetType();
+  const E = ScColorScaleEntryType;
+  let xml = `<x14:cfvo type="${getExtColorScaleType(meType, bFirst)}">`;
+  if (meType === E.COLORSCALE_FORMULA || meType === E.COLORSCALE_PERCENT || meType === E.COLORSCALE_PERCENTILE || meType === E.COLORSCALE_VALUE) {
+    xml += `<xm:f>${escapeXml(CfvoValue(rEntry))}</xm:f>`;
+  }
+  return xml + '</x14:cfvo>';
+}
+
+/** getAxisPosition */
+const getAxisPosition = (e: number) => (e === ScAxisPosition.NONE ? 'none' : e === ScAxisPosition.AUTOMATIC ? 'automatic' : e === ScAxisPosition.MIDDLE ? 'middle' : '');
+
+/** XclExpExtDataBar::SaveXml */
+function SaveExtDataBarXml(rFormat: ScDataBarFormat): string {
+  const d = rFormat.GetDataBarData();
+  return `<x14:dataBar minLength="${OStringNumber(d.mnMinLength)}" maxLength="${OStringNumber(d.mnMaxLength)}" axisPosition="${getAxisPosition(d.meAxisPosition)}" gradient="${d.mbGradient ? 'true' : 'false'}">`
+    + SaveExtCfvoXml(d.mpLowerLimit, true) + SaveExtCfvoXml(d.mpUpperLimit, false)
+    + `<x14:negativeFillColor rgb="${ToARGB(d.mxNegativeColor ?? d.maPositiveColor)}"/>`
+    + `<x14:axisColor rgb="${ToARGB(d.maAxisColor)}"/>`
+    + '</x14:dataBar>';
+}
+
+/** XclExpExtIconSet::SaveXml (with XclExpExtIcon) */
+function SaveExtIconSetXml(rFormat: ScIconSetFormat): string {
+  const rData = rFormat.GetIconSetData();
+  let xml = `<x14:iconSet iconSet="${ScIconSetFormat.getIconSetName(rData.eIconSetType)}"${rData.mbCustom ? ` custom="1"` : ''} reverse="${ToPsz10(rData.mbReverse)}" showValue="${ToPsz10(rData.mbShowValue)}">`;
+  for (const itr of rData.m_Entries) xml += SaveExtCfvoXml(itr, false);
+  if (rData.mbCustom) {
+    for (const [eType, nIdx] of rData.maCustomVector) {
+      let nIndex = nIdx, maIconSetName = ScIconSetFormat.getIconSetName(eType);
+      if (nIndex === -1) { nIndex = 0; maIconSetName = 'NoIcons'; }
+      xml += `<x14:cfIcon iconSet="${maIconSetName}" iconId="${nIndex}"/>`;
+    }
+  }
+  return xml + '</x14:iconSet>';
+}
+
+/** The icon sets Excel 2007 does not know, written in the extension list. */
+function IconSetNeedsExt(rIconSet: ScIconSetFormat): boolean {
+  let bNeedsExt = false;
+  switch (rIconSet.GetIconSetData().eIconSetType) {
+    case ScIconSetType.IconSet_3Smilies:
+    case ScIconSetType.IconSet_3ColorSmilies:
+    case ScIconSetType.IconSet_3Stars:
+    case ScIconSetType.IconSet_3Triangles:
+    case ScIconSetType.IconSet_5Boxes:
+      bNeedsExt = true;
+      break;
+  }
+  return bNeedsExt || rIconSet.GetIconSetData().mbCustom;
+}
+
+/** XclExpExtConditionalFormatting::SaveXml (with XclExpExtCfRule) */
+function SaveExtConditionalFormattingXml(rData: XclExpExtCondFormatData[], sRange: string): string {
+  let maCfRules = '';
+  for (const rItem of rData) {
+    const pEntry = rItem.pEntry;
+    let pType: string, mxEntry: string;
+    if (pEntry.GetType() === ScFormatEntryType.Iconset) {
+      if (!IconSetNeedsExt(pEntry as ScIconSetFormat)) continue;
+      pType = 'iconSet';
+      mxEntry = SaveExtIconSetXml(pEntry as ScIconSetFormat);
+    } else if (pEntry.GetType() === ScFormatEntryType.Databar) {
+      pType = 'dataBar';
+      mxEntry = SaveExtDataBarXml(pEntry as ScDataBarFormat);
+    } else continue;
+    maCfRules += `<x14:cfRule type="${pType}"${rItem.nPriority !== -1 ? ` priority="${rItem.nPriority + 1}"` : ''} id="${rItem.aGUID}">${mxEntry}</x14:cfRule>`;
+  }
+  return '<x14:conditionalFormatting xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main">'
+    + `${maCfRules}<xm:sqref>${sRange}</xm:sqref></x14:conditionalFormatting>`;
+}
+
+/** XclExpCondFormatBuffer::SaveXml: the conditionalFormatting elements of a sheet (XclExpCondfmt),
+    and its extension list entry (XclExpExtCondFormat) for the sheet's extLst ('' for none). */
+export function SaveCondFormatsXml(rDoc: ScDocument, nTab: number, GetDxfId: (rStyleName: string) => number): { xml: string; ext: string } {
   const pCondFmtList = rDoc.GetCondFormList(nTab);
-  if (!pCondFmtList) return '';
+  if (!pCondFmtList) return { xml: '', ext: '' };
   let xml = '';
+  let maCF = '';
   let rIndex = 0;
   for (const rCondFormat of pCondFmtList) {
     const aScRanges = rCondFormat.GetRange();
     if (!aScRanges.size()) continue;
+    const aExtEntries: XclExpExtCondFormatData[] = [];
     const aOrigin = aScRanges.Combine().aStart;
     let aCFList = '';
     for (let nIndex = 0; nIndex < rCondFormat.size(); ++nIndex) {
       const pFormatEntry = rCondFormat.GetEntry(nIndex);
-      if (pFormatEntry) aCFList += SaveCFXml(rDoc, pFormatEntry, ++rIndex, aOrigin, GetDxfId(pFormatEntry.GetStyle()));
+      if (!pFormatEntry) continue;
+      const eType = pFormatEntry.GetType();
+      if (pFormatEntry instanceof ScCondFormatEntry) aCFList += SaveCFXml(rDoc, pFormatEntry, ++rIndex, aOrigin, GetDxfId(pFormatEntry.GetStyle()));
+      else if (eType === ScFormatEntryType.Colorscale) aCFList += SaveColorScaleXml(pFormatEntry as ScColorScaleFormat, ++rIndex);
+      else if (eType === ScFormatEntryType.Databar) {
+        const aExtEntry: XclExpExtCondFormatData = { nPriority: -1, aGUID: generateGUIDString(), pEntry: pFormatEntry };
+        aExtEntries.push(aExtEntry);
+        aCFList += SaveDataBarXml(pFormatEntry as ScDataBarFormat, ++rIndex, aExtEntry.aGUID);
+      } else if (eType === ScFormatEntryType.Iconset) {
+        // don't export iconSet entries that are not in OOXML
+        const rIconSet = pFormatEntry as ScIconSetFormat;
+        if (IconSetNeedsExt(rIconSet)) aExtEntries.push({ nPriority: ++rIndex, aGUID: generateGUIDString(), pEntry: rIconSet });
+        else aCFList += SaveIconSetXml(rIconSet, ++rIndex);
+      } else if (pFormatEntry instanceof ScCondDateFormatEntry) {
+        aCFList += SaveDateFormatXml(pFormatEntry, ++rIndex, GetDxfId(pFormatEntry.GetStyleName()));
+      }
     }
+    const msSeqRef = aScRanges.Format(rDoc, ScRefFlags.VALID, FormulaGrammar.CONV_XL_OOX, ' ', true);
+    if (aExtEntries.length) maCF += SaveExtConditionalFormattingXml(aExtEntries, msSeqRef);
     // IsValidForXml
     if (!aCFList) continue;
-    const msSeqRef = aScRanges.Format(rDoc, ScRefFlags.VALID, FormulaGrammar.CONV_XL_OOX, ' ', true);
     xml += `<conditionalFormatting sqref="${msSeqRef}">${aCFList}</conditionalFormatting>`;
   }
-  return xml;
+  // XclExpExtCondFormat::SaveXml
+  const ext = maCF ? '<ext xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" uri="{78C0D931-6437-407d-A8EE-F0AAD7539E65}">'
+    + `<x14:conditionalFormattings>${maCF}</x14:conditionalFormattings></ext>` : '';
+  return { xml, ext };
 }
