@@ -181,6 +181,25 @@ test('a PowerPoint presentation opens as a copy kept as ODP', async ({ page }) =
   const download = page.waitForEvent('download');
   await page.evaluate(() => (globalThis as unknown as { __presentation: { download(n: string, f: string): Promise<void> } }).__presentation.download('powerpoint', 'odp'));
   expect((await download).suggestedFilename()).toBe('powerpoint.odp');
+
+  // Download As writes PowerPoint again, which opens with the same slides
+  const pptx = page.waitForEvent('download');
+  await page.evaluate(() => (globalThis as unknown as { __presentation: { download(n: string, f: string): Promise<void> } }).__presentation.download('again', 'pptx'));
+  const d = await pptx;
+  expect(d.suggestedFilename()).toBe('again.pptx');
+  const written = readFileSync(await d.path());
+  expect(written.subarray(0, 2).toString()).toBe('PK');
+  await page.keyboard.press(`${mod}+o`);
+  const chooser2 = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: /Open file from this computer/ }).click();
+  await (await chooser2).setFiles({ name: 'again.pptx', mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', buffer: written });
+  await expect.poll(() => model<string>(page, 'globalThis.__presentation.name')).toBe('again');
+  expect(await count(page)).toBe(3);
+  expect(await texts(page, 0)).toEqual(['Quarterly Review', 'Workspace Office|December 2026']);
+  expect((await texts(page, 1))[1]).toBe('Where we are|\tSlides and layouts|\tText and outlines|What comes next|Questions');
+  expect(await model<boolean>(page, 'c.slide(2).IsExcluded()')).toBe(true);
+  // nothing was lost on the way: no notice
+  await expect(page.getByRole('alert')).toBeHidden();
   expect(errors).toEqual([]);
 });
 

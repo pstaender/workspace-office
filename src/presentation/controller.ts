@@ -13,6 +13,7 @@ import { CanvasTextMeasurer, GetFontStacksGeneration } from '@lo/vcl/source/outd
 import { DrawDocShell } from '@lo/sd/source/ui/docshell/docshell.ts';
 import { ExportODP, ImportODP, MIME_ODP, MIME_OTP } from '@lo/sd/source/filter/xml/sdxmlwrp.ts';
 import { ImportPPTX } from '@lo/oox/source/ppt/pptimport.ts';
+import { ExportPPTX, MIME_PPTX } from '@lo/sd/source/filter/eppt/pptx-epptooxml.ts';
 import { PageKind, PresObjKind } from '@lo/sd/inc/pres.ts';
 import type { SdPage } from '@lo/sd/source/core/sdpage.ts';
 import type { SdDrawDocument } from '@lo/sd/source/core/drawdoc.ts';
@@ -33,10 +34,10 @@ export type DialogId = ShellDialogId | 'renameslide' | 'gotoslide';
 /** Where a presentation was left: the current slide. */
 export interface ViewPosition { slide: number }
 
-const MIME_PPTX = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
 const saveTypes: AppFileType[] = [
   { id: 'odp', label: 'ODF Presentation (.odp)', description: 'OpenDocument Presentation', mime: MIME_ODP, exts: ['odp'] },
   { id: 'otp', label: 'ODF Presentation Template (.otp)', description: 'OpenDocument Presentation Template', mime: MIME_OTP, exts: ['otp'] },
+  { id: 'pptx', label: 'PowerPoint 2007-365 (.pptx)', description: 'PowerPoint Presentation', mime: MIME_PPTX, exts: ['pptx'] },
 ];
 /** Presentation for the shell: its storage and settings, and the file types it reads and writes. */
 export const PRESENTATION: AppDescription = {
@@ -159,8 +160,9 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
   }
   /**
    * PowerPoint files (PPTX, PPTM, PPSX, and the templates POTX, POTM) are never written back, as
-   * Writer's Word and Calc's Excel files: they are kept in the browser as ODP. A template opens as
-   * a new document. An encrypted presentation is an OLE storage: its password is asked for first.
+   * Writer's Word and Calc's Excel files: they are kept in the browser as ODP, and Download As
+   * writes PowerPoint again. A template opens as a new document. An encrypted presentation is an
+   * OLE storage: its password is asked for first.
    */
   private async importPowerPoint(file: File, base: string): Promise<boolean> {
     const { bytes: data, encryptionData } = await this.decryptOOXML(new Uint8Array(await file.arrayBuffer()), file.name);
@@ -172,8 +174,11 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
     this.openedAsCopy(lost);
     return true;
   }
-  /** Presentation writes only its own formats. */
-  protected exportFile(_filename: string): Promise<Blob | null> { return Promise.resolve(null); }
+  /** The presentation in Presentation's other formats (PPTX); null for ODP and OTP. */
+  protected async exportFile(filename: string): Promise<Blob | null> {
+    if (/\.pptx$/i.test(filename)) return new Blob([(await ExportPPTX(this.sh)) as BlobPart], { type: MIME_PPTX });
+    return null;
+  }
 
   protected currentViewPosition(): ViewPosition | null { return { slide: this.curPage }; }
   protected documentViewPosition(): ViewPosition | null { return null; }

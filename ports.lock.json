@@ -296,6 +296,12 @@
     "src/lo/oox/source/export/chartexport.ts": {
       "oox/source/export/chartexport.cxx": "3947280295817269f6c5459fb243a7d77fa9ef0a"
     },
+    "src/lo/oox/source/export/drawingml.ts": {
+      "oox/source/export/drawingml.cxx": "67e73f0be67acfdd1fcefe34fd133b86ea261f87"
+    },
+    "src/lo/oox/source/export/ThemeExport.ts": {
+      "oox/source/export/ThemeExport.cxx": "e91f0ae5edc843822c80d4e87b87c08182898fdd"
+    },
     "src/lo/oox/source/helper/attributelist.ts": {
       "oox/source/helper/attributelist.cxx": "08ebf1722fec6717fcab092819bdfd4f1c06ab6c"
     },
@@ -1234,6 +1240,10 @@
       "sd/inc/stlpool.hxx": "a72acb6d933016ea1d242a14a8e676e1d292da79",
       "sd/inc/stlsheet.hxx": "89646915f24b6dc49280103eaefd72fc562c87df",
       "sd/source/core/stlpool.cxx": "7316a8f6a5473f496d84d3b5401e06660730bdde"
+    },
+    "src/lo/sd/source/filter/eppt/pptx-epptooxml.ts": {
+      "sd/source/filter/eppt/pptx-epptbase.cxx": "b1eb2675b94478fb67b80623444debea155e9b2c",
+      "sd/source/filter/eppt/pptx-epptooxml.cxx": "d55d02ccbbb604ad88af28403697b84f4bc32f7d"
     },
     "src/lo/sd/source/filter/xml/sdxmlwrp.ts": {
       "sd/source/filter/xml/sdxmlwrp.cxx": "65af8b491dbbe88bf4c97c71deaad0ff23906061",
