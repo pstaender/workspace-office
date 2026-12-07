@@ -118,9 +118,10 @@ presentation with its title slide (16:9); the slide pane (thumbnails, Ctrl and S
 dragging slides to another place, its context menu); Slide > New Slide (Ctrl+M), Duplicate, Delete,
 Rename, Hide and Show Slide, the Move and Navigate submenus and Go to Slide; Slide > Layout with
 Impress's layouts (Blank, Title Only, Centered Text, Title and Subtitle, Title and Content, Two
-Content, and the others of the menu); the placeholders' text edited in place, with the outline's
-levels (Tab, Shift+Tab, Promote and Demote) and their bullets, autofit shrinking the outline; undo
-and redo; the slide show from the first or the current slide (F5, Shift+F5) in full screen,
+Content, and the others of the menu); the placeholders' text edited in place on the canvas, as in Writer and Calc (caret and selection
+by mouse and keyboard, words, lines, the clipboard, input methods, the edit's own undo), with the
+outline's levels (Tab, Shift+Tab, Promote and Demote) and their bullets, autofit shrinking the
+outline; undo and redo; the slide show from the first or the current slide (F5, Shift+F5) in full screen,
 skipping hidden slides; printing the slides; zoom; ODP and OTP open and save (slides, their names,
 layouts, hidden state, the placeholders' text and paragraph levels, the slide size, the presentation
 styles, notes text), autosave and versions as in Writer; PowerPoint presentations (PPTX, PPTM, PPSX,
@@ -134,7 +135,7 @@ and Download As writes PowerPoint (.pptx) with the same content (`src/lo/sd/sour
 | --- | --- |
 | Views | The Outline, Notes, Handout and Slide Sorter views, master slide editing (View > Master Slide), the Navigator, the sidebar (Layouts, Slide Transition, Animation, Master Slides) |
 | Content | Pictures, shapes, tables, charts, media and text boxes on slides (an ODP with them opens as a copy listing what was left out); master slide objects (backgrounds, logos, date, footer and slide number fields) |
-| Text | Character and paragraph formatting of the placeholders' text (the presentation styles apply; Format menu), fields, hyperlinks, numbered lists, spelling while editing in the edit view (the browser's own applies), find and replace |
+| Text | Character and paragraph formatting of the placeholders' text (the presentation styles apply; Format menu), fields, hyperlinks, numbered lists, spelling while editing in the edit view, find and replace |
 | Slide show | Transitions, animations, custom slide shows, rehearse timings, the presenter console, the slide show settings |
 | Files | The PowerPoint template and macro formats as export targets (POTX, PPTM, PPSX), the old binary format (PPT), PowerPoint content beyond the placeholders' text (see Content; line spacing and character formatting are not imported), PDF export, ODP features beyond the above (master pages other than one, slide backgrounds, transitions) |
 

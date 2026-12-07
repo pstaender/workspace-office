@@ -24,8 +24,9 @@ import { DeleteActualPage } from '@lo/sd/source/ui/view/drviews4.ts';
 import { IsValidSlideName, RenameSlide } from '@lo/sd/source/ui/view/drviewsb.ts';
 import { ChangeSlideExclusionState } from '@lo/sd/source/ui/slidesorter/controller/SlsSlotManager.ts';
 import { SdrEndTextEdit } from '@lo/sd/source/ui/view/sdview.ts';
+import { SlideTextEdit } from './textedit.ts';
 import { SetSdResIdTranslator } from '@lo/sd/source/ui/app/sdmod.ts';
-import { OutlinerMode, OutlinerParaObject, type OutlinerParagraph } from '@lo/editeng/source/outliner/outlobj.ts';
+import { OutlinerMode, OutlinerParaObject } from '@lo/editeng/source/outliner/outlobj.ts';
 import type { SdrObject } from '@lo/svx/source/svdraw/svdobj.ts';
 import * as S from '@lo/sd/inc/strings.ts';
 
@@ -56,8 +57,8 @@ for (const [k, v] of Object.entries(S)) if (k.startsWith('STR_') && !k.startsWit
 /** SdResId through the shell's i18n: LibreOffice's translation of sd's text. */
 export const sdTranslate = (aId: string): string => { const k = SD_KEYS.get(aId); return k ? t(k) : aId; };
 
-/** The text being edited: the object (by page and position, as undo replaces objects) and where. */
-export interface TextEdit { nPage: number; ePageKind: PageKind; nObj: number }
+/** The text being edited: the object (by page and position, as undo replaces objects), and its text, caret and selection. */
+export interface TextEdit { nPage: number; ePageKind: PageKind; nObj: number; edit: SlideTextEdit }
 
 export class Controller extends AppController<DrawDocShell, Exclude<DialogId, ShellDialogId>, ViewPosition> {
   readonly measurer = new CanvasTextMeasurer();
@@ -74,8 +75,6 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
   zoomFit = true;
   /** The edit view's size, CSS pixels (set by the view). */
   viewSize = { w: 800, h: 600 };
-  /** Set by the slide view: the edited text as paragraphs, to end the edit with. */
-  readEditedText: () => OutlinerParagraph[] | null = () => null;
   private unsubscribeDoc: () => void = () => {};
 
   constructor() {
@@ -365,7 +364,11 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
     const p = this.slide();
     if (!pObj.IsTextObj()) return;
     this.endTextEdit();
-    this.textEdit = { nPage: this.curPage, ePageKind: PageKind.Standard, nObj: p.GetOrdNum(pObj) };
+    const opo = pObj.GetOutlinerParaObject();
+    // an empty placeholder starts empty: its prompt goes (as Impress's does)
+    const paras = pObj.IsEmptyPresObj() || !opo ? [] : opo.GetParagraphs();
+    const edit = new SlideTextEdit(paras, p.GetPresObjKind(pObj) === PresObjKind.Outline);
+    this.textEdit = { nPage: this.curPage, ePageKind: PageKind.Standard, nObj: p.GetOrdNum(pObj), edit };
     this.notify();
   }
 
@@ -373,7 +376,7 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
   endTextEdit(): void {
     const e = this.textEdit;
     if (!e) return;
-    const paras = this.readEditedText();
+    const paras = e.edit.paras;
     const pObj = this.editedObject();
     this.textEdit = null;
     const pPage = this.doc.GetSdPage(e.nPage, e.ePageKind);

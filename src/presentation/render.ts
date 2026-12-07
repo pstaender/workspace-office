@@ -12,12 +12,20 @@ import { SfxStyleFamily, type SdStyleItems } from '@lo/sd/source/core/stlpool.ts
 import { SdrTextVertAdjust, SvxAdjust, type SdrObject } from '@lo/svx/source/svdraw/svdobj.ts';
 import type { OutlinerParagraph } from '@lo/editeng/source/outliner/outlobj.ts';
 import * as S from '@lo/sd/inc/strings.ts';
+import type { TextPos } from './textedit.ts';
 
 /** SdrTextObj's default text distances (SDRATTR_TEXT_LEFTDIST and so on), 1/100 mm. */
 export const TEXT_LEFT_DIST = 250, TEXT_RIGHT_DIST = 250, TEXT_UPPER_DIST = 125, TEXT_LOWER_DIST = 125;
 
-/** A laid out line: where it starts, its baseline, its text and font; the bullet on a paragraph's first line. */
-export interface TextLine { x: number; y: number; text: string; font: FontDesc; color: string; bullet?: { x: number; char: string; font: FontDesc } }
+/**
+ * A laid out line: where it starts, its baseline, its text and font; the bullet on a paragraph's
+ * first line. nPara, nStart and nEnd say which characters of which paragraph it shows (a tab shows
+ * as four spaces), ascent and descent its height around the baseline.
+ */
+export interface TextLine {
+  x: number; y: number; text: string; font: FontDesc; color: string; bullet?: { x: number; char: string; font: FontDesc };
+  nPara: number; nStart: number; nEnd: number; ascent: number; descent: number;
+}
 export interface TextLayout { lines: TextLine[]; height: number }
 
 /** The style of a presentation object's paragraph (SdPage::GetStyleSheetForPresObj, by outline level). */
@@ -41,19 +49,23 @@ function bulletOf(rDoc: SdDrawDocument, rPage: SdPage, nDepth: number) {
   return paragraphStyle(rDoc, rPage, PresObjKind.Outline, 0).EE_PARA_NUMBULLET?.[Math.min(nDepth, 8)] ?? null;
 }
 
-/** Breaks a text into lines of a width (at spaces; a word longer than the width is broken where it must). */
+/** A paragraph's text as shown: a tab as four spaces. */
+export const shownText = (s: string): string => s.split('\t').join('    ');
+
+/** Breaks a text into lines of a width (at spaces; a word longer than the width is broken where it must): each line's text. */
 function wrap(m: CanvasTextMeasurer, font: FontDesc, text: string, width: number): string[] {
   if (!text) return [''];
+  const fits = (s: string) => m.GetTextWidth(font, shownText(s).trimEnd()) <= width;
   const words = text.split(/(?<= )/);
   const out: string[] = [];
   let line = '';
   for (const w of words) {
-    if (m.GetTextWidth(font, (line + w).trimEnd()) <= width || !line) {
+    if (fits(line + w) || !line) {
       line += w;
       // a single word wider than the line is broken by characters
-      while (m.GetTextWidth(font, line.trimEnd()) > width && line.length > 1) {
+      while (!fits(line) && line.length > 1) {
         let n = line.length - 1;
-        while (n > 1 && m.GetTextWidth(font, line.slice(0, n)) > width) n--;
+        while (n > 1 && !fits(line.slice(0, n))) n--;
         out.push(line.slice(0, n));
         line = line.slice(n);
       }
@@ -90,12 +102,15 @@ function layoutParagraphs(m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: Sd
     }
     const metric = m.GetFontMetric(font);
     const lineHeight = metric.ascent + metric.descent;
-    const parts = p.aText.split('\t').join('    ');
-    wrap(m, font, parts, Math.max(1, nWidth - indent)).forEach((text, j) => {
-      const w = m.GetTextWidth(font, text.trimEnd());
+    let nStart = 0;
+    wrap(m, font, p.aText, Math.max(1, nWidth - indent)).forEach((src, j) => {
+      const text = shownText(src).trimEnd();
+      const w = m.GetTextWidth(font, text);
       const free = nWidth - indent - w;
       const dx = adjust === SvxAdjust.Center ? free / 2 : adjust === SvxAdjust.Right ? free : 0;
-      lines.push({ x: indent + dx, y: y + metric.ascent, text: text.trimEnd(), font, color, ...(j === 0 && bullet ? { bullet } : {}) });
+      lines.push({ x: indent + dx, y: y + metric.ascent, text, font, color, ...(j === 0 && bullet ? { bullet } : {}),
+        nPara: i, nStart, nEnd: nStart + src.length, ascent: metric.ascent, descent: metric.descent });
+      nStart += src.length;
       y += lineHeight;
     });
   });
@@ -132,8 +147,80 @@ export function layoutText(m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: S
 export interface PaintOptions {
   /** The edit view: empty placeholders show their prompt and outline. */
   bEditView: boolean;
-  /** The object whose text is being edited (its text is the editor's). */
+  /** The object whose text is being edited, and its text: painted from the edit, with its frame, selection and caret. */
   pEdited?: SdrObject | null;
+  edit?: { paras: readonly OutlinerParagraph[]; caret: TextPos; anchor: TextPos; bCaret: boolean } | null;
+}
+
+/** The line a position is on (at a wrap, the line it starts). */
+export function lineOf(lay: TextLayout, p: TextPos): TextLine | null {
+  let found: TextLine | null = null;
+  for (const l of lay.lines) if (l.nPara === p.nPara && l.nStart <= p.nIndex) found = l;
+  return found;
+}
+
+/** The x of a position on its line, relative to the frame. */
+export function caretX(m: CanvasTextMeasurer, l: TextLine, nIndex: number, paraText: string): number {
+  return l.x + m.GetTextWidth(l.font, shownText(paraText.slice(l.nStart, Math.min(nIndex, l.nEnd))));
+}
+
+/** The position nearest to a point of a line (x relative to the frame). */
+export function indexAtX(m: CanvasTextMeasurer, l: TextLine, x: number, paraText: string): number {
+  // the end of a wrapped line is the start of the next: its last position is before its last character
+  const bWrapped = l.nEnd < paraText.length;
+  const nLast = bWrapped ? Math.max(l.nStart, l.nEnd - 1) : l.nEnd;
+  let prev = l.x;
+  for (let i = l.nStart; i < nLast; i++) {
+    const next = caretX(m, l, i + 1, paraText);
+    if (x < (prev + next) / 2) return i;
+    prev = next;
+  }
+  return nLast;
+}
+
+/** The position nearest to a point of the frame (relative to its top left). */
+export function positionAt(m: CanvasTextMeasurer, lay: TextLayout, paras: readonly OutlinerParagraph[], x: number, y: number): TextPos {
+  if (!lay.lines.length) return { nPara: 0, nIndex: 0 };
+  let best = lay.lines[0]!;
+  for (const l of lay.lines) {
+    if (y >= l.y - l.ascent) best = l;
+  }
+  return { nPara: best.nPara, nIndex: indexAtX(m, best, x, paras[best.nPara]?.aText ?? '') };
+}
+
+const cmpPos = (a: TextPos, b: TextPos): number => a.nPara - b.nPara || a.nIndex - b.nIndex;
+
+/** The selection's highlight and the caret of the edited text, in the frame's coordinates (1/100 mm). */
+function paintEdit(ctx: CanvasRenderingContext2D, m: CanvasTextMeasurer, lay: TextLayout, e: NonNullable<PaintOptions['edit']>, left: number, top: number): void {
+  const [a, b] = cmpPos(e.caret, e.anchor) <= 0 ? [e.caret, e.anchor] : [e.anchor, e.caret];
+  const px = 1 / (ctx.getTransform().a || 1);
+  if (cmpPos(a, b) !== 0) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(0, 120, 215, 0.3)';
+    for (const l of lay.lines) {
+      const text = e.paras[l.nPara]!.aText;
+      const s: TextPos = { nPara: l.nPara, nIndex: l.nStart }, t: TextPos = { nPara: l.nPara, nIndex: l.nEnd };
+      if (cmpPos(t, a) < 0 || cmpPos(s, b) > 0) continue;
+      const from = cmpPos(a, s) > 0 ? a.nIndex : l.nStart;
+      const bToEnd = cmpPos(b, t) > 0 || (b.nPara > l.nPara);
+      const to = bToEnd ? l.nEnd : b.nIndex;
+      const x0 = caretX(m, l, from, text);
+      // a selection going on past the line's end shows a little of its end
+      const x1 = caretX(m, l, to, text) + (bToEnd && l.nEnd === text.length && b.nPara > l.nPara ? l.font.size / 3 : 0);
+      if (x1 > x0) ctx.fillRect(left + x0, top + l.y - l.ascent, x1 - x0, l.ascent + l.descent);
+    }
+    ctx.restore();
+  }
+  if (e.bCaret) {
+    const l = lineOf(lay, e.caret);
+    if (l) {
+      const x = caretX(m, l, e.caret.nIndex, e.paras[l.nPara]!.aText);
+      ctx.save();
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(left + x - px, top + l.y - l.ascent, Math.max(px * 2, 3), l.ascent + l.descent);
+      ctx.restore();
+    }
+  }
 }
 
 /** Paints a slide into a canvas context whose transform maps the slide's 1/100 mm. */
@@ -154,8 +241,9 @@ export function paintSlide(ctx: CanvasRenderingContext2D, m: CanvasTextMeasurer,
       ctx.strokeRect(r.Left(), r.Top(), r.GetWidth(), r.GetHeight());
       ctx.restore();
     }
-    if (pObj === o.pEdited) continue;
-    const lay = layoutText(m, rDoc, rPage, pObj);
+    const e = pObj === o.pEdited ? o.edit : null;
+    if (pObj === o.pEdited && !e) continue;
+    const lay = layoutText(m, rDoc, rPage, pObj, e?.paras);
     ctx.save();
     ctx.beginPath();
     ctx.textBaseline = 'alphabetic';
@@ -172,6 +260,17 @@ export function paintSlide(ctx: CanvasRenderingContext2D, m: CanvasTextMeasurer,
       ctx.fillText(l.text, r.Left() + l.x, r.Top() + l.y);
     }
     ctx.restore();
+    if (e) {
+      paintEdit(ctx, m, lay, e, r.Left(), r.Top());
+      // the edited object's frame (the text edit's dashed outline)
+      ctx.save();
+      const px = 1 / (ctx.getTransform().a || 1);
+      ctx.strokeStyle = '#555555';
+      ctx.lineWidth = px;
+      ctx.setLineDash([4 * px, 3 * px]);
+      ctx.strokeRect(r.Left(), r.Top(), r.GetWidth(), r.GetHeight());
+      ctx.restore();
+    }
   }
 }
 

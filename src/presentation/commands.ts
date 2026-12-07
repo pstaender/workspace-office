@@ -12,11 +12,12 @@ export type Command = ShellCommand<Controller>;
 
 const notShowing = (c: Controller) => !c.slideShow;
 const hasUndo = (c: Controller) => !!c.textEdit || c.sh.GetUndoManager().GetUndoActionCount() > 0;
-const hasRedo = (c: Controller) => !c.textEdit && c.sh.GetUndoManager().GetRedoActionCount() > 0;
+const hasRedo = (c: Controller) => (c.textEdit ? c.textEdit.edit.canRedo() : c.sh.GetUndoManager().GetRedoActionCount() > 0);
 const editingOutline = (c: Controller) => { const o = c.editedObject(); return !!o && c.slide().GetPresObjKind(o) === PresObjKind.Outline; };
 
 /** Set by the slide view: changes the outline level of the edited paragraphs (+1 demotes). */
-export const outlineLevel: { change: (nDelta: number) => void } = { change: () => {} };
+/** Promote or demote the paragraphs of the edited outline's selection. */
+const changeLevel = (c: Controller, nDelta: number) => { c.textEdit?.edit.changeLevel(nDelta); c.notify(); };
 
 const move = (where: 'first' | 'up' | 'down' | 'last'): Command => ({
   exec: (c) => c.moveSlides(where),
@@ -35,8 +36,9 @@ const PRESENTATION_COMMANDS: CommandTable<Controller> = {
   // File
   '.uno:Print': { exec: (c) => printSlides(c) },
   // Edit
-  '.uno:Undo': { exec: (c) => (c.textEdit ? c.cancelTextEdit() : c.undo()), enabled: hasUndo },
-  '.uno:Redo': { exec: (c) => c.redo(), enabled: hasRedo },
+  // while editing, the edit's own undo steps back through its changes, then leaves it unchanged
+  '.uno:Undo': { exec: (c) => { if (!c.textEdit) c.undo(); else if (c.textEdit.edit.undo()) c.notify(); else c.cancelTextEdit(); }, enabled: hasUndo },
+  '.uno:Redo': { exec: (c) => { if (!c.textEdit) c.redo(); else if (c.textEdit.edit.redo()) c.notify(); }, enabled: hasRedo },
   // Slide: new, duplicate, delete, rename, hide and show (DrawViewShell's SID_INSERTPAGE …)
   '.uno:InsertSlide': { exec: (c) => c.insertSlide(), enabled: notShowing },
   '.uno:InsertPage': { exec: (c) => c.insertSlide(), enabled: notShowing },
@@ -67,8 +69,8 @@ const PRESENTATION_COMMANDS: CommandTable<Controller> = {
   // View > Slide Pane
   '.uno:LeftPaneImpress': { exec: (c) => { c.slidePane = !c.slidePane; c.notify(); }, checked: (c) => c.slidePane },
   // Format > Bullets and Numbering's Promote and Demote (OutlineLeft, OutlineRight) while an outline is edited
-  '.uno:OutlineLeft': { exec: () => outlineLevel.change(-1), enabled: editingOutline },
-  '.uno:OutlineRight': { exec: () => outlineLevel.change(1), enabled: editingOutline },
+  '.uno:OutlineLeft': { exec: (c) => changeLevel(c, -1), enabled: editingOutline },
+  '.uno:OutlineRight': { exec: (c) => changeLevel(c, 1), enabled: editingOutline },
 };
 
 /**

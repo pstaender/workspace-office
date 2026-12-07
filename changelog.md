@@ -120,6 +120,10 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
 
 ### Fixed
 
+- Presentation: text typed in Firefox no longer splits into one paragraph per character. The edit
+  view's text, its caret and selection, the slide pane and the slide show's end screen are now
+  painted on canvases, as Writer and Calc paint theirs, the keyboard going to a hidden input at the
+  caret (`src/presentation/textedit.ts`)
 - Tools > Spelling checks with LanguageTool also when Automatic Spell Checking is off; it used to
   report the document as correct without checking it
 - Dialogs now return keyboard focus to the document when they close

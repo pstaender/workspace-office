@@ -6,6 +6,21 @@ const model = <T,>(page: Page, f: string) => page.evaluate(`(() => { const c = g
 /** The texts of the current slide's objects (its presentation objects in order), paragraphs joined by |. */
 const texts = (page: Page, n?: number) => model<string[]>(page, `[...c.slide(${n ?? 'c.curPage'})].map((o) => o.IsEmptyPresObj() ? '' : (o.GetOutlinerParaObject()?.GetParagraphs() ?? []).map((p) => '\\t'.repeat(Math.max(0, p.nDepth)) + p.aText).join('|'))`);
 const count = (page: Page) => model<number>(page, 'c.slideCount()');
+/** The text being edited: its paragraphs, the caret and the selection's other end ([paragraph, index]). */
+const edited = (page: Page) => model<{ paras: string[]; caret: [number, number]; anchor: [number, number] }>(page,
+  '(() => { const e = c.textEdit.edit; return { paras: e.paras.map((p) => p.aText), caret: [e.caret.nPara, e.caret.nIndex], anchor: [e.anchor.nPara, e.anchor.nIndex] }; })()');
+/** Clicks a slide in the slide pane (painted on a canvas, its rows' places on the pane): the middle of its thumbnail. */
+async function clickThumb(page: Page, n: number, options?: { button?: 'left' | 'right' }) {
+  const y = await page.evaluate((n) => {
+    const pane = document.querySelector<HTMLElement>('[data-testid=slide-pane]')!;
+    const d = pane.dataset;
+    const mid = Number(d.rowTop) + n * Number(d.rowStep) + Number(d.rowHeight) / 2;
+    pane.scrollTop = Math.max(0, mid - pane.clientHeight / 2);
+    return mid - pane.scrollTop;
+  }, n);
+  const box = (await page.getByTestId('slide-pane').boundingBox())!;
+  await page.mouse.click(box.x + 110, box.y + y, options);
+}
 const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
 /** Runs a command as the menus do. */
 const run = (page: Page, cmd: string, args?: Record<string, number>) => page.evaluate(([cmd, args]) => (globalThis as unknown as { __dispatch: (c: string, a?: Record<string, number>) => boolean }).__dispatch(cmd as string, args as Record<string, number> | undefined), [cmd, args] as const);
@@ -56,35 +71,57 @@ test('a new presentation has a title slide whose placeholders are filled in plac
   expect(errors).toEqual([]);
 });
 
-test('text typed outside the paragraph blocks stays on one line, and a click puts the caret where it is', async ({ page }) => {
+test('text is edited on the canvas: caret, selection, words, lines and the clipboard', async ({ page, context, browserName }) => {
   const errors = await fresh(page);
   await clickObject(page, 0);
   await expect(page.getByTestId('text-editor')).toBeFocused();
-  // Firefox types after the editor's blocks when the caret is there: that text continues the
-  // last paragraph, with the caret in it, so what follows does not become a paragraph of its own
-  await page.evaluate(() => {
-    const el = document.querySelector('[data-testid=text-editor]')!;
-    const n = el.appendChild(document.createTextNode('Hello'));
-    const r = document.createRange();
-    r.setStart(n, 5);
-    getSelection()!.removeAllRanges();
-    getSelection()!.addRange(r);
-    el.dispatchEvent(new InputEvent('input', { bubbles: true }));
-  });
-  await page.keyboard.type(' world');
-  await page.keyboard.press('Escape');
-  expect(await texts(page)).toEqual(['Hello world', '']);
+  // the input stays empty: what is typed goes into the edit
+  await page.keyboard.type('Hello world');
+  await expect(page.getByTestId('text-editor')).toHaveValue('');
+  expect(await edited(page)).toEqual({ paras: ['Hello world'], caret: [0, 11], anchor: [0, 11] });
 
-  // a click into the text puts the caret there (at the start of the title's first word)
+  // a word back, a word selected with Shift, replaced by typing; Home and End
+  await page.keyboard.press(process.platform === 'darwin' ? 'Alt+ArrowLeft' : 'Control+ArrowLeft');
+  expect((await edited(page)).caret).toEqual([0, 6]);
+  await page.keyboard.press('Shift+End');
+  await page.keyboard.type('there');
+  await page.keyboard.press('Home');
+  await page.keyboard.press('Delete');
+  await page.keyboard.type('J');
+  expect((await edited(page)).paras).toEqual(['Jello there']);
+  // the edit's own undo steps back through its changes
+  await page.keyboard.press(`${mod}+z`);
+  await page.keyboard.press(`${mod}+z`);
+  expect((await edited(page)).paras).toEqual(['Hello there']);
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('text-editor')).toBeHidden();
+  expect(await texts(page)).toEqual(['Hello there', '']);
+
+  // a click puts the caret where it is; a double click selects the word there
   const r = await model<[number, number, number, number]>(page, '(() => { const r = [...c.slide()][0].GetLogicRect(); return [r.Left(), r.Top(), r.GetWidth(), r.GetHeight()]; })()');
   const box = (await page.getByTestId('slide-canvas').boundingBox())!;
   const scale = box.width / await model<number>(page, 'c.slide().GetWidth()');
-  await page.mouse.click(box.x + (r[0] + r[2] / 2) * scale, box.y + (r[1] + r[3] / 2) * scale);
-  await expect(page.getByTestId('text-editor')).toBeFocused();
-  // the caret is inside the text, not at its end
-  const offset = await page.evaluate(() => { const s = getSelection()!; return s.anchorNode?.nodeType === Node.TEXT_NODE ? s.anchorOffset : -1; });
-  expect(offset).toBeGreaterThan(0);
-  expect(offset).toBeLessThan('Hello world'.length);
+  const mid = { x: box.x + (r[0] + r[2] / 2) * scale, y: box.y + (r[1] + r[3] / 2) * scale };
+  await page.mouse.click(mid.x, mid.y);
+  const at = (await edited(page)).caret;
+  expect(at[1]).toBeGreaterThan(0);
+  expect(at[1]).toBeLessThan('Hello there'.length);
+  await page.mouse.dblclick(mid.x + 30, mid.y);
+  const sel = await edited(page);
+  expect([sel.anchor[1], sel.caret[1]]).toEqual([6, 11]);
+
+  // the clipboard: the selection copied, pasted as two paragraphs at the end
+  if (browserName === 'chromium') await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.keyboard.press(`${mod}+a`);
+  await page.keyboard.press(`${mod}+c`);
+  await page.keyboard.press('End');
+  await page.evaluate(() => {
+    const dt = new DataTransfer();
+    dt.setData('text/plain', 'one\ntwo');
+    document.querySelector('[data-testid=text-editor]')!.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  });
+  expect((await edited(page)).paras).toEqual(['Hello thereone', 'two']);
+  await page.keyboard.press('Escape');
   expect(errors).toEqual([]);
 });
 
@@ -123,7 +160,6 @@ test('slides are inserted, outlined, moved, hidden, renamed and deleted', async 
   expect(await model<number>(page, 'c.slide(1).GetAutoLayout()')).toBe(0);
   await run(page, '.uno:HideSlide');
   expect(await model<boolean>(page, 'c.slide(0).IsExcluded()')).toBe(true);
-  await expect(page.getByTestId('slide-thumb').first()).toHaveClass(/hidden/);
 
   await run(page, '.uno:RenameSlide');
   await page.getByTestId('rename-slide').fill('Summary');
@@ -131,7 +167,7 @@ test('slides are inserted, outlined, moved, hidden, renamed and deleted', async 
   expect(await model<string>(page, 'c.slide(0).GetName()')).toBe('Summary');
 
   // the slide pane: a click shows a slide, Delete deletes the selected one
-  await page.getByTestId('slide-thumb').nth(2).click();
+  await clickThumb(page, 2);
   expect(await model<number>(page, 'c.curPage')).toBe(2);
   await page.keyboard.press('Delete');
   expect(await count(page)).toBe(2);
@@ -153,7 +189,8 @@ test('the slide show shows the slides that are not hidden, then ends', async ({ 
   expect(await model<number>(page, 'c.slideShow.nPage')).toBe(1);
   // the hidden third slide is skipped: the end screen follows
   await page.keyboard.press('ArrowRight');
-  await expect(page.getByTestId('show-end')).toHaveText('Click to exit presentation...');
+  await expect(page.getByTestId('show-canvas')).toHaveAttribute('data-end', 'true');
+  await expect(page.getByTestId('slide-show').getByRole('status')).toHaveText('Click to exit presentation...');
   await page.keyboard.press('ArrowRight');
   await expect(page.getByTestId('slide-show')).toBeHidden();
   expect(await model<number>(page, 'c.curPage')).toBe(1);
@@ -252,7 +289,7 @@ test('the menus, context menus and the ribbon render without errors', async ({ p
   await page.mouse.click(box.x + 20, box.y + box.height - 20, { button: 'right' });
   await expect(page.getByRole('menu', { name: 'Context menu' })).toBeVisible();
   await page.keyboard.press('Escape');
-  await page.getByTestId('slide-thumb').first().click({ button: 'right' });
+  await clickThumb(page, 0, { button: 'right' });
   await expect(page.getByRole('menuitem', { name: /Rename Slide/ })).toBeVisible();
   await page.keyboard.press('Escape');
   await run(page, 'app:MenuRibbon');
