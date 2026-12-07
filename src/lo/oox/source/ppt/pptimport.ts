@@ -427,7 +427,11 @@ function createShapes(rPage: SdPage, root: XmlElement | undefined, cx: SlideCont
     const lst = (sp: XmlElement | undefined) => readListStyle(path(sp, 'txBody', 'lstStyle'), cx.fonts, cx.theme);
     const base = eKind === PresObjKind.Title ? cx.titleLevels : cx.bodyLevels;
     const levels = mergeLevels(base, lst(masterPh?.sp), lst(layoutPh?.sp), lst(e));
-    const aParas = readParagraphs(kid(e, 'txBody'), eKind === PresObjKind.Outline, levels, cx.fonts, cx.theme, lost);
+    // the title's and subtitle's size (of the first run) is kept on the object (below): runs of that size lose nothing
+    const p0 = kid(kid(e, 'txBody'), 'p');
+    const sz0 = num(kid(kids(p0).find((r) => localName(r) === 'r'), 'rPr'), 'sz');
+    const nKeptSize = eKind !== PresObjKind.Outline && sz0 !== undefined ? convertPointToMm100(sz0) : undefined;
+    const aParas = readParagraphs(kid(e, 'txBody'), eKind === PresObjKind.Outline, nKeptSize === undefined ? levels : levels.map((l) => ({ ...l, sz: nKeptSize })), cx.fonts, cx.theme, lost);
     if (aParas.every((p) => !p.aText)) {
       // an empty placeholder shows its prompt
       if (!pObj.IsEmptyPresObj()) rPage.RestoreDefaultText(pObj);
@@ -445,13 +449,10 @@ function createShapes(rPage: SdPage, root: XmlElement | undefined, cx: SlideCont
     // TextBodyProperties: DrawingML's text is anchored at the top unless a body says otherwise
     items.SDRATTR_TEXT_VERTADJUST = ANCHOR[anchor ?? 't'] ?? SdrTextVertAdjust.SDRTEXTVERTADJUST_TOP;
     if (eKind !== PresObjKind.Outline) {
-      const p0 = kid(kid(e, 'txBody'), 'p');
       const own = readLevel(kid(p0, 'pPr'), cx.fonts, cx.theme);
       const algn = own.algn ?? levels[0]!.algn;
       if (algn !== undefined) items.EE_PARA_JUST = algn;
-      const r0 = kids(p0).find((r) => localName(r) === 'r');
-      const sz = num(kid(r0, 'rPr'), 'sz');
-      const nSize = sz !== undefined ? convertPointToMm100(sz) : levels[0]!.sz;
+      const nSize = nKeptSize ?? levels[0]!.sz;
       if (nSize !== undefined) items.EE_CHAR_FONTHEIGHT = nSize;
     }
     pObj.SetMergedItemSet(items);

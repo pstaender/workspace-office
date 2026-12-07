@@ -1,0 +1,560 @@
+// SPDX-License-Identifier: MPL-2.0
+// @upstream sd/source/filter/eppt/pptx-epptooxml.cxx reduced
+// @upstream sd/source/filter/eppt/pptx-epptbase.cxx partial
+// PowerPointExport::exportDocument: a presentation as an OOXML package (PPTX, or its template
+// POTX). As PPTWriterBase::exportPPT orders it: the document properties, presentation.xml (the
+// slide master, notes master and slide lists, the slide and notes sizes), the slide master
+// (ImplWriteSlideMaster: its theme, its placeholders with the presentation styles written as
+// their list styles, the colour map, one slide layout per AutoLayout the slides use, written by
+// ImplWritePPTXLayout from a slide made with that layout, with the footer, slide number and date
+// placeholders referenced), the notes master (WriteNotesMaster, when a notes page has text), the
+// slides (ImplWriteSlide: hidden slides, their placeholders through WritePlaceholderShape with
+// the text, its outline levels and bullets and the presentation styles' formatting written on
+// every paragraph and run) and the notes slides (ImplWriteNotes), and presProps.xml.
+// Reduced: the model has one master page and presentation objects only, so there are no
+// equivalent masters, backgrounds, other shapes, transitions, animations, comments, custom shows,
+// embedded fonts, VBA or modify verifier to write; the theme is the "LibreOffice" colour set with
+// the title's and outline's fonts; a placeholder's fill and line are none; footer, date and slide
+// number placeholders are not written on slides (the model has no header and footer settings).
+import { escapeXml } from '../../../../xmloff/source/core/xmlparse.ts';
+import { writeZip, type ZipEntry } from '../../../../package/source/zipapi/zip.ts';
+import { writeAppProperties, writeCoreProperties, writeCustomProperties } from '../../../../oox/source/core/xmlfilterbase.ts';
+import {
+  WritePresetShape, WriteRunProperties, WriteShapeTransformation, WriteText,
+  type DrawingMLNumbering, type DrawingMLParagraph, type DrawingMLRunProps, type DrawingMLTextBody,
+} from '../../../../oox/source/export/drawingml.ts';
+import { LIBREOFFICE_COLOR_SET, THEME_CONTENT_TYPE, ThemeExport_write } from '../../../../oox/source/export/ThemeExport.ts';
+import { GetGeneratorString } from '../../../../unotools/source/config/docinfohelper.ts';
+import { SdrTextVertAdjust, SvxAdjust, type SdrObject } from '../../../../svx/source/svdraw/svdobj.ts';
+import type { OutlinerParagraph } from '../../../../editeng/source/outliner/outlobj.ts';
+import { AutoLayout } from '../../../../include/xmloff/autolayout.ts';
+import { PageKind, PresObjKind } from '../../../inc/pres.ts';
+import type { SdPage } from '../../core/sdpage.ts';
+import { SfxStyleFamily, type SdStyleItems } from '../../core/stlpool.ts';
+import type { DrawDocShell } from '../../ui/docshell/docshell.ts';
+import * as S from '../../../inc/strings.ts';
+
+export const MIME_PPTX = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+export const MIME_POTX = 'application/vnd.openxmlformats-officedocument.presentationml.template';
+
+const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+const NS_REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const CT = 'application/vnd.openxmlformats-officedocument.presentationml.';
+
+/** presentationNamespaces */
+const presentationNamespaces = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" xmlns:p15="http://schemas.microsoft.com/office/powerpoint/2012/main" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"';
+
+/** The main group every shape tree starts with (MAIN_GROUP). */
+const MAIN_GROUP = '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>';
+
+/** PlaceholderType (sd/source/filter/eppt/epptooxml.hxx) */
+const PlaceholderType = { None: 0, SlideImage: 1, Notes: 2, Header: 3, Footer: 4, SlideNumber: 5, DateAndTime: 6, Outliner: 7, Title: 8, Subtitle: 9 } as const;
+type PlaceholderType = (typeof PlaceholderType)[keyof typeof PlaceholderType];
+
+/** PageType (sd/source/filter/eppt/epptbase.hxx) */
+const PageType = { NORMAL: 0, MASTER: 1, NOTICE: 2, UNDEFINED: 3, LAYOUT: 4 } as const;
+type PageType = (typeof PageType)[keyof typeof PageType];
+
+function getPlaceholderTypeName(ePlaceholder: PlaceholderType): string {
+  switch (ePlaceholder) {
+    case PlaceholderType.SlideImage: return 'sldImg';
+    case PlaceholderType.Notes: return 'body';
+    case PlaceholderType.Header: return 'hdr';
+    case PlaceholderType.Footer: return 'ftr';
+    case PlaceholderType.SlideNumber: return 'sldNum';
+    case PlaceholderType.DateAndTime: return 'dt';
+    case PlaceholderType.Outliner: return 'body';
+    case PlaceholderType.Title: return 'title';
+    case PlaceholderType.Subtitle: return 'subTitle';
+    default: return '';
+  }
+}
+
+interface PPTXLayoutInfo { nType: number; sName: string; sType: string }
+
+// the function 'SlidePersist::getLayoutFromValueToken()'
+// likely needs to be updated after any changes here
+// unsupported PPTX layouts: txAndMedia, twoColTx, twoTxTwoObj,
+//  twoObjAndObj, objTx, picTx, secHead, objOnly, objAndTwoObj,
+//  mediaAndTx, dgm, cust
+const aLayoutInfo: readonly PPTXLayoutInfo[] = [
+  { nType: 0, sName: 'Title Slide', sType: 'title' },
+  { nType: 1, sName: 'Title and text', sType: 'tx' },
+  { nType: 2, sName: 'Title and chart', sType: 'chart' },
+  { nType: 3, sName: 'Title, text on left, text on right', sType: 'twoObj' },
+  { nType: 4, sName: 'Title, text on left and chart on right', sType: 'txAndChart' },
+  { nType: 20, sName: 'Blank Slide', sType: 'blank' },
+  { nType: 6, sName: 'Title, text on left, clip art on right', sType: 'txAndClipArt' },
+  { nType: 7, sName: 'Title, chart on left and text on right', sType: 'chartAndTx' },
+  { nType: 8, sName: 'Title and table', sType: 'tbl' },
+  { nType: 9, sName: 'Title, clipart on left, text on right', sType: 'clipArtAndTx' },
+  { nType: 10, sName: 'Title, text on left, object on right', sType: 'txAndObj' },
+  { nType: 1, sName: 'Title and object', sType: 'obj' },
+  { nType: 12, sName: 'Title, text on left, two objects on right', sType: 'txAndTwoObj' },
+  { nType: 13, sName: 'Title, object on left, text on right', sType: 'objAndTx' },
+  { nType: 14, sName: 'Title, object on top, text on bottom', sType: 'objOverTx' },
+  { nType: 15, sName: 'Title, two objects on left, text on right', sType: 'twoObjAndTx' },
+  { nType: 16, sName: 'Title, two objects on top, text on bottom', sType: 'twoObjOverTx' },
+  { nType: 17, sName: 'Title, text on top, object on bottom', sType: 'txOverObj' },
+  { nType: 18, sName: 'Title and four objects', sType: 'fourObj' },
+  { nType: 19, sName: 'Title Only', sType: 'titleOnly' },
+  { nType: 20, sName: 'Blank Slide', sType: 'blank' },
+  { nType: 20, sName: 'Blank Slide', sType: 'blank' },
+  { nType: 20, sName: 'Blank Slide', sType: 'blank' },
+  { nType: 20, sName: 'Blank Slide', sType: 'blank' },
+  { nType: 20, sName: 'Blank Slide', sType: 'blank' },
+  { nType: 20, sName: 'Blank Slide', sType: 'blank' },
+  { nType: 20, sName: 'Blank Slide', sType: 'blank' },
+  { nType: 27, sName: 'Vertical title on right, vertical text on top, chart on bottom', sType: 'vertTitleAndTxOverChart' },
+  { nType: 28, sName: 'Vertical title on right, vertical text on left', sType: 'vertTitleAndTx' },
+  { nType: 29, sName: 'Title and vertical text body', sType: 'vertTx' },
+  { nType: 30, sName: 'Title, clip art on left, vertical text on right', sType: 'clipArtAndVertTx' },
+  { nType: 20, sName: 'Blank Slide', sType: 'blank' },
+  { nType: 32, sName: 'Object only', sType: 'objOnly' },
+  { nType: 20, sName: 'Blank Slide', sType: 'blank' },
+  { nType: 20, sName: 'Blank Slide', sType: 'blank' },
+];
+
+/** A part of the package being written, with its relations (openFragmentStreamWithSerializer, addRelation). */
+class Fragment {
+  readonly maRels: { id: string; type: string; target: string }[] = [];
+  data = '';
+  readonly maPath: string;
+  readonly maContentType: string;
+  constructor(sPath: string, sContentType: string) {
+    this.maPath = sPath;
+    this.maContentType = sContentType;
+  }
+  /** addRelation: the new relation's id. */
+  addRelation(sType: string, sTarget: string): string {
+    const id = `rId${this.maRels.length + 1}`;
+    this.maRels.push({ id, type: sType, target: sTarget });
+    return id;
+  }
+}
+
+function relsXml(rels: readonly { id: string; type: string; target: string }[]): string {
+  return `${HEAD}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">`
+    + rels.map((r) => `<Relationship Id="${r.id}" Type="${r.type}" Target="${escapeXml(r.target)}"/>`).join('')
+    + '</Relationships>';
+}
+
+/** comphelper::xml::generateGUIDString */
+function generateGUIDString(): string {
+  const c = globalThis.crypto;
+  if (c?.randomUUID) return `{${c.randomUUID().toUpperCase()}}`;
+  const h = () => Math.floor(Math.random() * 0x10000).toString(16).padStart(4, '0').toUpperCase();
+  return `{${h()}${h()}-${h()}-${h()}-${h()}-${h()}${h()}${h()}}`;
+}
+
+/** What the placeholders of a page are, by their presentation object kind. */
+function placeholderOf(eKind: PresObjKind): PlaceholderType {
+  switch (eKind) {
+    case PresObjKind.Title: return PlaceholderType.Title;
+    case PresObjKind.Text: return PlaceholderType.Subtitle;
+    case PresObjKind.Outline: return PlaceholderType.Outliner;
+    case PresObjKind.Notes: return PlaceholderType.Notes;
+    case PresObjKind.Page: return PlaceholderType.SlideImage;
+    case PresObjKind.Header: return PlaceholderType.Header;
+    case PresObjKind.Footer: return PlaceholderType.Footer;
+    case PresObjKind.DateTime: return PlaceholderType.DateAndTime;
+    case PresObjKind.SlideNumber: return PlaceholderType.SlideNumber;
+    default: return PlaceholderType.None;
+  }
+}
+
+class PowerPointExport {
+  private readonly mpParts: Fragment[] = [];
+  private readonly mpDoc;
+  private readonly mpPool;
+  private mnSlideIdMax = 1 << 8;
+  private mnSlideMasterIdMax = 2 ** 31;
+  private mnLayoutFileIdMax = 1;
+  private mnShapeIdMax = 1;
+  /** maPlaceholderShapeToIndexMap: the master's footer, date and slide number placeholders' indices. */
+  private readonly maPlaceholderShapeToIndexMap = new Map<SdrObject, number>();
+  private mnPlaceholderIndexMax = 1;
+  /** mLayoutInfo's file ids, by AutoLayout. */
+  private readonly mLayoutInfo = new Map<AutoLayout, number>();
+  private mbCreateNotes = false;
+
+  private readonly mpDocShell: DrawDocShell;
+  private readonly mbExportTemplate: boolean;
+
+  constructor(pDocShell: DrawDocShell, bExportTemplate: boolean) {
+    this.mpDocShell = pDocShell;
+    this.mbExportTemplate = bExportTemplate;
+    this.mpDoc = pDocShell.GetDoc();
+    this.mpPool = this.mpDoc.GetStyleSheetPool();
+  }
+
+  private openFragment(sPath: string, sContentType: string): Fragment {
+    const f = new Fragment(sPath, sContentType);
+    this.mpParts.push(f);
+    return f;
+  }
+
+  GetNewSlideId(): number { return this.mnSlideIdMax++; }
+  GetNewSlideMasterId(): number { return this.mnSlideMasterIdMax++; }
+  CreateNewPlaceholderIndex(pObj: SdrObject): number {
+    const n = this.mnPlaceholderIndexMax++;
+    this.maPlaceholderShapeToIndexMap.set(pObj, n);
+    return n;
+  }
+
+  // --- the model's text as DrawingML's paragraphs ---
+
+  /** The presentation style of a kind of object on a page, by outline level (SdPage::GetStyleSheetForPresObj). */
+  private styleItems(rPage: SdPage, eKind: PresObjKind, nDepth: number): SdStyleItems {
+    const sLayout = rPage.GetLayoutName();
+    const sPrefix = sLayout.slice(0, sLayout.indexOf(S.SD_LT_SEPARATOR) + S.SD_LT_SEPARATOR.length);
+    let sName: string;
+    switch (eKind) {
+      case PresObjKind.Title: sName = sPrefix + S.STR_LAYOUT_TITLE; break;
+      case PresObjKind.Text: sName = sPrefix + S.STR_LAYOUT_SUBTITLE; break;
+      case PresObjKind.Outline: sName = `${sPrefix}${S.STR_LAYOUT_OUTLINE} ${Math.min(9, Math.max(1, nDepth + 1))}`; break;
+      case PresObjKind.Notes: sName = sPrefix + S.STR_LAYOUT_NOTES; break;
+      default: sName = sPrefix + S.STR_LAYOUT_BACKGROUNDOBJECTS;
+    }
+    return this.mpPool.GetResolvedItems(this.mpPool.Find(sName, SfxStyleFamily.Page));
+  }
+
+  /** A paragraph's properties: the presentation style of its level, with the object's own items. */
+  private paragraphOf(rPage: SdPage, pObj: SdrObject | null, eKind: PresObjKind, p: OutlinerParagraph): DrawingMLParagraph {
+    const bOutline = eKind === PresObjKind.Outline;
+    const nDepth = Math.min(8, Math.max(0, p.nDepth));
+    // a first level paragraph without its bullet is outside the outline's list: it has no numbering level
+    const nLevel = bOutline && !(p.bBulletState === false && p.nDepth <= 0) ? nDepth : -1;
+    const st = this.styleItems(rPage, eKind, nDepth);
+    const own = pObj?.GetMergedItemSet() ?? {};
+    let aNumbering: DrawingMLNumbering | null = null;
+    if (bOutline) {
+      const fmt = this.styleItems(rPage, PresObjKind.Outline, 0).EE_PARA_NUMBULLET?.[nDepth];
+      if (fmt && fmt.cBullet) aNumbering = { cBulletChar: fmt.cBullet, nBulletRelSize: fmt.nBulletRelSize, nLeftMargin: fmt.nAbsLSpace, nFirstLineOffset: fmt.nFirstLineOffset };
+    }
+    const aRun: DrawingMLRunProps = {
+      sFontName: st.EE_CHAR_FONTINFO, nHeight: own.EE_CHAR_FONTHEIGHT ?? st.EE_CHAR_FONTHEIGHT,
+      bBold: !!st.EE_CHAR_WEIGHT, bItalic: !!st.EE_CHAR_ITALIC, bUnderline: !!st.EE_CHAR_UNDERLINE, sColor: st.EE_CHAR_COLOR ?? null,
+    };
+    return {
+      aText: p.aText, nLevel, bNumberingIsNumber: bOutline && p.bBulletState !== false, aNumbering,
+      eAdjust: own.EE_PARA_JUST ?? st.EE_PARA_JUST ?? SvxAdjust.Left,
+      nParaLeftMargin: st.EE_PARA_LRSPACE_LEFT ?? 0, nParaFirstLineIndent: 0,
+      nParaTopMargin: st.EE_PARA_ULSPACE_UPPER ?? 0, nParaBottomMargin: 0, aRun,
+    };
+  }
+
+  /** The text body's properties of a presentation object. */
+  private textBodyOf(rPage: SdPage, pObj: SdrObject, eKind: PresObjKind): DrawingMLTextBody {
+    const st = this.styleItems(rPage, eKind, 0);
+    const own = pObj.GetMergedItemSet();
+    return {
+      eVertAdjust: own.SDRATTR_TEXT_VERTADJUST ?? st.SDRATTR_TEXT_VERTADJUST ?? SdrTextVertAdjust.SDRTEXTVERTADJUST_TOP,
+      bAutoFit: !!st.SDRATTR_TEXT_FITTOSIZE_AUTOFIT,
+      bAutoGrowHeight: (own.SDRATTR_TEXT_AUTOGROWHEIGHT ?? st.SDRATTR_TEXT_AUTOGROWHEIGHT) !== false,
+      bRequireInset: true,
+    };
+  }
+
+  // --- shapes ---
+
+  /**
+   * PowerPointShapeExport::WritePlaceholderShape: a placeholder (p:sp with p:ph), its position,
+   * no fill and line, and its text (on a master, the styles as its list style).
+   */
+  private WritePlaceholderShape(rPage: SdPage, pObj: SdrObject, ePlaceholder: PlaceholderType, mePageType: PageType): string {
+    const eKind = rPage.GetPresObjKind(pObj);
+    // non visual shape properties
+    const aPlaceholderID = `PlaceHolder ${this.mnShapeIdMax++}`;
+    let s = `<p:sp><p:nvSpPr><p:cNvPr id="${this.mnShapeIdMax}" name="${aPlaceholderID}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr>`;
+    const bUsePlaceholderIndex = ePlaceholder === PlaceholderType.Footer || ePlaceholder === PlaceholderType.DateAndTime || ePlaceholder === PlaceholderType.SlideNumber;
+    const pType = getPlaceholderTypeName(ePlaceholder);
+    if (bUsePlaceholderIndex) s += `<p:ph type="${pType}" idx="${this.CreateNewPlaceholderIndex(pObj)}"/>`;
+    else if ((mePageType === PageType.LAYOUT || mePageType === PageType.NORMAL) && ePlaceholder === PlaceholderType.Outliner) s += '<p:ph/>';
+    else s += `<p:ph type="${pType}"/>`;
+    s += '</p:nvPr></p:nvSpPr>';
+
+    // visual shape properties
+    s += `<p:spPr>${WriteShapeTransformation(pObj.GetLogicRect())}${WritePresetShape('rect')}<a:noFill/><a:ln w="0"><a:noFill/></a:ln></p:spPr>`;
+
+    // the slide image has no text
+    if (ePlaceholder === PlaceholderType.SlideImage) return `${s}</p:sp>`;
+
+    const bWritePropertiesAsLstStyles = mePageType === PageType.MASTER
+      && (ePlaceholder === PlaceholderType.Title || ePlaceholder === PlaceholderType.Subtitle || ePlaceholder === PlaceholderType.Outliner);
+    const bLstStyle = bUsePlaceholderIndex || bWritePropertiesAsLstStyles;
+    const opo = pObj.GetOutlinerParaObject();
+    // an empty presentation object's text is its prompt, which is not the object's text
+    const aParas: readonly OutlinerParagraph[] = pObj.IsEmptyPresObj() && mePageType !== PageType.MASTER ? [{ aText: '', nDepth: eKind === PresObjKind.Outline ? 0 : -1 }] : opo?.GetParagraphs() ?? [{ aText: '', nDepth: -1 }];
+    const aLevels = !bLstStyle ? [] : eKind === PresObjKind.Outline
+      ? Array.from({ length: 9 }, (_, i) => this.paragraphOf(rPage, pObj, eKind, { aText: 'x', nDepth: i }))
+      : [this.paragraphOf(rPage, pObj, eKind, { aText: 'x', nDepth: -1 })];
+    let aParagraphs = aParas.map((p) => this.paragraphOf(rPage, pObj, eKind, p));
+    if (ePlaceholder === PlaceholderType.SlideNumber) {
+      // the slide number field
+      aParagraphs = aParagraphs.slice(0, 1).map((p) => ({ ...p, aText: '<number>', aField: { sType: 'slidenum', sId: generateGUIDString() } }));
+    } else if (ePlaceholder === PlaceholderType.DateAndTime || ePlaceholder === PlaceholderType.Footer || ePlaceholder === PlaceholderType.Header) {
+      // the field's text, as the ODF export writes it
+      const sField = ePlaceholder === PlaceholderType.DateAndTime ? '<date/time>' : ePlaceholder === PlaceholderType.Footer ? '<footer>' : '<header>';
+      aParagraphs = aParagraphs.slice(0, 1).map((p) => ({ ...p, aText: p.aText || sField }));
+    }
+    s += WriteText(this.textBodyOf(rPage, pObj, eKind), aParagraphs, 'p', aLevels);
+    return `${s}</p:sp>`;
+  }
+
+  /**
+   * PowerPointShapeExport::WritePlaceholderReferenceShape: a layout's footer, slide number or
+   * date placeholder referring to the master's by its index.
+   */
+  private WritePlaceholderReferenceShape(ePlaceholder: PlaceholderType, nReferencedPlaceholderIdx: number): string {
+    const aPlaceholderID = `PlaceHolder ${this.mnShapeIdMax++}`;
+    let s = `<p:sp><p:nvSpPr><p:cNvPr id="${this.mnShapeIdMax}" name="${aPlaceholderID}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr>`
+      + `<p:ph type="${getPlaceholderTypeName(ePlaceholder)}" idx="${nReferencedPlaceholderIdx}"/></p:nvPr></p:nvSpPr><p:spPr/>`;
+    // WritePlaceholderReferenceTextBody for a LAYOUT
+    s += '<p:txBody><a:bodyPr/><a:p>';
+    switch (ePlaceholder) {
+      case PlaceholderType.Footer: s += '<a:r><a:t>Footer</a:t></a:r>'; break;
+      case PlaceholderType.SlideNumber: s += `<a:fld id="${generateGUIDString()}" type="slidenum"><a:t>&lt;#&gt;</a:t></a:fld>`; break;
+      case PlaceholderType.DateAndTime: s += `<a:fld id="${generateGUIDString()}" type="datetime1"><a:rPr lang="en-US"/><a:t>Date</a:t></a:fld>`; break;
+      default: break;
+    }
+    return `${s}</a:p></p:txBody></p:sp>`;
+  }
+
+  /** WritePlaceholderReferenceShapes for a layout: the master's footer, slide number and date. */
+  private WritePlaceholderReferenceShapes(pMaster: SdPage): string {
+    let s = '';
+    for (const [eKind, ePlaceholder] of [[PresObjKind.Footer, PlaceholderType.Footer], [PresObjKind.SlideNumber, PlaceholderType.SlideNumber], [PresObjKind.DateTime, PlaceholderType.DateAndTime]] as const) {
+      const pObj = pMaster.GetPresObj(eKind);
+      const nIdx = pObj ? this.maPlaceholderShapeToIndexMap.get(pObj) : undefined;
+      if (nIdx !== undefined) s += this.WritePlaceholderReferenceShape(ePlaceholder, nIdx);
+    }
+    return s;
+  }
+
+  /** PowerPointShapeExport::WriteTextShape for the presentation objects of a page. */
+  private WriteShape(rPage: SdPage, pObj: SdrObject, mePageType: PageType): string {
+    const eKind = rPage.GetPresObjKind(pObj);
+    const ePlaceholder = placeholderOf(eKind);
+    if (ePlaceholder === PlaceholderType.None) return '';
+    // MSO does not like subtitles on master slides
+    if (ePlaceholder === PlaceholderType.Subtitle && mePageType === PageType.MASTER) return '';
+    // the notes page's slide image (WritePageShape)
+    if (ePlaceholder === PlaceholderType.SlideImage && mePageType !== PageType.NOTICE && mePageType !== PageType.MASTER) return '';
+    // a slide's footer, date and slide number belong to its master
+    if (mePageType === PageType.NORMAL && (ePlaceholder === PlaceholderType.Footer || ePlaceholder === PlaceholderType.DateAndTime || ePlaceholder === PlaceholderType.SlideNumber || ePlaceholder === PlaceholderType.Header)) return '';
+    return this.WritePlaceholderShape(rPage, pObj, ePlaceholder, mePageType);
+  }
+
+  /** WriteShapeTree: the main group and the page's shapes (and a layout's references to the master's). */
+  private WriteShapeTree(rPage: SdPage, ePageType: PageType, pMaster?: SdPage): string {
+    // MS Office complains if a shape ID is duplicated, and MAIN_GROUP specified p:cNvPr id="1"
+    this.mnShapeIdMax = 1;
+    let s = `<p:spTree>${MAIN_GROUP}`;
+    for (const pObj of rPage) s += this.WriteShape(rPage, pObj, ePageType);
+    if (ePageType === PageType.LAYOUT && pMaster) s += this.WritePlaceholderReferenceShapes(pMaster);
+    return `${s}</p:spTree>`;
+  }
+
+  /** ContainsOtherShapeThanPlaceholders, for a notes page: whether its notes have text. */
+  private ContainsOtherShapeThanPlaceholders(rPage: SdPage): boolean {
+    for (const pObj of rPage) {
+      const eKind = rPage.GetPresObjKind(pObj);
+      if (eKind === PresObjKind.Page) continue;
+      if (eKind === PresObjKind.Notes) { if (!pObj.IsEmptyPresObj() && pObj.HasText()) return true; continue; }
+      if (eKind === PresObjKind.NONE) return true;
+    }
+    return false;
+  }
+
+  // --- the parts ---
+
+  /** ImplWritePPTXLayout: a layout from a slide made with the AutoLayout, not added to the document. */
+  private ImplWritePPTXLayout(eLayout: AutoLayout, pMaster: SdPage, sSlideName: string): number {
+    const nFileId = this.mLayoutInfo.get(eLayout);
+    if (nFileId) return nFileId;
+    const xSlide = this.mpDoc.AllocSdPage(false);
+    xSlide.SetSize(pMaster.GetSize());
+    xSlide.SetBorder(pMaster.GetLeftBorder(), pMaster.GetUpperBorder(), pMaster.GetRightBorder(), pMaster.GetLowerBorder());
+    xSlide.TRG_SetMasterPage(pMaster);
+    xSlide.SetLayoutName(pMaster.GetLayoutName());
+    xSlide.SetAutoLayout(eLayout, true);
+
+    const nId = this.mnLayoutFileIdMax++;
+    const pFS = this.openFragment(`ppt/slideLayouts/slideLayout${nId}.xml`, `${CT}slideLayout+xml`);
+    // add implicit relation of slide layout to slide master
+    pFS.addRelation(`${NS_REL}/slideMaster`, '../slideMasters/slideMaster1.xml');
+    const info = aLayoutInfo[eLayout] ?? aLayoutInfo[AutoLayout.AUTOLAYOUT_NONE]!;
+    pFS.data = `${HEAD}<p:sldLayout ${presentationNamespaces} type="${info.sType}" preserve="1"><p:cSld name="${escapeXml(sSlideName || info.sName)}">`
+      + `${this.WriteShapeTree(xSlide, PageType.LAYOUT, pMaster)}</p:cSld></p:sldLayout>`;
+    this.mLayoutInfo.set(eLayout, nId);
+    return nId;
+  }
+
+  /** ImplWriteSlideMaster: the master, its theme, its layouts (those the slides use). */
+  private ImplWriteSlideMaster(pPresentation: Fragment, pMaster: SdPage): string {
+    const sRelId = pPresentation.addRelation(`${NS_REL}/slideMaster`, 'slideMasters/slideMaster1.xml');
+    const sMasterIdLst = `<p:sldMasterIdLst><p:sldMasterId id="${this.GetNewSlideMasterId()}" r:id="${sRelId}"/></p:sldMasterIdLst>`;
+
+    const pFS = this.openFragment('ppt/slideMasters/slideMaster1.xml', `${CT}slideMaster+xml`);
+    // write theme per master
+    this.WriteTheme(1, this.themeOf());
+    // add implicit relation to the presentation theme
+    pFS.addRelation(`${NS_REL}/theme`, '../theme/theme1.xml');
+
+    let s = `${HEAD}<p:sldMaster ${presentationNamespaces}><p:cSld>${this.WriteShapeTree(pMaster, PageType.MASTER)}</p:cSld>`;
+    // default clrMap to export ".odp" files to ".pptx"
+    s += '<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>';
+
+    // use master's id type as they have same range, mso does that as well
+    s += '<p:sldLayoutIdLst>';
+    // getLayoutsUsedForMaster: the AutoLayouts of the slides, in their order
+    const aLayouts: AutoLayout[] = [];
+    for (let i = 0; i < this.mpDoc.GetSdPageCount(PageKind.Standard); i++) {
+      const e = this.mpDoc.GetSdPage(i, PageKind.Standard)!.GetAutoLayout();
+      if (!aLayouts.includes(e)) aLayouts.push(e);
+    }
+    const aSlideName = pMaster.GetName();
+    for (const nLayout of aLayouts) {
+      const nFileId = this.ImplWritePPTXLayout(nLayout, pMaster, aSlideName);
+      // AddLayoutIdAndRelation
+      const sLayoutRel = pFS.addRelation(`${NS_REL}/slideLayout`, `../slideLayouts/slideLayout${nFileId}.xml`);
+      s += `<p:sldLayoutId id="${this.GetNewSlideMasterId()}" r:id="${sLayoutRel}"/>`;
+    }
+    s += '</p:sldLayoutIdLst></p:sldMaster>';
+    pFS.data = s;
+    return sMasterIdLst;
+  }
+
+  /** The master's theme: LibreOffice's colours, the title's font as the major, the outline's as the minor. */
+  private themeOf() {
+    const pMaster = this.mpDoc.GetMasterSdPage(0, PageKind.Standard)!;
+    return {
+      aName: 'Office', aColorSetName: 'LibreOffice', aColors: LIBREOFFICE_COLOR_SET,
+      aMajorLatin: this.styleItems(pMaster, PresObjKind.Title, 0).EE_CHAR_FONTINFO ?? '',
+      aMinorLatin: this.styleItems(pMaster, PresObjKind.Outline, 0).EE_CHAR_FONTINFO ?? '',
+    };
+  }
+
+  /** WriteTheme */
+  private WriteTheme(nThemeNum: number, rTheme: ReturnType<PowerPointExport['themeOf']>): void {
+    this.openFragment(`ppt/theme/theme${nThemeNum}.xml`, THEME_CONTENT_TYPE).data = ThemeExport_write(rTheme);
+  }
+
+  /** WriteNotesMaster */
+  private WriteNotesMaster(pPresentation: Fragment): string {
+    const sRelId = pPresentation.addRelation(`${NS_REL}/notesMaster`, 'notesMasters/notesMaster1.xml');
+    const pFS = this.openFragment('ppt/notesMasters/notesMaster1.xml', `${CT}notesMaster+xml`);
+    // For now just use the default theme
+    this.WriteTheme(2, { ...this.themeOf(), aName: 'Office Theme' });
+    pFS.addRelation(`${NS_REL}/theme`, '../theme/theme2.xml');
+    const pNotesMaster = this.mpDoc.GetMasterSdPage(0, PageKind.Notes);
+    pFS.data = `${HEAD}<p:notesMaster ${presentationNamespaces}><p:cSld>${pNotesMaster ? this.WriteShapeTree(pNotesMaster, PageType.NOTICE) : `<p:spTree>${MAIN_GROUP}</p:spTree>`}</p:cSld>`
+      // color map - now it uses colors from hardcoded theme, once we eventually generate theme, this might need update
+      + '<p:clrMap bg1="lt1" bg2="lt2" tx1="dk1" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/></p:notesMaster>';
+    return `<p:notesMasterIdLst><p:notesMasterId r:id="${sRelId}"/></p:notesMasterIdLst>`;
+  }
+
+  /** ImplWriteSlide: a slide, its shapes and its layout. */
+  private ImplWriteSlide(pPresentation: Fragment, nPageNum: number): { sldId: string; pFS: Fragment } {
+    const pPage = this.mpDoc.GetSdPage(nPageNum, PageKind.Standard)!;
+    // add explicit relation of presentation to this slide
+    const sRelId = pPresentation.addRelation(`${NS_REL}/slide`, `slides/slide${nPageNum + 1}.xml`);
+    const sldId = `<p:sldId id="${this.GetNewSlideId()}" r:id="${sRelId}"/>`;
+    const pFS = this.openFragment(`ppt/slides/slide${nPageNum + 1}.xml`, `${CT}slide+xml`);
+    const pShow = pPage.IsExcluded() ? ' show="0"' : '';
+    pFS.data = `${HEAD}<p:sld ${presentationNamespaces}${pShow}><p:cSld>${this.WriteShapeTree(pPage, PageType.NORMAL)}</p:cSld></p:sld>`;
+    // add implicit relation to slide layout
+    pFS.addRelation(`${NS_REL}/slideLayout`, `../slideLayouts/slideLayout${this.mLayoutInfo.get(pPage.GetAutoLayout()) ?? 1}.xml`);
+    return { sldId, pFS };
+  }
+
+  /** ImplWriteNotes: a slide's notes, when they have text. */
+  private ImplWriteNotes(nPageNum: number, pSlideFS: Fragment): void {
+    const pNotes = this.mpDoc.GetSdPage(nPageNum, PageKind.Notes);
+    if (!this.mbCreateNotes || !pNotes || !this.ContainsOtherShapeThanPlaceholders(pNotes)) return;
+    const pFS = this.openFragment(`ppt/notesSlides/notesSlide${nPageNum + 1}.xml`, `${CT}notesSlide+xml`);
+    pFS.data = `${HEAD}<p:notes ${presentationNamespaces}><p:cSld>${this.WriteShapeTree(pNotes, PageType.NOTICE)}</p:cSld></p:notes>`;
+    // add implicit relation to slide
+    pFS.addRelation(`${NS_REL}/slide`, `../slides/slide${nPageNum + 1}.xml`);
+    // add slide implicit relation to notes
+    pSlideFS.addRelation(`${NS_REL}/notesSlide`, `../notesSlides/notesSlide${nPageNum + 1}.xml`);
+    // add implicit relation to notes master
+    pFS.addRelation(`${NS_REL}/notesMaster`, '../notesMasters/notesMaster1.xml');
+  }
+
+  /** exportDocument: the package's parts. */
+  async exportDocument(): Promise<Uint8Array> {
+    const nPages = this.mpDoc.GetSdPageCount(PageKind.Standard);
+    const pMaster = this.mpDoc.GetMasterSdPage(0, PageKind.Standard)!;
+    const pRootRels: { id: string; type: string; target: string }[] = [];
+    const overrides: [string, string][] = [];
+    const enc = new TextEncoder();
+    const files: ZipEntry[] = [];
+
+    // writeDocumentProperties
+    this.mpDocShell.m_xDocProps.setGenerator(GetGeneratorString());
+    const aProps = [writeCoreProperties(this.mpDocShell.m_xDocProps), writeAppProperties(this.mpDocShell.m_xDocProps, GetGeneratorString()), writeCustomProperties(this.mpDocShell.m_xDocProps)];
+    for (const p of aProps) {
+      if (!p) continue;
+      files.push({ name: p.name, data: enc.encode(p.data) });
+      overrides.push([`/${p.name}`, p.contentType]);
+      pRootRels.push({ id: `rId${pRootRels.length + 1}`, type: p.relType, target: p.name });
+    }
+    pRootRels.push({ id: `rId${pRootRels.length + 1}`, type: `${NS_REL}/officeDocument`, target: 'ppt/presentation.xml' });
+
+    const aMediaType = this.mbExportTemplate ? `${CT}template.main+xml` : `${CT}presentation.main+xml`;
+    const pPresentation = this.openFragment('ppt/presentation.xml', aMediaType);
+    pPresentation.addRelation(`${NS_REL}/theme`, 'theme/theme1.xml');
+
+    // exportPPT: ImplCreateDocument, the masters, the main notes, the slides and their notes
+    this.mbCreateNotes = false;
+    for (let i = 0; i < nPages; i++) {
+      const pNotes = this.mpDoc.GetSdPage(i, PageKind.Notes);
+      if (pNotes && this.ContainsOtherShapeThanPlaceholders(pNotes)) { this.mbCreateNotes = true; break; }
+    }
+    const sMasterIdLst = this.ImplWriteSlideMaster(pPresentation, pMaster);
+    const sNotesMasterIdLst = this.mbCreateNotes ? this.WriteNotesMaster(pPresentation) : '';
+    const aSlides = Array.from({ length: nPages }, (_, i) => this.ImplWriteSlide(pPresentation, i));
+    aSlides.forEach((r, i) => this.ImplWriteNotes(i, r.pFS));
+
+    // clamp to minimum values supported by PPTX
+    const nDestPageWidth = Math.max(914400, Math.round(pMaster.GetWidth() * 360));
+    const nDestPageHeight = Math.max(914400, Math.round(pMaster.GetHeight() * 360));
+    const pNotesPage = this.mpDoc.GetSdPage(0, PageKind.Notes);
+    const nNotesWidth = Math.round((pNotesPage?.GetWidth() ?? 21000) * 360), nNotesHeight = Math.round((pNotesPage?.GetHeight() ?? 29700) * 360);
+
+    // WritePresentationProps
+    pPresentation.addRelation(`${NS_REL}/presProps`, 'presProps.xml');
+    this.openFragment('ppt/presProps.xml', `${CT}presProps+xml`).data = `${HEAD}<p:presentationPr ${presentationNamespaces}><p:showPr showNarration="1"/></p:presentationPr>`;
+
+    pPresentation.data = `${HEAD}<p:presentation ${presentationNamespaces}>${sMasterIdLst}${sNotesMasterIdLst}`
+      + (aSlides.length ? `<p:sldIdLst>${aSlides.map((r) => r.sldId).join('')}</p:sldIdLst>` : '')
+      + `<p:sldSz cx="${nDestPageWidth}" cy="${nDestPageHeight}"/>`
+      // for some reason if added before slides list it will not load the slides (alas with error reports) in mso
+      + `<p:notesSz cx="${nNotesWidth}" cy="${nNotesHeight}"/></p:presentation>`;
+
+    // commitStorage: the parts, their relations and the content types
+    for (const f of this.mpParts) {
+      files.push({ name: f.maPath, data: enc.encode(f.data) });
+      overrides.push([`/${f.maPath}`, f.maContentType]);
+      if (f.maRels.length) {
+        const nSlash = f.maPath.lastIndexOf('/');
+        files.push({ name: `${f.maPath.slice(0, nSlash)}/_rels/${f.maPath.slice(nSlash + 1)}.rels`, data: enc.encode(relsXml(f.maRels)) });
+      }
+    }
+    const contentTypes = `${HEAD}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">`
+      + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'
+      + overrides.map(([p, t]) => `<Override PartName="${escapeXml(p)}" ContentType="${t}"/>`).join('') + '</Types>';
+    return writeZip([
+      { name: '[Content_Types].xml', data: enc.encode(contentTypes) },
+      { name: '_rels/.rels', data: enc.encode(relsXml(pRootRels)) },
+      ...files,
+    ]);
+  }
+}
+
+/** The presentation as a PowerPoint file (PPTX), or its template (POTX). */
+export function ExportPPTX(sh: DrawDocShell, bTemplate = false): Promise<Uint8Array> {
+  return new PowerPointExport(sh, bTemplate).exportDocument();
+}

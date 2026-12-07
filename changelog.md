@@ -13,6 +13,12 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
   placeholders' text and levels and their positions, the master's text styles and the theme's fonts,
   the notes, hidden slides, the slide size and the document properties; what it leaves out
   (pictures, shapes, tables, transitions, animations …) is listed when the file opens
+- Presentation writes PowerPoint (Download As > PowerPoint 2007-365 (.pptx)): a reduced port of
+  sd's PowerPoint export (`src/lo/sd/source/filter/eppt/pptx-epptooxml.ts`, with oox's DrawingML
+  text export in `src/lo/oox/source/export/drawingml.ts` and its theme in `ThemeExport.ts`): the
+  slides with their placeholders' text, outline levels and bullets, a slide layout per layout used,
+  the slide master with the presentation styles, the theme, the notes, hidden slides, the slide size
+  and the document properties
 - The suite layout: the repository is the monorepo of Workspace Office's apps. The shared web shell
   is in `src/shell/`, Writer in `src/writer/` (formerly `src/app/`); the build makes one page per app
   (Writer at `writer/`) and a Start Center at the root listing them; one service worker caches the

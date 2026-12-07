@@ -9,6 +9,8 @@ import { SfxStyleFamily } from '../../src/lo/sd/source/core/stlpool.ts';
 import * as S from '../../src/lo/sd/inc/strings.ts';
 import { SvxAdjust } from '../../src/lo/svx/source/svdraw/svdobj.ts';
 import { readZip, writeZip } from '../../src/lo/package/source/zipapi/zip.ts';
+import { ExportPPTX } from '../../src/lo/sd/source/filter/eppt/pptx-epptooxml.ts';
+import { OutlinerMode, OutlinerParaObject } from '../../src/lo/editeng/source/outliner/outlobj.ts';
 
 const page = (sh: DrawDocShell, i: number) => sh.GetDoc().GetSdPage(i, PageKind.Standard)!;
 const paras = (sh: DrawDocShell, i: number, k: PresObjKind, n = 1) => page(sh, i).GetPresObj(k, n)?.GetOutlinerParaObject()?.GetParagraphs();
@@ -108,4 +110,109 @@ describe('PPTX', () => {
     }
     expect(failed).toEqual([]);
   }, 120000);
+});
+
+/**
+ * A presentation's slides as text: layout, hidden state, and each object's kind, place and
+ * paragraphs. An empty paragraph's bullet state is left out: upstream's export writes no bullet
+ * on an empty line (WriteParagraphProperties' bIsLineEmpty).
+ */
+function slidesOf(sh: DrawDocShell) {
+  const d = sh.GetDoc();
+  return Array.from({ length: d.GetSdPageCount(PageKind.Standard) }, (_, i) => {
+    const p = page(sh, i);
+    return {
+      layout: p.GetAutoLayout(), hidden: p.IsExcluded(),
+      objects: [...p].map((o) => ({ kind: p.GetPresObjKind(o), rect: [o.GetLogicRect().Left(), o.GetLogicRect().Top(), o.GetLogicRect().GetWidth(), o.GetLogicRect().GetHeight()], empty: o.IsEmptyPresObj(), paras: o.IsEmptyPresObj() ? [] : o.GetOutlinerParaObject()?.GetParagraphs().map((q) => [q.nDepth, q.aText, !q.aText || q.bBulletState !== false]) })),
+      notes: d.GetSdPage(i, PageKind.Notes)!.GetPresObj(PresObjKind.Notes)?.IsEmptyPresObj() ? '' : d.GetSdPage(i, PageKind.Notes)!.GetPresObj(PresObjKind.Notes)?.GetOutlinerParaObject()?.GetText(),
+    };
+  });
+}
+const partOf = async (bytes: Uint8Array, name: string) => new TextDecoder().decode((await readZip(bytes)).get(name));
+
+describe('PPTX export', () => {
+  test('a PowerPoint presentation survives being written back', async () => {
+    const { doc } = await ImportPPTX(spec());
+    const bytes = await ExportPPTX(doc);
+    const { doc: back, lost, template } = await ImportPPTX(bytes);
+    expect(lost).toEqual([]);
+    expect(template).toBe(false);
+    expect(slidesOf(back)).toEqual(slidesOf(doc));
+    expect([page(back, 0).GetWidth(), page(back, 0).GetHeight()]).toEqual([33867, 19050]);
+    expect(back.m_xDocProps.getTitle()).toBe('Quarterly Review');
+    // the title's size and alignment, the presentation styles with their fonts and bullets
+    expect(page(back, 0).GetPresObj(PresObjKind.Title)!.GetMergedItemSet()).toMatchObject({ EE_PARA_JUST: SvxAdjust.Center, EE_CHAR_FONTHEIGHT: 2117 });
+    const pool = back.GetDoc().GetStyleSheetPool();
+    const items = (n: string) => pool.GetResolvedItems(pool.Find(`${S.STR_LAYOUT_DEFAULT_NAME}${S.SD_LT_SEPARATOR}${n}`, SfxStyleFamily.Page));
+    expect(items(S.STR_LAYOUT_TITLE)).toMatchObject({ EE_CHAR_FONTINFO: 'Calibri Light', EE_CHAR_FONTHEIGHT: 1552 });
+    expect(items(`${S.STR_LAYOUT_OUTLINE} 2`)).toMatchObject({ EE_CHAR_FONTINFO: 'Calibri', EE_CHAR_FONTHEIGHT: 847 });
+    expect(items(`${S.STR_LAYOUT_OUTLINE} 1`).EE_PARA_NUMBULLET![1]).toMatchObject({ cBullet: '•', nAbsLSpace: 1905, nFirstLineOffset: -635 });
+  });
+
+  test('the package: slides, layouts, master, notes and hidden slides', async () => {
+    const { doc } = await ImportPPTX(spec());
+    const bytes = await ExportPPTX(doc);
+    const files = await readZip(bytes);
+    const types = await partOf(bytes, '[Content_Types].xml');
+    expect(types).toContain('PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"');
+    const pres = await partOf(bytes, 'ppt/presentation.xml');
+    expect(pres.match(/<p:sldId /g)).toHaveLength(3);
+    expect(pres).toContain('<p:sldSz cx="12192120" cy="6858000"/>');
+    expect(pres).toContain('<p:notesMasterIdLst>');
+    // one layout per AutoLayout the slides use, by its PowerPoint type
+    const layouts = [...files.keys()].filter((n) => /^ppt\/slideLayouts\/slideLayout\d+\.xml$/.test(n));
+    expect(await Promise.all(layouts.map(async (n) => /type="(\w+)"/.exec(await partOf(bytes, n))![1]))).toEqual(['title', 'obj', 'twoObj']);
+    expect(await partOf(bytes, 'ppt/slides/slide3.xml')).toContain(' show="0"');
+    expect(await partOf(bytes, 'ppt/slides/_rels/slide2.xml.rels')).toContain('../notesSlides/notesSlide2.xml');
+    expect(files.has('ppt/notesSlides/notesSlide1.xml')).toBe(false);
+    // the master's placeholders carry the presentation styles as their list styles
+    const master = await partOf(bytes, 'ppt/slideMasters/slideMaster1.xml');
+    expect(master).toMatch(/<p:ph type="title"\/>.*<a:lstStyle><a:lvl1pPr/);
+    expect(master).toContain('<p:ph type="sldNum" idx="3"/>');
+    expect(await partOf(bytes, 'ppt/theme/theme1.xml')).toContain('<a:latin typeface="Calibri Light"');
+  });
+
+  test('a new presentation: its default bullets, a paragraph without its bullet, no notes master', async () => {
+    const sh = new DrawDocShell();
+    const d = sh.GetDoc();
+    const n = d.CreatePage(page(sh, 0), PageKind.Standard, '', '', AutoLayout.AUTOLAYOUT_TITLE_CONTENT, AutoLayout.AUTOLAYOUT_NOTES, true, true);
+    const pOutline = d.GetSdPage(n, PageKind.Standard)!.GetPresObj(PresObjKind.Outline)!;
+    pOutline.SetOutlinerParaObject(new OutlinerParaObject([{ aText: 'Intro', nDepth: 0, bBulletState: false }, { aText: 'One', nDepth: 0 }, { aText: 'Two', nDepth: 1 }], OutlinerMode.OutlineObject));
+    pOutline.SetEmptyPresObj(false);
+    const bytes = await ExportPPTX(sh);
+    const slide = await partOf(bytes, 'ppt/slides/slide2.xml');
+    // OpenSymbol's bullets as Wingdings and Symbol characters (bestFitOpenSymbolToMSFont)
+    expect(slide).toContain('<a:pPr indent="0" algn="l"><a:spcBef><a:spcPts val="1417"/></a:spcBef><a:buNone/></a:pPr>');
+    expect(slide).toContain('<a:buSzPct val="45000"/><a:buFont typeface="Wingdings" charset="2"/><a:buChar char="\uf06c"/>');
+    expect(slide).toContain('<a:buFont typeface="Symbol" charset="2"/><a:buChar char="\uf02d"/>');
+    expect(slide).toMatch(/<p:ph type="title"\/>.*<a:p><a:pPr indent="0" algn="ctr"><a:buNone\/><\/a:pPr><a:endParaRPr/);
+    expect((await readZip(bytes)).has('ppt/notesMasters/notesMaster1.xml')).toBe(false);
+    const { doc: back, lost } = await ImportPPTX(bytes);
+    expect(lost).toEqual([]);
+    expect(slidesOf(back)).toEqual(slidesOf(sh));
+    expect(back.GetDoc().GetStyleSheetPool().GetItem(back.GetDoc().GetStyleSheetPool().Find(`${S.STR_LAYOUT_DEFAULT_NAME}${S.SD_LT_SEPARATOR}${S.STR_LAYOUT_OUTLINE} 1`, SfxStyleFamily.Page), 'EE_PARA_NUMBULLET')![0]!.cBullet).toBe('●');
+    // a template
+    expect(await partOf(await ExportPPTX(sh, true), '[Content_Types].xml')).toContain('presentationml.template.main+xml');
+  });
+
+  test('an ODF presentation written as PowerPoint', async () => {
+    const { doc } = await ImportODP(new Uint8Array(readFileSync('specs/presentation/basic.odp')));
+    const { doc: back, lost } = await ImportPPTX(await ExportPPTX(doc));
+    expect(lost).toEqual([]);
+    expect(slidesOf(back)).toEqual(slidesOf(doc));
+  });
+
+  const dir = 'upstream/core/sd/qa/unit/data/pptx/';
+  test.skipIf(!existsSync(dir))('upstream\'s PPTX test documents survive being written back', async () => {
+    const failed: string[] = [];
+    for (const f of readdirSync(dir).filter((n) => /\.(pptx|pptm|potx)$/i.test(n))) {
+      try {
+        const { doc } = await ImportPPTX(new Uint8Array(readFileSync(dir + f)));
+        const { doc: back } = await ImportPPTX(await ExportPPTX(doc));
+        const a = slidesOf(doc), b = slidesOf(back);
+        if (JSON.stringify(a) !== JSON.stringify(b)) failed.push(f);
+      } catch (e) { failed.push(`${f}: ${(e as Error).message}`); }
+    }
+    expect(failed).toEqual([]);
+  }, 180000);
 });
