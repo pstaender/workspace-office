@@ -5,8 +5,7 @@
 // legacy VML drawing with one note shape per comment that Excel needs to show them (VmlCommentExporter
 // in oox/source/export/vmlexport.cxx, reduced to the shape, its anchor and visibility), and the
 // drawing part of the sheet's drawing objects (XclObjAny::SaveXml with WriteFromTo and GetEditAs,
-// XclExpImgData for pictures, oox's ShapeExport reduced to preset or own geometry, solid fill,
-// outline, flips, rotation and plain text) with charts (XclExpChartObj: a graphic frame of the
+// XclExpImgData for pictures, oox's ShapeExport in oox/source/export/shapes.ts) with charts (XclExpChartObj: a graphic frame of the
 // chart part, written by oox's ChartExport). The note's date has no place in the format; OLE
 // objects, controls, line ends and text formatting are not written.
 import { escapeXml } from '../../../../xmloff/source/core/xmlparse.ts';
@@ -17,12 +16,10 @@ import type { ScDocument } from '../../core/data/document.ts';
 import { ScAnchorType, ScDrawLayer } from '../../core/data/drwlayer.ts';
 import { Rectangle } from '../../../../tools/source/generic/gen.ts';
 import type { SdrObject } from '../../../../svx/source/svdraw/svdobj.ts';
-import { GetCustomShapeContent, GetOOXMLPresetGeometry } from '../../../../svx/source/customshapes/EnhancedCustomShapeGeometry.ts';
-import { WriteCustGeom } from '../../../../oox/source/drawingml/customshapegeometry.ts';
+import { WriteNonVisualDrawingProperties, WriteShape, type ShapeExportMedia } from '../../../../oox/source/export/shapes.ts';
 import type { ChartModel, XDataSequence } from '../../../../chart2/source/model/main/ChartModel.ts';
 import { ScChart2DataSequence } from '../../ui/unoobj/chart2uno.ts';
 import { ScColToAlpha } from '../../../inc/address.ts';
-import { ShapePaths } from '../../../../svx/source/sdr/primitive2d/sdrcustomshapeprimitive2d.ts';
 
 export interface XclExpNote { nCol: number; nRow: number; pNote: ScPostIt }
 
@@ -56,14 +53,9 @@ export function SaveCommentsVml(aNotes: XclExpNote[], nDrawing: number): string 
 // ---- the drawing objects (XclExpObjectManager, XclObjAny::SaveXml, XclExpImgData) ----
 
 /** A picture of the drawing part: its bytes and the media part's extension. */
-export interface XclExpMedia { aData: Uint8Array; aExt: string; aMime: string }
+export type XclExpMedia = ShapeExportMedia;
 
-const EXT_BY_MIME: Record<string, string> = {
-  'image/png': 'png', 'image/jpeg': 'jpeg', 'image/gif': 'gif', 'image/svg+xml': 'svg', 'image/bmp': 'bmp',
-  'image/tiff': 'tiff', 'image/webp': 'webp', 'image/x-wmf': 'wmf', 'image/x-emf': 'emf',
-};
 const emu = (nHmm: number) => Math.round(nHmm * 360);
-const color = (c: string) => c.replace(/^#/, '').toUpperCase();
 
 /**
  * XclObjAny::WriteFromTo: the cell and offset (EMU) of a rectangle's corner, from the cell it is in
@@ -119,43 +111,20 @@ export function SaveDrawingXml(rDoc: ScDocument, nTab: number, fnMedia: (m: XclE
   for (const pObj of pPage) {
     const id = ++nId + 1;
     const aSnap = pObj.GetSnapRect();
-    const cNvPr = `<xdr:cNvPr id="${id}" name="${escapeXml(pObj.GetName() || (pObj.mpGraphic ? `Image ${nId}` : pObj.mpChart ? `Chart ${nId}` : `Shape ${nId}`))}"${pObj.GetDescription() ? ` descr="${escapeXml(pObj.GetDescription())}"` : ''}${pObj.GetTitle() ? ` title="${escapeXml(pObj.GetTitle())}"` : ''}${pObj.IsVisible() ? '' : ' hidden="1"'}/>`;
     let shapeXml: string;
-    const g = pObj.mpGraphic;
     if (pObj.mpChart) {
+      const cNvPr = WriteNonVisualDrawingProperties('xdr', pObj, id, `Chart ${nId}`);
       // XclExpChartObj::SaveXml: the graphic frame of the chart part
       const rid = fnChart(pObj.mpChart);
       if (!rid) continue;
       shapeXml = `<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr>${cNvPr}<xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>`
         + `<xdr:xfrm><a:off x="${emu(aSnap.Left())}" y="${emu(aSnap.Top())}"/><a:ext cx="${emu(aSnap.GetWidth())}" cy="${emu(aSnap.GetHeight())}"/></xdr:xfrm>`
         + `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="${rid}"/></a:graphicData></a:graphic></xdr:graphicFrame>`;
-    } else if (g) {
-      const aExt = EXT_BY_MIME[g.maMimeType] ?? 'png';
-      const rid = fnMedia({ aData: g.maData, aExt, aMime: g.maMimeType });
-      shapeXml = `<xdr:pic><xdr:nvPicPr>${cNvPr}<xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>`
-        + `<xdr:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>`
-        + `<xdr:spPr><a:xfrm><a:off x="${emu(aSnap.Left())}" y="${emu(aSnap.Top())}"/><a:ext cx="${emu(aSnap.GetWidth())}" cy="${emu(aSnap.GetHeight())}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic>`;
-    } else if (pObj.mpShape) {
-      const sh = pObj.mpShape;
-      const r = pObj.GetLogicRect();
-      const w = r.GetWidth(), h = r.GetHeight();
-      const bLine = sh.m_sType === 'line';
-      const prst = bLine ? 'line' : GetOOXMLPresetGeometry(sh.m_sType);
-      const names = GetCustomShapeContent(sh.m_sType)?.adjustNames ?? [];
-      const av = sh.m_sType.startsWith('ooxml-') && sh.m_aAdjust ? sh.m_aAdjust.map((v, k) => (v === undefined || !names[k] ? '' : `<a:gd name="${names[k]}" fmla="val ${Math.round(v)}"/>`)).join('') : '';
-      const xf = `${sh.m_nRotate ? ` rot="${Math.round(sh.m_nRotate * 60000)}"` : ''}${sh.m_bFlipH ? ' flipH="1"' : ''}${sh.m_bFlipV ? ' flipV="1"' : ''}`;
-      const fill = !bLine && sh.m_aFill ? `<a:solidFill><a:srgbClr val="${color(sh.m_aFill)}"/></a:solidFill>` : '<a:noFill/>';
-      const ln = sh.m_aLine ? `<a:ln w="${Math.round(sh.m_aLine.width * 635)}"><a:solidFill><a:srgbClr val="${color(sh.m_aLine.color)}"/></a:solidFill></a:ln>` : '<a:ln><a:noFill/></a:ln>';
-      // a shape without an OOXML preset is written as its outline (ShapeExport::WriteCustomPolygon)
-      const own = !bLine && (!!sh.m_aGeometry || (prst === 'rect' && !['rectangle', 'ooxml-rect', 'rect'].includes(sh.m_sType)));
-      const geomXml = own ? WriteCustGeom(ShapePaths(sh, emu(w), emu(h)), emu(w), emu(h)) : `<a:prstGeom prst="${prst}"><a:avLst>${av}</a:avLst></a:prstGeom>`;
-      const anchor = sh.m_eTextVertAdjust === 'top' ? 't' : sh.m_eTextVertAdjust === 'bottom' ? 'b' : 'ctr';
-      const text = pObj.maText ? `<xdr:txBody><a:bodyPr vertOverflow="clip" wrap="square" anchor="${anchor}"/><a:lstStyle/>${pObj.maText.split('\n').map((l) => `<a:p><a:pPr algn="ctr"/>${l ? `<a:r><a:t>${escapeXml(l)}</a:t></a:r>` : ''}</a:p>`).join('')}</xdr:txBody>` : '';
-      const cx = aSnap.Left() + aSnap.GetWidth() / 2, cy = aSnap.Top() + aSnap.GetHeight() / 2;
-      shapeXml = bLine
-        ? `<xdr:cxnSp macro=""><xdr:nvCxnSpPr>${cNvPr}<xdr:cNvCxnSpPr/></xdr:nvCxnSpPr><xdr:spPr><a:xfrm${xf}><a:off x="${emu(cx - w / 2)}" y="${emu(cy - h / 2)}"/><a:ext cx="${emu(w)}" cy="${emu(h)}"/></a:xfrm>${geomXml}${ln}</xdr:spPr></xdr:cxnSp>`
-        : `<xdr:sp macro="" textlink=""><xdr:nvSpPr>${cNvPr}<xdr:cNvSpPr/></xdr:nvSpPr><xdr:spPr><a:xfrm${xf}><a:off x="${emu(cx - w / 2)}" y="${emu(cy - h / 2)}"/><a:ext cx="${emu(w)}" cy="${emu(h)}"/></a:xfrm>${geomXml}${fill}${ln}</xdr:spPr>${text}</xdr:sp>`;
-    } else continue;
+    } else {
+      // oox's ShapeExport
+      shapeXml = WriteShape({ ns: 'xdr', media: fnMedia, attrs: (k) => (k === 'pic' ? '' : k === 'sp' ? ' macro="" textlink=""' : ' macro=""') }, pObj, id, nId);
+      if (!shapeXml) continue;
+    }
     // the anchor is the unrotated rectangle's (XclObjAny::WriteFromTo for rotated shapes)
     const r = pObj.mpShape?.m_nRotate ? (() => {
       const lr = pObj.GetLogicRect(), c = aSnap.Center();

@@ -139,7 +139,7 @@ export const BORDER_PRESETS: [number, string][] = [
   [7, 'Top and Bottom Borders'], [8, 'Outer Border'], [9, 'Outer Border and Horizontal Lines'], [10, 'Outer Border and All Inner Lines'],
   [11, 'Outer Border and Vertical Lines'], [12, 'All Borders, Thick Outer'],
 ];
-export const LINE_WIDTHS: [number, string][] = [[1, 'Hairline (0.05 pt)'], [10, 'Very thin (0.5 pt)'], [15, 'Thin (0.75 pt)'], [30, 'Medium (1.5 pt)'], [45, 'Thick (2.25 pt)'], [90, 'Extra thick (4.5 pt)']];
+export { LINE_WIDTHS } from '@shell/drawcommands.ts';
 
 function applyBorderPreset(c: Controller, n: number): void {
   const l = borderLine();

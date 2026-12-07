@@ -76,7 +76,7 @@ export function SlidePane({ c, version }: { c: Controller; version: number }) {
     const ctx = bmp.getContext('2d')!;
     const s = (g.thumbW * dpr) / p.GetWidth();
     ctx.setTransform(s, 0, 0, s, 0, 0);
-    paintSlide(ctx, c.measurer, c.doc, p, { bEditView: false });
+    paintSlide(ctx, c.measurer, c.doc, p, { bEditView: false, fnGraphic: c.graphic });
     thumbs.current.set(p, { version, dpr, bmp });
     return bmp;
   };

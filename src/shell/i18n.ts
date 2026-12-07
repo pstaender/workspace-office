@@ -28,6 +28,8 @@ export interface UiTranslation {
   commands: Record<string, { label?: string; context?: string; popup?: string; tooltip?: string }>;
   modules: Record<string, UiTranslation['commands']>;
   ribbon: Record<string, Record<string, string>>;
+  /** Effects.xcu's labels (custom animation effects), by their path below Effects */
+  effects?: Record<string, string>;
 }
 
 /** The setting of the user interface's language (Tools > Options > Languages): a language, or 'auto'. */
@@ -104,6 +106,11 @@ export function languageName(lang: string): string {
 /** The language the user interface is shown in. */
 export function uiLanguage(): string {
   return current;
+}
+
+/** A label of Effects.xcu (`UserInterface.Effects.<preset id>` …) in the user interface's language; the English one when it has none. */
+export function effectLabel(sPath: string, sEnglish: string): string {
+  return translation?.effects?.[sPath] ?? sEnglish;
 }
 
 /** The loaded translation of the user interface's language; none for English. */

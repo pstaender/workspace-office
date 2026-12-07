@@ -2,6 +2,7 @@
 // @upstream sd/inc/sdpage.hxx reduced
 // @upstream sd/source/core/sdpage.cxx partial
 // @upstream sd/source/core/sdpage2.cxx partial
+// @upstream sd/source/core/sdpage_animations.cxx partial
 // @upstream sd/xml/objectlist.xml faithful
 // @upstream sd/xml/layoutlist.xml faithful
 // SdPage: a slide, notes page, handout page or one of their master pages, with its size, borders,
@@ -17,6 +18,8 @@
 // page background's style, vertical text, header and footer settings, transitions, animations,
 // annotations, links and the UNO page. Text objects keep a plain OutlinerParaObject; the item sets
 // CreatePresObj puts are the reduced SdrTextItems.
+import { AnimationNode } from '../../../animations/source/animcore/animcore.ts';
+import { CreateTimingRoot, MainSequence } from './CustomAnimationEffect.ts';
 import { Point, Rectangle, Size } from '../../../tools/source/generic/gen.ts';
 import { SdrObject, SdrObjKind, SdrPage, SdrTextVertAdjust, SvxAdjust } from '../../../svx/source/svdraw/svdobj.ts';
 import { OutlinerMode, OutlinerParaObject } from '../../../editeng/source/outliner/outlobj.ts';
@@ -213,6 +216,10 @@ export class SdPage extends SdrPage {
   private mbSelected = false;
   /** mbExcluded: the slide is hidden (skipped in the slide show). */
   private mbExcluded = false;
+  /** mxAnimationNode: the root of the slide's timing tree (custom animations), made when asked for. */
+  private mxAnimationNode: AnimationNode | null = null;
+  /** mpMainSequence: the view of the timing tree's main sequence. */
+  private mpMainSequence: MainSequence | null = null;
 
   constructor(rNewDoc: SdDrawDocument, bMasterPage: boolean) {
     super();
@@ -310,8 +317,39 @@ export class SdPage extends SdrPage {
 
   private onRemoveObject(pObject: SdrObject): void {
     this.RemovePresObj(pObject);
+    this.removeAnimations(pObject);
     if (pObject.GetUserCall() === this) pObject.SetUserCall(null);
   }
+
+  // --- custom animations (sdpage_animations.cxx) ---
+
+  /** getMainSequence: the main sequence of the slide's custom animation. */
+  getMainSequence(): MainSequence {
+    return (this.mpMainSequence ??= new MainSequence(this.getAnimationNode()));
+  }
+
+  /** getAnimationNode: the root of the timing tree (a par with the node type timing-root). */
+  getAnimationNode(): AnimationNode {
+    return (this.mxAnimationNode ??= CreateTimingRoot());
+  }
+
+  setAnimationNode(xNode: AnimationNode | null): void {
+    this.mxAnimationNode = xNode;
+    if (this.mpMainSequence) {
+      if (xNode) this.mpMainSequence.reset(xNode);
+      else this.mpMainSequence = null;
+    }
+  }
+
+  /** removes all custom animations for the given shape */
+  removeAnimations(pObj: SdrObject): void {
+    if (this.mxAnimationNode) {
+      const pMainSequence = this.getMainSequence();
+      if (pMainSequence.hasEffect(pObj)) pMainSequence.disposeShape(pObj);
+    }
+  }
+
+  hasAnimationNode(): boolean { return this.mxAnimationNode !== null; }
 
   /** The presentation objects (sd::ShapeList), in the order they were added. */
   GetPresentationShapeList(): readonly SdrObject[] { return this.maPresentationShapeList; }
@@ -839,6 +877,8 @@ export class SdPage extends SdrPage {
       p.InsertObject(pNew);
     }
     p.maPresentationShapeList = this.maPresentationShapeList.map((o) => aMap.get(o)!).filter(Boolean);
+    // the timing tree, its targets the clones
+    if (this.mxAnimationNode) p.mxAnimationNode = this.mxAnimationNode.createClone(aMap);
     return p;
   }
 

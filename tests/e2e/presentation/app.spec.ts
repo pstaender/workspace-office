@@ -300,3 +300,159 @@ test('the menus, context menus and the ribbon render without errors', async ({ p
   }
   expect(errors).toEqual([]);
 });
+
+test('drawing objects: shapes, text boxes and images are drawn, moved, resized, arranged and deleted', async ({ page }) => {
+  const errors = await fresh(page);
+  const objs = () => model<{ kind: number; type?: string; text: string; r: [number, number, number, number]; graphic: boolean }[]>(page,
+    '[...c.slide()].filter((o) => c.slide().GetPresObjKind(o) === 0).map((o) => { const r = o.GetSnapRect(); return { kind: o.GetObjIdentifier(), type: o.mpShape?.m_sType, text: (o.GetOutlinerParaObject()?.GetParagraphs() ?? []).map((p) => p.aText).join("|"), r: [r.Left(), r.Top(), r.GetWidth(), r.GetHeight()], graphic: !!o.mpGraphic }; })');
+  const marked = () => model<number>(page, 'c.view.GetMarkedObjectList().length');
+  const box = (await page.getByTestId('slide-canvas').boundingBox())!;
+  const w = await model<number>(page, 'c.slide().GetWidth()');
+  const s = box.width / w;
+  /** a point of the slide (1/100 mm) on the screen */
+  const at = (x: number, y: number) => [box.x + x * s, box.y + y * s] as const;
+  const drag = async (a: readonly [number, number], b: readonly [number, number]) => {
+    await page.mouse.move(...a);
+    await page.mouse.down();
+    await page.mouse.move((a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+    await page.mouse.move(...b);
+    await page.mouse.up();
+  };
+
+  // an ellipse drawn with the mouse, marked
+  await run(page, '.uno:Ellipse');
+  await drag(at(2000, 12000), at(6000, 15000));
+  let o = await objs();
+  expect(o).toHaveLength(1);
+  expect(o[0]!.type).toBe('ellipse');
+  expect(Math.abs(o[0]!.r[2] - 4000)).toBeLessThan(100);
+  expect(await marked()).toBe(1);
+
+  // moved by dragging, and with the arrow keys
+  await drag(at(4000, 13500), at(9000, 13500));
+  o = await objs();
+  expect(Math.abs(o[0]!.r[0] - 7000)).toBeLessThan(100);
+  await page.keyboard.press('ArrowDown');
+  expect((await objs())[0]!.r[1]).toBe(o[0]!.r[1] + 100);
+
+  // resized at its bottom right handle
+  const r = (await objs())[0]!.r;
+  await drag(at(r[0] + r[2], r[1] + r[3]), at(r[0] + r[2] + 2000, r[1] + r[3] + 1000));
+  expect(Math.abs((await objs())[0]!.r[2] - 6000)).toBeLessThan(100);
+
+  // typing into the marked shape edits its text
+  await page.keyboard.type('Inside');
+  await page.keyboard.press('Escape');
+  expect((await objs())[0]!.text).toBe('Inside');
+
+  // a text box: a click with the text tool, its text typed at once
+  await run(page, '.uno:Text');
+  await page.mouse.click(...at(1000, 1000));
+  await expect(page.getByTestId('text-editor')).toBeFocused();
+  await page.keyboard.type('A note');
+  await page.keyboard.press('Escape');
+  o = await objs();
+  expect(o.map((x) => x.text)).toEqual(['Inside', 'A note']);
+  expect(o[1]!.kind).toBe(16);
+  // an empty new text box is removed
+  await page.keyboard.press('Escape');
+  await run(page, '.uno:Text');
+  await page.mouse.click(...at(15000, 15000));
+  await page.keyboard.press('Escape');
+  expect(await objs()).toHaveLength(2);
+
+  // an image from a file, in the middle of the slide
+  const chooser = page.waitForEvent('filechooser');
+  await run(page, '.uno:InsertGraphic');
+  await (await chooser).setFiles('public/calc/icon-192.png');
+  await expect.poll(async () => (await objs()).length).toBe(3);
+  expect((await objs())[2]!.graphic).toBe(true);
+
+  // arranged: the image sent to the back
+  await run(page, '.uno:SendToBack');
+  expect((await objs()).map((x) => x.graphic)).toEqual([true, false, false]);
+
+  // the line and fill of a shape
+  await page.keyboard.press('Escape');
+  await clickObject(page, await model<number>(page, '[...c.slide()].findIndex((o) => o.mpShape?.m_sType === "ellipse")'));
+  await run(page, '.uno:FillColor', { FillColor: 0x00ff00 });
+  expect(await model<string>(page, '[...c.slide()].find((o) => o.mpShape?.m_sType === "ellipse").mpShape.m_aFill')).toBe('#00ff00');
+
+  // deleted, and back with undo
+  await page.keyboard.press('Delete');
+  expect(await objs()).toHaveLength(2);
+  await page.keyboard.press(`${mod}+z`);
+  expect(await objs()).toHaveLength(3);
+  expect(errors).toEqual([]);
+});
+
+test('animations: an effect added in the Animation pane plays in the slide show', async ({ page }) => {
+  const errors = await fresh(page);
+  const box = (await page.getByTestId('slide-canvas').boundingBox())!;
+  const w = await model<number>(page, 'c.slide().GetWidth()');
+  const s = box.width / w;
+  const at = (x: number, y: number) => [box.x + x * s, box.y + y * s] as const;
+  const effects = () => model<{ id: string; sub: string; type: number; dur: number }[]>(page,
+    'c.slide().getMainSequence().getSequence().map((e) => ({ id: e.getPresetId(), sub: e.getPresetSubType(), type: e.getNodeType(), dur: e.getDuration() }))');
+
+  // an ellipse, marked
+  await run(page, '.uno:Ellipse');
+  await page.mouse.move(...at(3000, 11000));
+  await page.mouse.down();
+  await page.mouse.move(...at(5000, 13000));
+  await page.mouse.move(...at(7000, 15000));
+  await page.mouse.up();
+
+  // View > Animation: the pane; Fly In from the left added to the ellipse
+  await run(page, '.uno:CustomAnimation');
+  const pane = page.getByTestId('animation-pane');
+  await expect(pane).toBeVisible();
+  await expect(pane.getByTestId('animation-list')).toContainText('Select an object');
+  await pane.getByTestId('animation-effect').selectOption('ooo-entrance-fly-in');
+  await pane.getByTestId('animation-direction').selectOption('from-left');
+  await pane.getByTestId('animation-add').click();
+  expect(await effects()).toEqual([{ id: 'ooo-entrance-fly-in', sub: 'from-left', type: 1, dur: 0.5 }]);
+  await expect(pane.getByTestId('animation-list').getByRole('option')).toHaveCount(1);
+  await expect(pane.getByTestId('animation-list').getByRole('option')).toContainText('Fly In');
+
+  // the selected effect changed: another effect, its duration; each change is one undo step
+  await pane.getByTestId('animation-effect').selectOption('ooo-entrance-appear');
+  expect((await effects())[0]!.id).toBe('ooo-entrance-appear');
+  await page.keyboard.press(`${mod}+z`);
+  expect((await effects())[0]!.id).toBe('ooo-entrance-fly-in');
+  await pane.getByTestId('animation-duration').fill('0.3');
+  await pane.getByTestId('animation-duration').press('Enter');
+  expect((await effects())[0]!.dur).toBeCloseTo(0.3);
+  await pane.getByTestId('animation-preview').waitFor();
+
+  // the show: the ellipse waits for the click, then flies in
+  const h = await model<number>(page, 'c.slide().GetHeight()');
+  const pixel = () => page.evaluate(([x, y, sw, sh]) => {
+    const cv = document.querySelector('[data-testid=show-canvas]') as HTMLCanvasElement;
+    const d = cv.getContext('2d')!.getImageData(Math.round((x / sw) * cv.width), Math.round((y / sh) * cv.height), 1, 1).data;
+    return [d[0], d[1], d[2]];
+  }, [5000, 13000, w, h] as const);
+  await page.getByTestId('slide-view').focus();
+  await page.keyboard.press('F5');
+  await expect(page.getByTestId('slide-show')).toBeVisible();
+  expect(await pixel()).toEqual([255, 255, 255]);
+  await page.keyboard.press('Space');
+  expect(await model<number>(page, 'c.slideShow.nClicks')).toBe(1);
+  await expect(page.getByTestId('show-canvas')).toHaveAttribute('data-effects-done', 'true');
+  expect(await pixel()).not.toEqual([255, 255, 255]);
+  // back: the effect undone; on: again, then the end
+  await page.keyboard.press('ArrowLeft');
+  expect(await model<number>(page, 'c.slideShow.nClicks')).toBe(0);
+  expect(await pixel()).toEqual([255, 255, 255]);
+  await page.keyboard.press('Space');
+  await page.keyboard.press('Space');
+  await page.keyboard.press('Space');
+  await expect(page.getByTestId('show-canvas')).toHaveAttribute('data-end', 'true');
+  await page.keyboard.press('Escape');
+
+  // removed from the pane
+  await pane.getByTestId('animation-list').getByRole('option').click();
+  await pane.getByTestId('animation-remove').click();
+  expect(await effects()).toEqual([]);
+  expect(errors).toEqual([]);
+});

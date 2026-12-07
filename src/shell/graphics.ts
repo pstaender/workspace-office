@@ -1,6 +1,8 @@
 // Graphics in the browser, shared by the apps: the decoder of SVG images (vcl's Manager decodes
-// SVG, and WMF and EMF drawn as SVG, through it) and the MIME type of image data.
-import { SetSvgDecoder } from '@lo/vcl/source/graphic/Manager.ts';
+// SVG, and WMF and EMF drawn as SVG, through it), the MIME type of image data, and the decoded
+// images of the drawing layer's graphics that the apps paint.
+import { ImportBitmap, SetSvgDecoder } from '@lo/vcl/source/graphic/Manager.ts';
+import type { SdrGraphic } from '@lo/svx/source/svdraw/svdobj.ts';
 import { IsEMF, IsWMF } from '@lo/vcl/source/filter/wmf/wmf.ts';
 
 /** The graphic's mime type: the file's, or WMF and EMF by their header (browsers do not name them alike). */
@@ -25,3 +27,19 @@ SetSvgDecoder(async (svg, width, height) => {
     URL.revokeObjectURL(url);
   }
 });
+
+/** Decoded images by graphic (a graphic's bytes are never changed, only replaced). */
+const images = new WeakMap<SdrGraphic, ImageBitmap | 'pending' | 'failed'>();
+
+/** The decoded image of a graphic, or null while it decodes (fnReady repaints when it is ready) or when it cannot be decoded. */
+export function graphicImage(g: SdrGraphic, fnReady: () => void): ImageBitmap | null {
+  const d = images.get(g);
+  if (d === undefined) {
+    images.set(g, 'pending');
+    ImportBitmap(g.maData, g.maMimeType)
+      .then((b) => { images.set(g, b); fnReady(); })
+      .catch(() => images.set(g, 'failed'));
+    return null;
+  }
+  return typeof d === 'string' ? null : d;
+}

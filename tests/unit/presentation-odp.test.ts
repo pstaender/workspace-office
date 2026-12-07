@@ -9,6 +9,8 @@ import { AssignLayout } from '../../src/lo/sd/source/ui/view/ViewShellImplementa
 import { SdrEndTextEdit } from '../../src/lo/sd/source/ui/view/sdview.ts';
 import { OutlinerMode, OutlinerParaObject } from '../../src/lo/editeng/source/outliner/outlobj.ts';
 import { readZip } from '../../src/lo/package/source/zipapi/zip.ts';
+import { SdrObject, SdrObjKind, SdrTextVertAdjust, SvxAdjust } from '../../src/lo/svx/source/svdraw/svdobj.ts';
+import { Rectangle } from '../../src/lo/tools/source/generic/gen.ts';
 
 const text = (sh: DrawDocShell, i: number, k: PresObjKind, n = 1) => sh.GetDoc().GetSdPage(i, PageKind.Standard)!.GetPresObj(k, n)?.GetOutlinerParaObject()?.GetParagraphs();
 
@@ -76,5 +78,56 @@ describe('ODP', () => {
       expect([eLayout, doc.GetDoc().GetSdPage(0, PageKind.Standard)!.GetAutoLayout()]).toEqual([eLayout, eLayout]);
     }
     expect(PresentationPageLayoutType([{ name: 'title', x: 0 }, { name: 'object', x: 0 }, { name: 'outline', x: 0 }])).toBe(AutoLayout.AUTOLAYOUT_TITLE_CONTENT_OVER_CONTENT);
+  });
+});
+
+describe('ODP drawing objects', () => {
+  // a 1×1 PNG
+  const PNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='), (ch) => ch.charCodeAt(0));
+  test('pictures, shapes, lines and text boxes written and read again', async () => {
+    const sh = new DrawDocShell();
+    const d = sh.GetDoc();
+    const p = d.GetSdPage(0, PageKind.Standard)!;
+    const g = new SdrObject(SdrObjKind.Graphic, new Rectangle(1000, 1000, 4999, 2999));
+    g.mpGraphic = { maData: PNG, maMimeType: 'image/png' };
+    g.SetName('Logo');
+    p.InsertObject(g);
+    const s = new SdrObject(SdrObjKind.CustomShape, new Rectangle(6000, 1000, 8999, 3999));
+    s.mpShape = { m_sType: 'ellipse', m_aFill: '#ff0000', m_aLine: { color: '#0000ff', width: 30 } };
+    s.SetMergedItemSet({ EE_PARA_JUST: SvxAdjust.Center, SDRATTR_TEXT_VERTADJUST: SdrTextVertAdjust.SDRTEXTVERTADJUST_CENTER });
+    s.SetOutlinerParaObject(OutlinerParaObject.FromText('In the shape', OutlinerMode.TextObject));
+    p.InsertObject(s);
+    const l = new SdrObject(SdrObjKind.Line, new Rectangle(1000, 5000, 5999, 6999));
+    l.mpShape = { m_sType: 'line', m_aFill: null, m_aLine: { color: '#00ff00', width: 0 }, m_bFlipV: true };
+    p.InsertObject(l);
+    const tb = new SdrObject(SdrObjKind.Text, new Rectangle(1000, 8000, 9999, 8999));
+    tb.SetMergedItemSet({ SDRATTR_TEXT_AUTOGROWHEIGHT: true, EE_PARA_JUST: SvxAdjust.Right });
+    tb.SetOutlinerParaObject(OutlinerParaObject.FromText('First\nSecond', OutlinerMode.TextObject));
+    p.InsertObject(tb);
+    const nPres = p.GetObjCount() - 4;
+
+    const bytes = await ExportODP(sh);
+    const files = await readZip(bytes);
+    expect(files.get('Pictures/0001.png')).toEqual(PNG);
+    const { doc: back, lost } = await ImportODP(bytes);
+    expect(lost).toEqual([]);
+    const b = back.GetDoc().GetSdPage(0, PageKind.Standard)!;
+    expect(b.GetObjCount()).toBe(nPres + 4);
+    const [bg, bs, bl, bt] = [...b].slice(nPres);
+    expect(bg!.mpGraphic?.maData).toEqual(PNG);
+    expect(bg!.GetName()).toBe('Logo');
+    expect([bg!.GetSnapRect().Left(), bg!.GetSnapRect().GetWidth()]).toEqual([1000, 4000]);
+    expect(bs!.mpShape?.m_sType).toBe('ellipse');
+    expect(bs!.mpShape?.m_aFill).toBe('#ff0000');
+    expect(bs!.mpShape?.m_aLine?.color).toBe('#0000ff');
+    expect(bs!.GetOutlinerParaObject()?.GetParagraphs().map((x) => x.aText)).toEqual(['In the shape']);
+    expect(bs!.GetMergedItemSet().EE_PARA_JUST).toBe(SvxAdjust.Center);
+    expect(bl!.GetObjIdentifier()).toBe(SdrObjKind.Line);
+    expect(!!bl!.mpShape?.m_bFlipV).toBe(true);
+    expect(bt!.GetObjIdentifier()).toBe(SdrObjKind.Text);
+    expect(bt!.mpShape).toBeFalsy();
+    expect(bt!.GetOutlinerParaObject()?.GetParagraphs().map((x) => x.aText)).toEqual(['First', 'Second']);
+    expect(bt!.GetMergedItemSet().EE_PARA_JUST).toBe(SvxAdjust.Right);
+    expect(bt!.GetMergedItemSet().SDRATTR_TEXT_AUTOGROWHEIGHT).toBe(true);
   });
 });

@@ -6,20 +6,17 @@
 // flips (SID_FLIP_HORIZONTAL, SID_FLIP_VERTICAL), fit to cell (SID_FITCELLSIZE), and the line and
 // fill of shapes (the drawing object bar's SvxLineStyle/Width/Color and FillStyle/Color controls).
 import type { CommandTable, Command } from '@shell/commands.ts';
-import { fromColorInt } from '@shell/colors.ts';
+import { shapeAttributeCommands } from '@shell/drawcommands.ts';
 import { GetCustomShapeContent } from '@lo/svx/source/customshapes/EnhancedCustomShapeGeometry.ts';
 import type { SdrShape } from '@lo/sw/inc/frmfmt.ts';
-import { COL_DEFAULT_SHAPE_FILLING, COL_DEFAULT_SHAPE_STROKE } from '@lo/sw/inc/frmfmt.ts';
 import { SdrObjKind } from '@lo/svx/source/svdraw/svdobj.ts';
 import { ScAnchorType, SC_LAYER_BACK, SC_LAYER_FRONT, ScDrawLayer } from '@lo/sc/source/core/data/drwlayer.ts';
 import upstreamUi from './generated/upstream-ui.json';
 import type { Controller } from './controller.ts';
 import { insertImageFromDisk, originalSize } from './drawing.ts';
 import { insertChart } from './chart.ts';
-import { GetLineEnd, RID_SVXSTR_ARROW, RID_SVXSTR_CIRCLE, RID_SVXSTR_SQUARE } from '@lo/svx/source/xoutdev/xtablend.ts';
 
-/** The line ends offered: none and the standard list (XLineEndList). */
-export const LINE_END_NAMES = ['', RID_SVXSTR_ARROW, RID_SVXSTR_SQUARE, RID_SVXSTR_CIRCLE];
+export { LINE_END_NAMES } from '@shell/drawcommands.ts';
 
 type C = Command<Controller>;
 
@@ -104,27 +101,12 @@ export const DRAW_COMMANDS: CommandTable<Controller> = {
     enabled: (c) => marked(c) && editable(c) && dv(c).HasMarkedGraphics() && dv(c).GetMarkedObjectList().length === 1,
   },
   // LineEndStyle: 0 … 3 the start, 10 … 13 the end, as LINE_END_NAMES
-  '.uno:LineEndStyle': {
-    exec: (c, a) => {
-      const v = a?.LineEndStyle ?? 0, bEnd = v >= 10, sName = LINE_END_NAMES[v % 10] ?? '';
-      setShape(c, () => ({ [bEnd ? 'm_aLineEnd' : 'm_aLineStart']: sName ? GetLineEnd(sName) : undefined }));
-    },
-    enabled: shapeMarked,
-  },
-
-  '.uno:XLineColor': { exec: (c, a) => setShape(c, (s) => ({ m_aLine: { width: s.m_aLine?.width ?? 0, color: fromColorInt(a?.XLineColor ?? 0x3465a4) } })), enabled: shapeMarked },
-  '.uno:LineWidth': { exec: (c, a) => setShape(c, (s) => ({ m_aLine: { color: s.m_aLine?.color ?? COL_DEFAULT_SHAPE_STROKE, width: a?.LineWidth === 1 ? 0 : a?.LineWidth ?? 0 } })), enabled: shapeMarked },
-  // XLineStyle, reduced to none and continuous (the dashes are not ported)
-  '.uno:XLineStyle': { exec: (c, a) => setShape(c, (s) => ({ m_aLine: a?.XLineStyle ? s.m_aLine ?? { color: COL_DEFAULT_SHAPE_STROKE, width: 0 } : null })), enabled: shapeMarked },
-  '.uno:FillColor': {
-    exec: (c, a) => setShape(c, () => ({ m_aFill: fromColorInt(a?.FillColor ?? 0x729fcf), m_aGradient: undefined })),
-    enabled: (c) => shapeMarked(c) && dv(c).GetMarkedObjectList().every((o) => o.GetObjIdentifier() !== SdrObjKind.Line),
-  },
-  // FillStyle, reduced to none and colour (and a gradient the shape has)
-  '.uno:FillStyle': {
-    exec: (c, a) => setShape(c, (s) => (a?.FillStyle ? { m_aFill: s.m_aFill ?? COL_DEFAULT_SHAPE_FILLING } : { m_aFill: null, m_aGradient: undefined })),
-    enabled: (c) => shapeMarked(c) && dv(c).GetMarkedObjectList().every((o) => o.GetObjIdentifier() !== SdrObjKind.Line),
-  },
+  // the drawing object bar's line and fill controls
+  ...shapeAttributeCommands<Controller>({
+    marked: (c) => (c.edit ? [] : dv(c).GetMarkedObjectList()),
+    change: (c, f) => { dv(c).SetMarkedAttributes('', f); done(c); },
+    editable,
+  }),
 };
 
 // Insert > Shape: every shape command of the shape submenus whose type has a preset geometry.

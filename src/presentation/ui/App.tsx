@@ -5,6 +5,7 @@ import { Ribbon } from './Ribbon.tsx';
 import { SlidePane } from './SlidePane.tsx';
 import { SlideView } from './SlideView.tsx';
 import { SlideShow } from './SlideShow.tsx';
+import { AnimationPane } from './AnimationPane.tsx';
 import { Dialogs } from './Dialogs.tsx';
 import { FullScreenBar, MessageBar, OpeningIndicator, useAppWindow } from '@shell/ui/AppFrame.tsx';
 
@@ -24,6 +25,7 @@ export function App({ c }: { c: Controller }) {
       <div className="workspace">
         {c.slidePane && !c.fullScreen && <SlidePane c={c} version={version} />}
         <SlideView c={c} version={version} />
+        {c.animationPane && !c.fullScreen && <AnimationPane c={c} version={version} />}
       </div>
       {!c.fullScreen && <StatusBar c={c} />}
       <OpeningIndicator c={c} />

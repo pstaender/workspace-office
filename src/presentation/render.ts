@@ -1,15 +1,20 @@
-// Paints a slide on a canvas: the slide's presentation objects with their text laid out from the
-// presentation styles (the outline's levels with their bullets, the title and subtitle centred),
-// as Impress's edit view, slide sorter and slide show show them. Lengths are the model's 1/100 mm
-// throughout: text is measured with the font size in 1/100 mm, so lines break the same at every
-// zoom, and the canvas is scaled once.
+// Paints a slide on a canvas: its objects in their order, the presentation objects with their
+// text laid out from the presentation styles (the outline's levels with their bullets, the title
+// and subtitle centred), pictures, shapes (svx's custom shape primitives) and text boxes with their
+// text in the default drawing style, as Impress's edit view, slide sorter and slide show show them.
+// Lengths are the model's 1/100 mm throughout: text is measured with the font size in 1/100 mm, so
+// lines break the same at every zoom, and the canvas is scaled once.
 import type { CanvasTextMeasurer, FontDesc } from '@lo/vcl/source/outdev/text.ts';
 import { cssFont } from '@lo/vcl/source/outdev/text.ts';
 import type { SdPage } from '@lo/sd/source/core/sdpage.ts';
 import type { SdDrawDocument } from '@lo/sd/source/core/drawdoc.ts';
 import { PresObjKind } from '@lo/sd/inc/pres.ts';
-import { SfxStyleFamily, type SdStyleItems } from '@lo/sd/source/core/stlpool.ts';
-import { SdrTextVertAdjust, SvxAdjust, type SdrObject } from '@lo/svx/source/svdraw/svdobj.ts';
+import { SD_STANDARD_STYLESHEET_NAME, SfxStyleFamily, type SdStyleItems } from '@lo/sd/source/core/stlpool.ts';
+import { SdrObjKind, SdrTextVertAdjust, SvxAdjust, type SdrGraphic, type SdrObject } from '@lo/svx/source/svdraw/svdobj.ts';
+import { Rectangle } from '@lo/tools/source/generic/gen.ts';
+import { PaintShape } from '@lo/svx/source/sdr/primitive2d/sdrcustomshapeprimitive2d.ts';
+import { EnhancedCustomShape2d } from '@lo/svx/source/customshapes/EnhancedCustomShape2d.ts';
+import { GetCustomShapeContent } from '@lo/svx/source/customshapes/EnhancedCustomShapeGeometry.ts';
 import type { OutlinerParagraph } from '@lo/editeng/source/outliner/outlobj.ts';
 import * as S from '@lo/sd/inc/strings.ts';
 import type { TextPos } from './textedit.ts';
@@ -39,6 +44,8 @@ export function paragraphStyle(rDoc: SdDrawDocument, rPage: SdPage, eKind: PresO
     case PresObjKind.Text: sName = sPrefix + S.STR_LAYOUT_SUBTITLE; break;
     case PresObjKind.Outline: sName = `${sPrefix}${S.STR_LAYOUT_OUTLINE} ${Math.min(9, Math.max(1, nDepth + 1))}`; break;
     case PresObjKind.Notes: sName = sPrefix + S.STR_LAYOUT_NOTES; break;
+    // a drawing object's text: the default drawing style
+    case PresObjKind.NONE: return pPool.GetResolvedItems(pPool.Find(SD_STANDARD_STYLESHEET_NAME, SfxStyleFamily.Para));
     default: sName = sPrefix + S.STR_LAYOUT_BACKGROUNDOBJECTS;
   }
   return pPool.GetResolvedItems(pPool.Find(sName, SfxStyleFamily.Page) ?? pPool.Find('standard', SfxStyleFamily.Frame));
@@ -79,8 +86,7 @@ function wrap(m: CanvasTextMeasurer, font: FontDesc, text: string, width: number
 }
 
 /** Lays out paragraphs in an object's text area, the fonts scaled by fScale (autofit). */
-function layoutParagraphs(m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: SdPage, pObj: SdrObject, paras: readonly OutlinerParagraph[], eKind: PresObjKind, fScale: number): TextLayout {
-  const r = pObj.GetLogicRect();
+function layoutParagraphs(m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: SdPage, pObj: SdrObject, r: Rectangle, paras: readonly OutlinerParagraph[], eKind: PresObjKind, fScale: number): TextLayout {
   const own = pObj.GetMergedItemSet();
   const nWidth = r.GetWidth() - TEXT_LEFT_DIST - TEXT_RIGHT_DIST;
   const lines: TextLine[] = [];
@@ -117,31 +123,62 @@ function layoutParagraphs(m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: Sd
   return { lines, height: y };
 }
 
+/** The text area of a shape (its geometry's text frame, EnhancedCustomShape2d::GetTextRect), else its rectangle. */
+function shapeTextArea(pObj: SdrObject): Rectangle {
+  const r = pObj.GetLogicRect(), sh = pObj.mpShape;
+  if (!sh || pObj.GetObjIdentifier() === SdrObjKind.Line) return r;
+  const geom = sh.m_aGeometry ?? GetCustomShapeContent(sh.m_sType);
+  if (!geom) return r;
+  const t = new EnhancedCustomShape2d(sh.m_sType, geom, r.GetWidth(), r.GetHeight(), !!sh.m_aFill, !!sh.m_aLine, sh.m_aAdjust).GetTextRect();
+  return new Rectangle(r.Left() + t.x, r.Top() + t.y, r.Left() + t.x + t.w - 1, r.Top() + t.y + t.h - 1);
+}
+
+/** Whether an object grows with its text (SdrTextAutoGrowHeightItem of a text frame). */
+const autoGrows = (pObj: SdrObject): boolean => pObj.GetObjIdentifier() === SdrObjKind.Text && !!pObj.GetMergedItemSet().SDRATTR_TEXT_AUTOGROWHEIGHT;
+
+/** The text of an object laid out (TextLayout), and the frame it is laid out in. */
+export interface TextFrame extends TextLayout { frame: Rectangle }
+
 /**
  * The text of an object laid out in its frame: the lines' positions relative to the frame's top
- * left, after the vertical adjustment; the outline shrinks to fit (SdrTextFitToSizeTypeItem AUTOFIT).
+ * left, after the vertical adjustment; the outline shrinks to fit (SdrTextFitToSizeTypeItem
+ * AUTOFIT); a text frame growing with its text is as high as its text
+ * (SdrTextObj::AdjustTextFrameWidthAndHeight).
  */
-export function layoutText(m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: SdPage, pObj: SdrObject, paras?: readonly OutlinerParagraph[]): TextLayout {
+export function layoutText(m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: SdPage, pObj: SdrObject, paras?: readonly OutlinerParagraph[]): TextFrame {
   const eKind = rPage.GetPresObjKind(pObj);
   const opo = pObj.GetOutlinerParaObject();
   const list = paras ?? opo?.GetParagraphs() ?? [];
-  const r = pObj.GetLogicRect();
+  let r = shapeTextArea(pObj);
   const st = paragraphStyle(rDoc, rPage, eKind, 0);
+  let lay = layoutParagraphs(m, rDoc, rPage, pObj, r, list, eKind, 1);
+  if (autoGrows(pObj)) {
+    const nMin = pObj.GetMergedItemSet().SDRATTR_TEXT_MINFRAMEHEIGHT ?? 0;
+    const lh = list.length ? lay.height : layoutParagraphs(m, rDoc, rPage, pObj, r, [{ aText: '', nDepth: 0 }], eKind, 1).height;
+    const h = Math.max(nMin, Math.round(lh) + TEXT_UPPER_DIST + TEXT_LOWER_DIST);
+    r = new Rectangle(r.Left(), r.Top(), r.Right(), r.Top() + h - 1);
+  }
   const nHeight = r.GetHeight() - TEXT_UPPER_DIST - TEXT_LOWER_DIST;
-  let lay = layoutParagraphs(m, rDoc, rPage, pObj, list, eKind, 1);
   if (st.SDRATTR_TEXT_FITTOSIZE_AUTOFIT && lay.height > nHeight) {
     // the largest scale (in steps) at which the text fits
     let lo = 0.25, hi = 1;
     for (let k = 0; k < 8; k++) {
       const mid = (lo + hi) / 2;
-      if (layoutParagraphs(m, rDoc, rPage, pObj, list, eKind, mid).height > nHeight) hi = mid; else lo = mid;
+      if (layoutParagraphs(m, rDoc, rPage, pObj, r, list, eKind, mid).height > nHeight) hi = mid; else lo = mid;
     }
-    lay = layoutParagraphs(m, rDoc, rPage, pObj, list, eKind, lo);
+    lay = layoutParagraphs(m, rDoc, rPage, pObj, r, list, eKind, lo);
   }
-  const eV = pObj.GetMergedItemSet().SDRATTR_TEXT_VERTADJUST ?? st.SDRATTR_TEXT_VERTADJUST ?? SdrTextVertAdjust.SDRTEXTVERTADJUST_TOP;
+  const sv = pObj.mpShape?.m_eTextVertAdjust;
+  const eShapeV = sv === 'top' ? SdrTextVertAdjust.SDRTEXTVERTADJUST_TOP : sv === 'bottom' ? SdrTextVertAdjust.SDRTEXTVERTADJUST_BOTTOM : pObj.mpShape ? SdrTextVertAdjust.SDRTEXTVERTADJUST_CENTER : undefined;
+  const eV = pObj.GetMergedItemSet().SDRATTR_TEXT_VERTADJUST ?? eShapeV ?? st.SDRATTR_TEXT_VERTADJUST ?? SdrTextVertAdjust.SDRTEXTVERTADJUST_TOP;
   const free = nHeight - lay.height;
   const dy = TEXT_UPPER_DIST + (eV === SdrTextVertAdjust.SDRTEXTVERTADJUST_CENTER ? free / 2 : eV === SdrTextVertAdjust.SDRTEXTVERTADJUST_BOTTOM ? free : 0);
-  return { lines: lay.lines.map((l) => ({ ...l, x: l.x + TEXT_LEFT_DIST, y: l.y + dy, ...(l.bullet ? { bullet: { ...l.bullet, x: l.bullet.x + TEXT_LEFT_DIST } } : {}) })), height: lay.height };
+  return { frame: r, lines: lay.lines.map((l) => ({ ...l, x: l.x + TEXT_LEFT_DIST, y: l.y + dy, ...(l.bullet ? { bullet: { ...l.bullet, x: l.bullet.x + TEXT_LEFT_DIST } } : {}) })), height: lay.height };
+}
+
+/** The height a text frame growing with its text takes for its text (null for other objects). */
+export function grownHeight(m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: SdPage, pObj: SdrObject): number | null {
+  return autoGrows(pObj) ? layoutText(m, rDoc, rPage, pObj).frame.GetHeight() : null;
 }
 
 export interface PaintOptions {
@@ -150,6 +187,14 @@ export interface PaintOptions {
   /** The object whose text is being edited, and its text: painted from the edit, with its frame, selection and caret. */
   pEdited?: SdrObject | null;
   edit?: { paras: readonly OutlinerParagraph[]; caret: TextPos; anchor: TextPos; bCaret: boolean } | null;
+  /** The decoded image of a graphic (null while it is not ready: a grey placeholder is painted). */
+  fnGraphic?: (g: SdrGraphic) => CanvasImageSource | null;
+  /** Whether an object is painted (the slide show's animation hides objects not shown yet); all by default. */
+  fnVisible?: (pObj: SdrObject) => boolean;
+  /** Paints an object in another state (the slide show's running effects): it calls fnPaint inside the changes it makes. */
+  fnAnimate?: (pObj: SdrObject, ctx: CanvasRenderingContext2D, fnPaint: () => void) => boolean;
+  /** Paints a paragraph's line of an object's text in another state (the slide show's paragraph effects): it calls fnPaint inside its changes, or not to hide it. */
+  fnParagraph?: (pObj: SdrObject, nPara: number, ctx: CanvasRenderingContext2D, fnPaint: () => void) => void;
 }
 
 /** The line a position is on (at a wrap, the line it starts). */
@@ -223,31 +268,64 @@ function paintEdit(ctx: CanvasRenderingContext2D, m: CanvasTextMeasurer, lay: Te
   }
 }
 
-/** Paints a slide into a canvas context whose transform maps the slide's 1/100 mm. */
-export function paintSlide(ctx: CanvasRenderingContext2D, m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: SdPage, o: PaintOptions): void {
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, rPage.GetWidth(), rPage.GetHeight());
-  for (const pObj of rPage) {
-    if (!pObj.IsTextObj()) continue;
-    const r = pObj.GetLogicRect();
-    const bEmpty = pObj.IsEmptyPresObj();
-    if (bEmpty && !o.bEditView) continue;
-    if (bEmpty) {
-      // the placeholder's outline (Impress's dashed frame of an empty presentation object)
-      ctx.save();
-      ctx.strokeStyle = '#a0a0a0';
-      ctx.lineWidth = 2 * (ctx.getTransform().a ? 1 / ctx.getTransform().a : 1);
-      ctx.setLineDash([60, 60]);
-      ctx.strokeRect(r.Left(), r.Top(), r.GetWidth(), r.GetHeight());
-      ctx.restore();
-    }
-    const e = pObj === o.pEdited ? o.edit : null;
-    if (pObj === o.pEdited && !e) continue;
-    const lay = layoutText(m, rDoc, rPage, pObj, e?.paras);
+/** A shape's or line's geometry, fill and line (SdrObjCustomShape's primitives, the line widths in twips). */
+function paintShape(ctx: CanvasRenderingContext2D, pObj: SdrObject): void {
+  const r = pObj.GetLogicRect(), sh = pObj.mpShape!;
+  // twips per 1/100 mm
+  const f = 72 / 127;
+  const w = Math.max(1, r.GetWidth() * f), h = Math.max(1, r.GetHeight() * f);
+  ctx.save();
+  ctx.translate(r.Left(), r.Top());
+  ctx.scale(1 / f, 1 / f);
+  PaintShape(ctx, sh, 0, 0, w, h);
+  ctx.restore();
+}
+
+/** A graphic scaled to its rectangle; while it is not decoded (or cannot be), a grey placeholder. */
+function paintGraphic(ctx: CanvasRenderingContext2D, pObj: SdrObject, o: PaintOptions): void {
+  const r = pObj.GetLogicRect();
+  const img = o.fnGraphic?.(pObj.mpGraphic!) ?? null;
+  if (img && typeof ctx.drawImage === 'function') ctx.drawImage(img, r.Left(), r.Top(), r.GetWidth(), r.GetHeight());
+  else {
     ctx.save();
-    ctx.beginPath();
-    ctx.textBaseline = 'alphabetic';
-    for (const l of lay.lines) {
+    ctx.fillStyle = '#e9ecef';
+    ctx.fillRect(r.Left(), r.Top(), r.GetWidth(), r.GetHeight());
+    ctx.restore();
+  }
+}
+
+/** The text of an object (or the text being edited), and in the edit view the edit's selection, caret and frame. */
+function paintText(ctx: CanvasRenderingContext2D, m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: SdPage, pObj: SdrObject, o: PaintOptions): void {
+  const bEmpty = pObj.IsEmptyPresObj();
+  if (bEmpty && !o.bEditView) return;
+  const r0 = pObj.GetLogicRect();
+  if (bEmpty) {
+    // the placeholder's outline (Impress's dashed frame of an empty presentation object)
+    ctx.save();
+    ctx.strokeStyle = '#a0a0a0';
+    ctx.lineWidth = 2 * (ctx.getTransform().a ? 1 / ctx.getTransform().a : 1);
+    ctx.setLineDash([60, 60]);
+    ctx.strokeRect(r0.Left(), r0.Top(), r0.GetWidth(), r0.GetHeight());
+    ctx.restore();
+  }
+  const e = pObj === o.pEdited ? o.edit : null;
+  if (pObj === o.pEdited && !e) return;
+  if (!e && !pObj.HasText()) return;
+  const lay = layoutText(m, rDoc, rPage, pObj, e?.paras);
+  const r = lay.frame;
+  // a rotated shape's text turns with it (around the shape's centre)
+  const nRotate = !e ? pObj.mpShape?.m_nRotate ?? 0 : 0;
+  ctx.save();
+  if (nRotate) {
+    const c = r0.Center();
+    ctx.translate(c.X(), c.Y());
+    ctx.rotate((nRotate * Math.PI) / 180);
+    ctx.translate(-c.X(), -c.Y());
+  }
+  ctx.beginPath();
+  ctx.textBaseline = 'alphabetic';
+  for (const l of lay.lines) {
+    const paintLine = (): void => {
       ctx.fillStyle = l.color;
       if (l.bullet) {
         ctx.font = cssFont(l.bullet.font);
@@ -258,29 +336,42 @@ export function paintSlide(ctx: CanvasRenderingContext2D, m: CanvasTextMeasurer,
       }
       ctx.font = cssFont(l.font);
       ctx.fillText(l.text, r.Left() + l.x, r.Top() + l.y);
-    }
+    };
+    if (!e && o.fnParagraph) o.fnParagraph(pObj, l.nPara, ctx, paintLine);
+    else paintLine();
+  }
+  ctx.restore();
+  if (e) {
+    paintEdit(ctx, m, lay, e, r.Left(), r.Top());
+    // the edited object's frame (the text edit's dashed outline)
+    const f = pObj.mpShape ? r0 : r.GetHeight() > r0.GetHeight() ? r : r0;
+    ctx.save();
+    const px = 1 / (ctx.getTransform().a || 1);
+    ctx.strokeStyle = '#555555';
+    ctx.lineWidth = px;
+    ctx.setLineDash([4 * px, 3 * px]);
+    ctx.strokeRect(f.Left(), f.Top(), f.GetWidth(), f.GetHeight());
     ctx.restore();
-    if (e) {
-      paintEdit(ctx, m, lay, e, r.Left(), r.Top());
-      // the edited object's frame (the text edit's dashed outline)
-      ctx.save();
-      const px = 1 / (ctx.getTransform().a || 1);
-      ctx.strokeStyle = '#555555';
-      ctx.lineWidth = px;
-      ctx.setLineDash([4 * px, 3 * px]);
-      ctx.strokeRect(r.Left(), r.Top(), r.GetWidth(), r.GetHeight());
-      ctx.restore();
-    }
   }
 }
 
-/** The topmost text object at a point of the slide (1/100 mm). */
-export function hitObject(rPage: SdPage, x: number, y: number): SdrObject | null {
-  const objs = [...rPage];
-  for (let i = objs.length - 1; i >= 0; i--) {
-    const o = objs[i]!;
-    const r = o.GetLogicRect();
-    if (o.IsTextObj() && x >= r.Left() && x <= r.Left() + r.GetWidth() && y >= r.Top() && y <= r.Top() + r.GetHeight()) return o;
-  }
-  return null;
+/** One object of a slide. */
+export function paintObject(ctx: CanvasRenderingContext2D, m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: SdPage, pObj: SdrObject, o: PaintOptions): void {
+  if (pObj.mpGraphic) paintGraphic(ctx, pObj, o);
+  else if (pObj.mpShape) paintShape(ctx, pObj);
+  if (pObj.IsTextObj()) paintText(ctx, m, rDoc, rPage, pObj, o);
 }
+
+/** Paints a slide into a canvas context whose transform maps the slide's 1/100 mm. */
+export function paintSlide(ctx: CanvasRenderingContext2D, m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: SdPage, o: PaintOptions): void {
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, rPage.GetWidth(), rPage.GetHeight());
+  for (const pObj of rPage) {
+    if (!pObj.IsVisible() || (o.fnVisible && !o.fnVisible(pObj))) continue;
+    const paint = () => paintObject(ctx, m, rDoc, rPage, pObj, o);
+    if (!o.fnAnimate?.(pObj, ctx, paint)) paint();
+  }
+}
+
+/** Whether an object's text is edited by a click into it (a presentation object or a text frame; a shape's text by a double click). */
+export const editsOnClick = (rPage: SdPage, pObj: SdrObject): boolean => pObj.IsTextObj() && !pObj.mpShape && (rPage.GetPresObjKind(pObj) !== PresObjKind.NONE || pObj.GetObjIdentifier() === SdrObjKind.Text || pObj.GetObjIdentifier() === SdrObjKind.TitleText || pObj.GetObjIdentifier() === SdrObjKind.OutlineText);

@@ -1,19 +1,37 @@
 // File > Print: the slides shown in the slide show (hidden slides are left out, as Impress's print
 // dialog does by default), each painted as the slide show paints it onto an SVG page of the
-// slide's size, which the shell's print container shows to the browser's print dialog.
+// slide's size, which the shell's print container shows to the browser's print dialog; pictures are
+// blob: URLs for the time of printing.
 import { SVGContext } from '@lo/filter/source/svg/svgwriter.ts';
 import { PrintSVGPages, SVGPrintEnvironment, type PrintPage } from '@shell/print.ts';
 import { PageKind } from '@lo/sd/inc/pres.ts';
 import { t } from '@shell/i18n.ts';
 import type { Controller } from './controller.ts';
 import { paintSlide } from './render.ts';
+import { BrowserBlob } from '@lo/vcl/source/graphic/Manager.ts';
+import type { SdrGraphic } from '@lo/svx/source/svdraw/svdobj.ts';
+
+/** The presentation's graphics as blob: URLs for the SVG pages' images (revoke them after printing). */
+async function GraphicURLs(c: Controller): Promise<Map<SdrGraphic, string>> {
+  const urls = new Map<SdrGraphic, string>();
+  const rDoc = c.doc;
+  for (let i = 0; i < rDoc.GetSdPageCount(PageKind.Standard); i++) {
+    for (const o of rDoc.GetSdPage(i, PageKind.Standard)!) {
+      const g = o.mpGraphic;
+      if (!g || urls.has(g)) continue;
+      try { urls.set(g, URL.createObjectURL(await BrowserBlob(g.maData, g.maMimeType))); } catch { /* an image the browser cannot read is left out */ }
+    }
+  }
+  return urls;
+}
 
 /** 1/100 mm in twips (the print pages' unit) and in CSS pixels. */
 const twips = (n: number) => Math.round((n * 1440) / 2540);
 const px = (n: number) => `${(n * 96) / 2540}px`;
 
 /** The slides as SVG pages. */
-export function RenderSlidePages(c: Controller): PrintPage[] {
+export function RenderSlidePages(c: Controller, urls: Map<SdrGraphic, string> = new Map()): PrintPage[] {
+  const fnGraphic = (g: SdrGraphic) => { const href = urls.get(g); return href ? ({ svgHref: href } as unknown as CanvasImageSource) : null; };
   const env = SVGPrintEnvironment();
   const pages: PrintPage[] = [];
   const rDoc = c.doc;
@@ -21,7 +39,7 @@ export function RenderSlidePages(c: Controller): PrintPage[] {
     const p = rDoc.GetSdPage(i, PageKind.Standard)!;
     if (p.IsExcluded()) continue;
     const ctx = new SVGContext(env, `s${i}`);
-    paintSlide(ctx as unknown as CanvasRenderingContext2D, c.measurer, rDoc, p, { bEditView: false });
+    paintSlide(ctx as unknown as CanvasRenderingContext2D, c.measurer, rDoc, p, { bEditView: false, fnGraphic });
     pages.push({ width: twips(p.GetWidth()), height: twips(p.GetHeight()), svg: ctx.Emit([0, 0, p.GetWidth(), p.GetHeight()], px(p.GetWidth()), px(p.GetHeight())) });
   }
   return pages;
@@ -30,7 +48,8 @@ export function RenderSlidePages(c: Controller): PrintPage[] {
 export async function printSlides(c: Controller): Promise<void> {
   c.endTextEdit();
   await document.fonts.ready;
-  const pages = RenderSlidePages(c);
-  if (!pages.length) { c.setMessage(t('presentation.noSlidesToShow')); return; }
-  await PrintSVGPages(pages);
+  const urls = await GraphicURLs(c);
+  const pages = RenderSlidePages(c, urls);
+  if (!pages.length) { urls.forEach((u) => URL.revokeObjectURL(u)); c.setMessage(t('presentation.noSlidesToShow')); return; }
+  await PrintSVGPages(pages, () => urls.forEach((u) => URL.revokeObjectURL(u)));
 }

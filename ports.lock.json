@@ -2,6 +2,13 @@
   "commit": "08dfbf04dcac895fc3a8d30dbf5a00de1b9dda5e",
   "tag": "libreoffice-26.2.7.3",
   "ports": {
+    "src/lo/animations/source/animcore/animcore.ts": {
+      "animations/source/animcore/animcore.cxx": "0c61b951f71ab02dea6eca2e616639e7ed5b2e12",
+      "offapi/com/sun/star/animations/AnimationNodeType.idl": "9209f9c4b6eab6dbacb5954d52e7ee2a3e29b2b5",
+      "offapi/com/sun/star/presentation/EffectNodeType.idl": "3a6ff2f1fffac01719239f8aaac933befbd4e6fb",
+      "offapi/com/sun/star/presentation/EffectPresetClass.idl": "8d773f1e6bf8851e809e35c22bd00dd61db1c40f",
+      "offapi/com/sun/star/presentation/ShapeAnimationSubType.idl": "927210b66e37843f1397c7a0aa2cd98f92288ff9"
+    },
     "src/lo/basegfx/source/color/bcolormodifier.ts": {
       "basegfx/source/color/bcolormodifier.cxx": "44da250acdbf7a54f1bf893f55b5fd98871372ae"
     },
@@ -196,6 +203,9 @@
     "src/lo/include/svtools/htmltokn.ts": {
       "include/svtools/htmltokn.h": "89d8ee868535ad9ef83a6818e32f19c820728ee5"
     },
+    "src/lo/include/svx/strings.ts": {
+      "include/svx/strings.hrc": "48f5b89f0d54004b72ab734a3a5d9fa33b09fa96"
+    },
     "src/lo/include/vcl/weld.ts": {
       "include/vcl/weld.hxx": "f6042b72360290f5beeef0e036452fc350361ec9"
     },
@@ -293,11 +303,19 @@
       "oox/source/drawingml/lineproperties.cxx": "d52bf07498eede73bbc12cadb3c989a094301a77",
       "oox/source/export/drawingml.cxx": "67e73f0be67acfdd1fcefe34fd133b86ea261f87"
     },
+    "src/lo/oox/source/drawingml/shape.ts": {
+      "oox/source/drawingml/graphicshapecontext.cxx": "da7b40603cdf4f591c0a1f6896c0437dc3633659",
+      "oox/source/drawingml/shape.cxx": "9a5c729f91bb6ea8803816d9ddcd952f65dac7af",
+      "oox/source/drawingml/shapecontext.cxx": "91983e9d5413bb466fceb5c5540df0d66bfc8bff"
+    },
     "src/lo/oox/source/export/chartexport.ts": {
       "oox/source/export/chartexport.cxx": "3947280295817269f6c5459fb243a7d77fa9ef0a"
     },
     "src/lo/oox/source/export/drawingml.ts": {
       "oox/source/export/drawingml.cxx": "67e73f0be67acfdd1fcefe34fd133b86ea261f87"
+    },
+    "src/lo/oox/source/export/shapes.ts": {
+      "oox/source/export/shapes.cxx": "4adb4f2a187cd968a6dcfb8a202c00e4a772a7d2"
     },
     "src/lo/oox/source/export/ThemeExport.ts": {
       "oox/source/export/ThemeExport.cxx": "e91f0ae5edc843822c80d4e87b87c08182898fdd"
@@ -309,6 +327,11 @@
       "include/oox/mathml/importutils.hxx": "8aae6fe318b7794b6a99b64ce9229f16caf263b6",
       "oox/source/mathml/importutils.cxx": "4f6c243b9970267a2748a98701e6636f4cfa6cd6"
     },
+    "src/lo/oox/source/ppt/pptfilterhelpers.ts": {
+      "oox/source/ppt/commontimenodecontext.cxx": "6e982c216ab525c49bc3abf8d9a3980e82353b87",
+      "oox/source/ppt/pptfilterhelpers.cxx": "1c01ade57c2e53ce6d7ac0b83e9651b55ef80cf9",
+      "sd/source/filter/eppt/pptexanimations.cxx": "8efedba53548d69fcf8d2ebd89ee2e6d6109758d"
+    },
     "src/lo/oox/source/ppt/pptimport.ts": {
       "oox/source/ppt/layoutfragmenthandler.cxx": "f845d9e8f65296fc0ab23ba5a6bbb47529d59d37",
       "oox/source/ppt/pptimport.cxx": "8aaeee6977b16be4584e4bacc65f0c11ffd37540",
@@ -317,6 +340,15 @@
       "oox/source/ppt/slidefragmenthandler.cxx": "f7e5c63539edb86d1fae665f92d2d4ea27197bcf",
       "oox/source/ppt/slidemastertextstylescontext.cxx": "42f164f09c51a704c909174d47f149c3a5645939",
       "oox/source/ppt/slidepersist.cxx": "5ec9913e80a8fee2a4bea3db1a09360297bf07ea"
+    },
+    "src/lo/oox/source/ppt/timenodelistcontext.ts": {
+      "oox/source/ppt/commonbehaviorcontext.cxx": "f6e13c9b0823e2787db2f9e2fbc236553bfff77c",
+      "oox/source/ppt/commontimenodecontext.cxx": "6e982c216ab525c49bc3abf8d9a3980e82353b87",
+      "oox/source/ppt/conditioncontext.cxx": "ac842c994f3b8b704ae31687f79de394cb9d3f6a",
+      "oox/source/ppt/slidetimingcontext.cxx": "554cd6453e1f4404595fcaa3c97e23fa46a3d523",
+      "oox/source/ppt/timenode.cxx": "88d644817697fa3976eff52ab73615f698ebc361",
+      "oox/source/ppt/timenodelistcontext.cxx": "b36e479373c9af368dbffa895339ff82dfc1f54f",
+      "oox/source/ppt/timetargetelementcontext.cxx": "2f99169ab5ba78d2daf187d7fcd466c6f0947e93"
     },
     "src/lo/package/source/manifest/ManifestExport.ts": {
       "package/source/manifest/ManifestExport.cxx": "57fccbd31c1cf4e11e8e9a2760ff2c57b7efaaca"
@@ -1222,6 +1254,15 @@
       "sd/inc/anminfo.hxx": "cae106bf9edb30af3689c0f436607d9b94fde703",
       "sd/source/core/anminfo.cxx": "5b3f18d9b8a34e9695c7436a7cdcc7fd5aaab21d"
     },
+    "src/lo/sd/source/core/CustomAnimationEffect.ts": {
+      "sd/inc/CustomAnimationEffect.hxx": "5673e7dbc0b3abc9df3fb1372374d1789b14342a",
+      "sd/source/core/CustomAnimationEffect.cxx": "9ab72ffbbec1d4cccbe448eb242fd12c63851489",
+      "sd/source/core/sdpage_animations.cxx": "81f9d2355078ce2320b884aa88476db4286c2aa2"
+    },
+    "src/lo/sd/source/core/CustomAnimationPreset.ts": {
+      "sd/inc/CustomAnimationPreset.hxx": "c262ad059531577d5c88614a55888f1f1d65dcf9",
+      "sd/source/core/CustomAnimationPreset.cxx": "cb4656a6b5f8b3929736c093deac4955ab7c1287"
+    },
     "src/lo/sd/source/core/drawdoc.ts": {
       "sd/inc/drawdoc.hxx": "6a49d37c929d81ef44aea45b8cedc6255b7644cf",
       "sd/source/core/drawdoc.cxx": "3f3307c97653bca4b91eeabdf42ec1a65c63bc57",
@@ -1231,6 +1272,7 @@
     },
     "src/lo/sd/source/core/sdpage.ts": {
       "sd/inc/sdpage.hxx": "cc29130429955de68ca7b5a991c2855b92fe7419",
+      "sd/source/core/sdpage_animations.cxx": "81f9d2355078ce2320b884aa88476db4286c2aa2",
       "sd/source/core/sdpage.cxx": "271c55ab8660369e5e8d3bab2b95e3c97f072650",
       "sd/source/core/sdpage2.cxx": "ade3d14e23b2bf62d23835911ce2c58946ec6be3",
       "sd/xml/layoutlist.xml": "4d139ace483dc7b3a18e0541499f7cea3aa9c94a",
@@ -1240,6 +1282,11 @@
       "sd/inc/stlpool.hxx": "a72acb6d933016ea1d242a14a8e676e1d292da79",
       "sd/inc/stlsheet.hxx": "89646915f24b6dc49280103eaefd72fc562c87df",
       "sd/source/core/stlpool.cxx": "7316a8f6a5473f496d84d3b5401e06660730bdde"
+    },
+    "src/lo/sd/source/filter/eppt/pptx-animations.ts": {
+      "sd/source/filter/eppt/pptx-animations-cond.cxx": "ba2dd1da154633fe3f090323d89666aaa343885a",
+      "sd/source/filter/eppt/pptx-animations-nodectx.cxx": "1d14fc9be9999c2c1605741c6e67f67f760335a8",
+      "sd/source/filter/eppt/pptx-animations.cxx": "287c8635aca0988006a1cb52186d4e2d509f0549"
     },
     "src/lo/sd/source/filter/eppt/pptx-epptooxml.ts": {
       "sd/source/filter/eppt/pptx-epptbase.cxx": "b1eb2675b94478fb67b80623444debea155e9b2c",
@@ -1308,6 +1355,34 @@
     "src/lo/sfx2/source/doc/SfxDocumentMetaData.ts": {
       "sax/source/tools/converter.cxx": "e6863ada9d31e8ccbfb9477e3562093af5812c28",
       "sfx2/source/doc/SfxDocumentMetaData.cxx": "4a3cb8d8c057070329e456ad553247fe2aacff0b"
+    },
+    "src/lo/slideshow/source/engine/slide/slideanimations.ts": {
+      "slideshow/source/engine/activities/activitiesfactory.cxx": "c7a882620e06c980bb1327ff5dafcdd93ff3e3df",
+      "slideshow/source/engine/activities/activitybase.cxx": "8b4931cadedadb4c6c7a95895fbe6e73a053a356",
+      "slideshow/source/engine/animationfactory.cxx": "ce04f4ba933f201bbf55372469429974caaa50fb",
+      "slideshow/source/engine/animationnodes/animationbasenode.cxx": "16d11385041701c8be338b6b81933ed7d7190a33",
+      "slideshow/source/engine/animationnodes/basenode.cxx": "315cca77b168021d389ed9bdc117c17ded51cf18",
+      "slideshow/source/engine/shapeattributelayer.cxx": "c17c858d08550bd7745b4aa0a70f8a0eb79dc9aa",
+      "slideshow/source/engine/slide/slideanimations.cxx": "b574b62d284a04c0f28405c2695e20fc7aaaba89",
+      "slideshow/source/engine/slide/targetpropertiescreator.cxx": "ed3376cf97c8085948cf95b6e9bd0190b02acb35"
+    },
+    "src/lo/slideshow/source/engine/smilfunctionparser.ts": {
+      "slideshow/source/engine/smilfunctionparser.cxx": "13a3d65bf893c7af4c79229f81aa9da532be158c"
+    },
+    "src/lo/slideshow/source/engine/transitions/clippingfunctor.ts": {
+      "slideshow/source/engine/transitions/barndoorwipe.cxx": "c2621f9318cdd0bcf3f91868dc9e538878c74be0",
+      "slideshow/source/engine/transitions/barwipepolypolygon.cxx": "d2f28df7d3d035332358fa2739c9e1bdaeb2189e",
+      "slideshow/source/engine/transitions/checkerboardwipe.cxx": "a88224a332159dad871682e8ca2cc2d5d23bcf21",
+      "slideshow/source/engine/transitions/clippingfunctor.cxx": "78c7e71029b7bdcda5b470b09e959326d221bf8c",
+      "slideshow/source/engine/transitions/clockwipe.cxx": "bba29bfca4fafa3f58bddf5b1f96f618410e9f8f",
+      "slideshow/source/engine/transitions/ellipsewipe.cxx": "2f39334a716ce05d160041bfae180d4cc196a463",
+      "slideshow/source/engine/transitions/fanwipe.cxx": "b86b0def2d5b5d0d9d7fdb48e7ebdcc5d199c32b",
+      "slideshow/source/engine/transitions/fourboxwipe.cxx": "bb35d4eea5b518efa9d318d0992898b7977abf10",
+      "slideshow/source/engine/transitions/iriswipe.cxx": "ebceddb19078bfe70b93bedb0cd012169cd2ee7c",
+      "slideshow/source/engine/transitions/parametricpolypolygonfactory.cxx": "d67b0269ebc4f91ccb82c78e9d2056e4c2f824e9",
+      "slideshow/source/engine/transitions/pinwheelwipe.cxx": "74522a8e6dfc3b6808da55b80b1360305006aae4",
+      "slideshow/source/engine/transitions/randomwipe.cxx": "dec874c8b90d21c99069583a0adb98edc09c4462",
+      "slideshow/source/engine/transitions/transitionfactorytab.cxx": "6a22fdd0a4c91bfb3c00d4343cca02706b3e4e8d"
     },
     "src/lo/sot/source/sdstor/storage.ts": {
       "sot/source/sdstor/stgdir.cxx": "69ca094f370f53b5dd25ca06fbe1ed1eec4c67d6",
@@ -1423,6 +1498,13 @@
     },
     "src/lo/svx/source/sdr/primitive2d/sdrcustomshapeprimitive2d.ts": {
       "svx/source/sdr/primitive2d/sdrcustomshapeprimitive2d.cxx": "7c697103c0bbdbaf43ea4d5a22481f7fe25fd894"
+    },
+    "src/lo/svx/source/svdraw/svdedtv.ts": {
+      "svx/source/svdraw/svdedtv.cxx": "15fff60a8490d51ebb803ddf333107561fdc839f",
+      "svx/source/svdraw/svdedtv1.cxx": "94bfea69508a47ba67a8dd7eb0eb359f559cb155",
+      "svx/source/svdraw/svdedtv2.cxx": "5dc8998e9c87c9fcb04703992eedaeb833980add",
+      "svx/source/svdraw/svdhdl.cxx": "432a12fa0b93b487ab071c51576a59e14a19f425",
+      "svx/source/svdraw/svdmrkv.cxx": "4af1bb8dc7ee3c579e44eb0339d70f0b15bb854b"
     },
     "src/lo/svx/source/svdraw/svdobj.ts": {
       "include/svx/svdobj.hxx": "4c249b8a1048c4bcbbafe398c23292d9f210f1c4",
@@ -1991,6 +2073,18 @@
     "src/lo/xmloff/source/core/xmlparse.ts": {
       "sax/source/fastparser/fastparser.cxx": "74445897255461ae209ac1d800534229d153aedf",
       "xmloff/source/core/xmltkmap.cxx": "5e95afc44296e24375b01a709545d5cb98b5b885"
+    },
+    "src/lo/xmloff/source/core/xmluconv.ts": {
+      "xmloff/source/core/xmluconv.cxx": "abeb2c610bae2a3b0be973be7674ebe4fb4dbd7b"
+    },
+    "src/lo/xmloff/source/draw/animationexport.ts": {
+      "xmloff/source/draw/animationexport.cxx": "5196c0ca25d9e359e158bf8f39305a4d8227ecdb"
+    },
+    "src/lo/xmloff/source/draw/animationimport.ts": {
+      "xmloff/source/draw/animationimport.cxx": "738b8fab54c417d0f1316adec518686d7a68f4e9"
+    },
+    "src/lo/xmloff/source/draw/shapeexport.ts": {
+      "xmloff/source/draw/shapeexport.cxx": "5a17e37b0d7522386edbb7a4c30be65eab15affb"
     },
     "src/lo/xmloff/source/draw/ximpcustomshape.ts": {
       "xmloff/source/draw/shapeexport.cxx": "5a17e37b0d7522386edbb7a4c30be65eab15affb",
