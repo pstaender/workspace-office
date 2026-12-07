@@ -7,6 +7,9 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
 
 ### Added
 
+- Pinch zoom in every app (src/shell/ui/pinchzoom.ts): trackpad pinches (Ctrl+wheel, Safari's
+  gestures) and two-finger pinches on touch screens zoom the document, the sheet or the slide, never
+  the page; Presentation zooms about the point under the fingers
 - The suite layout: the repository is the monorepo of Workspace Office's apps. The shared web shell
   is in `src/shell/`, Writer in `src/writer/` (formerly `src/app/`); the build makes one page per app
   (Writer at `writer/`) and a Start Center at the root listing them; one service worker caches the

@@ -27,6 +27,7 @@ import { autoCompleteWords } from '../autocorrect.ts';
 import { ContextMenu } from './Bars.tsx';
 import { isMac } from './labels.ts';
 import { commandForKeyEvent } from '@shell/ui/registry.ts';
+import { attachPinchZoom } from '@shell/ui/pinchzoom.ts';
 
 const BLINK_MS = 530;
 const MULTI_CLICK_MS = 400;
@@ -1044,8 +1045,8 @@ export function EditWin({ c, version }: { c: Controller; version: number }) {
       }
     };
 
-    // Pinch zoom scales the document view, never the page: trackpad pinches arrive as ctrl+wheel
-    // (Chromium, Firefox) or as gesture events (Safari). Both need non-passive listeners.
+    // Pinch zoom (trackpad, touch screen, Ctrl+wheel) scales the document view, never the page,
+    // about the point under the pointer or the fingers.
     const s = scrollerRef.current!;
     const zoomAt = (factor: number, clientX: number, clientY: number) => {
       const r = s.getBoundingClientRect();
@@ -1056,34 +1057,13 @@ export function EditWin({ c, version }: { c: Controller; version: number }) {
       c.setZoom(c.zoom * factor);
       schedule();
     };
-    const wheel = (e: WheelEvent) => {
-      if (!e.ctrlKey && !(isMac && e.metaKey)) return;
-      e.preventDefault();
-      const dy = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? e.deltaY * 33 : e.deltaY;
-      zoomAt(Math.exp(-Math.max(-30, Math.min(30, dy)) * 0.01), e.clientX, e.clientY);
-    };
-    let gestureScale = 1;
-    type GestureEvent = UIEvent & { scale: number; clientX: number; clientY: number };
-    const gestureStart = (e: Event) => { e.preventDefault(); gestureScale = 1; };
-    const gestureChange = (e: Event) => {
-      e.preventDefault();
-      const g = e as GestureEvent;
-      zoomAt(g.scale / gestureScale, g.clientX, g.clientY);
-      gestureScale = g.scale;
-    };
-    s.addEventListener('wheel', wheel, { passive: false });
-    s.addEventListener('gesturestart', gestureStart);
-    s.addEventListener('gesturechange', gestureChange);
-    s.addEventListener('gestureend', gestureStart);
+    const detachPinch = attachPinchZoom(s, zoomAt, isMac);
     window.addEventListener('mousemove', move);
     window.addEventListener('mouseup', up);
     return () => {
       window.removeEventListener('mousemove', move);
       window.removeEventListener('mouseup', up);
-      s.removeEventListener('wheel', wheel);
-      s.removeEventListener('gesturestart', gestureStart);
-      s.removeEventListener('gesturechange', gestureChange);
-      s.removeEventListener('gestureend', gestureStart);
+      detachPinch();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
