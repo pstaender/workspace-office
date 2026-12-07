@@ -75,6 +75,8 @@ export interface ScGridWindowOverlays {
   drawView?: ScDrawView | null;
   /** A graphic's decoded image (null while it loads). */
   graphic?: (g: SdrGraphic) => CanvasImageSource | null;
+  /** An icon set's icon by its name (ScIconSetFormat::getIconName), null while it loads. */
+  iconSet?: (sName: string) => CanvasImageSource | null;
   /** The rectangle of an object being drawn, moved or resized, in the pane's pixels. */
   drawDragRect?: { x: number; y: number; w: number; h: number } | null;
 }
@@ -145,6 +147,7 @@ export function DrawPane(ctx: ScRenderContext, rViewData: ScViewData, eWhich: Sc
   if (rDoc.IsLayoutRTL(nTab)) nScrX = nPaneX + rViewData.GetScrPos(nX2 + 1, nY1, eWhich, true).X + 1;
   const aOutputData = new ScOutputData(ctx, ScOutputType.OUTTYPE_WINDOW, aTabInfo, rDoc, nTab, nScrX, nPaneY, nX1, nY1, nX2, nY2, rViewData.GetPPTX(), rViewData.GetPPTY(), pMeasurer);
   aOutputData.maDocColor = colors.doc;
+  aOutputData.mpIconSetBitmap = o.iconSet ?? null;
   aOutputData.SetGridColor(rOpts.GetGridColor() || colors.grid);
   aOutputData.SetShowNullValues(rOpts.GetOption(ViewOption.NULLVALS));
   aOutputData.SetShowFormulas(bFormulaMode);

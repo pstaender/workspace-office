@@ -38,6 +38,12 @@
 .calc-cond-rows { display: flex; flex-direction: column; gap: 8px; max-height: 50vh; overflow: auto; margin-bottom: 8px; }
 .calc-cond-line { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
 .calc-cond-line input { flex: 1 1 8em; min-width: 6em; }
+.calc-cond-scales, .calc-cond-icons { display: grid; gap: 4px; margin-bottom: 6px; }
+.calc-cond-scale { display: grid; grid-template-columns: 6em minmax(7em, 10em) 1fr 3em; gap: 6px; align-items: center; }
+.calc-cond-scale input[type="color"] { inline-size: 3em; block-size: 1.8em; padding: 0; }
+.calc-cond-icon { display: grid; grid-template-columns: 16px 4.5em 1fr minmax(7em, 10em); gap: 6px; align-items: center; }
+.calc-cond-bar { margin-bottom: 6px; }
+.calc-cond-bar summary { cursor: pointer; margin-bottom: 4px; }
 .calc-cond-list { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
 .calc-cond-list th, .calc-cond-list td { text-align: start; padding: 3px 6px; border-bottom: 1px solid var(--border, #ccc); }
 .calc-cond-list tr[aria-selected="true"] td { background: var(--selection, #cde); }

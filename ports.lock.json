@@ -467,6 +467,10 @@
       "sc/source/core/data/bcaslot.cxx": "f9746be2c28146ef13a5970c9096addb7905c8f9",
       "sc/source/core/inc/bcaslot.hxx": "eb6f150103ada644fa601f9eb12a3c412d0a5b74"
     },
+    "src/lo/sc/source/core/data/colorscale.ts": {
+      "sc/inc/colorscale.hxx": "9c0e8272e1ff2014298752a46d4bfd1cf9915d3a",
+      "sc/source/core/data/colorscale.cxx": "e9c15efaa63f64a7f3c5573f212e9fdc50c44fd1"
+    },
     "src/lo/sc/source/core/data/column.ts": {
       "sc/inc/column.hxx": "5179f95be95ac7b947187e419c747157785d2e57",
       "sc/source/core/data/column.cxx": "ae6f285ca87cb735ee4111f5a6b5076449754713",
@@ -732,6 +736,7 @@
     },
     "src/lo/sc/source/filter/excel/xecontent.ts": {
       "sc/source/filter/excel/xecontent.cxx": "cfc2d2c80ddfef7da1b5fece54d4b92007c59fb6",
+      "sc/source/filter/excel/xeextlst.cxx": "c2b9e3469802c77a8f9a5f73ce7ebc9225e7c7c2",
       "sc/source/filter/excel/xestring.cxx": "5715227cf12771fdfb317e9e6128fa9e1de53fb1"
     },
     "src/lo/sc/source/filter/excel/xedbdata.ts": {
@@ -854,7 +859,8 @@
       "sc/source/ui/view/viewdata.cxx": "ba453d40cbaaf455f3ef9544eb3b3954010da03d"
     },
     "src/lo/sc/source/filter/xml/xmlcondformat.ts": {
-      "sc/source/filter/xml/xmlcondformat.cxx": "214c9c9334d1479f8c66565ba0f441e7b21cc688"
+      "sc/source/filter/xml/xmlcondformat.cxx": "214c9c9334d1479f8c66565ba0f441e7b21cc688",
+      "sc/source/filter/xml/xmlexprt.cxx": "be9c27da34e3da9c8fc1db1c9f7836272fbaadf5"
     },
     "src/lo/sc/source/filter/xml/xmlcvali.ts": {
       "sc/source/filter/xml/XMLConverter.cxx": "fd7dcb472847916b2afa2322a8e21ad9ac32fd12",

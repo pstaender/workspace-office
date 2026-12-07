@@ -2,15 +2,36 @@
 // @upstream sc/inc/fillinfo.hxx reduced
 // The per-cell information ScDocument::FillInfo collects for the output (ScOutputData): for each
 // visible row (RowInfo) and column the cell, its pattern, background, borders and merge flags,
-// and the column widths and row heights in output units (pixels on screen). Kept apart from
-// upstream: the conditional formatting results (condition sets, colour scales, data bars, icon
-// sets), shadows, rotation and the pivot table buttons are left out. ScBasicCellInfo is kept only
+// and the column widths and row heights in output units (pixels on screen), with the results of
+// conditional formats (the colour scale's colour, the data bar and the icon). Kept apart from
+// upstream: the condition's item set (FillInfo lays the style over the pattern instead), shadows,
+// rotation and the pivot table buttons are left out. ScBasicCellInfo is kept only
 // for the columns FillInfo was asked for and one column on each side (upstream keeps it from
 // column 0); the output asks the document for columns further left.
 import type { SCCOL, SCROW, SCSIZE } from './address.ts';
 import { ScRefCellValue } from './cellvalue.ts';
 import type { ScPatternAttr } from './patattr.ts';
 import type { SvxBorderLine, SvxBoxItem } from './scitems.ts';
+import type { ScConditionMode } from '../source/core/data/conditio.ts';
+import type { ScIconSetType } from '../source/core/data/colorscale.ts';
+
+export interface ScDataBarInfo {
+  mnZero: number; // 0 to 100
+  maColor: string;
+  mnLength: number; // -100 to 100
+  mbGradient: boolean;
+  mbShowValue: boolean;
+  maAxisColor: string;
+}
+
+export interface ScIconSetInfo {
+  nIconIndex: number;
+  eIconSetType: ScIconSetType;
+  eConditionMode: ScConditionMode;
+  /** The font height in twips (0: 10 pt). */
+  mnHeight: number;
+  mbShowValue: boolean;
+}
 
 /** ScClipMark: the cell's text is clipped at its left or right (the red clip mark triangles). */
 export const ScClipMark = { NONE: 0x00, Left: 0x01, Right: 0x02, Bottom: 0x03, Top: 0x04 } as const;
@@ -32,6 +53,11 @@ export class ScCellInfo {
 
   /** The background colour (SvxBrushItem), null for transparent. */
   maBackground: string | null = null;
+
+  /** The colour of a colour scale. */
+  mxColorScale: string | null = null;
+  pDataBar: ScDataBarInfo | null = null;
+  pIconSet: ScIconSetInfo | null = null;
 
   /** original item from document. */
   pLinesAttr: SvxBoxItem | null = null;

@@ -121,7 +121,7 @@ describe('conditional formats in ODS', () => {
     expect(doc.GetCondFormList(0)!.size()).toBe(1);
     const pFormat = [...doc.GetCondFormList(0)!][0]!;
     const A1 = new ScAddress(0, 0, 0);
-    expect([0, 1].map((i) => [pFormat.GetEntry(i)!.GetOperation(), pFormat.GetEntry(i)!.GetExpression(A1, 0)]))
+    expect([0, 1].map((i) => [(pFormat.GetEntry(i) as ScCondFormatEntry).GetOperation(), (pFormat.GetEntry(i) as ScCondFormatEntry).GetExpression(A1, 0)]))
       .toEqual([[ScConditionMode.Equal, '$Sheet2.$A$2'], [ScConditionMode.Equal, '$Sheet2.$A$1']]);
   });
   // testCondFormatParentXLSX: the dxf's style has no parent, the cell keeps its own alignment
@@ -136,7 +136,7 @@ describe('conditional formats in ODS', () => {
   // testConditionalFormatOriginXLSX: the source position of B3:C6 F1:G2 is B1
   test('conditional_fmt_origin.xlsx', async () => {
     const doc = (await xlsx('conditional_fmt_origin.xlsx')).doc.GetDocument();
-    const pEntry = [...doc.GetCondFormList(0)!][0]!.GetEntry(0)!;
+    const pEntry = [...doc.GetCondFormList(0)!][0]!.GetEntry(0) as ScCondFormatEntry;
     expect([pEntry.GetOperation(), pEntry.GetExpression(new ScAddress(1, 0, 0), 0)]).toEqual([ScConditionMode.ContainsText, '"BAC"']);
   });
   const sheetXml = async (r: Awaited<ReturnType<typeof xlsx>>, part: string) => {
@@ -167,8 +167,8 @@ describe('conditional formats in ODS', () => {
     const again = await ImportXLSX(await ExportXLSX(res.doc));
     expect(check(again.doc.GetDocument(), 'new_cond_format_test_export.csv')).toEqual([]);
   });
-  test('reports colour scales and data bars', async () => {
-    expect((await xlsx('tdf169379.xlsx')).lost).toEqual(['Conditional formatting: colour scales']);
-    expect((await xlsx('databar.xlsx')).lost).toEqual(['Conditional formatting: data bars']);
+  test('reads colour scales and data bars', async () => {
+    expect((await xlsx('tdf169379.xlsx')).lost).toEqual([]);
+    expect((await xlsx('databar.xlsx')).lost).toEqual([]);
   });
 });

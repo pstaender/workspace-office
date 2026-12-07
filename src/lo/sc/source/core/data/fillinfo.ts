@@ -3,8 +3,9 @@
 // ScDocument::FillInfo: collects what the output paints of a block of cells (ScTableInfo):
 // the visible rows with their heights, the column widths, and per cell its content, pattern,
 // background, borders and merge flags, with merged cells' backgrounds taken from their origin.
-// Reduced: conditional formats lay their cell style over the pattern (no colour scales, data
-// bars, icon sets); cell style previews, shadows, rotated text (FindMaxRotCol) and
+// Conditional formats (handleConditionalFormat) give the colour scale's colour, the data bar and
+// the icon of a cell. Reduced: a condition's cell style is laid over the pattern (no separate
+// pConditionSet); cell style previews, shadows, rotated text (FindMaxRotCol) and
 // the frame border array (svx::frame::Array, which the reduced DrawFrame does not use) are left
 // out; ScBasicCellInfo is filled for the requested columns and one on each side only.
 import type { SCCOL, SCROW, SCTAB } from '../../../inc/address.ts';
@@ -16,6 +17,8 @@ import type { ScPatternAttr } from '../../../inc/patattr.ts';
 import { ScMF } from '../../../inc/scitems.ts';
 import { type RowInfo, type ScTableInfo } from '../../../inc/fillinfo.ts';
 import type { ScDocument } from './document.ts';
+import type { ScCondFormatData, ScConditionalFormatList } from './conditio.ts';
+import { ScAddress } from '../../../inc/address.ts';
 
 // Similar as in output.cxx
 
@@ -106,6 +109,27 @@ function initRowInfo(pDoc: ScDocument, pRowInfo: RowInfo[], nMaxRow: number, fRo
   return rArrRow;
 }
 
+/** The results of the conditional formats of a cell, the first of each kind (handleConditionalFormat). */
+function handleConditionalFormat(rDoc: ScDocument, rCondFormList: ScConditionalFormatList, rCondFormats: readonly number[], rAddr: ScAddress): ScCondFormatData {
+  const aRet: ScCondFormatData = { mxColorScale: null, pDataBar: null, pIconSet: null, aStyleName: '' };
+  const aCell = rDoc.GetRefCellValue(rAddr);
+  for (const rCondFormat of rCondFormats) {
+    const pCondForm = rCondFormList.GetFormat(rCondFormat);
+    if (!pCondForm) continue;
+
+    const aData = pCondForm.GetData(aCell, rAddr);
+    if (!aRet.aStyleName && aData.aStyleName && rDoc.GetStyleSheetPool().Find(aData.aStyleName)) aRet.aStyleName = aData.aStyleName;
+    // if style is not there, treat like no condition
+
+    if (aData.mxColorScale && !aRet.mxColorScale) aRet.mxColorScale = aData.mxColorScale;
+    if (aData.pDataBar && !aRet.pDataBar) aRet.pDataBar = aData.pDataBar;
+    if (aData.pIconSet && !aRet.pIconSet) aRet.pIconSet = aData.pIconSet;
+
+    if (aRet.aStyleName && aRet.mxColorScale && aRet.pIconSet && aRet.pDataBar) break;
+  }
+  return aRet;
+}
+
 export function FillInfo(
   rDoc: ScDocument, rTabInfo: ScTableInfo, nCol1: SCCOL, nRow1: SCROW, nCol2: SCCOL, nRow2: SCROW,
   nTab: SCTAB, fColScale: number, fRowScale: number, bPageMode: boolean, bFormulaMode: boolean,
@@ -119,6 +143,9 @@ export function FillInfo(
   let bAnyMerged = false;
 
   const bTabProtect = rDoc.IsTabProtected(nTab);
+
+  const pCondFormList = rDoc.GetCondFormList(nTab);
+  if (pCondFormList) pCondFormList.startRendering();
 
   // first only the entries for the entire column
 
@@ -166,10 +193,12 @@ export function FillInfo(
 
         while (nArrRow < nArrCount && nCurRow <= nYExtra.v) {
           let pPattern: ScPatternAttr = rDoc.GetPattern(nCol, nCurRow, nTab);
-          // conditional formats (pConditionSet, reduced: the condition's cell style is laid over
-          // the pattern, its own attributes and those of its parents below Default)
-          if (pPattern.GetItem('ATTR_CONDITIONAL').length) {
-            const aStyleName = rDoc.GetCondResult(nCol, nCurRow, nTab);
+          // conditional formats (handleConditionalFormat; reduced: the condition's cell style is
+          // laid over the pattern, its own attributes and those of its parents below Default)
+          let aCond: ReturnType<typeof handleConditionalFormat> | null = null;
+          if (pCondFormList && pPattern.GetItem('ATTR_CONDITIONAL').length) {
+            aCond = handleConditionalFormat(rDoc, pCondFormList, pPattern.GetItem('ATTR_CONDITIONAL'), new ScAddress(nCol, nCurRow, nTab));
+            const aStyleName = aCond.aStyleName;
             const pStyle = aStyleName ? rDoc.GetStyleSheetPool().Find(aStyleName) : null;
             if (pStyle) {
               const aItems: ScItemSet = {};
@@ -229,6 +258,10 @@ export function FillInfo(
             pInfo.pLinesAttr = pLinesAttr;
             pInfo.mpTLBRLine = pTLBRLine;
             pInfo.mpBLTRLine = pBLTRLine;
+            pInfo.mxColorScale = aCond?.mxColorScale ?? null;
+            pInfo.pDataBar = aCond?.pDataBar ?? null;
+            pInfo.pIconSet = aCond?.pIconSet ?? null;
+            if (pInfo.mxColorScale || pInfo.pDataBar || pInfo.pIconSet) pThisRowInfo.bEmptyBack = false;
             // nWidth is no longer set individually
 
             if (bHidden || (bFormulaMode && bHideFormula && pInfo.maCell.getType() === CELLTYPE_FORMULA)) pBasicInfo.bEmptyCellText = true;
@@ -263,10 +296,27 @@ export function FillInfo(
           // Copy Background (or in output.cxx)
           pInfo.maBackground = pStartPattern.GetItem('ATTR_BACKGROUND');
           pRowInfo[nArrRow]!.bEmptyBack = false;
+
+          const rCondFormatIndex = pStartPattern.GetItem('ATTR_CONDITIONAL');
+
+          if (pCondFormList && rCondFormatIndex.length) {
+            for (const rItem of rCondFormatIndex) {
+              const pCondForm = pCondFormList.GetFormat(rItem);
+              if (pCondForm) {
+                const aStart = new ScAddress(nStartX, nStartY, nTab);
+                const aData = pCondForm.GetData(rDoc.GetRefCellValue(aStart), aStart);
+
+                // Color scale
+                if (aData.mxColorScale && !pInfo.mxColorScale) pInfo.mxColorScale = aData.mxColorScale;
+              }
+            }
+          }
         }
       }
     }
   }
+
+  if (pCondFormList) pCondFormList.endRendering();
 
   rTabInfo.mnArrCount = nArrCount;
   rTabInfo.mbPageMode = bPageMode;

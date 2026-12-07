@@ -2535,6 +2535,21 @@ export class ScDocument {
     }
   }
 
+  /** GetCondFormat: the first conditional format of a cell. */
+  GetCondFormat(nCol: SCCOL, nRow: SCROW, nTab: SCTAB): ScConditionalFormat | null {
+    let nIndex = 0;
+    const rCondFormats = this.GetAttr(nCol, nRow, nTab, 'ATTR_CONDITIONAL');
+
+    if (rCondFormats.length) nIndex = rCondFormats[0]!;
+
+    if (nIndex) {
+      const pCondFormList = this.GetCondFormList(nTab);
+      if (pCondFormList) return pCondFormList.GetFormat(nIndex);
+    }
+
+    return null;
+  }
+
   /** The cell style of the conditional formats that hold for a cell ('' for none; the formats
       are tried in the order of ATTR_CONDITIONAL, GetCondResult). */
   GetCondResult(nCol: SCCOL, nRow: SCROW, nTab: SCTAB): string {

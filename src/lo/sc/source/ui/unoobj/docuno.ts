@@ -29,6 +29,8 @@ export interface ScRenderOptions {
   aSelection: ScRange | null;
   /** The images of graphics on the device (the renderer's graphic provider). */
   fnGraphic?: (g: SdrGraphic) => CanvasImageSource | null;
+  /** The icon sets' icons on the device, by name (ScIconSetFormat::getIconName). */
+  fnIconSet?: (sName: string) => CanvasImageSource | null;
 }
 
 export class ScModelObj {
@@ -154,6 +156,7 @@ export class ScModelObj {
 
     const pPrintFunc = this.MakeFunc(pDev, nTab, p.aMark, p.aStatus, nTotalPages);
     pPrintFunc.fnGraphic = rOptions.fnGraphic;
+    pPrintFunc.fnIconSet = rOptions.fnIconSet;
     const nDisplayStart = this.pPrintFuncCache!.GetDisplayStart(nTab);
     pPrintFunc.DoPrint(PageRange(nRenderer + 1), nTabStart, nDisplayStart, true);
     if (!this.m_pPrintState || this.m_pPrintState.nPrintTab !== nTab || nRenderer === nTabStart) this.m_pPrintState = pPrintFunc.GetPrintState();

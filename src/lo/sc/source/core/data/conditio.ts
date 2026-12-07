@@ -3,12 +3,15 @@
 // @upstream sc/source/core/data/conditio.cxx reduced
 // Conditions (ScConditionEntry): an operator and one or two expressions, evaluated for a cell
 // (IsCellValid), the base of validity (ScValidationData) and of conditional formatting
-// (ScCondFormatEntry applies a cell style when its condition holds; ScConditionalFormat is the
-// conditions of a range, ScConditionalFormatList those of a sheet). Reduced: the expressions are
+// (ScFormatEntry: ScCondFormatEntry applies a cell style when its condition holds,
+// ScCondDateFormatEntry when the cell's date is in a period, and the colour scales, data bars
+// and icon sets of colorscale.ts; ScConditionalFormat is the entries of a range, GetData their
+// result for a cell, ScConditionalFormatList the formats of a sheet). Reduced: the expressions are
 // evaluated by a temporary formula cell each time (no cached formula cells, no listeners and
-// repaint tasks); the duplicate/top/average cache is computed on each call; colour scales, data
-// bars, icon sets and date conditions (ScColorScaleFormat, ScDataBarFormat, ScIconSetFormat,
-// ScCondDateFormatEntry) are left out.
+// repaint tasks); the duplicate/top/average cache is computed on each call; the range's sorted
+// values (mpCache, for colour scales, data bars and icon sets) are kept only between
+// startRendering and endRendering, as no listener resets them when a cell changes; the
+// ExtCondition entries of Excel's extension list are ordinary conditions.
 import { FormulaGrammar } from '../../../../include/formula/grammar.ts';
 import { ocCell, ocColumn, ocName, ocPush, ocRow, ocSheet } from '../../../../include/formula/opcode.ts';
 import { svByte, svDouble, svDoubleRef, svIndex, svSingleRef, svString } from '../../../../formula/source/core/api/token.ts';
@@ -23,6 +26,9 @@ import { ScCompiler } from '../tool/compiler.ts';
 import { ScTokenArray } from '../tool/token.ts';
 import type { ScDocument } from './document.ts';
 import { ScFormulaCell } from './formulacell.ts';
+import { Date, DateDiff, DayOfWeek } from '../../../../tools/source/datetime/tdate.ts';
+import type { ScDataBarInfo, ScIconSetInfo } from '../../../inc/fillinfo.ts';
+import type { ScColorScaleFormat, ScDataBarFormat, ScIconSetFormat } from './colorscale.ts';
 
 export const ScConditionMode = {
   Equal: 0, Less: 1, Greater: 2, EqLess: 3, EqGreater: 4, NotEqual: 5, Between: 6, NotBetween: 7, Duplicate: 8, NotDuplicate: 9, Direct: 10, Top10: 11,
@@ -103,11 +109,45 @@ function lcl_GetCellContent(rCell: ScRefCellValue, bIsStr1: boolean): { bVal: bo
   return { bVal, rArg, rArgStr };
 }
 
+/** The results of a cell's conditional format (ScCondFormatData): a colour is '#rrggbb'. */
+export interface ScCondFormatData {
+  mxColorScale: string | null;
+  pDataBar: ScDataBarInfo | null;
+  pIconSet: ScIconSetInfo | null;
+  aStyleName: string;
+}
+
+/** ScFormatEntry::Type. */
+export const ScFormatEntryType = { Condition: 0, ExtCondition: 1, Colorscale: 2, Databar: 3, Iconset: 4, Date: 5 } as const;
+export type ScFormatEntryType = (typeof ScFormatEntryType)[keyof typeof ScFormatEntryType];
+
+/** An entry of a conditional format (ScFormatEntry). */
+export abstract class ScFormatEntry {
+  protected mrDoc: ScDocument;
+  constructor(rDoc: ScDocument) { this.mrDoc = rDoc; }
+
+  abstract GetType(): ScFormatEntryType;
+  abstract UpdateReference(rCxt: RefUpdateContext): void;
+  abstract Clone(rDoc?: ScDocument): ScFormatEntry;
+  abstract SetParent(pNew: ScConditionalFormat | null): void;
+
+  /** operator== */
+  equals(r: ScFormatEntry): boolean { return this.IsEqual(r, false); }
+  IsEqual(r: ScFormatEntry, _bIgnoreSrcPos: boolean): boolean {
+    // By default, return false; this makes sense for all cases except ScConditionEntry
+    // As soon as databar and color scale are tested we need to think about the range
+    void r;
+    return false;
+  }
+  startRendering(): void {}
+  endRendering(): void {}
+  updateValues(): void {}
+}
+
 const collator = new Intl.Collator('en-US', { sensitivity: 'base' });
 const collatorCase = new Intl.Collator('en-US', { sensitivity: 'variant' });
 
-export class ScConditionEntry {
-  protected mrDoc: ScDocument;
+export class ScConditionEntry extends ScFormatEntry {
   protected eOp: ScConditionMode;
   protected nOptions = 0;
   protected nVal1 = 0.0; // input or calculated
@@ -127,9 +167,9 @@ export class ScConditionEntry {
 
   /** A condition of expressions (strings in eGrammar1/2), of token arrays, or a copy of r. */
   constructor(eOper: ScConditionMode | ScConditionEntry, rExpr1?: string | ScTokenArray | null, rExpr2?: string | ScTokenArray | null, rDocument?: ScDocument, rPos?: ScAddress, eGrammar1: FormulaGrammar.Grammar = FormulaGrammar.GRAM_DEFAULT, eGrammar2: FormulaGrammar.Grammar = FormulaGrammar.GRAM_DEFAULT) {
+    super(eOper instanceof ScConditionEntry ? (rDocument ?? eOper.mrDoc) : rDocument!);
     if (eOper instanceof ScConditionEntry) {
       const r = eOper;
-      this.mrDoc = rDocument ?? r.mrDoc;
       this.eOp = r.eOp;
       this.nOptions = r.nOptions;
       this.nVal1 = r.nVal1;
@@ -147,7 +187,6 @@ export class ScConditionEntry {
       if (r.pFormula2) this.pFormula2 = r.pFormula2.Clone();
       return;
     }
-    this.mrDoc = rDocument!;
     this.eOp = eOper;
     this.aSrcPos = rPos!.clone();
     if (typeof rExpr1 === 'string' || typeof rExpr2 === 'string') this.Compile((rExpr1 as string) ?? '', (rExpr2 as string) ?? '', eGrammar1, eGrammar2);
@@ -166,6 +205,9 @@ export class ScConditionEntry {
     // Formula cells are created at IsValid
   }
 
+  GetType(): ScFormatEntryType { return ScFormatEntryType.Condition; }
+  SetParent(pNew: ScConditionalFormat | null): void { this.pCondFormat = pNew; }
+  Clone(rDoc?: ScDocument): ScConditionEntry { return new ScConditionEntry(this, undefined, undefined, rDoc); }
   GetDocument(): ScDocument { return this.mrDoc; }
   GetOperation(): ScConditionMode { return this.eOp; }
   SetOperation(eMode: ScConditionMode): void { this.eOp = eMode; }
@@ -634,7 +676,9 @@ export class ScConditionEntry {
   /** Whether the second expression is used (Between and NotBetween). */
   HasSecondExpression(): boolean { return this.eOp === ScConditionMode.Between || this.eOp === ScConditionMode.NotBetween; }
 
-  IsEqual(r: ScConditionEntry, bIgnoreSrcPos = false): boolean {
+  override IsEqual(rOther: ScFormatEntry, bIgnoreSrcPos = false): boolean {
+    if (!(rOther instanceof ScConditionEntry)) return false;
+    const r = rOther;
     let bEq = this.eOp === r.eOp && this.nOptions === r.nOptions && this.bIsStr1 === r.bIsStr1 && this.bIsStr2 === r.bIsStr2;
     if (bEq) {
       const f1 = (p: ScTokenArray | null, q: ScTokenArray | null) => (!p && !q) || (!!p && !!q && p.GetLen() === q.GetLen() && p.GetArray().every((t, i) => t.equals(q.GetArray()[i]!)));
@@ -658,15 +702,158 @@ export class ScCondFormatEntry extends ScConditionEntry {
 
   GetStyle(): string { return this.aStyleName; }
   UpdateStyleName(rNew: string): void { this.aStyleName = rNew; }
-  Clone(rDoc?: ScDocument): ScCondFormatEntry { return new ScCondFormatEntry(this, undefined, undefined, rDoc); }
+  override Clone(rDoc?: ScDocument): ScCondFormatEntry { return new ScCondFormatEntry(this, undefined, undefined, rDoc); }
+}
+
+/** condformat::ScCondFormatDateType */
+export const ScCondFormatDateType = {
+  TODAY: 0, YESTERDAY: 1, TOMORROW: 2, LAST7DAYS: 3, THISWEEK: 4, LASTWEEK: 5, NEXTWEEK: 6, THISMONTH: 7, LASTMONTH: 8, NEXTMONTH: 9, THISYEAR: 10,
+  LASTYEAR: 11, NEXTYEAR: 12,
+} as const;
+export type ScCondFormatDateType = (typeof ScCondFormatDateType)[keyof typeof ScCondFormatDateType];
+
+const lcl_AddDays = (rDate: Date, nDays: number): Date => { const d = new Date(rDate); d.AddDays(nDays); return d; };
+const lcl_IsBetween = (rDate: Date, rFrom: Date, rTo: Date): boolean => { const n = rDate.GetAsNormalizedDays(); return n >= rFrom.GetAsNormalizedDays() && n <= rTo.GetAsNormalizedDays(); };
+
+/** A date condition (ScCondDateFormatEntry): the style applies when the cell's date is in the
+    period. "Today" is the document's calculation time (ScDocument::GetCalcNow), as TODAY() takes. */
+export class ScCondDateFormatEntry extends ScFormatEntry {
+  private meType: ScCondFormatDateType = ScCondFormatDateType.TODAY;
+  private maStyleName = '';
+  private mpCache: Date | null = null;
+
+  constructor(rDoc: ScDocument, rFormat?: ScCondDateFormatEntry) {
+    super(rDoc);
+    if (rFormat) {
+      this.meType = rFormat.meType;
+      this.maStyleName = rFormat.maStyleName;
+    }
+  }
+
+  IsValid(rPos: ScAddress): boolean {
+    const rCell = this.mrDoc.GetRefCellValue(rPos);
+
+    if (!rCell.hasNumeric())
+      // non-numerical cell.
+      return false;
+
+    if (!this.mpCache) {
+      const aNow = this.mrDoc.GetCalcNow();
+      this.mpCache = new Date(aNow.getDate(), aNow.getMonth() + 1, aNow.getFullYear()); // Date::SYSTEM
+    }
+
+    const rActDate = this.mpCache;
+    const d = this.mrDoc.GetDocOptions().GetDate();
+    const aNullDate = new Date(d.nDay, d.nMonth, d.nYear);
+    const nCurrentDate = DateDiff(rActDate, aNullDate);
+
+    const nVal = rCell.getValue();
+    const nCellDate = Math.floor(nVal);
+    const aCellDate = new Date(aNullDate);
+    aCellDate.AddDays(nCellDate);
+
+    switch (this.meType) {
+      case ScCondFormatDateType.TODAY:
+        if (nCurrentDate === nCellDate) return true;
+        break;
+      case ScCondFormatDateType.TOMORROW:
+        if (nCurrentDate === nCellDate - 1) return true;
+        break;
+      case ScCondFormatDateType.YESTERDAY:
+        if (nCurrentDate === nCellDate + 1) return true;
+        break;
+      case ScCondFormatDateType.LAST7DAYS:
+        if (nCurrentDate >= nCellDate && nCurrentDate - 7 < nCellDate) return true;
+        break;
+      case ScCondFormatDateType.LASTWEEK: {
+        const eDay = rActDate.GetDayOfWeek();
+        if (eDay !== DayOfWeek.SUNDAY) {
+          const aBegin = lcl_AddDays(rActDate, -(8 + eDay));
+          const aEnd = lcl_AddDays(rActDate, -(2 + eDay));
+          return lcl_IsBetween(aCellDate, aBegin, aEnd);
+        } else {
+          const aBegin = lcl_AddDays(rActDate, -8);
+          const aEnd = lcl_AddDays(rActDate, -1);
+          return lcl_IsBetween(aCellDate, aBegin, aEnd);
+        }
+      }
+      case ScCondFormatDateType.THISWEEK: {
+        const eDay = rActDate.GetDayOfWeek();
+        if (eDay !== DayOfWeek.SUNDAY) {
+          const aBegin = lcl_AddDays(rActDate, -(1 + eDay));
+          const aEnd = lcl_AddDays(rActDate, 5 - eDay);
+          return lcl_IsBetween(aCellDate, aBegin, aEnd);
+        } else {
+          const aEnd = lcl_AddDays(rActDate, 6);
+          return lcl_IsBetween(aCellDate, rActDate, aEnd);
+        }
+      }
+      case ScCondFormatDateType.NEXTWEEK: {
+        const eDay = rActDate.GetDayOfWeek();
+        if (eDay !== DayOfWeek.SUNDAY) {
+          return lcl_IsBetween(aCellDate, lcl_AddDays(rActDate, 6 - eDay), lcl_AddDays(rActDate, 12 - eDay));
+        } else {
+          return lcl_IsBetween(aCellDate, lcl_AddDays(rActDate, 7), lcl_AddDays(rActDate, 13));
+        }
+      }
+      case ScCondFormatDateType.LASTMONTH:
+        if (rActDate.GetMonth() === 1) {
+          if (aCellDate.GetMonth() === 12 && rActDate.GetYear() === aCellDate.GetNextYear()) return true;
+        } else if (rActDate.GetYear() === aCellDate.GetYear()) {
+          if (rActDate.GetMonth() === aCellDate.GetMonth() + 1) return true;
+        }
+        break;
+      case ScCondFormatDateType.THISMONTH:
+        if (rActDate.GetYear() === aCellDate.GetYear()) {
+          if (rActDate.GetMonth() === aCellDate.GetMonth()) return true;
+        }
+        break;
+      case ScCondFormatDateType.NEXTMONTH:
+        if (rActDate.GetMonth() === 12) {
+          if (aCellDate.GetMonth() === 1 && rActDate.GetYear() === aCellDate.GetYear() - 1) return true;
+        } else if (rActDate.GetYear() === aCellDate.GetYear()) {
+          if (rActDate.GetMonth() === aCellDate.GetMonth() - 1) return true;
+        }
+        break;
+      case ScCondFormatDateType.LASTYEAR:
+        if (rActDate.GetYear() === aCellDate.GetNextYear()) return true;
+        break;
+      case ScCondFormatDateType.THISYEAR:
+        if (rActDate.GetYear() === aCellDate.GetYear()) return true;
+        break;
+      case ScCondFormatDateType.NEXTYEAR:
+        if (rActDate.GetYear() === aCellDate.GetYear() - 1) return true;
+        break;
+    }
+
+    return false;
+  }
+
+  SetDateType(eType: ScCondFormatDateType): void { this.meType = eType; }
+  GetDateType(): ScCondFormatDateType { return this.meType; }
+  GetStyleName(): string { return this.maStyleName; }
+  SetStyleName(rStyleName: string): void { this.maStyleName = rStyleName; }
+
+  GetType(): ScFormatEntryType { return ScFormatEntryType.Date; }
+  UpdateReference(_rCxt: RefUpdateContext): void {}
+  Clone(rDoc?: ScDocument): ScFormatEntry { return new ScCondDateFormatEntry(rDoc ?? this.mrDoc, this); }
+  SetParent(_pNew: ScConditionalFormat | null): void {}
+  override IsEqual(r: ScFormatEntry, _bIgnoreSrcPos: boolean): boolean {
+    return r instanceof ScCondDateFormatEntry && this.meType === r.meType && this.maStyleName === r.maStyleName;
+  }
+  override startRendering(): void { this.mpCache = null; }
+  override endRendering(): void { this.mpCache = null; }
 }
 
 /** The conditions of a range (ScConditionalFormat): the first that holds gives the style. */
 export class ScConditionalFormat {
   private mrDoc: ScDocument;
   private nKey: number; // Index in attributes
-  private maEntries: ScCondFormatEntry[] = [];
+  private maEntries: ScFormatEntry[] = [];
   private maRanges = new ScRangeList();
+  /** The range's sorted values (ScColorFormatCache), kept while rendering. */
+  private mpCache: number[] | null = null;
+  private mnRendering = 0;
 
   constructor(nNewKey: number, rDoc: ScDocument) {
     this.nKey = nNewKey;
@@ -681,16 +868,16 @@ export class ScConditionalFormat {
     return pNew;
   }
 
-  AddEntry(pNew: ScCondFormatEntry): void {
+  AddEntry(pNew: ScFormatEntry): void {
     this.maEntries.push(pNew);
-    pNew.pCondFormat = this;
+    pNew.SetParent(this);
   }
   RemoveEntry(n: number): void { this.maEntries.splice(n, 1); }
   SetRange(rRanges: ScRangeList): void { this.maRanges = rRanges.clone(); }
   GetRange(): ScRangeList { return this.maRanges; }
   size(): number { return this.maEntries.length; }
   IsEmpty(): boolean { return this.maEntries.length === 0; }
-  GetEntry(nPos: number): ScCondFormatEntry | null { return this.maEntries[nPos] ?? null; }
+  GetEntry(nPos: number): ScFormatEntry | null { return this.maEntries[nPos] ?? null; }
   GetKey(): number { return this.nKey; }
   SetKey(nNew: number): void { this.nKey = nNew; } // only if not inserted!
   GetDocument(): ScDocument { return this.mrDoc; }
@@ -698,10 +885,56 @@ export class ScConditionalFormat {
   /** The style of the first condition that holds for the cell (GetCellStyle), '' for none. */
   GetCellStyle(rCell: ScRefCellValue, rPos: ScAddress): string {
     for (const rxEntry of this.maEntries) {
-      if (rxEntry.IsCellValid(rCell, rPos)) return rxEntry.GetStyle();
+      if (rxEntry.GetType() === ScFormatEntryType.Condition || rxEntry.GetType() === ScFormatEntryType.ExtCondition) {
+        const rEntry = rxEntry as ScCondFormatEntry;
+        if (rEntry.IsCellValid(rCell, rPos)) return rEntry.GetStyle();
+      } else if (rxEntry.GetType() === ScFormatEntryType.Date) {
+        const rEntry = rxEntry as ScCondDateFormatEntry;
+        if (rEntry.IsValid(rPos)) return rEntry.GetStyleName();
+      }
     }
     return '';
   }
+
+  GetData(rCell: ScRefCellValue, rPos: ScAddress): ScCondFormatData {
+    const aData: ScCondFormatData = { mxColorScale: null, pDataBar: null, pIconSet: null, aStyleName: '' };
+    for (const rxEntry of this.maEntries) {
+      if ((rxEntry.GetType() === ScFormatEntryType.Condition || rxEntry.GetType() === ScFormatEntryType.ExtCondition) && !aData.aStyleName) {
+        const rEntry = rxEntry as ScCondFormatEntry;
+        if (rEntry.IsCellValid(rCell, rPos)) aData.aStyleName = rEntry.GetStyle();
+      } else if (rxEntry.GetType() === ScFormatEntryType.Colorscale && !aData.mxColorScale) {
+        const rEntry = rxEntry as ScColorScaleFormat;
+        aData.mxColorScale = rEntry.GetColor(rPos);
+      } else if (rxEntry.GetType() === ScFormatEntryType.Databar && !aData.pDataBar) {
+        const rEntry = rxEntry as ScDataBarFormat;
+        aData.pDataBar = rEntry.GetDataBarInfo(rPos);
+      } else if (rxEntry.GetType() === ScFormatEntryType.Iconset && !aData.pIconSet) {
+        const rEntry = rxEntry as ScIconSetFormat;
+        aData.pIconSet = rEntry.GetIconSetInfo(rPos);
+      } else if (rxEntry.GetType() === ScFormatEntryType.Date && !aData.aStyleName) {
+        const rEntry = rxEntry as ScCondDateFormatEntry;
+        if (rEntry.IsValid(rPos)) aData.aStyleName = rEntry.GetStyleName();
+      }
+    }
+    return aData;
+  }
+
+  startRendering(): void {
+    ++this.mnRendering;
+    this.ResetCache();
+    for (const rxEntry of this.maEntries) rxEntry.startRendering();
+  }
+  endRendering(): void {
+    if (this.mnRendering) --this.mnRendering;
+    for (const rxEntry of this.maEntries) rxEntry.endRendering();
+    this.ResetCache();
+  }
+  updateValues(): void { for (const rxEntry of this.maEntries) rxEntry.updateValues(); }
+
+  ResetCache(): void { this.mpCache = null; }
+  /** Keep the values while rendering only (see the header). */
+  SetCache(aValues: number[]): void { this.mpCache = this.mnRendering ? aValues : null; }
+  GetCache(): number[] | null { return this.mpCache; }
 
   /** Follow inserted, deleted and moved cells: the range and the conditions (UpdateReference,
       reduced: the range list is moved like a cell range by ScRangeList::UpdateReference's rules
@@ -735,6 +968,11 @@ export class ScConditionalFormat {
     this.maRanges = aNew;
   }
 
+  /** Whether a colour scale, data bar or icon set is among the entries. */
+  HasColorEntries(): boolean {
+    return this.maEntries.some((e) => e.GetType() === ScFormatEntryType.Colorscale || e.GetType() === ScFormatEntryType.Databar || e.GetType() === ScFormatEntryType.Iconset);
+  }
+
   EqualEntries(r: ScConditionalFormat, bIgnoreSrcPos = false): boolean {
     if (this.size() !== r.size()) return false;
     //TODO: Test for same entries in reverse order?
@@ -756,6 +994,9 @@ export class ScConditionalFormatList {
     return r;
   }
   InsertNew(pNew: ScConditionalFormat): void { this.m_ConditionalFormats.push(pNew); }
+  startRendering(): void { for (const f of this.m_ConditionalFormats) f.startRendering(); }
+  endRendering(): void { for (const f of this.m_ConditionalFormats) f.endRendering(); }
+  updateValues(): void { for (const f of this.m_ConditionalFormats) f.updateValues(); }
   GetFormat(nKey: number): ScConditionalFormat | null { return this.m_ConditionalFormats.find((f) => f.GetKey() === nKey) ?? null; }
   erase(nIndex: number): void { this.m_ConditionalFormats = this.m_ConditionalFormats.filter((f) => f.GetKey() !== nIndex); }
   size(): number { return this.m_ConditionalFormats.length; }

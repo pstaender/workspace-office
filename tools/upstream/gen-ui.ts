@@ -2,7 +2,7 @@
 // own UI definitions, so that the web UI exposes exactly the commands, labels and shortcuts of the
 // desktop application, and src/shell/generated/icons.json, the icons of those commands (shared by
 // every app of the suite: the union of the commands of all modules).
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CORE, ROOT, requireCore } from './lib.ts';
 
@@ -295,3 +295,16 @@ const addIcons = (iconCmds: string[]) => {
 mkdirSync(join(ROOT, 'src/shell/generated'), { recursive: true });
 writeFileSync(join(ROOT, 'src/shell/generated/icons.json'), `${JSON.stringify(icons)}\n`);
 console.log(`icons: ${Object.keys(icons).length}`);
+
+// Calc's conditional formatting icon sets (sc/res/icon-set-*.png, ScIconSetFormat::getIconName),
+// keyed by their upstream name, painted in the cells and shown in the dialog.
+{
+  const iconSets: Record<string, string> = {};
+  const dir = join(CORE, 'icon-themes/colibre_svg/sc/res');
+  for (const f of readdirSync(dir).filter((n) => n.startsWith('icon-set-') && n.endsWith('.svg')).sort()) {
+    iconSets[`sc/res/${f.replace(/\.svg$/, '.png')}`] = readFileSync(join(dir, f), 'utf8').replace(/\s*\n\s*/g, ' ').replace('/&amp;gt;', '').trim();
+  }
+  mkdirSync(join(ROOT, 'src/calc/generated'), { recursive: true });
+  writeFileSync(join(ROOT, 'src/calc/generated/iconsets.json'), `${JSON.stringify(iconSets)}\n`);
+  console.log(`icon sets: ${Object.keys(iconSets).length}`);
+}
