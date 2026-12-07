@@ -26,6 +26,33 @@
     &.composing { opacity: 1; field-sizing: content; min-width: 2px; white-space: pre; color: #000; background: #fff; box-shadow: 0 0 0 1px var(--accent, #fe9604); }
   }
 
+  /* the Animation pane (Impress's sidebar deck) */
+  .animation-pane {
+    flex: none; width: 260px; display: flex; flex-direction: column; gap: 8px; padding: 8px; overflow-y: auto;
+    background: var(--bg-raised); border-inline-start: 1px solid var(--line); font-size: 13px;
+    & h2 { font-size: 14px; font-weight: 600; margin: 0; }
+    & button { min-width: 28px; }
+  }
+  .animation-pane-head { display: flex; align-items: center; justify-content: space-between; }
+  .animation-pane-close { border: 0; background: none; font-size: 18px; line-height: 1; cursor: pointer; color: inherit; }
+  .animation-list {
+    list-style: none; margin: 0; padding: 2px; min-height: 120px; max-height: 260px; overflow-y: auto; outline: none;
+    border: 1px solid var(--line); background: var(--bg);
+    &:focus-visible { box-shadow: 0 0 0 2px var(--accent, #fe9604); }
+    & li { display: grid; grid-template-columns: 20px 1fr; padding: 3px 4px; cursor: default; border-radius: 3px; }
+    & li.selected { background: var(--accent-soft); }
+    & .animation-start { grid-row: span 2; text-align: center; }
+    & .animation-target { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    & .animation-empty { display: block; color: var(--muted); padding: 8px; }
+  }
+  .animation-buttons { display: flex; gap: 4px; }
+  .animation-fields {
+    display: grid; gap: 6px;
+    & label { display: grid; grid-template-columns: 80px 1fr; align-items: center; gap: 6px; }
+    & select, & input { min-width: 0; }
+  }
+  .animation-preview { display: flex; flex-direction: column; align-items: center; gap: 6px; & canvas { border: 1px solid var(--line); } }
+
   .slide-show {
     position: fixed; inset: 0; z-index: 2000; display: grid; place-items: center; background: #000; outline: none; cursor: none;
   }

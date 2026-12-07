@@ -20,10 +20,13 @@
 // The slides' drawing objects (pictures in the package's Pictures, shapes, lines, polygons and
 // text boxes with their paragraphs and alignment) are read and written by xmloff's shape contexts
 // (ImportShape in ximpshap.ts, ExportShape in shapeexport.ts), in the order of the page.
+// The slides' custom animations (the anim: timing tree) are read and written by xmloff's
+// animation import and export, their targets the shapes and paragraphs of the ids
+// (draw:id/xml:id) the shapes and text:p elements are written with.
 // Not supported and reported in `lost`: other shapes (tables, charts, media, groups and what the
 // shape contexts leave out), text formatting (spans with a style), more than one master page,
-// slide backgrounds, transitions, animations, custom slide shows, header and footer settings and
-// macros. A text:line-break becomes a new paragraph of the same depth.
+// slide backgrounds, transitions, animations of objects not imported, custom slide shows, header
+// and footer settings and macros. A text:line-break becomes a new paragraph of the same depth.
 import { child, childElements, escapeXml, parseXml, type XmlElement } from '../../../../xmloff/source/core/xmlparse.ts';
 import { readZip, writeZip, type ZipEntry } from '../../../../package/source/zipapi/zip.ts';
 import { SfxDocumentMetaData } from '../../../../sfx2/source/doc/SfxDocumentMetaData.ts';
@@ -34,6 +37,8 @@ import { SdrObject, SdrObjKind, SdrTextVertAdjust, SvxAdjust } from '../../../..
 import { ImportShape as ImportXMLShape } from '../../../../xmloff/source/draw/ximpshap.ts';
 import { ExportShape as ExportXMLShape } from '../../../../xmloff/source/draw/shapeexport.ts';
 import { EXT_BY_MIME } from '../../../../xmloff/source/core/xmluconv.ts';
+import { ImportAnimationNode, type AnimationTarget } from '../../../../xmloff/source/draw/animationimport.ts';
+import { CollectAnimationTargets, ExportAnimationNode } from '../../../../xmloff/source/draw/animationexport.ts';
 import { AutoLayout } from '../../../../include/xmloff/autolayout.ts';
 import { PageKind, PresObjKind } from '../../../inc/pres.ts';
 import { SdDrawDocument } from '../../core/drawdoc.ts';
@@ -425,11 +430,14 @@ const IsCreateNecessary = (nTyp: AutoLayout): boolean => nTyp !== AutoLayout.AUT
 // --- text ---
 
 /** The paragraphs of a draw:text-box: text:p and text:h, and those in text:list (depth by nesting). */
-function ImportParagraphs(box: XmlElement, bOutline: boolean, lost: Set<string>): OutlinerParagraph[] {
+function ImportParagraphs(box: XmlElement, bOutline: boolean, lost: Set<string>, aIds?: Map<string, number>): OutlinerParagraph[] {
   const out: OutlinerParagraph[] = [];
   const walk = (e: XmlElement, nLevel: number): void => {
     for (const c of childElements(e)) {
       if (c.name === 'text:p' || c.name === 'text:h') {
+        // the paragraph's id (an animation's target)
+        const sId = attr(c, 'xml:id') ?? attr(c, 'text:id');
+        if (sId && aIds) aIds.set(sId, out.length);
         const nDepth = bOutline ? Math.max(0, nLevel - 1) : -1;
         // an outline paragraph outside a list has no bullet
         const bNoBullet = bOutline && nLevel === 0;
@@ -505,6 +513,18 @@ interface ShapeImportContext {
   style: (sFamily: string, sName: string | undefined) => XmlElement | undefined;
   picture: (sHref: string) => Uint8Array | null;
   lost: Set<string>;
+  /** the ids of the page's shapes and paragraphs (animation targets) */
+  ids?: Map<string, AnimationTarget>;
+  /** the ids of the paragraphs of the shape being read */
+  paraIds?: Map<string, number>;
+}
+
+/** The ids of a shape (draw:id, xml:id) and of its paragraphs, for the animations. */
+function RegisterIds(rCxt: ShapeImportContext, f: XmlElement, pObj: SdrObject): void {
+  for (const k of ['draw:id', 'xml:id']) { const id = attr(f, k); if (id) rCxt.ids?.set(id, { pObj, nPara: -1 }); }
+  // an empty placeholder shows its prompt, not the file's (empty) paragraphs: its paragraphs' effects target the shape
+  for (const [id, n] of rCxt.paraIds ?? []) rCxt.ids?.set(id, { pObj, nPara: pObj.IsEmptyPresObj() ? -1 : n });
+  rCxt.paraIds?.clear();
 }
 
 /** A style's property of a properties element, through its parents (style:parent-style-name). */
@@ -526,7 +546,7 @@ function ImportDrawShape(rCxt: ShapeImportContext, f: XmlElement): SdrObject | n
   const pObj = ImportXMLShape({ graphicProp: (st, k) => styleProp(rCxt, 'graphic', st, 'style:graphic-properties', k), picture: rCxt.picture, lost: rCxt.lost, bTextFrames: true }, f);
   if (!pObj || pObj.mpGraphic || pObj.GetObjIdentifier() === SdrObjKind.Line) return pObj;
   const box = child(f, 'draw:text-box');
-  const aParas = ImportParagraphs(box ?? f, false, rCxt.lost);
+  const aParas = ImportParagraphs(box ?? f, false, rCxt.lost, rCxt.paraIds);
   pObj.maText = '';
   if (aParas.some((p) => p.aText)) pObj.SetOutlinerParaObject(new OutlinerParaObject(aParas, OutlinerMode.TextObject));
   // the paragraphs' alignment: the first paragraph's style, else the graphic style's paragraph properties
@@ -551,9 +571,11 @@ function ImportShapes(rPage: SdPage, e: XmlElement, rCxt: ShapeImportContext): v
   const aIndex = new Map<PresObjKind, number>();
   // the objects in the file's order
   const aOrder: SdrObject[] = [];
+  const aTiming: XmlElement[] = [];
+  rCxt = { ...rCxt, ids: new Map(), paraIds: new Map() };
   for (const f of childElements(e)) {
     if (f.name === 'presentation:notes' || f.name === 'office:forms' || f.name === 'draw:layer-set') continue;
-    if (f.name === 'anim:par' || f.name === 'anim:seq') { lost.add('Animations'); continue; }
+    if (f.name === 'anim:par' || f.name === 'anim:seq') { aTiming.push(f); continue; }
     if (f.name === 'draw:page-thumbnail') continue;
     const sClass = attr(f, 'presentation:class');
     const eKind = sClass !== undefined ? CLASS_KIND[sClass] : undefined;
@@ -562,8 +584,9 @@ function ImportShapes(rPage: SdPage, e: XmlElement, rCxt: ShapeImportContext): v
       if (sClass === 'header' || sClass === 'footer' || sClass === 'date-time' || sClass === 'page-number') continue;
       // an empty placeholder of another kind (a picture's, a table's …) shows nothing here
       if (sClass && attr(f, 'presentation:placeholder') === 'true') continue;
+      rCxt.paraIds!.clear();
       const pObj = ImportDrawShape(rCxt, f);
-      if (pObj) { rPage.InsertObject(pObj); aOrder.push(pObj); }
+      if (pObj) { rPage.InsertObject(pObj); aOrder.push(pObj); RegisterIds(rCxt, f, pObj); }
       continue;
     }
     const nIndex = (aIndex.get(eKind) ?? 0) + 1;
@@ -574,7 +597,8 @@ function ImportShapes(rPage: SdPage, e: XmlElement, rCxt: ShapeImportContext): v
     if (!pObj) continue;
     if (aRect) pObj.SetLogicRect(aRect);
     const bPlaceholder = attr(f, 'presentation:placeholder') === 'true';
-    const aParas = ImportParagraphs(box, eKind === PresObjKind.Outline, lost);
+    rCxt.paraIds!.clear();
+    const aParas = ImportParagraphs(box, eKind === PresObjKind.Outline, lost, rCxt.paraIds);
     aOrder.push(pObj);
     if (bPlaceholder || aParas.every((p) => !p.aText)) {
       // an empty placeholder shows its prompt
@@ -584,6 +608,7 @@ function ImportShapes(rPage: SdPage, e: XmlElement, rCxt: ShapeImportContext): v
       pObj.SetOutlinerParaObject(new OutlinerParaObject(aParas, eMode));
       pObj.SetEmptyPresObj(false);
     }
+    RegisterIds(rCxt, f, pObj);
   }
   // presentation objects of the layout the file does not have are removed (the file's slide has none)
   for (const pObj of [...rPage.GetPresentationShapeList()]) {
@@ -595,6 +620,17 @@ function ImportShapes(rPage: SdPage, e: XmlElement, rCxt: ShapeImportContext): v
   }
   // the presentation objects go where the file has them among the drawing objects
   aOrder.forEach((o, i) => { const n = rPage.GetOrdNum(o); if (n >= 0 && n !== i) rPage.SetObjectOrdNum(n, i); });
+  // the custom animation (the timing root), its targets the shapes read
+  for (const t of aTiming) {
+    const rMissing = { n: 0 };
+    const xRoot = ImportAnimationNode(t, (id) => {
+      const r = rCxt.ids!.get(id);
+      return r && rPage.GetOrdNum(r.pObj) >= 0 ? r : null;
+    }, rMissing);
+    if (rMissing.n) lost.add('Animations of objects not imported');
+    if (xRoot && xRoot.getUserData('node-type') === 'timing-root') rPage.setAnimationNode(xRoot);
+    else if (xRoot) lost.add('Animations');
+  }
 }
 
 function ImportDocument(styles: XmlElement | undefined, content: XmlElement | undefined, meta: XmlElement | undefined, settings: XmlElement | undefined, lost: Set<string>, files: Map<string, Uint8Array> = new Map()): DrawDocShell {
@@ -740,7 +776,7 @@ export async function ImportODP(bytes: Uint8Array, bRepairPackage = false): Prom
 
 // --- export ---
 
-const NS = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0" xmlns:ooo="http://openoffice.org/2004/office" xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" office:version="1.3"';
+const NS = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0" xmlns:ooo="http://openoffice.org/2004/office" xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" xmlns:smil="urn:oasis:names:tc:opendocument:xmlns:smil-compatible:1.0" xmlns:anim="urn:oasis:names:tc:opendocument:xmlns:animation:1.0" office:version="1.3"';
 const HEAD = '<?xml version="1.0" encoding="UTF-8"?>';
 
 /** A presentation object as a draw:frame (SdXMLShapeExport for a presentation text object). */
@@ -850,8 +886,34 @@ function ExportDocument(sh: DrawDocShell, bTemplate: boolean): { content: string
       return sPath;
     },
   };
-  /** A slide's object: a presentation object, or a drawing object. */
-  const exportObject = (p: SdPage, o: SdrObject): string => (p.GetPresObjKind(o) !== PresObjKind.NONE ? ExportFrame(p, o, sMaster, false) : ExportDrawShape(rShapes, o));
+  /** A slide's object: a presentation object, or a drawing object; with the ids its animations need. */
+  let aIds = new Map<SdrObject, Map<number, string>>();
+  let nIds = 0;
+  const exportObject = (p: SdPage, o: SdrObject): string => {
+    let x = p.GetPresObjKind(o) !== PresObjKind.NONE ? ExportFrame(p, o, sMaster, false) : ExportDrawShape(rShapes, o);
+    const ids = aIds.get(o);
+    if (!ids || !x) return x;
+    const id = ids.get(-1);
+    if (id) x = x.replace(/^<([\w:-]+)/, `<$1 draw:id="${id}" xml:id="${id}"`);
+    // a paragraph's id on its text:p (the paragraphs are written in order)
+    let n = 0;
+    x = x.replace(/<text:p(?=[\s>/])/g, (m) => { const pid = ids.get(n++); return pid ? `${m} xml:id="${pid}"` : m; });
+    return x;
+  };
+  /** The slide's custom animation, its targets' ids made first. */
+  const exportTiming = (p: SdPage): string => {
+    aIds = new Map();
+    if (!p.hasAnimationNode()) return '';
+    const xRoot = p.getAnimationNode();
+    if (p.getMainSequence().isEmpty() && xRoot.maChildren.every((c) => c.getUserData('node-type') === 'main-sequence')) return '';
+    for (const t of CollectAnimationTargets(xRoot)) {
+      if (p.GetOrdNum(t.pObj) < 0) continue;
+      let m = aIds.get(t.pObj);
+      if (!m) { m = new Map(); aIds.set(t.pObj, m); }
+      if (!m.has(t.nPara)) m.set(t.nPara, `id${++nIds}`);
+    }
+    return ExportAnimationNode(xRoot, (o, n) => aIds.get(o)?.get(n) ?? null);
+  };
 
   // content.xml: the slides with their notes pages
   const body: string[] = [];
@@ -864,7 +926,8 @@ function ExportDocument(sh: DrawDocShell, bTemplate: boolean): { content: string
     if (pNotes) {
       notes = `<presentation:notes draw:style-name="dp2">${ExportPageThumbnail(pNotes, i + 1, '')}${[...pNotes].map((o) => ExportFrame(pNotes, o, sMaster, false)).join('')}</presentation:notes>`;
     }
-    body.push(`<draw:page draw:name="${escapeXml(sName)}" draw:style-name="${p.IsExcluded() ? 'dp3' : 'dp1'}" draw:master-page-name="${escapeXml(sMaster)}"${sLayout ? ` presentation:presentation-page-layout-name="${sLayout}"` : ''}>${[...p].map((o) => exportObject(p, o)).join('')}${notes}</draw:page>`);
+    const timing = exportTiming(p);
+    body.push(`<draw:page draw:name="${escapeXml(sName)}" draw:style-name="${p.IsExcluded() ? 'dp3' : 'dp1'}" draw:master-page-name="${escapeXml(sMaster)}"${sLayout ? ` presentation:presentation-page-layout-name="${sLayout}"` : ''}>${[...p].map((o) => exportObject(p, o)).join('')}${timing}${notes}</draw:page>`);
   }
   const dp = (sName: string, sExtra: string): string => `<style:style style:name="${sName}" style:family="drawing-page"><style:drawing-page-properties ${sExtra}presentation:background-visible="true" presentation:background-objects-visible="true" presentation:display-footer="true" presentation:display-page-number="false" presentation:display-date-time="true"/></style:style>`;
   const contentAuto = dp('dp1', '') + '<style:style style:name="dp2" style:family="drawing-page"><style:drawing-page-properties presentation:display-header="true" presentation:display-footer="true" presentation:display-page-number="false" presentation:display-date-time="true"/></style:style>' + dp('dp3', 'presentation:visibility="hidden" ');

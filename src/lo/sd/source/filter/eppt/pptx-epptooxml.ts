@@ -12,9 +12,10 @@
 // the text, its outline levels and bullets and the presentation styles' formatting written on
 // every paragraph and run) and the notes slides (ImplWriteNotes), and presProps.xml.
 // The slides' drawing objects (pictures with their media in ppt/media, shapes, lines and text
-// boxes with their paragraphs' alignment and anchor) go through oox's ShapeExport (shapes.ts).
+// boxes with their paragraphs' alignment and anchor) go through oox's ShapeExport (shapes.ts), their
+// custom animations through PPTXAnimationExport (pptx-animations.ts).
 // Reduced: the model has one master page, so there are no
-// equivalent masters, backgrounds, groups, transitions, animations, comments, custom shows,
+// equivalent masters, backgrounds, groups, transitions, comments, custom shows,
 // embedded fonts, VBA or modify verifier to write; the theme is the "LibreOffice" colour set with
 // the title's and outline's fonts; a placeholder's fill and line are none; footer, date and slide
 // number placeholders are not written on slides (the model has no header and footer settings).
@@ -37,6 +38,7 @@ import type { SdPage } from '../../core/sdpage.ts';
 import { SfxStyleFamily, type SdStyleItems } from '../../core/stlpool.ts';
 import type { DrawDocShell } from '../../ui/docshell/docshell.ts';
 import * as S from '../../../inc/strings.ts';
+import { PPTXAnimationExport } from './pptx-animations.ts';
 
 export const MIME_PPTX = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
 export const MIME_POTX = 'application/vnd.openxmlformats-officedocument.presentationml.template';
@@ -175,6 +177,8 @@ class PowerPointExport {
   private mnSlideMasterIdMax = 2 ** 31;
   private mnLayoutFileIdMax = 1;
   private mnShapeIdMax = 1;
+  /** the ids of the shapes of the page written last */
+  private readonly maShapeIds = new Map<SdrObject, number>();
   /** maPlaceholderShapeToIndexMap: the master's footer, date and slide number placeholders' indices. */
   private readonly maPlaceholderShapeToIndexMap = new Map<SdrObject, number>();
   private mnPlaceholderIndexMax = 1;
@@ -386,8 +390,14 @@ class PowerPointExport {
   private WriteShapeTree(rPage: SdPage, ePageType: PageType, pMaster?: SdPage): string {
     // MS Office complains if a shape ID is duplicated, and MAIN_GROUP specified p:cNvPr id="1"
     this.mnShapeIdMax = 1;
+    this.maShapeIds.clear();
     let s = `<p:spTree>${MAIN_GROUP}`;
-    for (const pObj of rPage) s += this.WriteShape(rPage, pObj, ePageType);
+    for (const pObj of rPage) {
+      const x = this.WriteShape(rPage, pObj, ePageType);
+      // the id the shape was written with (the animations' targets)
+      if (x) this.maShapeIds.set(pObj, this.mnShapeIdMax);
+      s += x;
+    }
     if (ePageType === PageType.LAYOUT && pMaster) s += this.WritePlaceholderReferenceShapes(pMaster);
     return `${s}</p:spTree>`;
   }
@@ -500,7 +510,10 @@ class PowerPointExport {
     const pFS = this.openFragment(`ppt/slides/slide${nPageNum + 1}.xml`, `${CT}slide+xml`);
     const pShow = pPage.IsExcluded() ? ' show="0"' : '';
     this.mpCurFS = pFS;
-    pFS.data = `${HEAD}<p:sld ${presentationNamespaces}${pShow}><p:cSld>${this.WriteShapeTree(pPage, PageType.NORMAL)}</p:cSld></p:sld>`;
+    const sShapes = this.WriteShapeTree(pPage, PageType.NORMAL);
+    // the slide's custom animation (PPTXAnimationExport)
+    const sTiming = pPage.hasAnimationNode() ? new PPTXAnimationExport((o) => this.maShapeIds.get(o)).WriteAnimations(pPage.getAnimationNode()) : '';
+    pFS.data = `${HEAD}<p:sld ${presentationNamespaces}${pShow}><p:cSld>${sShapes}</p:cSld>${sTiming}</p:sld>`;
     // add implicit relation to slide layout
     pFS.addRelation(`${NS_REL}/slideLayout`, `../slideLayouts/slideLayout${this.mLayoutInfo.get(pPage.GetAutoLayout()) ?? 1}.xml`);
     return { sldId, pFS };

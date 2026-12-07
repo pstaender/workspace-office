@@ -8,6 +8,9 @@
 //   `modules.<app>` what differs. Only translated fields are written: the app falls back to the
 //   English one field by field, as LibreOffice shows an untranslated string in English.
 // - `ribbon.<app>`: the notebookbar's tab labels (notebookbar.ui, from the module's messages.po).
+// - `effects`: the labels of Effects.xcu (custom animation effects, their properties and the
+//   categories of the presets), by their node path below Effects (`UserInterface.Effects.<id>`,
+//   `UserInterface.Properties.<id>`, `Presets.Entrance.<id>`).
 // - `shell`: the web shell's own texts (src/shell/i18n.ts's English catalogue) that have the same
 //   English text in LibreOffice's translations: they take LibreOffice's translation of it (the most
 //   frequent one where it has several). A language's catalogue in i18n.ts, written by hand, wins over these.
@@ -136,6 +139,14 @@ for (const lang of languages) {
     else MODULES.forEach((m, k) => { if (vals[k]) modules[m.app]![cmd] = vals[k]!; });
   }
 
+  // Effects.xcu's labels.
+  const effects: Record<string, string> = {};
+  for (const e of officecfg) {
+    const [file, path, prop] = e.ctx.split('\n');
+    if (file !== 'Effects.xcu' || prop !== 'Label' || !e.str || !path?.startsWith('..Effects.')) continue;
+    if (/^\.\.Effects\.(UserInterface\.(Effects|Properties)|Presets)\./.test(path) && e.str !== e.id) effects[path.slice('..Effects.'.length)] = e.str;
+  }
+
   // The ribbons' tab labels.
   const ribbon: Record<string, Record<string, string>> = {};
   const messages: Record<string, PoEntry[]> = {};
@@ -192,7 +203,7 @@ for (const lang of languages) {
     shell[k] = best;
   }
 
-  writeFileSync(join(OUT, `${lang}.json`), `${JSON.stringify({ shell, commands, modules, ribbon })}\n`);
+  writeFileSync(join(OUT, `${lang}.json`), `${JSON.stringify({ shell, commands, modules, ribbon, effects })}\n`);
   summary.push(`${lang} ${Object.keys(shell).length}/${Object.keys(commands).length + Object.values(modules).reduce((n, x) => n + Object.keys(x).length, 0)}`);
 }
 console.log(`src/shell/generated/l10n: ${languages.length} languages (shell texts/commands): ${summary.join(', ')}`);

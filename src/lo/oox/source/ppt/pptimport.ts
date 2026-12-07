@@ -17,11 +17,12 @@
 // The slides' other shapes (pictures, shapes, connectors as lines, text boxes) are read by the
 // DrawingML shape contexts (oox/source/drawingml/shape.ts), with their text's paragraphs, alignment
 // and anchor; a text box (txBox) without fill and line becomes a text frame growing with its text
-// when its body says spAutoFit.
+// when its body says spAutoFit. The slides' custom animations (p:timing) are read by the time
+// node contexts (timenodelistcontext.ts), their targets the shapes of the ids.
 // Reduced: the import runs on parsed XML trees instead of SAX contexts, onto the ported sd model
 // (only one master page). Not imported, and reported through `lost`:
 // tables, charts, diagrams, OLE and media objects, groups, the
-// masters' and layouts' own objects and other masters, backgrounds, transitions, animations,
+// masters' and layouts' own objects and other masters, backgrounds, transitions, sounds and media in animations,
 // comments, custom shows, macros, hyperlinks, fields (their text is kept), and the character
 // formatting and line spacing the presentation styles do not give (the title's and subtitle's font size,
 // alignment and anchor are kept on the object).
@@ -43,6 +44,7 @@ import { AutoLayout } from '../../../include/xmloff/autolayout.ts';
 import { OutlinerMode, OutlinerParaObject, type OutlinerParagraph } from '../../../editeng/source/outliner/outlobj.ts';
 import { SdrObject, SdrObjKind, SdrTextVertAdjust, SvxAdjust, type SdrTextItems } from '../../../svx/source/svdraw/svdobj.ts';
 import { ImportShape as ImportDrawingMLShape, type ShapeImportContext } from '../drawingml/shape.ts';
+import { ImportTiming } from './timenodelistcontext.ts';
 
 export interface ImportPPTXResult { doc: DrawDocShell; lost: string[]; template: boolean }
 
@@ -391,7 +393,15 @@ interface SlideContext {
   titleLevels: LevelProps[];
   fonts: ThemeFonts;
   theme: ThemeColors;
+  /** the shapes of the page by their id (cNvPr), the animations' targets */
+  ids?: Map<string, SdrObject>;
 }
+
+/** The id of a shape (its cNvPr's). */
+const shapeIdOf = (e: XmlElement): string | undefined => {
+  for (const nv of treeChildren(e)) if (localName(nv).startsWith('nv')) { const c = kid(nv, 'cNvPr'); if (c) return attr(c, 'id'); }
+  return undefined;
+};
 
 /**
  * SlidePersist::createXShapes for a slide or notes page: its placeholders become presentation
@@ -414,7 +424,7 @@ function createShapes(rPage: SdPage, root: XmlElement | undefined, cx: SlideCont
       if (ph || bNotes) { const name = ph ? null : lostName(e); if (name) lost.add(name); continue; }
       const nLost = lost.size;
       const pObj = createDrawShape(e, cx);
-      if (pObj) rPage.InsertObject(pObj);
+      if (pObj) { rPage.InsertObject(pObj); const id = shapeIdOf(e); if (id) cx.ids?.set(id, pObj); }
       else if (lost.size === nLost) { const name = lostName(e); if (name) lost.add(name); }
       continue;
     }
@@ -434,6 +444,7 @@ function createShapes(rPage: SdPage, root: XmlElement | undefined, cx: SlideCont
     }
     if (!pObj) continue;
     if (aRect && eKind !== PresObjKind.Notes) pObj.SetLogicRect(aRect);
+    { const id = shapeIdOf(e); if (id) cx.ids?.set(id, pObj); }
 
     // the levels: the master's text styles, then the master's, the layout's and the slide's list styles
     const lst = (sp: XmlElement | undefined) => readListStyle(path(sp, 'txBody', 'lstStyle'), cx.fonts, cx.theme);
@@ -630,13 +641,20 @@ export async function ImportPPTX(bytes: Uint8Array, bRepairPackage = false): Pro
     }
     if (attr(slide, 'show') === '0' || attr(slide, 'show') === 'false') pPage.SetExcluded(true);
     if (kid(slide, 'transition') || kids(slide, 'AlternateContent').some((a) => treeChildren(a).some((x) => localName(x) === 'transition'))) lost.add('Slide transitions');
-    if (path(slide, 'timing', 'tnLst')) lost.add('Animations');
     if (hasBackground(slide, theme)) lost.add('Slide backgrounds');
     if (pkg.hasRelationOfType(aSlidePath, 'comments')) lost.add('Comments');
     if (layoutRoot && treeChildren(path(layoutRoot, 'cSld', 'spTree')).some((e) => lostName(e) && !(localName(e) === 'sp' && placeholderOf(e)))) lost.add('Master slides');
 
-    const cxt: SlideContext = { shapes: shapeContext(aSlidePath), otherLevels, layoutPhs: placeholdersOf(layoutRoot), masterPhs, layoutRoot, masterRoot, bodyLevels, titleLevels, fonts, theme };
+    const cxt: SlideContext = { shapes: shapeContext(aSlidePath), otherLevels, layoutPhs: placeholdersOf(layoutRoot), masterPhs, layoutRoot, masterRoot, bodyLevels, titleLevels, fonts, theme, ids: new Map() };
     createShapes(pPage, slide, cxt, false, lost);
+    // SlideTimingContext: the slide's custom animation, its targets the shapes read
+    const timing = kid(slide, 'timing');
+    if (timing) {
+      let nMissing = 0;
+      const xRoot = ImportTiming(timing, { lost, fnColor: (el) => GetColor(el, theme), fnShape: (id) => { const o = cxt.ids!.get(id) ?? null; if (!o) nMissing++; return o; } });
+      if (nMissing) lost.add('Animations of objects not imported');
+      if (xRoot) pPage.setAnimationNode(xRoot);
+    }
 
     // the notes page
     const aNotesPath = pkg.getFragmentPathFromFirstType(aSlidePath, 'notesSlide');

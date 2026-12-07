@@ -34,6 +34,7 @@ import { graphicImage } from '@shell/graphics.ts';
 import type { SdrGraphic } from '@lo/svx/source/svdraw/svdobj.ts';
 import { grownHeight } from './render.ts';
 import * as S from '@lo/sd/inc/strings.ts';
+import { SlideAnimations } from '@lo/slideshow/source/engine/slide/slideanimations.ts';
 
 export type DialogId = ShellDialogId | 'renameslide' | 'gotoslide';
 
@@ -62,6 +63,13 @@ for (const [k, v] of Object.entries(S)) if (k.startsWith('STR_') && !k.startsWit
 /** SdResId through the shell's i18n: LibreOffice's translation of sd's text. */
 export const sdTranslate = (aId: string): string => { const k = SD_KEYS.get(aId); return k ? t(k) : aId; };
 
+/**
+ * The slide show's state: the slide shown, and the end screen after the last; the clicks given
+ * on the slide's effects, and when the effects of the last one started (performance.now(), or
+ * -Infinity when they are shown at their end).
+ */
+export interface SlideShowState { nPage: number; bEnd: boolean; nClicks: number; fStart: number }
+
 /** The text being edited: the object (by page and position, as undo replaces objects), and its text, caret and selection. */
 export interface TextEdit { nPage: number; ePageKind: PageKind; nObj: number; edit: SlideTextEdit; bNewObj?: boolean }
 
@@ -73,7 +81,12 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
   /** The text being edited. */
   textEdit: TextEdit | null = null;
   /** The slide show while it runs: the slide shown, and the end screen after the last. */
-  slideShow: { nPage: number; bEnd: boolean } | null = null;
+  slideShow: SlideShowState | null = null;
+  /** The slide show's animations of the slide shown (made again for each show: the document does not change during one). */
+  private showAnimations: { pPage: SdPage; anim: SlideAnimations } | null = null;
+  /** View > Animation (.uno:CustomAnimation): the Animation pane, and the effect selected in it (an index into the slide's main sequence). */
+  animationPane = false;
+  animEffect = -1;
   /** View > Slide Pane (.uno:LeftPaneImpress). */
   slidePane = true;
   /** Zoom Page: the slide fitted into the window (as Impress opens a presentation); else `zoom`. */
@@ -253,7 +266,7 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
   setCurrentSlide(n: number, how: 'only' | 'extend' | 'toggle' | 'keep' = 'only'): void {
     n = Math.max(0, Math.min(n, this.slideCount() - 1));
     this.endTextEdit();
-    if (n !== this.curPage) this.view.UnmarkAll();
+    if (n !== this.curPage) { this.view.UnmarkAll(); this.animEffect = -1; }
     if (how === 'only') this.selectOnly(n);
     else if (how === 'extend') {
       const [a, b] = [Math.min(this.curPage, n), Math.max(this.curPage, n)];
@@ -464,29 +477,62 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
     const shown = this.shownSlides();
     if (!shown.length) { this.setMessage(t('presentation.noSlidesToShow')); return; }
     const n = bFromCurrent ? (shown.find((i) => i >= this.curPage) ?? shown[shown.length - 1]!) : shown[0]!;
-    this.slideShow = { nPage: n, bEnd: false };
+    this.showAnimations = null;
+    this.slideShow = { nPage: n, bEnd: false, nClicks: 0, fStart: performance.now() };
     this.notify();
   }
-  /** The slide show's next and previous slide; after the last, the end screen; from it, the show ends. */
+  /** The slide show engine's animations of a slide. */
+  slideAnimations(nPage: number): SlideAnimations {
+    const pPage = this.slide(nPage);
+    const a = this.showAnimations;
+    if (a && a.pPage === pPage) return a.anim;
+    const anim = new SlideAnimations(pPage.hasAnimationNode() ? pPage.getAnimationNode() : null, {
+      nWidth: pPage.GetWidth(), nHeight: pPage.GetHeight(),
+      fnBounds: (o) => { const r = o.GetSnapRect(); return { x: r.Left(), y: r.Top(), w: r.GetWidth(), h: r.GetHeight() }; },
+    });
+    this.showAnimations = { pPage, anim };
+    return anim;
+  }
+  /** Whether the effects of the slide show's last click still run. */
+  showEffectsRunning(): boolean {
+    const s = this.slideShow;
+    if (!s || s.bEnd || s.fStart === -Infinity) return false;
+    const anim = this.slideAnimations(s.nPage);
+    const nGroup = anim.getGroupAfterClicks(s.nClicks);
+    return nGroup >= 0 && (performance.now() - s.fStart) / 1000 < anim.getGroupDuration(nGroup);
+  }
+  /**
+   * The slide show goes on (SlideShowImpl::nextEffect): running effects end at once; else the
+   * slide's next effects start; after its last, the next slide, after the last slide the end
+   * screen; from it, the show ends.
+   */
   showNext(): void {
     const s = this.slideShow;
     if (!s) return;
     if (s.bEnd) { this.endShow(); return; }
+    if (this.showEffectsRunning()) { this.slideShow = { ...s, fStart: -Infinity }; this.notify(); return; }
+    if (s.nClicks < this.slideAnimations(s.nPage).getClickCount()) {
+      this.slideShow = { ...s, nClicks: s.nClicks + 1, fStart: performance.now() };
+      this.notify();
+      return;
+    }
     const next = this.shownSlides().find((i) => i > s.nPage);
-    this.slideShow = next === undefined ? { nPage: s.nPage, bEnd: true } : { nPage: next, bEnd: false };
+    this.slideShow = next === undefined ? { ...s, bEnd: true } : { nPage: next, bEnd: false, nClicks: 0, fStart: performance.now() };
     this.notify();
   }
+  /** The slide show goes back: the last click's effects are undone; on a slide without, the previous slide with all its effects shown. */
   showPrevious(): void {
     const s = this.slideShow;
     if (!s) return;
-    if (s.bEnd) { this.slideShow = { nPage: s.nPage, bEnd: false }; this.notify(); return; }
+    if (s.bEnd) { this.slideShow = { ...s, bEnd: false, fStart: -Infinity }; this.notify(); return; }
+    if (s.nClicks > 0) { this.slideShow = { ...s, nClicks: s.nClicks - 1, fStart: -Infinity }; this.notify(); return; }
     const prev = this.shownSlides().filter((i) => i < s.nPage).pop();
-    if (prev !== undefined) { this.slideShow = { nPage: prev, bEnd: false }; this.notify(); }
+    if (prev !== undefined) { this.slideShow = { nPage: prev, bEnd: false, nClicks: this.slideAnimations(prev).getClickCount(), fStart: -Infinity }; this.notify(); }
   }
   showFirstOrLast(bLast: boolean): void {
     const shown = this.shownSlides();
     if (!this.slideShow || !shown.length) return;
-    this.slideShow = { nPage: bLast ? shown[shown.length - 1]! : shown[0]!, bEnd: false };
+    this.slideShow = { nPage: bLast ? shown[shown.length - 1]! : shown[0]!, bEnd: false, nClicks: 0, fStart: performance.now() };
     this.notify();
   }
   /** The show ends on the slide it was at (as the edit view goes to it in Impress). */

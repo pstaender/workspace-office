@@ -424,6 +424,7 @@ const es: Catalogue = {
   "presentation.zoomIn": "Acercar",
   "presentation.zoomOut": "Alejar",
   "presentation.gotoSlide": "Diapositiva (1 a {count})",
+  "presentation.animation.empty": "Seleccione un objeto en la diapositiva y añádale un efecto.",
   "keys.template.powerpointWindows": "MS PowerPoint para Windows",
   "keys.template.powerpointMac": "MS PowerPoint para Mac",
   "keys.hint.powerpointWindows": "Los atajos de Microsoft PowerPoint para Windows para las órdenes que tiene Presentación; las demás teclas mantienen su valor predeterminado.",

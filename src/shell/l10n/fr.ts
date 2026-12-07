@@ -424,6 +424,7 @@ const fr: Catalogue = {
   "presentation.zoomIn": "Zoom avant",
   "presentation.zoomOut": "Zoom arrière",
   "presentation.gotoSlide": "Diapositive (1 à {count})",
+  "presentation.animation.empty": "Sélectionnez un objet sur la diapositive, puis ajoutez-lui un effet.",
   "keys.template.powerpointWindows": "MS PowerPoint pour Windows",
   "keys.template.powerpointMac": "MS PowerPoint pour Mac",
   "keys.hint.powerpointWindows": "Les raccourcis de Microsoft PowerPoint pour Windows pour les commandes de Présentation ; les autres touches gardent leur valeur par défaut.",

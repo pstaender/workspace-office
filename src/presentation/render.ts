@@ -193,6 +193,8 @@ export interface PaintOptions {
   fnVisible?: (pObj: SdrObject) => boolean;
   /** Paints an object in another state (the slide show's running effects): it calls fnPaint inside the changes it makes. */
   fnAnimate?: (pObj: SdrObject, ctx: CanvasRenderingContext2D, fnPaint: () => void) => boolean;
+  /** Paints a paragraph's line of an object's text in another state (the slide show's paragraph effects): it calls fnPaint inside its changes, or not to hide it. */
+  fnParagraph?: (pObj: SdrObject, nPara: number, ctx: CanvasRenderingContext2D, fnPaint: () => void) => void;
 }
 
 /** The line a position is on (at a wrap, the line it starts). */
@@ -323,16 +325,20 @@ function paintText(ctx: CanvasRenderingContext2D, m: CanvasTextMeasurer, rDoc: S
   ctx.beginPath();
   ctx.textBaseline = 'alphabetic';
   for (const l of lay.lines) {
-    ctx.fillStyle = l.color;
-    if (l.bullet) {
-      ctx.font = cssFont(l.bullet.font);
-      // the bullet is centred on the line's middle height (as editeng places a relative-size bullet)
-      const bm = m.GetFontMetric(l.bullet.font);
-      const lm = m.GetFontMetric(l.font);
-      ctx.fillText(l.bullet.char, r.Left() + l.bullet.x, r.Top() + l.y - (lm.ascent - lm.descent) / 2 + (bm.ascent - bm.descent) / 2);
-    }
-    ctx.font = cssFont(l.font);
-    ctx.fillText(l.text, r.Left() + l.x, r.Top() + l.y);
+    const paintLine = (): void => {
+      ctx.fillStyle = l.color;
+      if (l.bullet) {
+        ctx.font = cssFont(l.bullet.font);
+        // the bullet is centred on the line's middle height (as editeng places a relative-size bullet)
+        const bm = m.GetFontMetric(l.bullet.font);
+        const lm = m.GetFontMetric(l.font);
+        ctx.fillText(l.bullet.char, r.Left() + l.bullet.x, r.Top() + l.y - (lm.ascent - lm.descent) / 2 + (bm.ascent - bm.descent) / 2);
+      }
+      ctx.font = cssFont(l.font);
+      ctx.fillText(l.text, r.Left() + l.x, r.Top() + l.y);
+    };
+    if (!e && o.fnParagraph) o.fnParagraph(pObj, l.nPara, ctx, paintLine);
+    else paintLine();
   }
   ctx.restore();
   if (e) {

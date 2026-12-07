@@ -92,6 +92,9 @@ const PRESENTATION_COMMANDS: CommandTable<Controller> = {
   '.uno:ZoomPage': { exec: (c) => c.zoomPage(), checked: (c) => c.zoomFit },
   // View > Slide Pane
   '.uno:LeftPaneImpress': { exec: (c) => { c.slidePane = !c.slidePane; c.notify(); }, checked: (c) => c.slidePane },
+  // View > Animation (the Animation pane), and Format's (and the context menu's) Animation, which shows it
+  '.uno:CustomAnimation': { exec: (c) => { c.animationPane = !c.animationPane; c.notify(); }, checked: (c) => c.animationPane },
+  '.uno:AnimationEffects': { exec: (c) => { c.animationPane = true; c.notify(); }, enabled: notShowing },
   // Insert > Image, Text Box and the shapes; the select tool
   '.uno:InsertGraphic': { exec: (c) => insertImageFromDisk(c), enabled: notShowing },
   '.uno:Text': drawTool('text'),
