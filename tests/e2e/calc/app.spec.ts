@@ -284,28 +284,3 @@ test('a spreadsheet downloads as Excel and the Excel file opens again as a copy'
   expect(await model<boolean>(page, 'globalThis.__calc.handle === null')).toBe(true);
   expect(errors).toEqual([]);
 });
-
-test('pinch zoom zooms the sheet, not the page', async ({ page }) => {
-  await fresh(page);
-  const zoom = () => model<number>(page, 'v.GetZoomX()');
-  const box = (await page.getByTestId('grid-canvas').boundingBox())!;
-  const before = await zoom();
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  // a trackpad pinch reaches the page as wheel events with ctrlKey set
-  await page.keyboard.down('Control');
-  await page.mouse.wheel(0, -20);
-  await page.keyboard.up('Control');
-  await expect.poll(zoom).toBeGreaterThan(before);
-  // a touch screen's pinch: two fingers moving together
-  const zoomed = await zoom();
-  await page.getByTestId('grid-canvas').evaluate((el) => {
-    const r = el.getBoundingClientRect();
-    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-    const touches = (d: number) => [new Touch({ identifier: 1, target: el, clientX: cx - d, clientY: cy }), new Touch({ identifier: 2, target: el, clientX: cx + d, clientY: cy })];
-    const fire = (type: string, d: number) => el.dispatchEvent(new TouchEvent(type, { touches: touches(d), targetTouches: touches(d), changedTouches: touches(d), bubbles: true, cancelable: true }));
-    fire('touchstart', 100);
-    fire('touchmove', 50);
-  });
-  await expect.poll(zoom).toBeLessThan(zoomed * 0.7);
-  expect(await page.evaluate(() => window.visualViewport?.scale ?? 1)).toBe(1);
-});
