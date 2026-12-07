@@ -188,6 +188,11 @@ test('copy and paste within the app keep formulas with relative references', asy
   await page.getByTestId('name-box').fill('D1');
   await page.keyboard.press('Enter');
   await clip('paste', { 'text/plain': 'a\tb\n1\t2\n' });
+  // more than one line: the Text Import dialog, its separator detected
+  const dlg = page.getByTestId('text-import-dialog');
+  await expect(dlg).toBeVisible();
+  await dlg.getByTestId('ti-ok').click();
+  await expect(dlg).toBeHidden();
   expect([await cell(page, 3, 0), await cell(page, 4, 0), await cell(page, 3, 1), await cell(page, 4, 1)]).toEqual(['a', 'b', '1', '2']);
 });
 

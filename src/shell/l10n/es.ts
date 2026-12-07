@@ -351,6 +351,7 @@ const es: Catalogue = {
   "calc.error.pivotSource": "Los datos de origen de la tabla dinámica no son válidos.",
   "calc.pivotNotEmpty": "El intervalo de destino no está vacío. ¿Quiere sobrescribir el contenido existente?",
   "calc.pivotSubtotalQuery": "El intervalo de origen contiene subtotales que pueden distorsionar los resultados. ¿Quiere usarlo de todos modos?",
+  "calc.ti.ruler": "Pulse para insertar o quitar un salto de columna; arrastre un salto para moverlo.",
   "calc.pivotTable": "Tabla dinámica",
   "calc.pivotLayout": "Disposición de tabla dinámica",
   "calc.pivotSelectSource": "Seleccionar origen",

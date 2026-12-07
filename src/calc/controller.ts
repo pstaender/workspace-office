@@ -32,6 +32,9 @@ import { ScEditableTester, STR_MATRIXFRAGMENTERR, STR_PROTECTIONERR } from '@lo/
 import { SCSTR_WRONGPASSWORD } from '@lo/sc/source/ui/docshell/docfunc.ts';
 import { DefaultViewSettings, DefaultViewSettingsTable, ExportFODS, ExportODS, ImportFODS, ImportODS, type ScViewSettings } from '@lo/sc/source/filter/xml/ods.ts';
 import { ExportCSV, ImportCSV } from '@lo/sc/source/ui/docshell/impex.ts';
+import { RTL_TEXTENCODING_UNICODE, ScAsciiOptions, ScImportAsciiCall, TextEncodingToLabel } from '@lo/sc/source/ui/dbgui/asciiopt.ts';
+import { DetectCharSet, SvStreamEndian } from '@lo/sfx2/source/doc/objstor.ts';
+import { isShowFilterOptionsDialog, ScImportAsciiDlg, SetCsvConfigStore } from '@lo/sc/source/ui/dbgui/scuiasciiopt.ts';
 import { ExportXLSX, ImportXLSX } from '@lo/sc/source/filter/oox/xlsx.ts';
 import { ResetFromTemplate } from '@lo/sfx2/source/doc/objcont.ts';
 import type { AutoFilterData, DPFieldPopupData } from '@lo/sc/source/ui/view/gridwin.ts';
@@ -56,7 +59,7 @@ const ERROR_KEYS: Record<string, string> = {
 export const errorText = (e: string): string => (ERROR_KEYS[e] ? t(ERROR_KEYS[e]) : e);
 
 export type DialogId = ShellDialogId | 'formatcells' | 'insertcells' | 'deletecells' | 'deletecontents' | 'rowheight' | 'colwidth'
-  | 'optimalrowheight' | 'optimalcolwidth' | 'insertsheet' | 'renamesheet' | 'movesheet' | 'tabcolor' | 'sort' | 'find' | 'pastespecial'
+  | 'optimalrowheight' | 'optimalcolwidth' | 'insertsheet' | 'renamesheet' | 'movesheet' | 'tabcolor' | 'sort' | 'find' | 'pastespecial' | 'textimport'
   | 'fillseries' | 'definename' | 'managenames' | 'insertname' | 'createnames' | 'gotocell' | 'print' | 'exportpdf' | 'pagestyle' | 'headerfooter' | 'printranges'
   | 'standardfilter' | 'definedb' | 'selectdb' | 'subtotals' | 'validation' | 'condformat' | 'condformatmanager' | 'validityerror'
   | 'chart' | 'group' | 'ungroup' | 'appendsheet' | 'gototab' | 'filltable' | 'randomnumber' | 'insertsheetfile' | 'goalseek'
@@ -72,6 +75,20 @@ const ODS_MIME = 'application/vnd.oasis.opendocument.spreadsheet';
 const OTS_MIME = 'application/vnd.oasis.opendocument.spreadsheet-template';
 const FODS_MIME = 'application/vnd.oasis.opendocument.spreadsheet-flat-xml';
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+/** The translations of the Text Import dialog's strings (ScResId). */
+const TEXT_IMPORT_KEYS: Record<string, string> = {
+  'Text Import': 'calc.ti.title', 'Text to Columns': 'calc.ti.textToColumns', '- none -': 'calc.ti.none', System: 'calc.ti.system',
+  'Standard;Text;Date (DMY);Date (MDY);Date (YMD);US English;Hide': 'calc.ti.columnTypes', Tab: 'calc.ti.sepTab', space: 'calc.ti.sepSpace',
+  'Detected (%1)': 'calc.ti.detected', Automatic: 'calc.ti.automatic',
+};
+
+/** A text file's bytes decoded with the detected character set (SfxObjectShell::DetectCharSet). */
+function decodeText(bytes: Uint8Array): string {
+  const { eCharSet, endian } = DetectCharSet(bytes);
+  const aLabel = eCharSet === RTL_TEXTENCODING_UNICODE ? (endian === SvStreamEndian.BIG ? 'utf-16be' : 'utf-16le') : TextEncodingToLabel(eCharSet) || 'utf-8';
+  return new TextDecoder(aLabel, { ignoreBOM: true }).decode(bytes);
+}
+
 const saveTypes: AppFileType[] = [
   { id: 'ods', label: 'ODF Spreadsheet (.ods)', description: 'OpenDocument Spreadsheet', mime: ODS_MIME, exts: ['ods'] },
   { id: 'ots', label: 'ODF Spreadsheet Template (.ots)', description: 'OpenDocument Spreadsheet Template', mime: OTS_MIME, exts: ['ots'] },
@@ -168,6 +185,12 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
     this.viewOptions = ScViewOptions.fromJSON(this.readSetting(LS_VIEW));
     this.inputOptions = Object.assign(new ScInputOptions(), this.readSetting(LS_INPUT) ?? {});
     this.appOptions = Object.assign(new ScAppOptions(), this.readSetting(LS_APP) ?? {});
+    // the Text Import dialog's settings (ScLinkConfigItem) and strings
+    SetCsvConfigStore({
+      load: (rPath) => this.readSetting<Record<string, unknown>>(`config:${rPath}`),
+      save: (rPath, aValues) => this.writeSetting(`config:${rPath}`, aValues),
+    });
+    ScImportAsciiDlg.ScResId = (s) => (TEXT_IMPORT_KEYS[s] ? t(TEXT_IMPORT_KEYS[s]) : s);
     this.sh = this.newDoc();
     this.view = this.createView(this.sh);
     this.attach();
@@ -511,10 +534,22 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
       if (viewSettings) this.fileViewSettings.set(doc, viewSettings);
       this.install(doc, base, newId(), null, null, undefined, false, encryptionData);
       this.openedAsCopy(lost);
-    } else if (/\.(csv|tsv|txt)$/i.test(file.name) || file.type === 'text/csv') {
-      // Text CSV with the separators detected (SfxObjectShell::DetectCsvSeparators); kept in the
-      // browser as ODS, with the file attached so Save writes the CSV back.
-      const doc = ImportCSV(await file.text());
+    } else if (/\.(csv|tsv|tab|txt)$/i.test(file.name) || file.type === 'text/csv') {
+      // Text CSV through the Text Import dialog (ScImportAsciiDlg), unless its "Always show on
+      // import" is off: then with the character set and separators detected
+      // (SfxObjectShell::DetectCharSet and DetectCsvSeparators). Kept in the browser as ODS, with
+      // the file attached so Save writes the CSV back with the same options.
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      let doc: ScDocShell;
+      if (isShowFilterOptionsDialog()) {
+        const dlg = new ScImportAsciiDlg(file.name, bytes, ScImportAsciiCall.SC_IMPORTFILE);
+        if (!(await this.queryTextImport(dlg))) return false;
+        const aOptions = new ScAsciiOptions();
+        dlg.GetOptions(aOptions);
+        dlg.SaveParameters();
+        doc = ImportCSV(dlg.GetText(), aOptions);
+        this.csvOptions.set(doc, aOptions);
+      } else doc = ImportCSV(decodeText(bytes));
       this.install(doc, base, newId(), handle);
     } else {
       this.setMessage(t('calc.cantOpen', { name: file.name }));
@@ -527,7 +562,7 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
   protected async exportFile(filename: string): Promise<Blob | null> {
     if (/\.fods$/i.test(filename)) return new Blob([ExportFODS(this.sh, this.viewSettings())], { type: FODS_MIME });
     if (/\.xlsx$/i.test(filename)) return new Blob([(await ExportXLSX(this.sh, this.viewSettings())) as BlobPart], { type: XLSX_MIME });
-    if (/\.(csv|tsv|txt)$/i.test(filename)) return new Blob([ExportCSV(this.sh, this.view.GetViewData().GetTabNo())], { type: 'text/csv' });
+    if (/\.(csv|tsv|tab|txt)$/i.test(filename)) return new Blob([ExportCSV(this.sh, this.view.GetViewData().GetTabNo(), this.csvOptions.get(this.sh))], { type: 'text/csv' });
     return null;
   }
 
@@ -675,6 +710,28 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
       return;
     }
     super.notify();
+  }
+
+  // --- the Text Import dialog (ScImportAsciiDlg) ---
+
+  /** The open Text Import dialog. */
+  textImportQuery: { dlg: ScImportAsciiDlg; resolve: (bOk: boolean) => void } | null = null;
+  /** The options a text file was opened with, for saving it again (the medium's filter options). */
+  readonly csvOptions = new WeakMap<ScDocShell, ScAsciiOptions>();
+
+  /** Shows the Text Import dialog; whether it was closed with OK. */
+  queryTextImport(dlg: ScImportAsciiDlg): Promise<boolean> {
+    this.textImportQuery?.resolve(false);
+    return new Promise((resolve) => { this.textImportQuery = { dlg, resolve }; this.setDialog('textimport'); });
+  }
+
+  /** The Text Import dialog's answer. */
+  answerTextImport(bOk: boolean): void {
+    const q = this.textImportQuery;
+    this.textImportQuery = null;
+    if (this.dialog === 'textimport') { this.dialog = null; setTimeout(() => this.focusEditor(), 0); }
+    this.notify();
+    q?.resolve(bOk);
   }
 
   // --- protection's password dialogs (SfxPasswordDialog) ---

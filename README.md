@@ -56,11 +56,11 @@ and double-click for the optimal size, sheet tabs (insert, delete, rename, move/
 dialog, tab colour, hide/show, insert at end, from a file, go to sheet, right-to-left), Fill Sheets, Fill
 Series, random numbers, frozen panes, zoom; selection and navigation (Shift and Ctrl
 selections, whole rows and columns, Ctrl+arrows to data edges, Home/End, Page Up/Down, Ctrl+Page
-Up/Down, Enter and Tab as the input options say, the Name Box); ODS (with its view settings), OTS, flat FODS and CSV open and save, autosave and versions as in Writer;
+Up/Down, Enter and Tab as the input options say, the Name Box); ODS (with its view settings), OTS, flat FODS and CSV open and save (text files through the Text Import dialog: character set, separators, fixed widths, column types), autosave and versions as in Writer;
 cell input in the cell and the formula
 bar (formula references in colour, pointing at cells to insert references, function name completion
 with each function's syntax and description, and argument tips with the current argument's description, in the cell and the formula bar, AutoInput, AutoSum and the sum menu, F4 for absolute references); clipboard (text
-and HTML tables; within the app with formulas and formats), Paste Special basics; insert and delete
+and HTML tables, text with more than one line through the Text Import dialog; within the app with formulas and formats), Paste Special basics; insert and delete
 cells, rows and columns; fill down/right/up/left and the AutoFill handle; merging; formatting from the
 toolbar, ribbon and Format Cells dialog (numbers, font, effects, alignment, borders, background); cell
 styles; sort; find and replace; the status bar's selection functions; database ranges (Define and
@@ -76,7 +76,7 @@ labels, global and sheet-local names, with undo, in ODS and XLSX); conditional f
 with the pages as SVG) and PDF export, with Format > Page Style (paper, margins, centring, scaling and
 fitting to pages, page order, headers and footers with their fields, grid and headers), print ranges and
 repeated rows and columns, manual page breaks and View > Page Break; View > Value Highlighting,
-Data > Calculate > Formula to Value, Edit > Select > Select Visible Rows and Columns, Tools > Goal Seek;
+Data > Calculate > Formula to Value, Data > Text to Columns, Edit > Select > Select Visible Rows and Columns, Tools > Goal Seek;
 the Function Wizard (Insert > Function and the fx button: categories, last used functions and favourites,
 search, the arguments with their results, nested functions, the structure tree, array formulas);
 array formulas (Ctrl+Shift+Enter);
@@ -101,7 +101,7 @@ exported as PDF, in ODS and XLSX.
 | Calc: not ported yet | |
 | --- | --- |
 | Protection | the Retype Password dialog: a sheet protected in Excel with a SHA-512 password keeps its password in XLSX, but is saved to ODS (also the copy kept in the browser) protected without a password; Excel's protected ranges with their own passwords do not move when rows or columns are inserted |
-| Files | the Text Import dialog; printing notes pages, the PDF export's options and embedded fonts; in XLSX, content the model lacks (colour scales, data bars, icon sets, filtering by colour, table styles, pivot table field groups, calculated fields, label and value filters and formatting, macros) is reported and left out |
+| Files | the Text Import dialog for Insert Sheet from File (a text file is read with its separators detected); printing notes pages, the PDF export's options and embedded fonts; in XLSX, content the model lacks (colour scales, data bars, icon sets, filtering by colour, table styles, pivot table field groups, calculated fields, label and value filters and formatting, macros) is reported and left out |
 | Cells | Rotated and stacked text, shrink to fit, the HYPERLINK function, Format > Character for part of a cell's text; moving, resizing and formatting comment captions; in validity, macros on errors; in conditional formatting, colour scales, data bars, icon sets and date conditions (reported as lost when a file has them) and the easy-condition submenu |
 | Data | Pivot tables from a database or an external source (Select Source offers the selection and named ranges), field groups (Group and Show Details), in the table the compact layout's multi-field popup, the expand/collapse buttons and dragging fields, the Filter button and Pivot Table Filter, the field dialog's Options (sort, layout, AutoShow, hidden items), the table styles of pivot tables in XLSX, Data > More Filters > Advanced Filter, filtering by colour and the date tree in the AutoFilter, Refresh Range (RepeatDB), the output of a filter elsewhere keeping the formats and sizing the range, sort and import settings of database ranges in ODS |
 | Sheet | Define Label Range (and labels in formulas), Insert External Data, Sheet Events (macros); Insert Sheet from File cannot link the sheets to the file; Fill Sheets without its operations and Skip empty cells |
