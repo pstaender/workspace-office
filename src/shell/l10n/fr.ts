@@ -351,6 +351,7 @@ const fr: Catalogue = {
   "calc.error.pivotSource": "Les données sources du tableau croisé dynamique ne sont pas valables.",
   "calc.pivotNotEmpty": "La plage de destination n'est pas vide. Écraser le contenu existant ?",
   "calc.pivotSubtotalQuery": "La plage source contient des sous-totaux qui peuvent fausser les résultats. L'utiliser quand même ?",
+  "calc.ti.ruler": "Cliquez pour insérer ou supprimer un saut de colonne ; faites glisser un saut pour le déplacer.",
   "calc.pivotTable": "Tableau croisé dynamique",
   "calc.pivotLayout": "Mise en page du tableau croisé dynamique",
   "calc.pivotSelectSource": "Sélectionner la source",

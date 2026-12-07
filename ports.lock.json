@@ -196,6 +196,9 @@
     "src/lo/include/svtools/htmltokn.ts": {
       "include/svtools/htmltokn.h": "89d8ee868535ad9ef83a6818e32f19c820728ee5"
     },
+    "src/lo/include/vcl/weld.ts": {
+      "include/vcl/weld.hxx": "f6042b72360290f5beeef0e036452fc350361ec9"
+    },
     "src/lo/include/xmloff/autolayout.ts": {
       "include/xmloff/autolayout.hxx": "2f1898a4790c1a43a785a252aa432c6446beb737"
     },
@@ -926,9 +929,21 @@
       "sc/source/ui/inc/asciiopt.hxx": "af97d4b0f2ba94c0f8aa809623e76e699b81980f",
       "sc/source/ui/inc/csvcontrol.hxx": "fd920181231646d1128dc02577693128ddc4ab5b"
     },
+    "src/lo/sc/source/ui/dbgui/csvgrid.ts": {
+      "sc/source/ui/dbgui/csvgrid.cxx": "1f25c6f20a10813f6d62e0854368564d3dd304b2",
+      "sc/source/ui/dbgui/csvsplits.cxx": "575bd53d0ac730a359605e295354c5834995540e",
+      "sc/source/ui/dbgui/csvtablebox.cxx": "3e259f87413ac68e0fd937eb4af571dd4d9ec694",
+      "sc/source/ui/inc/csvgrid.hxx": "484e82b6e08f231edadfdefa3ecee72765942f9f",
+      "sc/source/ui/inc/csvsplits.hxx": "d10e72cc7941a9bebfdb130c19410ce9634c3e57",
+      "sc/source/ui/inc/csvtablebox.hxx": "9d626493fd54ac0295dddf61e5f237357550b03e"
+    },
     "src/lo/sc/source/ui/dbgui/imoptdlg.ts": {
       "sc/source/ui/dbgui/imoptdlg.cxx": "2777eb9e450b9c5a41abfd902598d9d733ab2541",
       "sc/source/ui/inc/imoptdlg.hxx": "91bd9e460ae0746b6621ea5e99ed4636546a8f89"
+    },
+    "src/lo/sc/source/ui/dbgui/scuiasciiopt.ts": {
+      "sc/source/ui/dbgui/scuiasciiopt.cxx": "ad1e4bb95667b580731c17f6eec0bd96290b0d2a",
+      "sc/source/ui/inc/scuiasciiopt.hxx": "aad960b7f6fa82c7a7e9fe1880f53c9411a6e094"
     },
     "src/lo/sc/source/ui/docshell/dbdocfun.ts": {
       "sc/source/ui/docshell/dbdocfun.cxx": "2886f2530e1583762c6b2ed08129c4fa0a1cd8ef",
@@ -1068,6 +1083,9 @@
     },
     "src/lo/sc/source/ui/view/cellsh1.ts": {
       "sc/source/ui/view/cellsh1.cxx": "7874a18b8e05fa9c8a7234ae9e2cca54e55fcdf9"
+    },
+    "src/lo/sc/source/ui/view/cellsh2.ts": {
+      "sc/source/ui/view/cellsh2.cxx": "57a40c6d00de30d1ce10875f3ffece3592fcabb6"
     },
     "src/lo/sc/source/ui/view/dbfunc.ts": {
       "sc/source/ui/inc/dbfunc.hxx": "0a9463e87e151e973f728eadbde2e8cfca9b931f",

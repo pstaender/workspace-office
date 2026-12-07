@@ -2,7 +2,8 @@
 // the standard filter, removing and hiding filters, defining and selecting database ranges,
 // subtotals, validity and Group and Outline (ScCellShell::ExecuteEdit's SID_OUTLINE_*, cellsh1.cxx,
 // and ScTabViewShell::Execute's SID_AUTO_OUTLINE and SID_OUTLINE_DELETEALL), and the pivot tables
-// (ScCellShell::ExecuteDataPilotDialog, cellsh1.cxx, and ScPivotShell, pivotsh.cxx). Kept apart from
+// (ScCellShell::ExecuteDataPilotDialog, cellsh1.cxx, and ScPivotShell, pivotsh.cxx), and Text to
+// Columns (SID_TEXT_TO_COLUMNS with the Text Import dialog). Kept apart from
 // commands.ts so the Data features stay together.
 import type { CommandTable } from '@shell/commands.ts';
 import { t } from '@shell/i18n.ts';
@@ -20,6 +21,7 @@ import { ScSheetSourceDesc } from '@lo/sc/source/core/data/dpshttab.ts';
 import { ScMarkType } from '@lo/sc/source/ui/view/viewdata.ts';
 import { PivotLayout } from './pivotlayout.ts';
 import { ScDBDocFunc } from '@lo/sc/source/ui/docshell/dbdocfun.ts';
+import { ExecuteTextToColumns, IsTextToColumnsEnabled } from '@lo/sc/source/ui/view/cellsh2.ts';
 
 const notEditing = (c: Controller) => !c.edit;
 const cur = (c: Controller) => { const v = c.view.GetViewData(); return { nCol: v.GetCurX(), nRow: v.GetCurY(), nTab: v.GetTabNo() }; };
@@ -235,6 +237,11 @@ export const DATA_COMMANDS: CommandTable<Controller> = {
   '.uno:DataSubTotals': { exec: (c) => c.setDialog('subtotals'), enabled: notEditing },
   // SID_VALIDITY_REFERENCE: Data > Validity
   '.uno:Validation': { exec: (c) => c.setDialog('validation'), enabled: notEditing },
+  // SID_TEXT_TO_COLUMNS: Data > Text to Columns
+  '.uno:TextToColumns': {
+    exec: (c) => { void ExecuteTextToColumns(c.view.GetViewData(), (pDlg) => c.queryTextImport(pDlg), t('calc.ti.textToColumns')).then(() => done(c)); },
+    enabled: (c) => notEditing(c) && IsTextToColumnsEnabled(c.view.GetViewData()),
+  },
   // SID_DEFINE_DBNAME, SID_SELECT_DB
   '.uno:DefineDBName': { exec: (c) => c.setDialog('definedb'), enabled: notEditing },
   '.uno:SelectDB': { exec: (c) => c.setDialog('selectdb'), enabled: (c) => notEditing(c) && !c.sh.GetDocument().GetDBCollection().getNamedDBs().empty() },

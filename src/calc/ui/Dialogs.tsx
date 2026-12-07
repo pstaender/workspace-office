@@ -2,6 +2,7 @@
 // Column Width (and their optimal variants), the sheet dialogs (Insert, Rename, Move/Copy, Tab
 // Color), Sort, Paste Special, Format Cells (Numbers, Font, Font Effects, Alignment, Borders,
 // Background), and Find & Replace as a bar over the grid; the shared ones come from the shell.
+import { TextImportDialog } from './TextImportDialog.tsx';
 import { PivotLayoutDialog, PivotSourceDialog } from './PivotDialogs.tsx';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import type { Controller } from '../controller.ts';
@@ -587,6 +588,7 @@ export function Dialogs({ c }: { c: Controller }) {
     case 'chart': return <ChartDialog c={c} />;
     case 'protectsheet': return <ProtectSheetDialog c={c} />;
     case 'protectpassword': return <ProtectPasswordDialog c={c} />;
+    case 'textimport': return <TextImportDialog c={c} />;
     case 'spelling': return <SpellingDialog c={c} />;
     case 'hyperlink': return <HyperlinkDialog c={c} url={c.linkAtCursor()?.url ?? ''} text={c.linkDialogText()} onApply={(url, text) => c.insertURL(url, text)} />;
     default: return <ShellDialogs c={c} />;

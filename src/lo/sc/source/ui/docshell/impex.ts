@@ -9,8 +9,8 @@
 // and the CSV branches of ConvertFrom / ConvertTo, as ImportCSV and ExportCSV.
 //
 // Left out: SYLK, DIF, RTF and HTML, DDE links, ExportData and the byte string variants;
-// undo (StartPaste / EndPaste only adjust row heights and repaint: the import into a range is
-// not recorded), the editable check and the replace warning box; the progress bar. Streams are
+// the replace warning box (a synchronous query; the paste can be undone), the progress bar and
+// UpdateInputHandler; StartPaste's message for a protected range is ErrorMessage. Streams are
 // UTF-16 strings (ScImportStringStream, ScExportStringStream): decoding and encoding bytes is
 // the caller's, so AsciiSave writes the text without the byte encoding passes and a BOM as
 // U+FEFF. ScDocumentImport is the document itself. Dates in lcl_PutString use the month names
@@ -21,10 +21,13 @@
 import { ScAddress, ScRange, MAXCOLCOUNT, type SCCOL, type SCROW, type SCTAB } from '../../../inc/address.ts';
 import { CELLTYPE_EDIT, CELLTYPE_FORMULA, CELLTYPE_NONE, CELLTYPE_STRING, CELLTYPE_VALUE, ScRefCellValue, type CellType } from '../../../inc/cellvalue.ts';
 import { ScSetStringParam, ScStringUtil, TextFormatPolicy } from '../../../inc/stringutil.ts';
-import { ScGlobal } from '../../../inc/global.ts';
+import { EditAction, InsertDeleteFlags, ScGlobal } from '../../../inc/global.ts';
 import type { SvxCellHorJustify } from '../../../inc/scitems.ts';
 import { ScCellFormat } from '../../core/tool/cellform.ts';
-import type { ScDocument } from '../../core/data/document.ts';
+import { ScDocument, ScDocumentMode } from '../../core/data/document.ts';
+import { ScEditableTester } from './editable.ts';
+import { ScMarkData } from '../../../inc/markdata.ts';
+import { ScUndoPaste } from '../undo/undoblk.ts';
 import { ScDocShell } from './docsh.ts';
 import { PaintPartFlags } from './docsh.ts';
 import { EditTextObject } from '../../../../editeng/source/editeng/editobj.ts';
@@ -197,6 +200,7 @@ export class ScImportExport {
   private mExportTextOptions = new ScExportTextOptions();
 
   private pExtOptions: ScAsciiOptions | null = null; // extended options
+  private pUndoDoc: ScDocument | null = null;
 
   /**
    * ScImportExport(rDoc): the whole document without Undo; ScImportExport(rDoc, rPt): insert at
@@ -264,8 +268,20 @@ export class ScImportExport {
   SetExportTextOptions(options: ScExportTextOptions): void { this.mExportTextOptions = options; }
   GetIncludeBOM(): boolean { return this.mbIncludeBOM; }
 
-  // Prepare for Undo (reduced: there is no undo of the import, see the header)
+  // Prepare for Undo
   private StartPaste(): boolean {
+    if (!this.bAll) {
+      const aTester = ScEditableTester.CreateAndTestRange(this.rDoc, this.aRange, EditAction.Unknown);
+      if (!aTester.IsEditable()) {
+        this.pDocSh?.ErrorMessage(aTester.GetMessageId());
+        return false;
+      }
+    }
+    if (this.bUndo && this.pDocSh && this.rDoc.IsUndoEnabled()) {
+      this.pUndoDoc = new ScDocument(ScDocumentMode.SCDOCMODE_UNDO);
+      this.pUndoDoc.InitUndo(this.rDoc, this.aRange.aStart.Tab(), this.aRange.aEnd.Tab());
+      this.rDoc.CopyToDocument(this.aRange, InsertDeleteFlags.ALL | InsertDeleteFlags.NOCAPTIONS, false, this.pUndoDoc);
+    }
     return true;
   }
 
@@ -273,6 +289,15 @@ export class ScImportExport {
   private EndPaste(bAutoRowHeight = true): void {
     const bHeight = bAutoRowHeight && this.pDocSh !== null && this.pDocSh.AdjustRowHeight(this.aRange.aStart.Row(), this.aRange.aEnd.Row(), this.aRange.aStart.Tab());
 
+    if (this.pUndoDoc && this.rDoc.IsUndoEnabled() && this.pDocSh) {
+      const pRedoDoc = new ScDocument(ScDocumentMode.SCDOCMODE_UNDO);
+      pRedoDoc.InitUndo(this.rDoc, this.aRange.aStart.Tab(), this.aRange.aEnd.Tab());
+      this.rDoc.CopyToDocument(this.aRange, InsertDeleteFlags.ALL | InsertDeleteFlags.NOCAPTIONS, false, pRedoDoc);
+      const aDestMark = new ScMarkData(pRedoDoc.GetSheetLimits());
+      aDestMark.SetMarkArea(this.aRange);
+      this.pDocSh.GetUndoManager().AddUndoAction(new ScUndoPaste(this.pDocSh, [this.aRange], aDestMark, this.pUndoDoc, pRedoDoc, InsertDeleteFlags.ALL));
+    }
+    this.pUndoDoc = null;
     if (this.pDocSh) {
       if (!bHeight) this.pDocSh.PostPaint(this.aRange, PaintPartFlags.Grid);
       this.pDocSh.SetDocumentModified();

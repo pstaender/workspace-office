@@ -8,7 +8,9 @@
 // (SID_ENCRYPTIONDATA) has its package encrypted with it, as the storage SetupStorage prepares
 // does; the package is written plain first, then encrypted. Left out: alien formats, thumbnails
 // and CMIS check-in. Also SfxObjectShell::DetectCsvSeparators (for the CSV
-// filter), on a text stream.
+// filter), on a text stream, and DetectCharSet on bytes: instead of ICU's charset detector, a
+// byte order mark (UTF-8, UTF-16 LE or BE), else UTF-8 when the bytes are valid UTF-8, else
+// Windows-1252 (what ICU reports for most 8 bit Western text, as ISO-8859-1).
 import { DateTimeNow, type DateTime } from './SfxDocumentMetaData.ts';
 import type { SfxMedium } from './docfile.ts';
 import type { RevisionTag, Storage } from '../../../xmloff/source/meta/xmlversion.ts';
@@ -217,4 +219,47 @@ export function DetectCsvSeparators(stream: SvTextStream, cStringDelimiter: stri
 
   stream.Seek(nInitPos);
   return separators;
+}
+
+/** The byte order of a UTF-16 stream (SvStreamEndian). */
+export const SvStreamEndian = { BIG: 0, LITTLE: 1 } as const;
+export type SvStreamEndian = (typeof SvStreamEndian)[keyof typeof SvStreamEndian];
+
+/**
+ * SfxObjectShell::DetectCharSet: the rtl_TextEncoding of the first 4096 bytes (see the header),
+ * RTL_TEXTENCODING_DONTKNOW (0) for none; with UTF-16 (RTL_TEXTENCODING_UNICODE) its byte order.
+ */
+export function DetectCharSet(stream: Uint8Array): { eCharSet: number; endian: SvStreamEndian | null } {
+  const buffsize = 4096;
+  const bytes = stream.subarray(0, buffsize);
+  const nRead = bytes.length;
+
+  let eCharSet = 0; // RTL_TEXTENCODING_DONTKNOW
+  let endian: SvStreamEndian | null = null;
+
+  if (!nRead) return { eCharSet, endian };
+
+  if (bytes[0] === 0xEF && bytes[1] === 0xBB && bytes[2] === 0xBF) eCharSet = 76; // RTL_TEXTENCODING_UTF8
+  else if (bytes[0] === 0xFF && bytes[1] === 0xFE) {
+    eCharSet = 0xFFFF; // RTL_TEXTENCODING_UNICODE
+    endian = SvStreamEndian.LITTLE;
+  } else if (bytes[0] === 0xFE && bytes[1] === 0xFF) {
+    eCharSet = 0xFFFF;
+    endian = SvStreamEndian.BIG;
+  } else {
+    // a multi-byte sequence cut at the buffer's end is still UTF-8
+    let nEnd = nRead;
+    if (nRead === buffsize) {
+      let i = nRead - 1;
+      while (i > nRead - 4 && (bytes[i]! & 0xC0) === 0x80) i--;
+      if (bytes[i]! >= 0xC0) nEnd = i;
+    }
+    try {
+      new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, nEnd));
+      eCharSet = 76;
+    } catch {
+      eCharSet = 1; // RTL_TEXTENCODING_MS_1252
+    }
+  }
+  return { eCharSet, endian };
 }

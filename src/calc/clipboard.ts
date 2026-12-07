@@ -2,12 +2,17 @@
 // puts the selection on the system clipboard as tab-separated text and as an HTML table, and
 // keeps the clipboard document (with formulas and formats) in the page; a paste uses that
 // document while the HTML still carries its token, else reads an HTML table or text from other
-// applications cell by cell. Only native copy, cut and paste events touch the clipboard.
+// applications cell by cell. Text with more than one line goes through the Text Import dialog
+// (SC_PASTETEXT), as PasteDataFormat does for SotClipboardFormatId::STRING. Only native copy, cut
+// and paste events touch the clipboard.
 import type { ScDocument } from '@lo/sc/source/core/data/document.ts';
 import { ScAddress, ScRange } from '@lo/sc/inc/address.ts';
 import { InsertDeleteFlags } from '@lo/sc/inc/global.ts';
 import { newId } from '@shell/appcontroller.ts';
-import type { Controller } from './controller.ts';
+import { errorText, type Controller } from './controller.ts';
+import { ScImportExport, SotClipboardFormatId } from '@lo/sc/source/ui/docshell/impex.ts';
+import { ScAsciiOptions, ScImportAsciiCall } from '@lo/sc/source/ui/dbgui/asciiopt.ts';
+import { ScImportAsciiDlg } from '@lo/sc/source/ui/dbgui/scuiasciiopt.ts';
 
 /** The clipboard document of the last copy in this page, and the token its HTML carries. */
 let lastClip: { doc: ScDocument; token: string; range: ScRange; cut: boolean } | null = null;
@@ -104,8 +109,35 @@ export function pasteClipboard(c: Controller, data: DataTransfer): void {
     c.notify();
     return;
   }
-  const rows = (html && ParseHTMLTable(html)) || ParseTSV(data.getData('text/plain'));
-  pasteRows(c, rows);
+  const aTable = html ? ParseHTMLTable(html) : null;
+  if (aTable) return pasteRows(c, aTable);
+  const aText = data.getData('text/plain');
+  // Do CSV dialog if more than one line.
+  const nDelim = aText.indexOf('\n');
+  if (nDelim >= 0 && nDelim !== aText.length - 1) {
+    void pasteTextImport(c, aText);
+    return;
+  }
+  pasteRows(c, ParseTSV(aText));
+}
+
+/** PasteDataFormat for text with more than one line: the Text Import dialog, then the text imported at the cursor. */
+export async function pasteTextImport(c: Controller, aText: string): Promise<void> {
+  const pDlg = new ScImportAsciiDlg('', aText, ScImportAsciiCall.SC_PASTETEXT);
+  if (!(await c.queryTextImport(pDlg))) return;
+  const aOptions = new ScAsciiOptions();
+  pDlg.GetOptions(aOptions);
+  pDlg.SaveParameters();
+  const v = c.view.GetViewData();
+  const pObj = new ScImportExport(c.sh.GetDocument(), new ScAddress(v.GetCurX(), v.GetCurY(), v.GetTabNo()), c.sh);
+  pObj.SetOverwriting(true);
+  pObj.SetExtOptions(aOptions);
+  pObj.ImportString(aText, SotClipboardFormatId.STRING);
+  const e = c.sh.GetLastError();
+  if (e) { c.setMessage(errorText(e)); c.sh.ClearLastError(); }
+  else c.view.MarkRange(pObj.GetRange(), false);
+  c.copySource = null;
+  c.notify();
 }
 
 /** The pasted text's cells entered from the cursor (as Calc's text import of the clipboard does), with one undo step. */

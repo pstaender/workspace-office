@@ -70,6 +70,22 @@ export function LabelToTextEncoding(aLabel: string): number {
   if (s === 'utf-16' || s === 'utf-16be') return RTL_TEXTENCODING_UNICODE;
   return aTextEncodings.find(([, l]) => l === s)?.[0] ?? RTL_TEXTENCODING_DONTKNOW;
 }
+/** Not upstream: the rtl_TextEncodings with a label TextDecoder knows (for the dialog's list), each once. */
+export function GetTextEncodings(): number[] {
+  const aSeen = new Set<number>();
+  const aRet: number[] = [];
+  for (const [n, l] of aTextEncodings) {
+    if (aSeen.has(n)) continue;
+    aSeen.add(n);
+    try {
+      new TextDecoder(l);
+      aRet.push(n);
+    } catch {
+      // not supported by the browser
+    }
+  }
+  return aRet;
+}
 /** osl_getThreadTextEncoding(): UTF-8 in the browser. */
 const osl_getThreadTextEncoding = (): number => RTL_TEXTENCODING_UTF8;
 
@@ -138,6 +154,11 @@ const aLanguageTags: Readonly<Record<number, string>> = {
 /** The BCP 47 tag of a LanguageType; LANGUAGE_SYSTEM (and unknown ones) are en-US. */
 export function LanguageTypeToTag(eLang: number): string {
   return aLanguageTags[eLang] ?? 'en-US';
+}
+/** Not upstream: the LanguageTypes of the table (for the dialog's list), one per tag. */
+export function GetLanguageTypes(): number[] {
+  const aSeen = new Set<string>();
+  return Object.entries(aLanguageTags).filter(([, v]) => !aSeen.has(v) && !!aSeen.add(v)).map(([k]) => Number(k));
 }
 /** The LanguageType of a BCP 47 tag ('' is LANGUAGE_SYSTEM, unknown ones LANGUAGE_DONTKNOW). */
 export function TagToLanguageType(aTag: string): number {
