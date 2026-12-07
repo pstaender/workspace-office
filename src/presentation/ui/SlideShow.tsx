@@ -2,7 +2,7 @@
 // fitted into the screen on black, in full screen where the browser allows it. Space, Enter,
 // Right, Down, Page Down, N and a click go on; Left, Up, Page Up, Backspace and P go back; Home
 // and End go to the first and last slide; Escape and - end the show. After the last slide a black
-// screen says so ("Click to exit presentation...").
+// screen says so ("Click to exit presentation..."). Slides and that screen are painted on a canvas.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Controller } from '../controller.ts';
 import { paintSlide } from '../render.ts';
@@ -35,16 +35,30 @@ export function SlideShow({ c, version }: { c: Controller; version: number }) {
 
   useLayoutEffect(() => {
     const cv = canvas.current;
-    if (!cv || s.bEnd) return;
+    if (!cv) return;
+    const dpr = window.devicePixelRatio || 1;
+    const size2 = (w: number, h: number) => {
+      cv.width = Math.round(w * dpr);
+      cv.height = Math.round(h * dpr);
+      cv.style.width = `${w}px`;
+      cv.style.height = `${h}px`;
+      return cv.getContext('2d')!;
+    };
+    if (s.bEnd) {
+      // the end screen: black, the message at its top left
+      const ctx = size2(size.w, size.h);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(0, 0, size.w, size.h);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '16px system-ui, sans-serif';
+      ctx.textBaseline = 'top';
+      ctx.fillText(SdResId(STR_PRES_SOFTEND), 12, 12);
+      return;
+    }
     const p = c.slide(s.nPage);
     const scale = Math.min(size.w / p.GetWidth(), size.h / p.GetHeight());
-    const w = Math.floor(p.GetWidth() * scale), h = Math.floor(p.GetHeight() * scale);
-    const dpr = window.devicePixelRatio || 1;
-    cv.width = Math.round(w * dpr);
-    cv.height = Math.round(h * dpr);
-    cv.style.width = `${w}px`;
-    cv.style.height = `${h}px`;
-    const ctx = cv.getContext('2d')!;
+    const ctx = size2(Math.floor(p.GetWidth() * scale), Math.floor(p.GetHeight() * scale));
     ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0);
     paintSlide(ctx, c.measurer, c.doc, p, { bEditView: false });
   }, [s.nPage, s.bEnd, size, version, c]);
@@ -64,7 +78,9 @@ export function SlideShow({ c, version }: { c: Controller; version: number }) {
   return (
     <div ref={wrap} className="slide-show" data-testid="slide-show" tabIndex={0} role="dialog" aria-label={t('presentation.slideShow')}
       onKeyDown={onKeyDown} onClick={() => c.showNext()} onContextMenu={(e) => { e.preventDefault(); c.showPrevious(); }}>
-      {s.bEnd ? <p className="show-end" data-testid="show-end">{SdResId(STR_PRES_SOFTEND)}</p> : <canvas ref={canvas} data-testid="show-canvas" />}
+      <canvas ref={canvas} data-testid="show-canvas" data-end={s.bEnd || undefined} />
+      {/* what the canvas shows, for a screen reader */}
+      <div className="sr-only" role="status" aria-live="polite">{s.bEnd ? SdResId(STR_PRES_SOFTEND) : t('presentation.slideOf', { n: s.nPage + 1, count: c.slideCount() })}</div>
     </div>
   );
 }

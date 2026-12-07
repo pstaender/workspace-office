@@ -1,18 +1,20 @@
 // The edit view (DrawViewShell's window): the current slide painted on a canvas, fitted into the
-// window and zoomed, and the text editor over the presentation object being edited. A click into
-// a text object starts editing it (as a click into a placeholder does in Impress); Escape or a click
-// outside ends it. The editor is an editable element with one block per paragraph; in an outline
-// Tab and Shift+Tab (and Alt+Shift+Right and Left, Promote and Demote) change the paragraphs' level.
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+// window and zoomed. A click into a text object starts editing it (as a click into a placeholder
+// does in Impress), the caret where it was clicked; Escape or a click outside ends it. The edited
+// text, its selection and caret are painted on the canvas as well (src/presentation/textedit.ts
+// holds them); the keyboard's target is a hidden text input at the caret, as in Writer, which
+// also shows what an input method composes. In an outline Tab and Shift+Tab (and Promote and
+// Demote) change the paragraphs' level.
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import { Controller } from '../controller.ts';
-import { dispatch, outlineLevel } from '../commands.ts';
+import { dispatch } from '../commands.ts';
 import { commandForKeyEvent } from '@shell/ui/registry.ts';
 import { ContextMenu } from '@shell/ui/Bars.tsx';
-import { fontStack } from '@lo/vcl/source/outdev/text.ts';
-import { hitObject, paintSlide, paragraphStyle, TEXT_LEFT_DIST, TEXT_LOWER_DIST, TEXT_RIGHT_DIST, TEXT_UPPER_DIST } from '../render.ts';
+import { isMac } from '@shell/ui/labels.ts';
+import { caretX, hitObject, indexAtX, layoutText, lineOf, paintSlide, positionAt, type TextLayout } from '../render.ts';
 import { PresObjKind } from '@lo/sd/inc/pres.ts';
-import { SdrTextVertAdjust, SvxAdjust } from '@lo/svx/source/svdraw/svdobj.ts';
-import type { OutlinerParagraph } from '@lo/editeng/source/outliner/outlobj.ts';
+import type { SdrObject } from '@lo/svx/source/svdraw/svdobj.ts';
+import type { SlideTextEdit, TextPos } from '../textedit.ts';
 import { t } from '@shell/i18n.ts';
 
 /** The slide's scale (CSS pixels per 1/100 mm) and its position in the window. */
@@ -22,10 +24,20 @@ export function slideFit(c: Controller): { scale: number; x: number; y: number }
   return { scale, x: Math.max(M, (w - p.GetWidth() * scale) / 2), y: Math.max(M, (h - p.GetHeight() * scale) / 2) };
 }
 
+/** The caret's blink interval, ms (as the system's default). */
+const BLINK_MS = 530;
+/** Clicks this close in time and place count as a double or triple click. */
+const MULTI_CLICK_MS = 500;
+
 export function SlideView({ c, version }: { c: Controller; version: number }) {
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const editor = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const status = useRef<HTMLDivElement>(null);
+  const caretOn = useRef(true);
+  const focused = useRef(false);
+  const composing = useRef(false);
+  const clicks = useRef({ n: 0, at: 0, x: 0, y: 0 });
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
@@ -36,7 +48,7 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
   }, [c]);
 
   useEffect(() => {
-    c.focusEditor = () => (editor.current ?? wrap.current)?.focus({ preventScroll: true });
+    c.focusEditor = () => (input.current ?? wrap.current)?.focus({ preventScroll: true });
     // the start-up's focusEditor may come before the first render: the view takes the focus nobody has
     if (document.activeElement === document.body) c.focusEditor();
     return () => { c.focusEditor = () => {}; };
@@ -47,122 +59,194 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
   const contentW = Math.max(c.viewSize.w, p.GetWidth() * fit.scale + 2 * Controller.VIEW_MARGIN);
   const contentH = Math.max(c.viewSize.h, p.GetHeight() * fit.scale + 2 * Controller.VIEW_MARGIN);
   const pEdited = c.editedObject();
+  const edit = c.textEdit?.edit ?? null;
 
-  // the slide painted at the device's resolution (through the ref, not state: it runs after every edit)
-  useLayoutEffect(() => {
+  /** The edited object's text laid out (relative to its frame). */
+  const layout = (o: SdrObject, e: SlideTextEdit): TextLayout => layoutText(c.measurer, c.doc, c.slide(), o, e.paras);
+
+  /** Paints the slide at the device's resolution (through the ref, not state: it runs after every edit and blink). */
+  const paint = () => {
     const cv = canvas.current;
     if (!cv) return;
+    const pg = c.slide(), f = slideFit(c);
     const dpr = window.devicePixelRatio || 1;
-    const w = Math.ceil(p.GetWidth() * fit.scale), h = Math.ceil(p.GetHeight() * fit.scale);
-    cv.width = Math.ceil(w * dpr);
-    cv.height = Math.ceil(h * dpr);
-    cv.style.width = `${w}px`;
-    cv.style.height = `${h}px`;
-    const ctx = cv.getContext('2d')!;
-    ctx.setTransform(dpr * fit.scale, 0, 0, dpr * fit.scale, 0, 0);
-    paintSlide(ctx, c.measurer, c.doc, p, { bEditView: true, pEdited });
-  });
-
-  // the edited text from the editor's blocks
-  useEffect(() => {
-    c.readEditedText = () => {
-      const el = editor.current;
-      if (!el) return null;
-      return readParagraphs(el, c.slide().GetPresObjKind(c.editedObject()) === PresObjKind.Outline);
-    };
-    outlineLevel.change = (n) => { if (editor.current) changeLevel(editor.current, n, restyle); };
-    return () => { c.readEditedText = () => null; outlineLevel.change = () => {}; };
-  });
-
-  /** Each paragraph block styled as its level is (font, indent, bullet). */
-  const restyle = () => {
-    const el = editor.current;
-    const o = c.editedObject();
-    if (!el || !o) return;
-    const eKind = c.slide().GetPresObjKind(o);
-    for (const b of blocksOf(el)) {
-      const nDepth = eKind === PresObjKind.Outline ? Number(b.dataset.depth ?? 0) : -1;
-      const st = paragraphStyle(c.doc, c.slide(), eKind, nDepth);
-      const fmt = eKind === PresObjKind.Outline ? paragraphStyle(c.doc, c.slide(), PresObjKind.Outline, 0).EE_PARA_NUMBULLET?.[Math.min(8, nDepth)] : undefined;
-      const size = (o.GetMergedItemSet().EE_CHAR_FONTHEIGHT ?? st.EE_CHAR_FONTHEIGHT ?? 635) * fit.scale;
-      b.style.fontSize = `${size}px`;
-      b.style.fontFamily = fontStack(st.EE_CHAR_FONTINFO ?? 'Liberation Sans');
-      b.style.fontWeight = st.EE_CHAR_WEIGHT ? 'bold' : 'normal';
-      b.style.fontStyle = st.EE_CHAR_ITALIC ? 'italic' : 'normal';
-      b.style.color = st.EE_CHAR_COLOR ?? '#000';
-      b.style.marginTop = `${(st.EE_PARA_ULSPACE_UPPER ?? 0) * fit.scale}px`;
-      const adjust = o.GetMergedItemSet().EE_PARA_JUST ?? st.EE_PARA_JUST ?? SvxAdjust.Left;
-      b.style.textAlign = adjust === SvxAdjust.Center ? 'center' : adjust === SvxAdjust.Right ? 'right' : 'left';
-      const bBullet = !!fmt && b.dataset.bullet !== 'off';
-      b.style.paddingLeft = fmt && !(b.dataset.bullet === 'off' && nDepth <= 0) ? `${fmt.nAbsLSpace * fit.scale}px` : '0';
-      b.dataset.mark = bBullet ? fmt.cBullet : '';
-      b.style.setProperty('--mark-left', `${fmt ? (fmt.nAbsLSpace + fmt.nFirstLineOffset) * fit.scale : 0}px`);
-      b.style.setProperty('--mark-size', `${fmt ? fmt.nBulletRelSize : 100}%`);
+    const w = Math.ceil(pg.GetWidth() * f.scale), h = Math.ceil(pg.GetHeight() * f.scale);
+    if (cv.width !== Math.ceil(w * dpr) || cv.height !== Math.ceil(h * dpr)) {
+      cv.width = Math.ceil(w * dpr);
+      cv.height = Math.ceil(h * dpr);
+      cv.style.width = `${w}px`;
+      cv.style.height = `${h}px`;
     }
+    const ctx = cv.getContext('2d')!;
+    ctx.setTransform(dpr * f.scale, 0, 0, dpr * f.scale, 0, 0);
+    const e = c.textEdit?.edit;
+    paintSlide(ctx, c.measurer, c.doc, pg, {
+      bEditView: true, pEdited: c.editedObject(),
+      edit: e ? { paras: e.paras, caret: e.caret, anchor: e.anchor, bCaret: caretOn.current && focused.current && !composing.current } : null,
+    });
   };
 
-  // the editor filled with the object's text when editing starts
+  useLayoutEffect(paint);
+
+  // the caret blinks while the text has the focus
+  useEffect(() => {
+    if (!edit) return;
+    const id = setInterval(() => { caretOn.current = !caretOn.current; paint(); }, BLINK_MS);
+    return () => clearInterval(id);
+  }, [edit]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** After a change or a move: the caret shown at once, the view and the menus updated. */
+  const moved = () => { caretOn.current = true; c.notify(); };
+
+  // the input takes the focus when an edit starts
   const editedKey = c.textEdit ? `${c.textEdit.nPage}/${c.textEdit.nObj}` : '';
   useLayoutEffect(() => {
-    const el = editor.current;
-    const o = c.editedObject();
-    if (!el || !o) return;
-    const opo = o.GetOutlinerParaObject();
-    // an empty placeholder starts empty: its prompt goes (as Impress's does)
-    const paras = o.IsEmptyPresObj() || !opo ? [{ aText: '', nDepth: 0 }] : opo.GetParagraphs();
-    el.replaceChildren(...paras.map((pa) => {
-      const d = document.createElement('div');
-      d.dataset.depth = String(Math.max(0, pa.nDepth));
-      if (pa.bBulletState === false) d.dataset.bullet = 'off';
-      if (pa.aText) d.textContent = pa.aText; else d.appendChild(document.createElement('br'));
-      return d;
-    }));
-    restyle();
-    el.focus({ preventScroll: true });
-    // the caret at the end of the text
-    const sel = window.getSelection();
-    sel?.selectAllChildren(el);
-    sel?.collapseToEnd();
-  }, [editedKey]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (editedKey) input.current?.focus({ preventScroll: true });
+  }, [editedKey]);
 
-  useLayoutEffect(() => { restyle(); }, [fit.scale, version]); // eslint-disable-line react-hooks/exhaustive-deps
+  // what the caret is in, for a screen reader: the paragraph, or the selection
+  useEffect(() => {
+    const el = status.current;
+    if (!el) return;
+    const msg = !edit ? '' : edit.hasSelection() ? `${t('presentation.selected')} ${edit.selectedText()}` : edit.paras[edit.caret.nPara]?.aText || t('presentation.blank');
+    if (el.textContent !== msg) el.textContent = msg;
+  });
 
+  /** A point of the window as a point of the slide (1/100 mm). */
   const toSlide = (e: { clientX: number; clientY: number }) => {
     const r = canvas.current!.getBoundingClientRect();
     return { x: (e.clientX - r.left) / fit.scale, y: (e.clientY - r.top) / fit.scale };
   };
 
-  const onMouseDown = (e: React.MouseEvent) => {
+  /** The text position at a point of the window, in the edited object. */
+  const positionAtPoint = (o: SdrObject, e: SlideTextEdit, pt: { clientX: number; clientY: number }): TextPos => {
+    const { x, y } = toSlide(pt);
+    const r = o.GetLogicRect();
+    return positionAt(c.measurer, layout(o, e), e.paras, x - r.Left(), y - r.Top());
+  };
+
+  const onMouseDown = (e: ReactMouseEvent) => {
     if (e.button !== 0) return;
-    if (editor.current?.contains(e.target as Node)) return;
+    // the scroll bars are inside the view's box but outside its client area
+    const w = wrap.current!, wr = w.getBoundingClientRect();
+    if (e.clientX - wr.left >= w.clientWidth || e.clientY - wr.top >= w.clientHeight) return;
+    e.preventDefault();
+    const now = performance.now(), k = clicks.current;
+    k.n = k.n > 0 && now - k.at < MULTI_CLICK_MS && Math.abs(e.clientX - k.x) < 4 && Math.abs(e.clientY - k.y) < 4 ? k.n + 1 : 1;
+    k.at = now; k.x = e.clientX; k.y = e.clientY;
     const { x, y } = toSlide(e);
     const o = hitObject(c.slide(), x, y);
-    if (o && o === pEdited) return;
-    e.preventDefault();
-    if (o) c.beginTextEdit(o);
-    else { c.endTextEdit(); wrap.current?.focus({ preventScroll: true }); }
+    if (!o) { c.endTextEdit(); wrap.current?.focus({ preventScroll: true }); return; }
+    const bSame = o === c.editedObject();
+    if (!bSame) c.beginTextEdit(o);
+    const te = c.textEdit?.edit;
+    if (!te) return;
+    input.current?.focus({ preventScroll: true });
+    const pos = positionAtPoint(o, te, e);
+    if (k.n === 2) te.selectWord(pos);
+    else if (k.n >= 3) te.selectParagraph(pos.nPara);
+    else te.setCaret(pos, e.shiftKey && bSame);
+    moved();
+    // dragging selects
+    if (k.n > 1) return;
+    const onMove = (ev: MouseEvent) => {
+      const cur = c.textEdit?.edit;
+      if (!cur || c.editedObject() !== o) return;
+      cur.setCaret(positionAtPoint(o, cur, ev), true);
+      moved();
+    };
+    const onUp = () => { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  /** The keys of the text edit (OutlinerView::PostKeyEvent): typing comes through the input. */
+  const onEditKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    e.stopPropagation();
+    // a key between two clicks makes them two single clicks
+    clicks.current.n = 0;
+    if (composing.current || e.nativeEvent.isComposing) return;
+    const te = c.textEdit?.edit;
+    const o = c.editedObject();
+    if (!te || !o) return;
+    const mod = isMac ? e.metaKey : e.ctrlKey;
+    const wordMod = isMac ? e.altKey : e.ctrlKey;
+    const ext = e.shiftKey;
+    /** A position on the line above (-1) or below (+1) the caret's, keeping to its x. */
+    const vertical = (nDir: number): TextPos => {
+      const lay = layout(o, te);
+      const l = lineOf(lay, te.caret);
+      const i = l ? lay.lines.indexOf(l) : -1;
+      const x = te.preferredX ?? (l ? caretX(c.measurer, l, te.caret.nIndex, te.paras[l.nPara]!.aText) : 0);
+      te.preferredX = x;
+      const to = lay.lines[i + nDir];
+      if (!to) return nDir < 0 ? { nPara: 0, nIndex: 0 } : te.end();
+      return { nPara: to.nPara, nIndex: indexAtX(c.measurer, to, x, te.paras[to.nPara]!.aText) };
+    };
+    /** The start or end of the caret's line (at a wrap, the end is before the space it breaks at). */
+    const lineEdge = (bEnd: boolean): TextPos => {
+      const l = lineOf(layout(o, te), te.caret);
+      if (!l) return te.caret;
+      if (!bEnd) return { nPara: l.nPara, nIndex: l.nStart };
+      const bLast = l.nEnd >= te.paras[l.nPara]!.aText.length;
+      return { nPara: l.nPara, nIndex: bLast ? l.nEnd : Math.max(l.nStart, l.nEnd - 1) };
+    };
+    const go = (to: TextPos, bKeepX = false) => { te.setCaret(to, ext, bKeepX); };
+    let handled = true;
+    switch (e.key) {
+      case 'Escape': c.endTextEdit(); wrap.current?.focus({ preventScroll: true }); e.preventDefault(); return;
+      case 'ArrowLeft':
+        if (isMac && e.metaKey) go(lineEdge(false));
+        else if (wordMod) go(te.prevWord());
+        else if (te.hasSelection() && !ext) go(te.selection()[0]);
+        else go(te.left());
+        break;
+      case 'ArrowRight':
+        if (isMac && e.metaKey) go(lineEdge(true));
+        else if (wordMod) go(te.nextWord());
+        else if (te.hasSelection() && !ext) go(te.selection()[1]);
+        else go(te.right());
+        break;
+      case 'ArrowUp': if (isMac && e.metaKey) go({ nPara: 0, nIndex: 0 }); else go(vertical(-1), true); break;
+      case 'ArrowDown': if (isMac && e.metaKey) go(te.end()); else go(vertical(1), true); break;
+      case 'Home': if (mod) go({ nPara: 0, nIndex: 0 }); else go(lineEdge(false)); break;
+      case 'End': if (mod) go(te.end()); else go(lineEdge(true)); break;
+      case 'Backspace': if (e.altKey && !isMac) { handled = false; break; } te.deleteBackward(wordMod); break;
+      case 'Delete': te.deleteForward(wordMod); break;
+      case 'Enter': if (mod || e.altKey) { handled = false; break; } te.insertParagraph(); break;
+      case 'Tab':
+        if (mod || e.altKey) { handled = false; break; }
+        if (te.bOutline) te.changeLevel(e.shiftKey ? -1 : 1);
+        else if (!e.shiftKey) te.insertText('\t');
+        break;
+      default: handled = false;
+    }
+    if (handled) { e.preventDefault(); moved(); return; }
+    if (mod && !e.altKey && !e.shiftKey && e.code === 'KeyA') { e.preventDefault(); te.selectAll(); moved(); return; }
+    // the clipboard keys stay native: the input's copy, cut and paste events do them
+    if (mod && !e.altKey && ['KeyC', 'KeyX', 'KeyV'].includes(e.code)) return;
+    // other keys with a modifier run their commands (Undo and Redo the edit's own)
+    if (e.ctrlKey || e.metaKey || e.altKey || /^F\d+$/.test(e.key)) {
+      const cmd = commandForKeyEvent(e.nativeEvent, c)?.cmd;
+      if (cmd && dispatch(c, cmd)) e.preventDefault();
+      else if (cmd === '.uno:Save') e.preventDefault();
+    }
+  };
+
+  /** What was typed into the input goes into the text (after a composition ends). */
+  const commitInput = () => {
+    const el = input.current;
+    if (!el || composing.current || !el.value) return;
+    const text = el.value;
+    el.value = '';
+    c.textEdit?.edit.insertText(text);
+    moved();
   };
 
   const onKeyDown = (e: ReactKeyboardEvent) => {
-    if (c.dialog) return;
+    clicks.current.n = 0;
+    if (c.dialog || c.textEdit) return;
     const mod = e.ctrlKey || e.metaKey;
-    if (c.textEdit) {
-      if (e.key === 'Escape') { e.preventDefault(); c.endTextEdit(); wrap.current?.focus({ preventScroll: true }); return; }
-      const bOutline = c.slide().GetPresObjKind(pEdited) === PresObjKind.Outline;
-      if (e.key === 'Tab' && !mod && !e.altKey && bOutline) {
-        e.preventDefault();
-        changeLevel(editor.current!, e.shiftKey ? -1 : 1, restyle);
-        return;
-      }
-      // clipboard keys stay native; other commands with a modifier run (Undo ends the edit first)
-      if (mod && !e.altKey && ['KeyC', 'KeyX', 'KeyV', 'KeyA'].includes(e.code)) return;
-      if (mod || e.altKey || /^F\d+$/.test(e.key)) {
-        const cmd = commandForKeyEvent(e.nativeEvent, c)?.cmd;
-        if (cmd === '.uno:Undo' || cmd === '.uno:Redo') return; // the editor's own undo while editing
-        if (cmd && dispatch(c, cmd)) e.preventDefault();
-      }
-      return;
-    }
     // Enter or F2 edits the slide's first text object (the title)
     if ((e.key === 'Enter' || e.key === 'F2') && !mod && !e.altKey) {
       const o = [...c.slide()].find((x) => x.IsTextObj());
@@ -179,71 +263,53 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
     else if (cmd === '.uno:Save') e.preventDefault();
   };
 
-  // the editor over the edited object
-  let editorBox: React.CSSProperties | null = null;
-  if (pEdited) {
+  // the input at the caret, so that an input method's window opens there
+  let inputBox: React.CSSProperties | null = null;
+  if (pEdited && edit) {
     const r = pEdited.GetLogicRect();
-    const st = paragraphStyle(c.doc, c.slide(), c.slide().GetPresObjKind(pEdited), 0);
-    const eV = pEdited.GetMergedItemSet().SDRATTR_TEXT_VERTADJUST ?? st.SDRATTR_TEXT_VERTADJUST ?? SdrTextVertAdjust.SDRTEXTVERTADJUST_TOP;
-    editorBox = {
-      left: fit.x + r.Left() * fit.scale, top: fit.y + r.Top() * fit.scale,
-      width: r.GetWidth() * fit.scale, minHeight: r.GetHeight() * fit.scale,
-      padding: `${TEXT_UPPER_DIST * fit.scale}px ${TEXT_RIGHT_DIST * fit.scale}px ${TEXT_LOWER_DIST * fit.scale}px ${TEXT_LEFT_DIST * fit.scale}px`,
-      justifyContent: eV === SdrTextVertAdjust.SDRTEXTVERTADJUST_CENTER ? 'center' : eV === SdrTextVertAdjust.SDRTEXTVERTADJUST_BOTTOM ? 'flex-end' : 'flex-start',
+    const l = lineOf(layout(pEdited, edit), edit.caret);
+    const x = l ? caretX(c.measurer, l, edit.caret.nIndex, edit.paras[l.nPara]!.aText) : 0;
+    const size = l ? l.font.size * fit.scale : 16;
+    inputBox = {
+      left: fit.x + (r.Left() + x) * fit.scale,
+      top: fit.y + (r.Top() + (l ? l.y - l.ascent : 0)) * fit.scale,
+      height: l ? (l.ascent + l.descent) * fit.scale : 20,
+      fontSize: `${size}px`,
+      fontFamily: l?.font.family,
     };
   }
 
+  const kind = pEdited ? c.slide().GetPresObjKind(pEdited) : null;
   return (
     <div ref={wrap} className="slide-view" tabIndex={0} role="application" aria-label={t('presentation.slideView', { n: c.curPage + 1 })}
       data-testid="slide-view" onKeyDown={onKeyDown} onMouseDown={onMouseDown}
       onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY }); }}>
       <div className="slide-scroll" style={{ width: contentW, height: contentH }}>
         <canvas ref={canvas} className="slide-canvas" data-testid="slide-canvas" style={{ left: fit.x, top: fit.y }} />
-        {editorBox && (
-          <div ref={editor} className="text-editor" contentEditable suppressContentEditableWarning spellCheck
-            data-testid="text-editor" role="textbox" aria-multiline="true" style={editorBox}
-            onInput={restyle} onPaste={(e) => { e.preventDefault(); document.execCommand('insertText', false, e.clipboardData.getData('text/plain')); }} />
+        {inputBox && (
+          <textarea ref={input} className="text-input" data-testid="text-editor" style={inputBox}
+            aria-label={kind === PresObjKind.Title ? t('presentation.editTitle') : kind === PresObjKind.Outline ? t('presentation.editOutline') : t('presentation.editText')}
+            autoCapitalize="off" autoComplete="off" autoCorrect="off" spellCheck={false}
+            onKeyDown={onEditKeyDown}
+            onInput={commitInput}
+            onFocus={() => { focused.current = true; caretOn.current = true; paint(); }}
+            onBlur={() => { focused.current = false; paint(); }}
+            onCompositionStart={() => { composing.current = true; input.current!.classList.add('composing'); paint(); }}
+            onCompositionEnd={() => { composing.current = false; input.current!.classList.remove('composing'); commitInput(); }}
+            onCopy={(e) => { e.preventDefault(); const te = c.textEdit?.edit; if (te?.hasSelection()) e.clipboardData.setData('text/plain', te.selectedText()); }}
+            onCut={(e) => {
+              e.preventDefault();
+              const te = c.textEdit?.edit;
+              if (!te?.hasSelection()) return;
+              e.clipboardData.setData('text/plain', te.selectedText());
+              te.deleteBackward();
+              moved();
+            }}
+            onPaste={(e) => { e.preventDefault(); c.textEdit?.edit.insertText(e.clipboardData.getData('text/plain')); moved(); }} />
         )}
       </div>
+      <div ref={status} className="sr-only" role="status" aria-live="polite" aria-atomic />
       {menu && <ContextMenu c={c} name="page" x={menu.x} y={menu.y} close={() => setMenu(null)} />}
     </div>
   );
-}
-
-/** The editor's paragraph blocks (a stray text node is wrapped into one). */
-function blocksOf(el: HTMLElement): HTMLElement[] {
-  for (const n of [...el.childNodes]) {
-    if (n.nodeType === Node.TEXT_NODE || (n instanceof HTMLElement && n.tagName !== 'DIV' && n.tagName !== 'P')) {
-      const d = document.createElement('div');
-      d.dataset.depth = '0';
-      el.replaceChild(d, n);
-      d.appendChild(n);
-    }
-  }
-  return [...el.children] as HTMLElement[];
-}
-
-/** The paragraphs of the editor: each block's text and level. */
-function readParagraphs(el: HTMLElement, bOutline: boolean): OutlinerParagraph[] {
-  return blocksOf(el).map((b) => {
-    const aText = (b.innerText ?? b.textContent ?? '').replace(/\n$/, '').replace(/\n/g, ' ');
-    if (!bOutline) return { aText, nDepth: -1 };
-    const nDepth = Number(b.dataset.depth ?? 0);
-    return b.dataset.bullet === 'off' ? { aText, nDepth, bBulletState: false } : { aText, nDepth };
-  });
-}
-
-/** Promote (-1) or demote (+1) the paragraphs of the selection, between the first and the ninth level. */
-function changeLevel(el: HTMLElement, nDelta: number, restyle: () => void): void {
-  const sel = window.getSelection();
-  const blocks = blocksOf(el);
-  const range = sel && sel.rangeCount ? sel.getRangeAt(0) : null;
-  const hit = range ? blocks.filter((b) => range.intersectsNode(b)) : [];
-  for (const b of hit.length ? hit : blocks.slice(-1)) {
-    const n = Math.min(8, Math.max(0, Number(b.dataset.depth ?? 0) + nDelta));
-    b.dataset.depth = String(n);
-    // a level changed gets its bullet (OutlineView switches the bullet on with the level)
-    delete b.dataset.bullet;
-  }
-  restyle();
 }
