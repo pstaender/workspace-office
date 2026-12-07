@@ -7,7 +7,7 @@
 // paragraphs, or the text the caller writes) and a line (cxnSp). Line ends, gradients and text
 // formatting are not written.
 import { escapeXml } from '../../../xmloff/source/core/xmlparse.ts';
-import { SdrObjKind, type SdrObject } from '../../../svx/source/svdraw/svdobj.ts';
+import { SdrObjKind, SdrTextVertAdjust, type SdrObject } from '../../../svx/source/svdraw/svdobj.ts';
 import { GetCustomShapeContent, GetOOXMLPresetGeometry } from '../../../svx/source/customshapes/EnhancedCustomShapeGeometry.ts';
 import { WriteCustGeom } from '../drawingml/customshapegeometry.ts';
 import { ShapePaths } from '../../../svx/source/sdr/primitive2d/sdrcustomshapeprimitive2d.ts';
@@ -30,6 +30,12 @@ export interface ShapeExportContext {
   /** The attributes of sp, pic and cxnSp (Calc's macro=""). */
   attrs?: (kind: 'sp' | 'pic' | 'cxnSp') => string;
 }
+
+/** A text frame's anchor (its SDRATTR_TEXT_VERTADJUST) as bodyPr's attribute; top is the default. */
+const anchorOf = (pObj: SdrObject): string => {
+  const e = pObj.GetMergedItemSet().SDRATTR_TEXT_VERTADJUST;
+  return e === SdrTextVertAdjust.SDRTEXTVERTADJUST_CENTER ? ' anchor="ctr"' : e === SdrTextVertAdjust.SDRTEXTVERTADJUST_BOTTOM ? ' anchor="b"' : '';
+};
 
 /** The cNvPr of an object: its id, name, description, title and hidden state. */
 export function WriteNonVisualDrawingProperties(ns: string, pObj: SdrObject, nId: number, sDefaultName: string): string {
@@ -57,12 +63,11 @@ export function WriteShape(rCxt: ShapeExportContext, pObj: SdrObject, nId: numbe
   const nvNv = ns === 'p' ? '<p:nvPr/>' : '';
   const r = pObj.GetLogicRect();
   const w = r.GetWidth(), h = r.GetHeight();
-  const cx = aSnap.Left() + aSnap.GetWidth() / 2, cy = aSnap.Top() + aSnap.GetHeight() / 2;
   const body = (rCxt.text ?? ((p: SdrObject) => (p.maText ? p.maText.split('\n').map((l) => `<a:p><a:pPr algn="ctr"/>${l ? `<a:r><a:t>${escapeXml(l)}</a:t></a:r>` : ''}</a:p>`).join('') : '')))(pObj);
   if (bTextFrame) {
     // WriteTextShape: a text box growing with its text
     return `<${ns}:sp${at('sp')}><${ns}:nvSpPr>${cNvPr}<${ns}:cNvSpPr txBox="1"/>${nvNv}</${ns}:nvSpPr><${ns}:spPr><a:xfrm><a:off x="${emu(r.Left())}" y="${emu(r.Top())}"/><a:ext cx="${emu(w)}" cy="${emu(h)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></${ns}:spPr>`
-      + `<${ns}:txBody><a:bodyPr wrap="square" rtlCol="0"><a:spAutoFit/></a:bodyPr><a:lstStyle/>${body || '<a:p><a:endParaRPr lang="en-US"/></a:p>'}</${ns}:txBody></${ns}:sp>`;
+      + `<${ns}:txBody><a:bodyPr wrap="square" rtlCol="0"${anchorOf(pObj)}>${pObj.GetMergedItemSet().SDRATTR_TEXT_AUTOGROWHEIGHT === false ? '<a:noAutofit/>' : '<a:spAutoFit/>'}</a:bodyPr><a:lstStyle/>${body || '<a:p><a:endParaRPr lang="en-US"/></a:p>'}</${ns}:txBody></${ns}:sp>`;
   }
   const bLine = sh!.m_sType === 'line';
   const prst = bLine ? 'line' : GetOOXMLPresetGeometry(sh!.m_sType);
@@ -76,7 +81,7 @@ export function WriteShape(rCxt: ShapeExportContext, pObj: SdrObject, nId: numbe
   const geomXml = own ? WriteCustGeom(ShapePaths(sh!, emu(w), emu(h)), emu(w), emu(h)) : `<a:prstGeom prst="${prst}"><a:avLst>${av}</a:avLst></a:prstGeom>`;
   const anchor = sh!.m_eTextVertAdjust === 'top' ? 't' : sh!.m_eTextVertAdjust === 'bottom' ? 'b' : 'ctr';
   const text = body ? `<${ns}:txBody><a:bodyPr vertOverflow="clip" wrap="square" anchor="${anchor}"/><a:lstStyle/>${body}</${ns}:txBody>` : '';
-  const xfrm = `<a:xfrm${xf}><a:off x="${emu(cx - w / 2)}" y="${emu(cy - h / 2)}"/><a:ext cx="${emu(w)}" cy="${emu(h)}"/></a:xfrm>`;
+  const xfrm = `<a:xfrm${xf}><a:off x="${emu(r.Left())}" y="${emu(r.Top())}"/><a:ext cx="${emu(w)}" cy="${emu(h)}"/></a:xfrm>`;
   return bLine
     ? `<${ns}:cxnSp${at('cxnSp')}><${ns}:nvCxnSpPr>${cNvPr}<${ns}:cNvCxnSpPr/>${nvNv}</${ns}:nvCxnSpPr><${ns}:spPr>${xfrm}${geomXml}${lnXml}</${ns}:spPr></${ns}:cxnSp>`
     : `<${ns}:sp${at('sp')}><${ns}:nvSpPr>${cNvPr}<${ns}:cNvSpPr/>${nvNv}</${ns}:nvSpPr><${ns}:spPr>${xfrm}${geomXml}${fill}${lnXml}</${ns}:spPr>${text}</${ns}:sp>`;

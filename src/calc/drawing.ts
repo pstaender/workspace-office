@@ -1,8 +1,8 @@
 // Calc's drawing objects in the web shell: the decoded images the grid paints, Insert > Image
 // (FuInsertGraphic with lcl_InsertGraphic), drawing a shape with the mouse (FuConstRectangle,
 // FuConstCustomShape) and the shape's defaults (the drawing layer's default style).
-import { GetPrefSize, ImportBitmap } from '@lo/vcl/source/graphic/Manager.ts';
-import { graphicMime, IMAGE_ACCEPT } from '@shell/graphics.ts';
+import { GetPrefSize } from '@lo/vcl/source/graphic/Manager.ts';
+import { graphicImage as sharedGraphicImage, graphicMime, IMAGE_ACCEPT } from '@shell/graphics.ts';
 import { t } from '@shell/i18n.ts';
 import { Point, Rectangle } from '@lo/tools/source/generic/gen.ts';
 import { SdrObject, SdrObjKind, type SdrGraphic } from '@lo/svx/source/svdraw/svdobj.ts';
@@ -10,20 +10,9 @@ import { COL_DEFAULT_SHAPE_FILLING, COL_DEFAULT_SHAPE_STROKE } from '@lo/sw/inc/
 import { ScDrawLayer, convertTwipToMm100 } from '@lo/sc/source/core/data/drwlayer.ts';
 import type { Controller } from './controller.ts';
 
-/** Decoded images by graphic (a graphic's bytes are never changed, only replaced). */
-const images = new WeakMap<SdrGraphic, ImageBitmap | 'pending' | 'failed'>();
-
 /** The decoded image of a graphic, or null while it decodes (repainting when it is ready). */
 export function graphicImage(c: Controller, g: SdrGraphic): ImageBitmap | null {
-  const d = images.get(g);
-  if (d === undefined) {
-    images.set(g, 'pending');
-    ImportBitmap(g.maData, g.maMimeType)
-      .then((b) => { images.set(g, b); c.onRepaint(); })
-      .catch(() => images.set(g, 'failed'));
-    return null;
-  }
-  return typeof d === 'string' ? null : d;
+  return sharedGraphicImage(g, () => c.onRepaint());
 }
 
 /** Insert > Image: picks an image file to insert at the cursor. */

@@ -11,12 +11,15 @@
 // slides (ImplWriteSlide: hidden slides, their placeholders through WritePlaceholderShape with
 // the text, its outline levels and bullets and the presentation styles' formatting written on
 // every paragraph and run) and the notes slides (ImplWriteNotes), and presProps.xml.
-// Reduced: the model has one master page and presentation objects only, so there are no
-// equivalent masters, backgrounds, other shapes, transitions, animations, comments, custom shows,
+// The slides' drawing objects (pictures with their media in ppt/media, shapes, lines and text
+// boxes with their paragraphs' alignment and anchor) go through oox's ShapeExport (shapes.ts).
+// Reduced: the model has one master page, so there are no
+// equivalent masters, backgrounds, groups, transitions, animations, comments, custom shows,
 // embedded fonts, VBA or modify verifier to write; the theme is the "LibreOffice" colour set with
 // the title's and outline's fonts; a placeholder's fill and line are none; footer, date and slide
 // number placeholders are not written on slides (the model has no header and footer settings).
 import { escapeXml } from '../../../../xmloff/source/core/xmlparse.ts';
+import { MIME_BY_EXT } from '../../../../xmloff/source/core/xmluconv.ts';
 import { writeZip, type ZipEntry } from '../../../../package/source/zipapi/zip.ts';
 import { writeAppProperties, writeCoreProperties, writeCustomProperties } from '../../../../oox/source/core/xmlfilterbase.ts';
 import {
@@ -26,6 +29,7 @@ import {
 import { LIBREOFFICE_COLOR_SET, THEME_CONTENT_TYPE, ThemeExport_write } from '../../../../oox/source/export/ThemeExport.ts';
 import { GetGeneratorString } from '../../../../unotools/source/config/docinfohelper.ts';
 import { SdrTextVertAdjust, SvxAdjust, type SdrObject } from '../../../../svx/source/svdraw/svdobj.ts';
+import { WriteShape as WriteDrawingShape, type ShapeExportMedia } from '../../../../oox/source/export/shapes.ts';
 import type { OutlinerParagraph } from '../../../../editeng/source/outliner/outlobj.ts';
 import { AutoLayout } from '../../../../include/xmloff/autolayout.ts';
 import { PageKind, PresObjKind } from '../../../inc/pres.ts';
@@ -177,6 +181,10 @@ class PowerPointExport {
   /** mLayoutInfo's file ids, by AutoLayout. */
   private readonly mLayoutInfo = new Map<AutoLayout, number>();
   private mbCreateNotes = false;
+  /** The part whose shape tree is written (the relations of its pictures go there). */
+  private mpCurFS: Fragment | null = null;
+  /** The pictures written to ppt/media (by their bytes, shared between slides), and their extensions. */
+  private readonly maMedia = new Map<Uint8Array, { sPath: string; aExt: string }>();
 
   private readonly mpDocShell: DrawDocShell;
   private readonly mbExportTemplate: boolean;
@@ -332,11 +340,39 @@ class PowerPointExport {
     return s;
   }
 
-  /** PowerPointShapeExport::WriteTextShape for the presentation objects of a page. */
+  /** ShapeExport::WriteShape for a drawing object of a slide, its pictures related to the slide's part. */
+  private WriteDrawingObject(pObj: SdrObject): string {
+    const pFS = this.mpCurFS;
+    if (!pFS) return '';
+    const nId = ++this.mnShapeIdMax;
+    const sV = pObj.GetMergedItemSet().SDRATTR_TEXT_VERTADJUST;
+    // the shape's text anchor is its items' (as the ODF filter writes it)
+    let pOut = pObj;
+    if (pObj.mpShape && sV !== undefined) {
+      pOut = pObj.CloneSdrObject();
+      pOut.mpShape = { ...pObj.mpShape, m_eTextVertAdjust: sV === SdrTextVertAdjust.SDRTEXTVERTADJUST_CENTER ? 'center' : sV === SdrTextVertAdjust.SDRTEXTVERTADJUST_BOTTOM ? 'bottom' : 'top' };
+    }
+    const algn = (e: SvxAdjust | undefined) => (e === SvxAdjust.Center ? 'ctr' : e === SvxAdjust.Right ? 'r' : e === SvxAdjust.Block ? 'just' : e === SvxAdjust.Left ? 'l' : undefined);
+    return WriteDrawingShape({
+      ns: 'p',
+      media: (m: ShapeExportMedia) => {
+        let r = this.maMedia.get(m.aData);
+        if (!r) { r = { sPath: `media/image${this.maMedia.size + 1}.${m.aExt}`, aExt: m.aExt }; this.maMedia.set(m.aData, r); }
+        return pFS.addRelation(`${NS_REL}/image`, `../${r.sPath}`);
+      },
+      text: (o) => {
+        const a = algn(o.GetMergedItemSet().EE_PARA_JUST);
+        const pPr = a ? `<a:pPr algn="${a}"/>` : '';
+        return (o.GetOutlinerParaObject()?.GetParagraphs() ?? []).map((p) => `<a:p>${pPr}${p.aText ? `<a:r><a:rPr lang="en-US" dirty="0"/><a:t>${escapeXml(p.aText)}</a:t></a:r>` : '<a:endParaRPr lang="en-US" dirty="0"/>'}</a:p>`).join('');
+      },
+    }, pOut, nId, nId - 1);
+  }
+
+  /** PowerPointShapeExport::WriteTextShape for the presentation objects of a page, WriteShape for its drawing objects. */
   private WriteShape(rPage: SdPage, pObj: SdrObject, mePageType: PageType): string {
     const eKind = rPage.GetPresObjKind(pObj);
     const ePlaceholder = placeholderOf(eKind);
-    if (ePlaceholder === PlaceholderType.None) return '';
+    if (ePlaceholder === PlaceholderType.None) return eKind === PresObjKind.NONE && mePageType === PageType.NORMAL ? this.WriteDrawingObject(pObj) : '';
     // MSO does not like subtitles on master slides
     if (ePlaceholder === PlaceholderType.Subtitle && mePageType === PageType.MASTER) return '';
     // the notes page's slide image (WritePageShape)
@@ -463,6 +499,7 @@ class PowerPointExport {
     const sldId = `<p:sldId id="${this.GetNewSlideId()}" r:id="${sRelId}"/>`;
     const pFS = this.openFragment(`ppt/slides/slide${nPageNum + 1}.xml`, `${CT}slide+xml`);
     const pShow = pPage.IsExcluded() ? ' show="0"' : '';
+    this.mpCurFS = pFS;
     pFS.data = `${HEAD}<p:sld ${presentationNamespaces}${pShow}><p:cSld>${this.WriteShapeTree(pPage, PageType.NORMAL)}</p:cSld></p:sld>`;
     // add implicit relation to slide layout
     pFS.addRelation(`${NS_REL}/slideLayout`, `../slideLayouts/slideLayout${this.mLayoutInfo.get(pPage.GetAutoLayout()) ?? 1}.xml`);
@@ -543,8 +580,15 @@ class PowerPointExport {
         files.push({ name: `${f.maPath.slice(0, nSlash)}/_rels/${f.maPath.slice(nSlash + 1)}.rels`, data: enc.encode(relsXml(f.maRels)) });
       }
     }
+    // the pictures, typed by their extension
+    const aExts = new Map<string, string>();
+    for (const [aData, r] of this.maMedia) {
+      files.push({ name: `ppt/${r.sPath}`, data: aData });
+      aExts.set(r.aExt, MIME_BY_EXT[r.aExt] ?? 'application/octet-stream');
+    }
     const contentTypes = `${HEAD}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">`
       + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'
+      + [...aExts].map(([e, t]) => `<Default Extension="${e}" ContentType="${t}"/>`).join('')
       + overrides.map(([p, t]) => `<Override PartName="${escapeXml(p)}" ContentType="${t}"/>`).join('') + '</Types>';
     return writeZip([
       { name: '[Content_Types].xml', data: enc.encode(contentTypes) },

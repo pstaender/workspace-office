@@ -405,6 +405,7 @@ const es: Catalogue = {
   "app.presentation.description": "Diapositivas y presentaciones: ODP",
   "ribbon.newPresentation": "Nueva presentación",
   "presentation.cantOpen": "{name}: este tipo de archivo aún no se puede abrir.",
+  "presentation.image.unreadable": "No se pudo leer esta imagen. Presentación puede insertar imágenes PNG, JPEG, GIF, WebP, AVIF, SVG, BMP, TIFF, WMF y EMF.",
   "presentation.noSlidesToShow": "Todas las diapositivas están ocultas: no hay nada que mostrar.",
   "presentation.slideView": "Diapositiva {n}",
   "presentation.slidePane": "Diapositivas",

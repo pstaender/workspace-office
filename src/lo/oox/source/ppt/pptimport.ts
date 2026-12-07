@@ -14,9 +14,13 @@
 // or its master put them, as PPTShape::addShape finds the placeholder to inherit from), the notes
 // pages' text, the slide names and hidden slides, the document properties, and the first master's
 // text styles (txStyles) and theme fonts as the presentation styles of the layout.
+// The slides' other shapes (pictures, shapes, connectors as lines, text boxes) are read by the
+// DrawingML shape contexts (oox/source/drawingml/shape.ts), with their text's paragraphs, alignment
+// and anchor; a text box (txBox) without fill and line becomes a text frame growing with its text
+// when its body says spAutoFit.
 // Reduced: the import runs on parsed XML trees instead of SAX contexts, onto the ported sd model
-// (only one master page; presentation objects only). Not imported, and reported through `lost`:
-// pictures, other shapes, text boxes, tables, charts, diagrams, OLE and media objects, groups, the
+// (only one master page). Not imported, and reported through `lost`:
+// tables, charts, diagrams, OLE and media objects, groups, the
 // masters' and layouts' own objects and other masters, backgrounds, transitions, animations,
 // comments, custom shows, macros, hyperlinks, fields (their text is kept), and the character
 // formatting and line spacing the presentation styles do not give (the title's and subtitle's font size,
@@ -37,7 +41,8 @@ import { PageKind, PresObjKind } from '../../../sd/inc/pres.ts';
 import * as S from '../../../sd/inc/strings.ts';
 import { AutoLayout } from '../../../include/xmloff/autolayout.ts';
 import { OutlinerMode, OutlinerParaObject, type OutlinerParagraph } from '../../../editeng/source/outliner/outlobj.ts';
-import { SdrTextVertAdjust, SvxAdjust, type SdrObject, type SdrTextItems } from '../../../svx/source/svdraw/svdobj.ts';
+import { SdrObject, SdrObjKind, SdrTextVertAdjust, SvxAdjust, type SdrTextItems } from '../../../svx/source/svdraw/svdobj.ts';
+import { ImportShape as ImportDrawingMLShape, type ShapeImportContext } from '../drawingml/shape.ts';
 
 export interface ImportPPTXResult { doc: DrawDocShell; lost: string[]; template: boolean }
 
@@ -374,6 +379,10 @@ function lostName(e: XmlElement): string | null {
 }
 
 interface SlideContext {
+  /** The shape contexts' context for the page's part (its relations and the package). */
+  shapes: ShapeImportContext;
+  /** The levels of the text of other shapes (the master's otherStyle). */
+  otherLevels: LevelProps[];
   layoutPhs: Placeholder[];
   masterPhs: Placeholder[];
   layoutRoot: XmlElement | undefined;
@@ -402,8 +411,11 @@ function createShapes(rPage: SdPage, root: XmlElement | undefined, cx: SlideCont
         continue;
       }
       // an empty picture, chart, table or media placeholder of the slide is not content
-      const name = ph ? null : lostName(e);
-      if (name) lost.add(name);
+      if (ph || bNotes) { const name = ph ? null : lostName(e); if (name) lost.add(name); continue; }
+      const nLost = lost.size;
+      const pObj = createDrawShape(e, cx);
+      if (pObj) rPage.InsertObject(pObj);
+      else if (lost.size === nLost) { const name = lostName(e); if (name) lost.add(name); }
       continue;
     }
     if (bNotes && eKind !== PresObjKind.Notes) continue;
@@ -457,6 +469,44 @@ function createShapes(rPage: SdPage, root: XmlElement | undefined, cx: SlideCont
     }
     pObj.SetMergedItemSet(items);
   }
+}
+
+/**
+ * A slide's shape other than a placeholder (Shape::createAndInsert): the DrawingML shape contexts'
+ * object, its text as paragraphs with the first paragraph's alignment and the body's anchor. A
+ * text box without fill and line is a text frame (TextShape), growing with its text when the body
+ * says spAutoFit.
+ */
+function createDrawShape(e: XmlElement, cx: SlideContext): SdrObject | null {
+  const pObj = ImportDrawingMLShape(cx.shapes, e);
+  if (!pObj || pObj.mpGraphic || pObj.GetObjIdentifier() === SdrObjKind.Line) return pObj;
+  const txBody = kid(e, 'txBody');
+  const bodyPr = kid(txBody, 'bodyPr');
+  pObj.maText = '';
+  const aParas = readParagraphs(txBody, false, cx.otherLevels, cx.fonts, cx.theme, cx.shapes.lost);
+  if (aParas.some((p) => p.aText)) pObj.SetOutlinerParaObject(new OutlinerParaObject(aParas, OutlinerMode.TextObject));
+  const items: SdrTextItems = {};
+  const algn = readLevel(path(txBody, 'p', 'pPr'), cx.fonts, cx.theme).algn ?? cx.otherLevels[0]?.algn;
+  if (algn !== undefined) items.EE_PARA_JUST = algn;
+  items.SDRATTR_TEXT_VERTADJUST = ANCHOR[attr(bodyPr, 'anchor') ?? 't'] ?? SdrTextVertAdjust.SDRTEXTVERTADJUST_TOP;
+  const bTxBox = attr(path(e, 'nvSpPr', 'cNvSpPr'), 'txBox') === '1' || attr(path(e, 'nvSpPr', 'cNvSpPr'), 'txBox') === 'true';
+  const sh = pObj.mpShape;
+  if (bTxBox && sh && !sh.m_aFill && !sh.m_aLine && !sh.m_nRotate && (sh.m_sType === 'ooxml-rect' || sh.m_sType === 'rectangle')) {
+    // a text frame of its own
+    const pText = new SdrObject(SdrObjKind.Text, pObj.GetLogicRect());
+    pText.SetName(pObj.GetName());
+    pText.SetTitle(pObj.GetTitle());
+    pText.SetDescription(pObj.GetDescription());
+    pText.SetVisible(pObj.IsVisible());
+    const pOPO = pObj.GetOutlinerParaObject();
+    if (pOPO) pText.SetOutlinerParaObject(pOPO);
+    const bGrow = !!kid(bodyPr, 'spAutoFit');
+    pText.SetMergedItemSet({ ...items, SDRATTR_TEXT_AUTOGROWHEIGHT: bGrow, ...(bGrow ? { SDRATTR_TEXT_MINFRAMEHEIGHT: 0 } : {}) });
+    return pText;
+  }
+  items.SDRATTR_TEXT_AUTOGROWHEIGHT = false;
+  pObj.SetMergedItemSet(items);
+  return pObj;
 }
 
 /** Whether a background (p:bg) is anything other than plain white. */
@@ -545,6 +595,8 @@ export async function ImportPPTX(bytes: Uint8Array, bRepairPackage = false): Pro
   const tx = kid(masterRoot, 'txStyles');
   const titleLevels = readListStyle(kid(tx, 'titleStyle'), fonts, theme);
   const bodyLevels = readListStyle(kid(tx, 'bodyStyle'), fonts, theme);
+  const otherLevels = readListStyle(kid(tx, 'otherStyle'), fonts, theme);
+  const shapeContext = (sPart: string): ShapeImportContext => ({ theme, bytes: (p) => files.get(p.replace(/^\//, '')), rels: pkg.getRelations(sPart), lost });
 
   // the slides (PresentationFragmentHandler::finalizeImport, importSlide)
   const slideIds = kids(kid(presentation, 'sldIdLst'), 'sldId');
@@ -583,7 +635,7 @@ export async function ImportPPTX(bytes: Uint8Array, bRepairPackage = false): Pro
     if (pkg.hasRelationOfType(aSlidePath, 'comments')) lost.add('Comments');
     if (layoutRoot && treeChildren(path(layoutRoot, 'cSld', 'spTree')).some((e) => lostName(e) && !(localName(e) === 'sp' && placeholderOf(e)))) lost.add('Master slides');
 
-    const cxt: SlideContext = { layoutPhs: placeholdersOf(layoutRoot), masterPhs, layoutRoot, masterRoot, bodyLevels, titleLevels, fonts, theme };
+    const cxt: SlideContext = { shapes: shapeContext(aSlidePath), otherLevels, layoutPhs: placeholdersOf(layoutRoot), masterPhs, layoutRoot, masterRoot, bodyLevels, titleLevels, fonts, theme };
     createShapes(pPage, slide, cxt, false, lost);
 
     // the notes page

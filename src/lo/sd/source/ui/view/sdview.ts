@@ -5,7 +5,8 @@
 // outliner's text into the object, recorded as one undo action "Edit text of ..."), an empty
 // presentation object gets its prompt back, and an object that got text is no longer an empty
 // presentation object. The outliner, the master view filter and the event multiplexer are left
-// out; the web shell edits the text and passes it in.
+// out; the web shell edits the text and passes it in, and with it what adjusts the object to its
+// new text (SdrTextObj::AdjustTextFrameWidthAndHeight, which needs the text's layout).
 import type { SdrObject } from '../../../../svx/source/svdraw/svdobj.ts';
 import { SdrObjKind } from '../../../../svx/source/svdraw/svdobj.ts';
 import type { OutlinerParaObject } from '../../../../editeng/source/outliner/outlobj.ts';
@@ -19,6 +20,7 @@ function TakeObjNameSingul(pObj: SdrObject): string {
   switch (pObj.GetObjIdentifier()) {
     case SdrObjKind.TitleText: return SdResId(S.STR_ObjNameSingulTITLETEXT);
     case SdrObjKind.OutlineText: return SdResId(S.STR_ObjNameSingulOUTLINETEXT);
+    case SdrObjKind.CustomShape: return 'Shape';
     default: return SdResId(S.STR_ObjNameSingulTEXT);
   }
 }
@@ -27,7 +29,7 @@ function TakeObjNameSingul(pObj: SdrObject): string {
  * Ends the text edit of pObj on pPage with the text pText; returns whether the model changed.
  * An unchanged text changes nothing.
  */
-export function SdrEndTextEdit(pDoc: SdDrawDocument, pPage: SdPage, pObj: SdrObject, pText: OutlinerParaObject): boolean {
+export function SdrEndTextEdit(pDoc: SdDrawDocument, pPage: SdPage, pObj: SdrObject, pText: OutlinerParaObject, fnAdjust?: (pObj: SdrObject) => void): boolean {
   const pOld = pObj.GetOutlinerParaObject();
   const bEmptyText = pText.IsEmpty();
   // An empty presentation object whose prompt was not replaced stays as it is.
@@ -36,6 +38,7 @@ export function SdrEndTextEdit(pDoc: SdDrawDocument, pPage: SdPage, pObj: SdrObj
 
   pDoc.BegUndo(SdResId(S.STR_UndoObjSetText).replace('%1', TakeObjNameSingul(pObj)));
   pObj.SetOutlinerParaObject(pText);
+  fnAdjust?.(pObj);
   // RestoreDefaultText
   const bDefaultTextRestored = bEmptyText && pPage.RestoreDefaultText(pObj);
   if (bDefaultTextRestored) {

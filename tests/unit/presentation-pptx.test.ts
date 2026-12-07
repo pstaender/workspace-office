@@ -7,7 +7,8 @@ import { PageKind, PresObjKind } from '../../src/lo/sd/inc/pres.ts';
 import { AutoLayout } from '../../src/lo/include/xmloff/autolayout.ts';
 import { SfxStyleFamily } from '../../src/lo/sd/source/core/stlpool.ts';
 import * as S from '../../src/lo/sd/inc/strings.ts';
-import { SvxAdjust } from '../../src/lo/svx/source/svdraw/svdobj.ts';
+import { SdrObject, SdrObjKind, SdrTextVertAdjust, SvxAdjust } from '../../src/lo/svx/source/svdraw/svdobj.ts';
+import { Rectangle } from '../../src/lo/tools/source/generic/gen.ts';
 import { readZip, writeZip } from '../../src/lo/package/source/zipapi/zip.ts';
 import { ExportPPTX } from '../../src/lo/sd/source/filter/eppt/pptx-epptooxml.ts';
 import { OutlinerMode, OutlinerParaObject } from '../../src/lo/editeng/source/outliner/outlobj.ts';
@@ -215,4 +216,49 @@ describe('PPTX export', () => {
     }
     expect(failed).toEqual([]);
   }, 180000);
+});
+
+describe('PPTX drawing objects', () => {
+  const PNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='), (ch) => ch.charCodeAt(0));
+  test('pictures, shapes, lines and text boxes written and read again', async () => {
+    const sh = new DrawDocShell();
+    const p = page(sh, 0);
+    const nPres = p.GetObjCount();
+    const g = new SdrObject(SdrObjKind.Graphic, new Rectangle(1000, 1000, 4999, 2999));
+    g.mpGraphic = { maData: PNG, maMimeType: 'image/png' };
+    g.SetName('Logo');
+    p.InsertObject(g);
+    const s = new SdrObject(SdrObjKind.CustomShape, new Rectangle(6000, 1000, 8999, 3999));
+    s.mpShape = { m_sType: 'ellipse', m_aFill: '#ff0000', m_aLine: { color: '#0000ff', width: 30 } };
+    s.SetMergedItemSet({ EE_PARA_JUST: SvxAdjust.Center, SDRATTR_TEXT_VERTADJUST: SdrTextVertAdjust.SDRTEXTVERTADJUST_BOTTOM });
+    s.SetOutlinerParaObject(OutlinerParaObject.FromText('In the shape', OutlinerMode.TextObject));
+    p.InsertObject(s);
+    const l = new SdrObject(SdrObjKind.Line, new Rectangle(1000, 5000, 5999, 6999));
+    l.mpShape = { m_sType: 'line', m_aFill: null, m_aLine: { color: '#00ff00', width: 0 } };
+    p.InsertObject(l);
+    const tb = new SdrObject(SdrObjKind.Text, new Rectangle(1000, 8000, 9999, 8999));
+    tb.SetMergedItemSet({ SDRATTR_TEXT_AUTOGROWHEIGHT: true, EE_PARA_JUST: SvxAdjust.Right });
+    tb.SetOutlinerParaObject(OutlinerParaObject.FromText('First\nSecond', OutlinerMode.TextObject));
+    p.InsertObject(tb);
+
+    const bytes = await ExportPPTX(sh);
+    const files = await readZip(bytes);
+    expect(files.get('ppt/media/image1.png')).toEqual(PNG);
+    expect(new TextDecoder().decode(files.get('[Content_Types].xml')!)).toContain('Extension="png"');
+    const { doc: back } = await ImportPPTX(bytes);
+    const b = page(back, 0);
+    expect(b.GetObjCount()).toBe(nPres + 4);
+    const [bg, bs, bl, bt] = [...b].slice(nPres);
+    expect(bg!.mpGraphic?.maData).toEqual(PNG);
+    expect(bg!.GetName()).toBe('Logo');
+    expect(bs!.mpShape?.m_aFill).toBe('#ff0000');
+    expect(bs!.GetOutlinerParaObject()?.GetParagraphs().map((x) => x.aText)).toEqual(['In the shape']);
+    expect(bs!.GetMergedItemSet().EE_PARA_JUST).toBe(SvxAdjust.Center);
+    expect(bs!.GetMergedItemSet().SDRATTR_TEXT_VERTADJUST).toBe(SdrTextVertAdjust.SDRTEXTVERTADJUST_BOTTOM);
+    expect(bl!.GetObjIdentifier()).toBe(SdrObjKind.Line);
+    expect(bt!.GetObjIdentifier()).toBe(SdrObjKind.Text);
+    expect(bt!.GetOutlinerParaObject()?.GetParagraphs().map((x) => x.aText)).toEqual(['First', 'Second']);
+    expect(bt!.GetMergedItemSet().EE_PARA_JUST).toBe(SvxAdjust.Right);
+    expect(bt!.GetMergedItemSet().SDRATTR_TEXT_AUTOGROWHEIGHT).toBe(true);
+  });
 });

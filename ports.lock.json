@@ -196,6 +196,9 @@
     "src/lo/include/svtools/htmltokn.ts": {
       "include/svtools/htmltokn.h": "89d8ee868535ad9ef83a6818e32f19c820728ee5"
     },
+    "src/lo/include/svx/strings.ts": {
+      "include/svx/strings.hrc": "48f5b89f0d54004b72ab734a3a5d9fa33b09fa96"
+    },
     "src/lo/include/vcl/weld.ts": {
       "include/vcl/weld.hxx": "f6042b72360290f5beeef0e036452fc350361ec9"
     },
@@ -1431,6 +1434,13 @@
     },
     "src/lo/svx/source/sdr/primitive2d/sdrcustomshapeprimitive2d.ts": {
       "svx/source/sdr/primitive2d/sdrcustomshapeprimitive2d.cxx": "7c697103c0bbdbaf43ea4d5a22481f7fe25fd894"
+    },
+    "src/lo/svx/source/svdraw/svdedtv.ts": {
+      "svx/source/svdraw/svdedtv.cxx": "15fff60a8490d51ebb803ddf333107561fdc839f",
+      "svx/source/svdraw/svdedtv1.cxx": "94bfea69508a47ba67a8dd7eb0eb359f559cb155",
+      "svx/source/svdraw/svdedtv2.cxx": "5dc8998e9c87c9fcb04703992eedaeb833980add",
+      "svx/source/svdraw/svdhdl.cxx": "432a12fa0b93b487ab071c51576a59e14a19f425",
+      "svx/source/svdraw/svdmrkv.cxx": "4af1bb8dc7ee3c579e44eb0339d70f0b15bb854b"
     },
     "src/lo/svx/source/svdraw/svdobj.ts": {
       "include/svx/svdobj.hxx": "4c249b8a1048c4bcbbafe398c23292d9f210f1c4",

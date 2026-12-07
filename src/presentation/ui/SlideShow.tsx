@@ -60,7 +60,7 @@ export function SlideShow({ c, version }: { c: Controller; version: number }) {
     const scale = Math.min(size.w / p.GetWidth(), size.h / p.GetHeight());
     const ctx = size2(Math.floor(p.GetWidth() * scale), Math.floor(p.GetHeight() * scale));
     ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0);
-    paintSlide(ctx, c.measurer, c.doc, p, { bEditView: false });
+    paintSlide(ctx, c.measurer, c.doc, p, { bEditView: false, fnGraphic: c.graphic });
   }, [s.nPage, s.bEnd, size, version, c]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {

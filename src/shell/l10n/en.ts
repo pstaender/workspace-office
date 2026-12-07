@@ -1785,6 +1785,7 @@ const en: Catalogue = {
   "app.presentation.description": "Slides and slide shows: ODP",
   "ribbon.newPresentation": "New Presentation",
   "presentation.cantOpen": "{name}: this file type cannot be opened yet.",
+  "presentation.image.unreadable": "This image could not be read. Presentation can insert PNG, JPEG, GIF, WebP, AVIF, SVG, BMP, TIFF, WMF and EMF images.",
   "presentation.noSlidesToShow": "All slides are hidden: there is nothing to show.",
   "presentation.slideView": "Slide {n}",
   "presentation.slidePane": "Slides",

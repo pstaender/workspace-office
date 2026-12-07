@@ -300,3 +300,88 @@ test('the menus, context menus and the ribbon render without errors', async ({ p
   }
   expect(errors).toEqual([]);
 });
+
+test('drawing objects: shapes, text boxes and images are drawn, moved, resized, arranged and deleted', async ({ page }) => {
+  const errors = await fresh(page);
+  const objs = () => model<{ kind: number; type?: string; text: string; r: [number, number, number, number]; graphic: boolean }[]>(page,
+    '[...c.slide()].filter((o) => c.slide().GetPresObjKind(o) === 0).map((o) => { const r = o.GetSnapRect(); return { kind: o.GetObjIdentifier(), type: o.mpShape?.m_sType, text: (o.GetOutlinerParaObject()?.GetParagraphs() ?? []).map((p) => p.aText).join("|"), r: [r.Left(), r.Top(), r.GetWidth(), r.GetHeight()], graphic: !!o.mpGraphic }; })');
+  const marked = () => model<number>(page, 'c.view.GetMarkedObjectList().length');
+  const box = (await page.getByTestId('slide-canvas').boundingBox())!;
+  const w = await model<number>(page, 'c.slide().GetWidth()');
+  const s = box.width / w;
+  /** a point of the slide (1/100 mm) on the screen */
+  const at = (x: number, y: number) => [box.x + x * s, box.y + y * s] as const;
+  const drag = async (a: readonly [number, number], b: readonly [number, number]) => {
+    await page.mouse.move(...a);
+    await page.mouse.down();
+    await page.mouse.move((a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+    await page.mouse.move(...b);
+    await page.mouse.up();
+  };
+
+  // an ellipse drawn with the mouse, marked
+  await run(page, '.uno:Ellipse');
+  await drag(at(2000, 12000), at(6000, 15000));
+  let o = await objs();
+  expect(o).toHaveLength(1);
+  expect(o[0]!.type).toBe('ellipse');
+  expect(Math.abs(o[0]!.r[2] - 4000)).toBeLessThan(100);
+  expect(await marked()).toBe(1);
+
+  // moved by dragging, and with the arrow keys
+  await drag(at(4000, 13500), at(9000, 13500));
+  o = await objs();
+  expect(Math.abs(o[0]!.r[0] - 7000)).toBeLessThan(100);
+  await page.keyboard.press('ArrowDown');
+  expect((await objs())[0]!.r[1]).toBe(o[0]!.r[1] + 100);
+
+  // resized at its bottom right handle
+  const r = (await objs())[0]!.r;
+  await drag(at(r[0] + r[2], r[1] + r[3]), at(r[0] + r[2] + 2000, r[1] + r[3] + 1000));
+  expect(Math.abs((await objs())[0]!.r[2] - 6000)).toBeLessThan(100);
+
+  // typing into the marked shape edits its text
+  await page.keyboard.type('Inside');
+  await page.keyboard.press('Escape');
+  expect((await objs())[0]!.text).toBe('Inside');
+
+  // a text box: a click with the text tool, its text typed at once
+  await run(page, '.uno:Text');
+  await page.mouse.click(...at(1000, 1000));
+  await expect(page.getByTestId('text-editor')).toBeFocused();
+  await page.keyboard.type('A note');
+  await page.keyboard.press('Escape');
+  o = await objs();
+  expect(o.map((x) => x.text)).toEqual(['Inside', 'A note']);
+  expect(o[1]!.kind).toBe(16);
+  // an empty new text box is removed
+  await page.keyboard.press('Escape');
+  await run(page, '.uno:Text');
+  await page.mouse.click(...at(15000, 15000));
+  await page.keyboard.press('Escape');
+  expect(await objs()).toHaveLength(2);
+
+  // an image from a file, in the middle of the slide
+  const chooser = page.waitForEvent('filechooser');
+  await run(page, '.uno:InsertGraphic');
+  await (await chooser).setFiles('public/calc/icon-192.png');
+  await expect.poll(async () => (await objs()).length).toBe(3);
+  expect((await objs())[2]!.graphic).toBe(true);
+
+  // arranged: the image sent to the back
+  await run(page, '.uno:SendToBack');
+  expect((await objs()).map((x) => x.graphic)).toEqual([true, false, false]);
+
+  // the line and fill of a shape
+  await page.keyboard.press('Escape');
+  await clickObject(page, await model<number>(page, '[...c.slide()].findIndex((o) => o.mpShape?.m_sType === "ellipse")'));
+  await run(page, '.uno:FillColor', { FillColor: 0x00ff00 });
+  expect(await model<string>(page, '[...c.slide()].find((o) => o.mpShape?.m_sType === "ellipse").mpShape.m_aFill')).toBe('#00ff00');
+
+  // deleted, and back with undo
+  await page.keyboard.press('Delete');
+  expect(await objs()).toHaveLength(2);
+  await page.keyboard.press(`${mod}+z`);
+  expect(await objs()).toHaveLength(3);
+  expect(errors).toEqual([]);
+});

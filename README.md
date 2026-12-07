@@ -121,23 +121,30 @@ Impress's layouts (Blank, Title Only, Centered Text, Title and Subtitle, Title a
 Content, and the others of the menu); the placeholders' text edited in place on the canvas, as in Writer and Calc (caret and selection
 by mouse and keyboard, words, lines, the clipboard, input methods, the edit's own undo), with the
 outline's levels (Tab, Shift+Tab, Promote and Demote) and their bullets, autofit shrinking the
-outline; undo and redo; the slide show from the first or the current slide (F5, Shift+F5) in full screen,
+outline; drawing objects (`src/presentation/drawing.ts` on svx's `SdrEditView`): images inserted from a
+file, pasted or dropped, shapes of every Impress shape menu and toolbox, lines and text boxes drawn with
+the mouse, selected (by clicking, Tab, a rectangle dragged around them, Select All), moved with the
+mouse or the arrow keys, resized at their handles, deleted, copied and pasted, arranged (Bring to
+Front, Forward, Backward, Send to Back), flipped, protected, an image set to its original size,
+their line and fill set from the drawing object bar, and the text of shapes and text boxes edited
+as the placeholders' is; undo and redo; the slide show from the first or the current slide (F5, Shift+F5) in full screen,
 skipping hidden slides; printing the slides; zoom; ODP and OTP open and save (slides, their names,
 layouts, hidden state, the placeholders' text and paragraph levels, the slide size, the presentation
-styles, notes text), autosave and versions as in Writer; PowerPoint presentations (PPTX, PPTM, PPSX,
+styles, notes text, the drawing objects with their pictures), autosave and versions as in Writer; PowerPoint presentations (PPTX, PPTM, PPSX,
 and the templates POTX and POTM) open as copies kept as ODP (`src/lo/oox/source/ppt`: the slides
 with their layouts, the placeholders' text and levels where the slide, its layout or master place
 them, the master's text styles and the theme's fonts as the presentation styles, the notes, hidden
-slides, the slide size and the document properties; what is left out is listed when the file opens),
+slides, pictures, shapes, connectors (as lines) and text boxes, the slide size and the document properties; what is left out is listed when the file opens),
 and Download As writes PowerPoint (.pptx) with the same content (`src/lo/sd/source/filter/eppt`).
 
 | Presentation: not ported yet | |
 | --- | --- |
 | Views | The Outline, Notes, Handout and Slide Sorter views, master slide editing (View > Master Slide), the Navigator, the sidebar (Layouts, Slide Transition, Animation, Master Slides) |
-| Content | Pictures, shapes, tables, charts, media and text boxes on slides (an ODP with them opens as a copy listing what was left out); master slide objects (backgrounds, logos, date, footer and slide number fields) |
+| Content | Tables, charts, media, groups and connectors on slides (an ODP with them opens as a copy listing what was left out); master slide objects (backgrounds, logos, date, footer and slide number fields) |
+| Drawing objects | Rotating with the mouse, point editing, the Position and Size, Line, Area and Text dialogs, dashes, line ends' widths, gradient, hatch and bitmap fills, shadows, cropping images, the Image filters, formatting the text in shapes, alt text (Format > Name/Description) |
 | Text | Character and paragraph formatting of the placeholders' text (the presentation styles apply; Format menu), fields, hyperlinks, numbered lists, spelling while editing in the edit view, find and replace |
 | Slide show | Transitions, animations, custom slide shows, rehearse timings, the presenter console, the slide show settings |
-| Files | The PowerPoint template and macro formats as export targets (POTX, PPTM, PPSX), the old binary format (PPT), PowerPoint content beyond the placeholders' text (see Content; line spacing and character formatting are not imported), PDF export, ODP features beyond the above (master pages other than one, slide backgrounds, transitions) |
+| Files | The PowerPoint template and macro formats as export targets (POTX, PPTM, PPSX), the old binary format (PPT), PowerPoint content beyond the above (see Content; line spacing and character formatting are not imported), PDF export, ODP features beyond the above (master pages other than one, slide backgrounds, transitions) |
 
 **Opening a file with unsupported content:** the missing content is listed in a notice, and the
 document opens as a copy, so saving can never overwrite your original file. Word documents always

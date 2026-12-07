@@ -27,7 +27,12 @@ import { SdrEndTextEdit } from '@lo/sd/source/ui/view/sdview.ts';
 import { SlideTextEdit } from './textedit.ts';
 import { SetSdResIdTranslator } from '@lo/sd/source/ui/app/sdmod.ts';
 import { OutlinerMode, OutlinerParaObject } from '@lo/editeng/source/outliner/outlobj.ts';
-import type { SdrObject } from '@lo/svx/source/svdraw/svdobj.ts';
+import { SdrObjKind, type SdrObject } from '@lo/svx/source/svdraw/svdobj.ts';
+import { SdrEditView } from '@lo/svx/source/svdraw/svdedtv.ts';
+import { Rectangle } from '@lo/tools/source/generic/gen.ts';
+import { graphicImage } from '@shell/graphics.ts';
+import type { SdrGraphic } from '@lo/svx/source/svdraw/svdobj.ts';
+import { grownHeight } from './render.ts';
 import * as S from '@lo/sd/inc/strings.ts';
 
 export type DialogId = ShellDialogId | 'renameslide' | 'gotoslide';
@@ -58,7 +63,7 @@ for (const [k, v] of Object.entries(S)) if (k.startsWith('STR_') && !k.startsWit
 export const sdTranslate = (aId: string): string => { const k = SD_KEYS.get(aId); return k ? t(k) : aId; };
 
 /** The text being edited: the object (by page and position, as undo replaces objects), and its text, caret and selection. */
-export interface TextEdit { nPage: number; ePageKind: PageKind; nObj: number; edit: SlideTextEdit }
+export interface TextEdit { nPage: number; ePageKind: PageKind; nObj: number; edit: SlideTextEdit; bNewObj?: boolean }
 
 export class Controller extends AppController<DrawDocShell, Exclude<DialogId, ShellDialogId>, ViewPosition> {
   readonly measurer = new CanvasTextMeasurer();
@@ -75,12 +80,19 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
   zoomFit = true;
   /** The edit view's size, CSS pixels (set by the view). */
   viewSize = { w: 800, h: 600 };
+  /** The view of the current slide's drawing objects (sd::View): the marked objects and their edits. */
+  readonly view: SdrEditView;
+  /** The drawing tool chosen (FuConstruct): a shape type, "line", or "text" for a text box; null to select. */
+  drawTool: string | null = null;
+  /** The centre of the slide's visible part (1/100 mm), where Insert > Image puts an image (set by the view). */
+  visibleCenter: () => { x: number; y: number } | null = () => null;
   private unsubscribeDoc: () => void = () => {};
 
   constructor() {
     super(PRESENTATION);
     SetSdResIdTranslator(sdTranslate);
     this.sh = this.newDoc();
+    this.view = new SdrEditView({ BegUndo: (c) => this.doc.BegUndo(c), EndUndo: () => this.doc.EndUndo(), SetChanged: () => this.doc.SetChanged() }, () => this.doc.GetSdPage(this.curPage, PageKind.Standard));
     this.attach();
     // The text being edited goes into the slide when the page is left, so autosave keeps it
     // (autosave itself does not end an edit in progress).
@@ -102,7 +114,9 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
     this.sh.Dispose();
     this.textEdit = null;
     this.slideShow = null;
+    this.drawTool = null;
     this.sh = doc;
+    this.view.UnmarkAll();
     this.curPage = 0;
     this.selectOnly(0);
   }
@@ -239,6 +253,7 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
   setCurrentSlide(n: number, how: 'only' | 'extend' | 'toggle' | 'keep' = 'only'): void {
     n = Math.max(0, Math.min(n, this.slideCount() - 1));
     this.endTextEdit();
+    if (n !== this.curPage) this.view.UnmarkAll();
     if (how === 'only') this.selectOnly(n);
     else if (how === 'extend') {
       const [a, b] = [Math.min(this.curPage, n), Math.max(this.curPage, n)];
@@ -341,12 +356,43 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
 
   undo(): void {
     this.endTextEdit();
+    const marks = this.markedOrdNums();
     this.sh.GetUndoManager().Undo();
+    this.remark(marks);
     this.notify();
   }
   redo(): void {
     this.endTextEdit();
+    const marks = this.markedOrdNums();
     this.sh.GetUndoManager().Redo();
+    this.remark(marks);
+    this.notify();
+  }
+  /** The marked objects' places on the slide (undo replaces the objects: the marks go to the same places). */
+  private markedOrdNums(): number[] { return this.view.GetMarkedObjectList().map((o) => this.slide().GetOrdNum(o)); }
+  private remark(marks: number[]): void {
+    this.view.UnmarkAll();
+    for (const n of marks) { const o = this.slide().GetObj(n); if (o) this.view.MarkObj(o, false, true); }
+  }
+
+  // --- drawing objects ---
+
+  /** The decoded image of a graphic, repainting when it is ready. */
+  readonly graphic = (g: SdrGraphic): CanvasImageSource | null => graphicImage(g, () => this.notify());
+
+  /** Chooses a drawing tool (a shape, a line or a text box), or none to select objects. */
+  setDrawTool(sType: string | null): void {
+    this.endTextEdit();
+    this.view.UnmarkAll();
+    this.drawTool = this.drawTool === sType ? null : sType;
+    this.notify();
+  }
+
+  /** Marks an object of the current slide (alone, or toggled in the marks with bToggle). */
+  markObject(pObj: SdrObject | null, bToggle = false): void {
+    if (!pObj) this.view.UnmarkAll();
+    else if (bToggle) this.view.MarkObj(pObj, this.view.IsObjMarked(pObj), true);
+    else this.view.MarkObj(pObj);
     this.notify();
   }
 
@@ -360,15 +406,17 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
   }
 
   /** SdrBeginTextEdit on an object of the current slide. */
-  beginTextEdit(pObj: SdrObject): void {
+  beginTextEdit(pObj: SdrObject, bNewObj = false): void {
     const p = this.slide();
     if (!pObj.IsTextObj()) return;
     this.endTextEdit();
+    this.view.UnmarkAll();
+    this.drawTool = null;
     const opo = pObj.GetOutlinerParaObject();
     // an empty placeholder starts empty: its prompt goes (as Impress's does)
     const paras = pObj.IsEmptyPresObj() || !opo ? [] : opo.GetParagraphs();
     const edit = new SlideTextEdit(paras, p.GetPresObjKind(pObj) === PresObjKind.Outline);
-    this.textEdit = { nPage: this.curPage, ePageKind: PageKind.Standard, nObj: p.GetOrdNum(pObj), edit };
+    this.textEdit = { nPage: this.curPage, ePageKind: PageKind.Standard, nObj: p.GetOrdNum(pObj), edit, ...(bNewObj ? { bNewObj } : {}) };
     this.notify();
   }
 
@@ -380,10 +428,23 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
     const pObj = this.editedObject();
     this.textEdit = null;
     const pPage = this.doc.GetSdPage(e.nPage, e.ePageKind);
+    // a text frame just drawn that got no text goes again (SdrObjEditView::SdrEndTextEdit's bDelObj)
+    if (e.bNewObj && pObj && pObj.GetObjIdentifier() === SdrObjKind.Text && !pObj.mpShape && !paras.some((p) => p.aText)) {
+      this.sh.GetUndoManager().Undo();
+      this.sh.GetUndoManager().ClearRedo();
+      this.notify();
+      return;
+    }
     if (paras && pObj && pPage) {
       const eKind = pPage.GetPresObjKind(pObj);
       const eMode = eKind === PresObjKind.Outline ? OutlinerMode.OutlineObject : eKind === PresObjKind.Title ? OutlinerMode.TitleObject : OutlinerMode.TextObject;
-      SdrEndTextEdit(this.doc, pPage, pObj, new OutlinerParaObject(paras, eMode));
+      // a text frame growing with its text takes its text's height (AdjustTextFrameWidthAndHeight)
+      SdrEndTextEdit(this.doc, pPage, pObj, new OutlinerParaObject(paras, eMode), (o) => {
+        const h = grownHeight(this.measurer, this.doc, pPage, o);
+        if (h !== null && h !== o.GetLogicRect().GetHeight()) { const r = o.GetLogicRect(); o.SetLogicRect(new Rectangle(r.Left(), r.Top(), r.Right(), r.Top() + h - 1)); }
+      });
+      // a drawing object stays marked
+      if (e.nPage === this.curPage && pPage.GetOrdNum(pObj) >= 0 && !pPage.IsPresObj(pObj)) this.view.MarkObj(pObj);
     }
     this.notify();
   }

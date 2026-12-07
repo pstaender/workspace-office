@@ -1782,6 +1782,7 @@ const de: Catalogue = {
   "app.presentation.description": "Folien und Bildschirmpräsentationen: ODP",
   "ribbon.newPresentation": "Neue Präsentation",
   "presentation.cantOpen": "{name}: dieser Dateityp kann noch nicht geöffnet werden.",
+  "presentation.image.unreadable": "Dieses Bild konnte nicht gelesen werden. Präsentation kann PNG-, JPEG-, GIF-, WebP-, AVIF-, SVG-, BMP-, TIFF-, WMF- und EMF-Bilder einfügen.",
   "presentation.noSlidesToShow": "Alle Folien sind ausgeblendet: es gibt nichts vorzuführen.",
   "presentation.slideView": "Folie {n}",
   "presentation.slidePane": "Folien",

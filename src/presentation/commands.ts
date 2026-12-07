@@ -7,6 +7,10 @@ import type { Controller } from './controller.ts';
 import { AutoLayout } from '@lo/include/xmloff/autolayout.ts';
 import { PresObjKind } from '@lo/sd/inc/pres.ts';
 import { printSlides } from './print.ts';
+import { shapeAttributeCommands } from '@shell/drawcommands.ts';
+import { GetCustomShapeContent } from '@lo/svx/source/customshapes/EnhancedCustomShapeGeometry.ts';
+import { copyCommand, insertImageFromDisk, originalSize, pasteCommand } from './drawing.ts';
+import upstreamUi from './generated/upstream-ui.json';
 
 export type Command = ShellCommand<Controller>;
 
@@ -31,6 +35,26 @@ const first = go(() => 0);
 const prev = go((c) => c.curPage - 1);
 const next = go((c) => c.curPage + 1);
 const last = go((c) => c.slideCount() - 1);
+
+/** Drawing objects are marked (and no text is edited). */
+const marked = (c: Controller) => notShowing(c) && !c.textEdit && c.view.AreObjectsMarked();
+const done = (c: Controller) => c.notify();
+
+/** A drawing tool (FuConstruct): drawing with the mouse until the object is drawn. */
+const drawTool = (sType: string): Command => ({
+  exec: (c) => c.setDrawTool(sType),
+  checked: (c) => c.drawTool === sType,
+  enabled: notShowing,
+});
+/** The order of the marked objects (DrawViewShell's SID_POSITION slots). */
+const order = (f: (c: Controller) => void, can: (c: Controller) => boolean): Command => ({
+  exec: (c) => { f(c); done(c); },
+  enabled: (c) => marked(c) && can(c),
+});
+const mirror = (bHorizontal: boolean): Command => ({
+  exec: (c) => { c.view.MirrorMarkedObj(bHorizontal); done(c); },
+  enabled: (c) => marked(c) && c.view.IsMirrorAllowed(),
+});
 
 const PRESENTATION_COMMANDS: CommandTable<Controller> = {
   // File
@@ -68,6 +92,50 @@ const PRESENTATION_COMMANDS: CommandTable<Controller> = {
   '.uno:ZoomPage': { exec: (c) => c.zoomPage(), checked: (c) => c.zoomFit },
   // View > Slide Pane
   '.uno:LeftPaneImpress': { exec: (c) => { c.slidePane = !c.slidePane; c.notify(); }, checked: (c) => c.slidePane },
+  // Insert > Image, Text Box and the shapes; the select tool
+  '.uno:InsertGraphic': { exec: (c) => insertImageFromDisk(c), enabled: notShowing },
+  '.uno:Text': drawTool('text'),
+  '.uno:Line': drawTool('line'),
+  '.uno:Rect': drawTool('rectangle'),
+  '.uno:Ellipse': drawTool('ellipse'),
+  '.uno:SelectObject': { exec: (c) => c.setDrawTool(null), checked: (c) => !c.drawTool, enabled: notShowing },
+  // Edit: the marked objects or the edited text
+  '.uno:SelectAll': {
+    exec: (c) => { if (c.textEdit) { c.textEdit.edit.selectAll(); c.notify(); } else { c.view.MarkAllObj(); c.notify(); } },
+    enabled: notShowing,
+  },
+  '.uno:Delete': { exec: (c) => { c.view.DeleteMarked(); done(c); }, enabled: marked },
+  // Clipboard from the menus (the keys stay native)
+  '.uno:Cut': { exec: (c) => copyCommand(c, true), enabled: marked },
+  '.uno:Copy': { exec: (c) => copyCommand(c, false), enabled: marked },
+  '.uno:Paste': { exec: (c) => pasteCommand(c), enabled: (c) => notShowing(c) && !c.textEdit },
+  // Format > Arrange, Flip, Image > Original Size
+  '.uno:BringToFront': order((c) => c.view.PutMarkedToTop(), (c) => c.view.IsToTopPossible()),
+  '.uno:Forward': order((c) => c.view.MovMarkedToTop(), (c) => c.view.IsToTopPossible()),
+  '.uno:Backward': order((c) => c.view.MovMarkedToBtm(), (c) => c.view.IsToBtmPossible()),
+  '.uno:SendToBack': order((c) => c.view.PutMarkedToBtm(), (c) => c.view.IsToBtmPossible()),
+  '.uno:MirrorHorz': mirror(true),
+  '.uno:MirrorVert': mirror(false),
+  '.uno:OriginalSize': {
+    exec: (c) => { void originalSize(c); },
+    enabled: (c) => marked(c) && !!c.view.GetMarkedObj()?.mpGraphic && !c.view.GetMarkedObj()!.IsResizeProtect(),
+  },
+  // Format > Image > Protect: position and size (SID_PROTECTPOS, SID_PROTECTSIZE)
+  '.uno:ProtectPos': {
+    exec: (c) => { const b = !c.view.GetMarkedObjectList().every((o) => o.IsMoveProtect()); c.view.SetAttrToMarked((o) => o.SetMoveProtect(b)); done(c); },
+    checked: (c) => c.view.AreObjectsMarked() && c.view.GetMarkedObjectList().every((o) => o.IsMoveProtect()),
+    enabled: marked,
+  },
+  '.uno:ProtectSize': {
+    exec: (c) => { const b = !c.view.GetMarkedObjectList().every((o) => o.IsResizeProtect()); c.view.SetAttrToMarked((o) => o.SetResizeProtect(b)); done(c); },
+    checked: (c) => c.view.AreObjectsMarked() && c.view.GetMarkedObjectList().every((o) => o.IsResizeProtect()),
+    enabled: (c) => marked(c) && c.view.GetMarkedObjectList().every((o) => !o.IsMoveProtect()),
+  },
+  // the drawing object bar's line and fill controls
+  ...shapeAttributeCommands<Controller>({
+    marked: (c) => (c.textEdit || c.slideShow ? [] : c.view.GetMarkedObjectList()),
+    change: (c, f) => { c.view.SetAttrToMarked(f); done(c); },
+  }),
   // Format > Bullets and Numbering's Promote and Demote (OutlineLeft, OutlineRight) while an outline is edited
   '.uno:OutlineLeft': { exec: (c) => changeLevel(c, -1), enabled: editingOutline },
   '.uno:OutlineRight': { exec: (c) => changeLevel(c, 1), enabled: editingOutline },
@@ -80,7 +148,33 @@ const PRESENTATION_COMMANDS: CommandTable<Controller> = {
 const SHELL: CommandTable<Controller> = Object.fromEntries(Object.entries(SHELL_COMMANDS as CommandTable<Controller>).map(([k, v]) =>
   [k, { ...v, exec: (c: Controller, args?: Record<string, number>) => { c.endTextEdit(); return v.exec(c, args); } }]));
 
+// Insert > Shape: every shape command of the shape submenus whose type has a preset geometry, and
+// the toolboxes of the drawing bar (the shape chosen by its index).
+const SHAPE_MENUS = /^\.uno:(BasicShapes|ArrowShapes|SymbolShapes|StarShapes|CalloutShapes|FlowChartShapes)\.(.+)$/;
+const collectShapeCommands = (items: readonly { cmd?: string; items?: readonly unknown[] }[]) => {
+  for (const it of items) {
+    const m = it.cmd && SHAPE_MENUS.exec(it.cmd);
+    if (m && GetCustomShapeContent(m[2]!)) PRESENTATION_COMMANDS[it.cmd!] = drawTool(m[2]!);
+    if (it.items) collectShapeCommands(it.items as { cmd?: string; items?: unknown[] }[]);
+  }
+};
+collectShapeCommands(upstreamUi.menubar as { cmd?: string; items?: unknown[] }[]);
+for (const box of ['BasicShapes', 'ArrowShapes', 'SymbolShapes', 'StarShapes', 'CalloutShapes', 'FlowChartShapes']) {
+  const list = Object.keys(PRESENTATION_COMMANDS).filter((k) => k.startsWith(`.uno:${box}.`));
+  if (!list.length) continue;
+  PRESENTATION_COMMANDS[`.uno:${box}`] = {
+    exec: (c, args) => { const cmd = list[args?.[box] ?? 0]; if (cmd) PRESENTATION_COMMANDS[cmd]!.exec(c); },
+    checked: (c) => list.some((x) => PRESENTATION_COMMANDS[x]!.checked?.(c)),
+    enabled: notShowing,
+  };
+}
+
 export const COMMANDS: CommandTable<Controller> = { ...SHELL, ...PRESENTATION_COMMANDS };
+
+/** The tools of a shape toolbox command (.uno:BasicShapes …), for its popup. */
+export function ToolboxTools(cmd: string): string[] {
+  return /^\.uno:(BasicShapes|ArrowShapes|SymbolShapes|StarShapes|CalloutShapes|FlowChartShapes)$/.test(cmd) ? Object.keys(PRESENTATION_COMMANDS).filter((k) => k.startsWith(`${cmd}.`)) : [];
+}
 
 export function dispatch(c: Controller, name: string, args?: Record<string, number>): boolean {
   return dispatchCommand(COMMANDS, c, name, args);
