@@ -248,10 +248,15 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
     this.measurer.Invalidate();
     this.notify();
   }
-  /** The font names the presentation uses (its styles'). */
+  /** The font names the presentation uses (its styles' and its texts'). */
   override documentFonts(): Set<string> {
     const out = new Set<string>();
     for (const s of this.doc.GetStyleSheetPool().GetStyles()) { const f = s.GetItemSet().EE_CHAR_FONTINFO; if (f) out.add(f); }
+    for (let i = 0; i < this.slideCount(); i++) {
+      for (const o of this.slide(i)) {
+        for (const p of o.GetOutlinerParaObject()?.GetParagraphs() ?? []) for (const a of p.maCharAttribs ?? []) if (a.aItems.EE_CHAR_FONTINFO) out.add(a.aItems.EE_CHAR_FONTINFO);
+      }
+    }
     return out;
   }
 

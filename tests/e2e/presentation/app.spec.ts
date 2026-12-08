@@ -512,3 +512,52 @@ test('slide transitions: the pane, undo and the show', async ({ page }) => {
   expect((await transition(0)).slice(0, 4)).toEqual(['pushWipe', 'fromRight', true, 0.4]);
   expect(errors).toEqual([]);
 });
+
+test('text formatting: the selection, typing on, the bar and marked objects', async ({ page }) => {
+  const errors = await fresh(page);
+  /** The runs of a placeholder's paragraphs ([text, items]) and their paragraph attributes. */
+  const runs = (i: number) => model<{ runs: [string, Record<string, unknown>][]; para?: Record<string, unknown> }[]>(page,
+    `(() => { const o = [...c.slide()][${i}]; const ps = c.textEdit && c.editedObject() === o ? c.textEdit.edit.paras : o.GetOutlinerParaObject().GetParagraphs(); return ps.map((p) => ({ runs: (p.maCharAttribs ?? []).map((a) => [p.aText.slice(a.nStart, a.nEnd), a.aItems]), para: p.maParaAttribs })); })()`);
+
+  await clickObject(page, 0);
+  await page.keyboard.type('Plain bold');
+  // the Text Formatting bar while editing
+  const bar = page.getByTestId('text-formatting-bar');
+  await expect(bar).toBeVisible();
+  // the last word selected and bold (Ctrl+B); the bar shows it
+  await page.keyboard.press(`${mod === 'Meta' ? 'Alt' : 'Control'}+Shift+ArrowLeft`);
+  await page.keyboard.press(`${mod}+b`);
+  expect((await runs(0))[0]!.runs).toEqual([['bold', { EE_CHAR_WEIGHT: true }]]);
+  await expect(bar.getByRole('button', { name: 'Bold' })).toHaveAttribute('aria-pressed', 'true');
+  // typing on after it stays bold
+  await page.keyboard.press('End');
+  await page.keyboard.type('er');
+  expect((await runs(0))[0]!.runs).toEqual([['bolder', { EE_CHAR_WEIGHT: true }]]);
+  // the font size box sets the selection's size; Ctrl+E centres the paragraph
+  await page.keyboard.press('Shift+Home');
+  const size = bar.getByRole('combobox', { name: 'Font size', exact: true });
+  await size.fill('40');
+  await size.press('Enter');
+  expect((await runs(0))[0]!.runs.map(([, r]) => r['EE_CHAR_FONTHEIGHT'])).toEqual([1411, 1411]);
+  await expect(page.getByTestId('text-editor')).toBeFocused();
+  await page.keyboard.press(`${mod}+e`);
+  expect((await runs(0))[0]!.para).toEqual({ EE_PARA_JUST: 3 });
+  await page.keyboard.press('Escape');
+  await expect(bar).toBeHidden();
+  expect((await runs(0))[0]!.runs.map(([t]) => t)).toEqual(['Plain ', 'bolder']);
+
+  // the object marked: italic and a colour go to all its text, as one undo step each
+  await clickObject(page, 0);
+  await page.keyboard.press('Escape');
+  await run(page, '.uno:SelectAll');
+  await run(page, '.uno:Italic');
+  await run(page, '.uno:Color', { Color: 0xff0000 });
+  expect((await runs(0))[0]!.runs.every(([, r]) => r['EE_CHAR_ITALIC'] === true && r['EE_CHAR_COLOR'] === '#ff0000')).toBe(true);
+  await page.getByTestId('slide-view').focus();
+  await page.keyboard.press(`${mod}+z`);
+  expect((await runs(0))[0]!.runs.every(([, r]) => r['EE_CHAR_COLOR'] === undefined)).toBe(true);
+  // Clear Direct Formatting
+  await run(page, '.uno:SetDefault');
+  expect(await runs(0)).toEqual([{ runs: [] }]);
+  expect(errors).toEqual([]);
+});

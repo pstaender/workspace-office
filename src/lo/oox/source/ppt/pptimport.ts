@@ -24,9 +24,12 @@
 // (only one master page). Not imported, and reported through `lost`:
 // tables, charts, diagrams, OLE and media objects, groups, the
 // masters' and layouts' own objects and other masters, backgrounds, transition sounds, sounds and media in animations,
-// comments, custom shows, macros, hyperlinks, fields (their text is kept), and the character
-// formatting and line spacing the presentation styles do not give (the title's and subtitle's font size,
-// alignment and anchor are kept on the object).
+// comments, custom shows, macros, hyperlinks, fields (their text is kept), the character formatting
+// the edit engine's items do not keep (superscript, highlighting, gradient fills) and the line
+// spacing the presentation styles do not give. A run's font, size, weight, posture, underline,
+// strikeout and colour where they differ from its level's, and a paragraph's own alignment, are
+// kept as the paragraph's attributes (the title's and subtitle's font size, alignment and anchor on
+// the object).
 import { BrokenPackageError, readZip } from '../../../package/source/zipapi/zip.ts';
 import { childElements, type XmlElement } from '../../../xmloff/source/core/xmlparse.ts';
 import { ReadAppProperties, ReadCoreProperties, ReadCustomProperties } from '../docprop/docprophandler.ts';
@@ -42,7 +45,8 @@ import { DrawDocShell } from '../../../sd/source/ui/docshell/docshell.ts';
 import { PageKind, PresObjKind } from '../../../sd/inc/pres.ts';
 import * as S from '../../../sd/inc/strings.ts';
 import { AutoLayout } from '../../../include/xmloff/autolayout.ts';
-import { OutlinerMode, OutlinerParaObject, type OutlinerParagraph } from '../../../editeng/source/outliner/outlobj.ts';
+import { CleanParagraph, OutlinerMode, OutlinerParaObject, type OutlinerParagraph } from '../../../editeng/source/outliner/outlobj.ts';
+import { ExpandAttribs, SetAttribs, type CharAttribList, type EditCharItems } from '../../../editeng/source/editeng/ContentNode.ts';
 import { SdrObject, SdrObjKind, SdrTextVertAdjust, SvxAdjust, type SdrTextItems } from '../../../svx/source/svdraw/svdobj.ts';
 import { ImportShape as ImportDrawingMLShape, type ShapeImportContext } from '../drawingml/shape.ts';
 import { ImportTiming } from './timenodelistcontext.ts';
@@ -300,23 +304,31 @@ function applyMasterStyles(rDoc: SdDrawDocument, master: XmlElement, fonts: Them
 
 // --- text bodies ---
 
-/** What a run's formatting has that the presentation styles do not give. */
-function runFormattingLost(r: XmlElement | undefined, level: LevelProps, fonts: ThemeFonts, theme: ThemeColors): boolean {
-  if (!r) return false;
+/**
+ * TextCharacterPropertiesContext, as far as kept: a run's character properties (a:rPr) as the
+ * edit engine's items, those the presentation styles (the run's level) give left out.
+ */
+function runItems(r: XmlElement | undefined, level: LevelProps, fonts: ThemeFonts, theme: ThemeColors): EditCharItems {
+  const out: EditCharItems = {};
+  if (!r) return out;
   const on = (n: string) => { const v = attr(r, n); return v === '1' || v === 'true'; };
-  if (on('b') !== !!level.bold && attr(r, 'b') !== undefined) return true;
-  if (on('i') !== !!level.italic && attr(r, 'i') !== undefined) return true;
-  if ((attr(r, 'u') ?? 'none') !== 'none') return true;
-  if ((attr(r, 'strike') ?? 'noStrike') !== 'noStrike') return true;
-  if (num(r, 'baseline')) return true;
+  if (attr(r, 'b') !== undefined && on('b') !== !!level.bold) out.EE_CHAR_WEIGHT = on('b');
+  if (attr(r, 'i') !== undefined && on('i') !== !!level.italic) out.EE_CHAR_ITALIC = on('i');
+  if ((attr(r, 'u') ?? 'none') !== 'none') out.EE_CHAR_UNDERLINE = true;
+  if ((attr(r, 'strike') ?? 'noStrike') !== 'noStrike') out.EE_CHAR_STRIKEOUT = true;
   const sz = num(r, 'sz');
-  if (sz !== undefined && level.sz !== undefined && Math.abs(convertPointToMm100(sz) - level.sz) > 2) return true;
+  if (sz !== undefined && (level.sz === undefined || Math.abs(convertPointToMm100(sz) - level.sz) > 2)) out.EE_CHAR_FONTHEIGHT = convertPointToMm100(sz);
   const font = resolveTypeface(attr(kid(r, 'latin'), 'typeface'), fonts);
-  if (font && level.font && font !== level.font) return true;
+  if (font && font !== level.font) out.EE_CHAR_FONTINFO = font;
   const color = GetColor(kid(r, 'solidFill'), theme);
-  if (color && color.toLowerCase() !== (level.color ?? '#000000').toLowerCase()) return true;
-  if (kid(r, 'highlight') || kid(r, 'gradFill')) return true;
-  return false;
+  if (color && color.toLowerCase() !== (level.color ?? '#000000').toLowerCase()) out.EE_CHAR_COLOR = color.toLowerCase();
+  return out;
+}
+
+/** What a run's formatting has that neither the presentation styles nor the edit engine's items keep. */
+function runFormattingLost(r: XmlElement | undefined): boolean {
+  if (!r) return false;
+  return !!num(r, 'baseline') || !!kid(r, 'highlight') || !!kid(r, 'gradFill');
 }
 
 /**
@@ -332,18 +344,23 @@ function readParagraphs(txBody: XmlElement | undefined, bOutline: boolean, level
     const level = levels[nLvl] ?? {};
     const own = readLevel(pPr, fonts, theme);
     const bBullet = own.bullet !== undefined ? own.bullet !== null : level.bullet !== null;
+    // the paragraph's own adjustment where its level's differs
+    const maParaAttribs = own.algn !== undefined && own.algn !== (level.algn ?? SvxAdjust.Left) ? { EE_PARA_JUST: own.algn } : undefined;
+    let runs: CharAttribList = [];
     const push = (aText: string) => {
-      if (!bOutline) out.push({ aText, nDepth: -1 });
-      else out.push(bBullet ? { aText, nDepth: nLvl } : { aText, nDepth: nLvl, bBulletState: false });
+      out.push(CleanParagraph({ aText, nDepth: bOutline ? nLvl : -1, ...(bOutline && !bBullet ? { bBulletState: false } : {}), maCharAttribs: runs, maParaAttribs }));
+      runs = [];
     };
     let s = '';
     for (const r of kids(p)) {
       const n = localName(r);
       if (n === 'r' || n === 'fld') {
-        s += textOf(kid(r, 't'));
-        if (n === 'fld') lost.add('Fields');
+        const t = textOf(kid(r, 't'));
         const rPr = kid(r, 'rPr');
-        if (runFormattingLost(rPr, level, fonts, theme)) lost.add('Text formatting');
+        if (t) runs = SetAttribs(ExpandAttribs(runs, s.length, s.length, t.length, {}), s.length + t.length, s.length, s.length + t.length, runItems(rPr, level, fonts, theme));
+        s += t;
+        if (n === 'fld') lost.add('Fields');
+        if (runFormattingLost(rPr)) lost.add('Text formatting');
         if (kid(rPr, 'hlinkClick')) lost.add('Hyperlinks');
       } else if (n === 'br') { push(s); s = ''; }
     }

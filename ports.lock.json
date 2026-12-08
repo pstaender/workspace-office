@@ -96,9 +96,17 @@
       "drawinglayer/source/primitive2d/graphicprimitivehelper2d.cxx": "245ae950a1c06cfdcc982caf8aa75a8981293463",
       "include/vcl/GraphicAttributes.hxx": "c46c67df57406f9f47dfccd89f39e89f6d841781"
     },
+    "src/lo/editeng/source/editeng/ContentNode.ts": {
+      "editeng/source/editeng/ContentNode.cxx": "56c2659c70256db5e6a733c1e6914f6776ff8e91",
+      "editeng/source/editeng/editdoc.cxx": "5b88a60955759109aecc433b35be8ee538423463"
+    },
     "src/lo/editeng/source/editeng/editobj.ts": {
       "editeng/source/editeng/editobj.cxx": "371cb90d325b3727b19a5fba56472299943a03a8",
       "include/editeng/editobj.hxx": "840f2e291da75ae4c49ae6d53e37608073550ddd"
+    },
+    "src/lo/editeng/source/editeng/editview.ts": {
+      "editeng/source/editeng/editview.cxx": "7e0cfa2819c3287cb2e9d5708ed42fb49b3ca23e",
+      "svtools/source/control/ctrltool.cxx": "f8a4e7249229b9671a3c8c37c298e1c42f5975cc"
     },
     "src/lo/editeng/source/misc/acorrcfg.ts": {
       "editeng/source/misc/acorrcfg.cxx": "049affe6fa6979b8e8ce9c3c8c990bbecc9ebd32",

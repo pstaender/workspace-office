@@ -10,6 +10,9 @@ import { printSlides } from './print.ts';
 import { shapeAttributeCommands } from '@shell/drawcommands.ts';
 import { GetCustomShapeContent } from '@lo/svx/source/customshapes/EnhancedCustomShapeGeometry.ts';
 import { copyCommand, insertImageFromDisk, originalSize, pasteCommand } from './drawing.ts';
+import { applyCharItems, applyParaItems, canFormatText, changeFontSize, charAttribs, clearDirectFormatting, paraAdjust, toggleChar } from './textformat.ts';
+import { SvxAdjust } from '@lo/svx/source/svdraw/svdobj.ts';
+import { fromColorInt, lastColor, rememberColor } from '@shell/colors.ts';
 import upstreamUi from './generated/upstream-ui.json';
 
 export type Command = ShellCommand<Controller>;
@@ -54,6 +57,19 @@ const order = (f: (c: Controller) => void, can: (c: Controller) => boolean): Com
 const mirror = (bHorizontal: boolean): Command => ({
   exec: (c) => { c.view.MirrorMarkedObj(bHorizontal); done(c); },
   enabled: (c) => marked(c) && c.view.IsMirrorAllowed(),
+});
+
+/** A character attribute switched on and off (TextObjectBar's SID_ATTR_CHAR_WEIGHT …). */
+const charToggle = (k: Parameters<typeof toggleChar>[1]): Command => ({
+  exec: (c) => toggleChar(c, k),
+  checked: (c) => canFormatText(c) && !!charAttribs(c)[k],
+  enabled: canFormatText,
+});
+/** A paragraph adjustment (SID_ATTR_PARA_ADJUST_LEFT …). */
+const adjust = (e: SvxAdjust): Command => ({
+  exec: (c) => applyParaItems(c, { EE_PARA_JUST: e }),
+  checked: (c) => canFormatText(c) && paraAdjust(c) === e,
+  enabled: canFormatText,
 });
 
 const PRESENTATION_COMMANDS: CommandTable<Controller> = {
@@ -137,6 +153,28 @@ const PRESENTATION_COMMANDS: CommandTable<Controller> = {
     enabled: (c) => marked(c) && c.view.GetMarkedObjectList().every((o) => !o.IsMoveProtect()),
   },
   // the drawing object bar's line and fill controls
+  // Format > Text, the Text Formatting bar: the edited text's selection, or the marked objects' text
+  '.uno:Bold': charToggle('EE_CHAR_WEIGHT'),
+  '.uno:Italic': charToggle('EE_CHAR_ITALIC'),
+  '.uno:Underline': charToggle('EE_CHAR_UNDERLINE'),
+  '.uno:Strikeout': charToggle('EE_CHAR_STRIKEOUT'),
+  '.uno:Grow': { exec: (c) => changeFontSize(c, true), enabled: canFormatText },
+  '.uno:Shrink': { exec: (c) => changeFontSize(c, false), enabled: canFormatText },
+  // the font colour (its control's colours; without one the colour chosen last)
+  '.uno:Color': {
+    exec: (c, a) => {
+      const v = a?.Color;
+      const color = v === undefined ? lastColor('font') : v < 0 ? null : fromColorInt(v);
+      if (color) rememberColor('font', color);
+      applyCharItems(c, { EE_CHAR_COLOR: color });
+    },
+    enabled: canFormatText,
+  },
+  '.uno:SetDefault': { exec: clearDirectFormatting, enabled: canFormatText },
+  '.uno:LeftPara': adjust(SvxAdjust.Left),
+  '.uno:CenterPara': adjust(SvxAdjust.Center),
+  '.uno:RightPara': adjust(SvxAdjust.Right),
+  '.uno:JustifyPara': adjust(SvxAdjust.Block),
   ...shapeAttributeCommands<Controller>({
     marked: (c) => (c.textEdit || c.slideShow ? [] : c.view.GetMarkedObjectList()),
     change: (c, f) => { c.view.SetAttrToMarked(f); done(c); },

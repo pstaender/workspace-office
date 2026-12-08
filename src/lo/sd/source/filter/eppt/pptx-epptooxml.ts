@@ -33,6 +33,7 @@ import { GetGeneratorString } from '../../../../unotools/source/config/docinfohe
 import { SdrTextVertAdjust, SvxAdjust, type SdrObject } from '../../../../svx/source/svdraw/svdobj.ts';
 import { WriteShape as WriteDrawingShape, type ShapeExportMedia } from '../../../../oox/source/export/shapes.ts';
 import type { OutlinerParagraph } from '../../../../editeng/source/outliner/outlobj.ts';
+import type { EditCharItems } from '../../../../editeng/source/editeng/ContentNode.ts';
 import { AutoLayout } from '../../../../include/xmloff/autolayout.ts';
 import { PageKind, PresObjKind } from '../../../inc/pres.ts';
 import type { SdPage } from '../../core/sdpage.ts';
@@ -251,9 +252,15 @@ class PowerPointExport {
       sFontName: st.EE_CHAR_FONTINFO, nHeight: own.EE_CHAR_FONTHEIGHT ?? st.EE_CHAR_FONTHEIGHT,
       bBold: !!st.EE_CHAR_WEIGHT, bItalic: !!st.EE_CHAR_ITALIC, bUnderline: !!st.EE_CHAR_UNDERLINE, sColor: st.EE_CHAR_COLOR ?? null,
     };
+    // the text portions with their character attributes over the style's (the edit engine's portions)
+    const aPortions = p.maCharAttribs?.length ? TextPortions(p).map(([s, e, r]) => ({ sText: p.aText.slice(s, e), aRun: {
+      sFontName: r.EE_CHAR_FONTINFO ?? aRun.sFontName, nHeight: r.EE_CHAR_FONTHEIGHT ?? aRun.nHeight,
+      bBold: r.EE_CHAR_WEIGHT ?? aRun.bBold, bItalic: r.EE_CHAR_ITALIC ?? aRun.bItalic, bUnderline: r.EE_CHAR_UNDERLINE ?? aRun.bUnderline,
+      bStrikeout: !!r.EE_CHAR_STRIKEOUT, sColor: r.EE_CHAR_COLOR !== undefined ? r.EE_CHAR_COLOR : aRun.sColor,
+    } })) : undefined;
     return {
-      aText: p.aText, nLevel, bNumberingIsNumber: bOutline && p.bBulletState !== false, aNumbering,
-      eAdjust: own.EE_PARA_JUST ?? st.EE_PARA_JUST ?? SvxAdjust.Left,
+      aText: p.aText, nLevel, bNumberingIsNumber: bOutline && p.bBulletState !== false, aNumbering, ...(aPortions ? { aPortions } : {}),
+      eAdjust: p.maParaAttribs?.EE_PARA_JUST ?? own.EE_PARA_JUST ?? st.EE_PARA_JUST ?? SvxAdjust.Left,
       nParaLeftMargin: st.EE_PARA_LRSPACE_LEFT ?? 0, nParaFirstLineIndent: 0,
       nParaTopMargin: st.EE_PARA_ULSPACE_UPPER ?? 0, nParaBottomMargin: 0, aRun,
     };
@@ -368,9 +375,13 @@ class PowerPointExport {
         return pFS.addRelation(`${NS_REL}/image`, `../${r.sPath}`);
       },
       text: (o) => {
-        const a = algn(o.GetMergedItemSet().EE_PARA_JUST);
-        const pPr = a ? `<a:pPr algn="${a}"/>` : '';
-        return (o.GetOutlinerParaObject()?.GetParagraphs() ?? []).map((p) => `<a:p>${pPr}${p.aText ? `<a:r><a:rPr lang="en-US" dirty="0"/><a:t>${escapeXml(p.aText)}</a:t></a:r>` : '<a:endParaRPr lang="en-US" dirty="0"/>'}</a:p>`).join('');
+        const aObj = o.GetMergedItemSet().EE_PARA_JUST;
+        return (o.GetOutlinerParaObject()?.GetParagraphs() ?? []).map((p) => {
+          const a = algn(p.maParaAttribs?.EE_PARA_JUST ?? aObj);
+          const pPr = a ? `<a:pPr algn="${a}"/>` : '';
+          const runs = TextPortions(p).map(([s, e, r]) => `<a:r>${DrawingRunProperties(r)}<a:t>${escapeXml(p.aText.slice(s, e))}</a:t></a:r>`).join('');
+          return `<a:p>${pPr}${p.aText ? runs : '<a:endParaRPr lang="en-US" dirty="0"/>'}</a:p>`;
+        }).join('');
       },
     }, pOut, nId, nId - 1);
   }
@@ -614,7 +625,35 @@ class PowerPointExport {
   }
 }
 
-/** The presentation as a PowerPoint file (PPTX), or its template (POTX). */
+// --- text portions ---
+
+/** A paragraph's text portions: [nStart, nEnd) with their character items (the runs and the text between them). */
+function TextPortions(p: OutlinerParagraph): [number, number, Readonly<EditCharItems>][] {
+  const out: [number, number, Readonly<EditCharItems>][] = [];
+  let n = 0;
+  for (const a of p.maCharAttribs ?? []) {
+    if (a.nStart > n) out.push([n, a.nStart, {}]);
+    out.push([a.nStart, a.nEnd, a.aItems]);
+    n = a.nEnd;
+  }
+  if (n < p.aText.length || !out.length) out.push([n, p.aText.length, {}]);
+  return out;
+}
+
+/** A drawing object's run properties (DrawingML::WriteRunProperties of the attributes the run has of its own). */
+function DrawingRunProperties(r: Readonly<EditCharItems>): string {
+  let a = ' lang="en-US"';
+  if (r.EE_CHAR_FONTHEIGHT !== undefined) a += ` sz="${Math.round((r.EE_CHAR_FONTHEIGHT * 72) / 254) * 10}"`;
+  if (r.EE_CHAR_WEIGHT !== undefined) a += ` b="${r.EE_CHAR_WEIGHT ? '1' : '0'}"`;
+  if (r.EE_CHAR_ITALIC !== undefined) a += ` i="${r.EE_CHAR_ITALIC ? '1' : '0'}"`;
+  if (r.EE_CHAR_UNDERLINE !== undefined) a += ` u="${r.EE_CHAR_UNDERLINE ? 'sng' : 'none'}"`;
+  if (r.EE_CHAR_STRIKEOUT !== undefined) a += ` strike="${r.EE_CHAR_STRIKEOUT ? 'sngStrike' : 'noStrike'}"`;
+  a += ' dirty="0"';
+  const fill = r.EE_CHAR_COLOR ? `<a:solidFill><a:srgbClr val="${r.EE_CHAR_COLOR.replace(/^#/, '').toUpperCase()}"/></a:solidFill>` : '';
+  const font = r.EE_CHAR_FONTINFO ? `<a:latin typeface="${escapeXml(r.EE_CHAR_FONTINFO)}"/>` : '';
+  return fill || font ? `<a:rPr${a}>${fill}${font}</a:rPr>` : `<a:rPr${a}/>`;
+}
+
 // --- slide transitions (PPTWriterBase::GetTransition, PowerPointExport::WriteTransition) ---
 
 /** sd/source/filter/ppt/pptanimations.hxx's PPT_TRANSITION_TYPE_* */
@@ -825,6 +864,7 @@ export function WriteTransition(pPage: SdPage): string {
   return out;
 }
 
+/** The presentation as a PowerPoint file (PPTX), or its template (POTX). */
 export function ExportPPTX(sh: DrawDocShell, bTemplate = false): Promise<Uint8Array> {
   return new PowerPointExport(sh, bTemplate).exportDocument();
 }
