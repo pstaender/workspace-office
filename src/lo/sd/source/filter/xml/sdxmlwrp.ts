@@ -37,10 +37,11 @@ import { SdrObject, SdrObjKind, SdrTextVertAdjust, SvxAdjust } from '../../../..
 import { ImportShape as ImportXMLShape } from '../../../../xmloff/source/draw/ximpshap.ts';
 import { ExportShape as ExportXMLShape } from '../../../../xmloff/source/draw/shapeexport.ts';
 import { EXT_BY_MIME } from '../../../../xmloff/source/core/xmluconv.ts';
-import { ImportAnimationNode, type AnimationTarget } from '../../../../xmloff/source/draw/animationimport.ts';
-import { CollectAnimationTargets, ExportAnimationNode } from '../../../../xmloff/source/draw/animationexport.ts';
+import { ImportAnimationNode, ImportTransitionNode, type AnimationTarget } from '../../../../xmloff/source/draw/animationimport.ts';
+import { CollectAnimationTargets, ExportAnimationNode, ExportTransitionNode } from '../../../../xmloff/source/draw/animationexport.ts';
 import { AutoLayout } from '../../../../include/xmloff/autolayout.ts';
 import { PageKind, PresObjKind } from '../../../inc/pres.ts';
+import { PresChange } from '../../../inc/diadef.ts';
 import { SdDrawDocument } from '../../core/drawdoc.ts';
 import type { SdPage } from '../../core/sdpage.ts';
 import { SfxStyleFamily, type SdStyleItems, type SdStyleSheet, type SvxNumberFormat } from '../../core/stlpool.ts';
@@ -628,9 +629,64 @@ function ImportShapes(rPage: SdPage, e: XmlElement, rCxt: ShapeImportContext): v
       return r && rPage.GetOrdNum(r.pObj) >= 0 ? r : null;
     }, rMissing);
     if (rMissing.n) lost.add('Animations of objects not imported');
-    if (xRoot && xRoot.getUserData('node-type') === 'timing-root') rPage.setAnimationNode(xRoot);
+    if (xRoot && xRoot.getUserData('node-type') === 'timing-root') {
+      // the slide's transition (the node the timing root begins with) goes to the page's settings
+      const xTransition = ImportTransitionNode(xRoot);
+      if (xTransition?.nTransition) {
+        rPage.setTransitionType(xTransition.nTransition);
+        rPage.setTransitionSubtype(xTransition.nSubtype);
+        rPage.setTransitionDirection(xTransition.bDirection);
+        rPage.setTransitionFadeColor(xTransition.nFadeColor);
+        if (xTransition.fDuration !== undefined) rPage.setTransitionDuration(xTransition.fDuration);
+      }
+      if (xTransition?.bSound) lost.add('Slide transition sounds');
+      rPage.setAnimationNode(xRoot);
+    }
     else if (xRoot) lost.add('Animations');
   }
+}
+
+/** sax::Converter::convertDuration: an ISO 8601 duration ("PT00H00M05S", "PT1.5S") in seconds. */
+export function convertDuration(s: string | undefined): number | undefined {
+  const m = s ? /^(-)?P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:([\d.]+)S)?)?$/.exec(s.trim()) : null;
+  if (!m) return undefined;
+  const f = Number(m[2] ?? 0) * 86400 + Number(m[3] ?? 0) * 3600 + Number(m[4] ?? 0) * 60 + Number(m[5] ?? 0);
+  return m[1] ? -f : f;
+}
+/** A duration in seconds as convertDuration writes it ("PT00H00M05S"). */
+function DurationToString(f: number): string {
+  const h = Math.floor(f / 3600), m = Math.floor((f % 3600) / 60), sec = Math.round((f % 60) * 1e6) / 1e6;
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `PT${two(h)}H${two(m)}M${sec < 10 ? '0' : ''}${sec}S`;
+}
+
+/**
+ * The slide's change and transition from its drawing page style (XMLPageExportPropertyMapper's
+ * properties: presentation:transition-type, -speed and duration, smil:type, subtype, direction
+ * and fadeColor); the transition node of the timing root, read after it, may change them again.
+ */
+function ImportPageTransition(pPage: SdPage, dp: XmlElement | undefined, lost: Set<string>): void {
+  if (!dp) return;
+  const sChange = attr(dp, 'presentation:transition-type');
+  if (sChange === 'automatic') pPage.SetPresChange(PresChange.Auto);
+  else if (sChange === 'semi-automatic') pPage.SetPresChange(PresChange.SemiAuto);
+  const fTime = convertDuration(attr(dp, 'presentation:duration'));
+  if (fTime !== undefined) pPage.SetTime(fTime);
+  // WID_PAGE_SPEED: slow, medium and fast are 3, 2 and 1 seconds
+  const sSpeed = attr(dp, 'presentation:transition-speed');
+  if (sSpeed) pPage.setTransitionDuration(sSpeed === 'slow' ? 3.0 : sSpeed === 'fast' ? 1.0 : 2.0);
+  const sType = attr(dp, 'smil:type');
+  if (sType) {
+    pPage.setTransitionType(sType);
+    pPage.setTransitionSubtype(attr(dp, 'smil:subtype') ?? 'default');
+    pPage.setTransitionDirection(attr(dp, 'smil:direction') !== 'reverse');
+    const sColor = attr(dp, 'smil:fadeColor');
+    if (sColor) pPage.setTransitionFadeColor(parseInt(sColor.slice(1), 16) || 0);
+  } else if (attr(dp, 'presentation:transition-style') && attr(dp, 'presentation:transition-style') !== 'none') {
+    // OpenOffice.org 1's effects (FadeEffect) without their transition
+    lost.add('Slide transitions');
+  }
+  if (child(dp, 'presentation:sound')) lost.add('Slide transition sounds');
 }
 
 function ImportDocument(styles: XmlElement | undefined, content: XmlElement | undefined, meta: XmlElement | undefined, settings: XmlElement | undefined, lost: Set<string>, files: Map<string, Uint8Array> = new Map()): DrawDocShell {
@@ -723,7 +779,7 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
     }
     const dp = child(pageStyles.get(attr(page, 'draw:style-name') ?? ''), 'style:drawing-page-properties');
     if (attr(dp, 'presentation:visibility') === 'hidden') pPage.SetExcluded(true);
-    if (attr(dp, 'presentation:transition-type') || attr(dp, 'smil:type') || attr(dp, 'presentation:transition-style')) lost.add('Slide transitions');
+    ImportPageTransition(pPage, dp, lost);
     if (attr(dp, 'draw:fill') && attr(dp, 'draw:fill') !== 'none') lost.add('Slide backgrounds');
     if (attr(page, 'draw:master-page-name') && master && attr(page, 'draw:master-page-name') !== attr(master, 'style:name')) lost.add('Master slides');
     ImportShapes(pPage, page, rShapes);
@@ -900,19 +956,53 @@ function ExportDocument(sh: DrawDocShell, bTemplate: boolean): { content: string
     x = x.replace(/<text:p(?=[\s>/])/g, (m) => { const pid = ids.get(n++); return pid ? `${m} xml:id="${pid}"` : m; });
     return x;
   };
-  /** The slide's custom animation, its targets' ids made first. */
-  const exportTiming = (p: SdPage): string => {
+  /**
+   * The slide's timing root: its transition node (the page's id given) and custom animation, the
+   * animation's targets' ids made first.
+   */
+  const exportTiming = (p: SdPage, sPageId: string): string => {
     aIds = new Map();
-    if (!p.hasAnimationNode()) return '';
-    const xRoot = p.getAnimationNode();
-    if (p.getMainSequence().isEmpty() && xRoot.maChildren.every((c) => c.getUserData('node-type') === 'main-sequence')) return '';
+    const sTransition = ExportTransitionNode(sPageId, {
+      nTransition: p.getTransitionType(), nSubtype: p.getTransitionSubtype(), bDirection: p.getTransitionDirection(),
+      nFadeColor: p.getTransitionFadeColor(), fDuration: p.getTransitionDuration(),
+    });
+    const xRoot = p.hasAnimationNode() ? p.getAnimationNode() : null;
+    if (!xRoot || (p.getMainSequence().isEmpty() && xRoot.maChildren.every((c) => c.getUserData('node-type') === 'main-sequence'))) {
+      return sTransition ? `<anim:par presentation:node-type="timing-root">${sTransition}</anim:par>` : '';
+    }
     for (const t of CollectAnimationTargets(xRoot)) {
       if (p.GetOrdNum(t.pObj) < 0) continue;
       let m = aIds.get(t.pObj);
       if (!m) { m = new Map(); aIds.set(t.pObj, m); }
       if (!m.has(t.nPara)) m.set(t.nPara, `id${++nIds}`);
     }
-    return ExportAnimationNode(xRoot, (o, n) => aIds.get(o)?.get(n) ?? null);
+    // exportContainer: the timing root's transition node comes first
+    return ExportAnimationNode(xRoot, (o, n) => aIds.get(o)?.get(n) ?? null).replace(/^(<anim:par\b[^>]*?)(\/?)>/, (_, sOpen: string, bEmpty: string) => (bEmpty ? `${sOpen}>${sTransition}</anim:par>` : `${sOpen}>${sTransition}`));
+  };
+  /**
+   * The automatic drawing page style of a slide (XMLPageExportPropertyMapper::ContextFilter): its
+   * change (the time only for an automatic one), speed (not medium), transition (fade colour only
+   * for a fade) and visibility; dp1 for none of them, dp3 for a hidden slide only.
+   */
+  const aPageStyles = new Map<string, string>([['', 'dp1'], ['presentation:visibility="hidden" ', 'dp3']]);
+  const pageStyle = (p: SdPage): string => {
+    let x = '';
+    const eChange = p.GetPresChange();
+    if (eChange !== PresChange.Manual) x += `presentation:transition-type="${eChange === PresChange.Auto ? 'automatic' : 'semi-automatic'}" `;
+    const fDuration = p.getTransitionDuration();
+    if (fDuration !== 2.0) x += `presentation:transition-speed="${fDuration < 2.0 ? 'fast' : 'slow'}" `;
+    if (eChange === PresChange.Auto) x += `presentation:duration="${DurationToString(p.GetTime())}" `;
+    if (p.IsExcluded()) x += 'presentation:visibility="hidden" ';
+    const nType = p.getTransitionType();
+    if (nType) {
+      x += `smil:type="${escapeXml(nType)}" `;
+      if (p.getTransitionSubtype() && p.getTransitionSubtype() !== 'default') x += `smil:subtype="${escapeXml(p.getTransitionSubtype())}" `;
+      if (!p.getTransitionDirection()) x += 'smil:direction="reverse" ';
+      if (nType === 'fade') x += `smil:fadeColor="#${(p.getTransitionFadeColor() & 0xffffff).toString(16).padStart(6, '0')}" `;
+    }
+    let n = aPageStyles.get(x);
+    if (!n) { n = `dp${aPageStyles.size + 2}`; aPageStyles.set(x, n); }
+    return n;
   };
 
   // content.xml: the slides with their notes pages
@@ -926,11 +1016,14 @@ function ExportDocument(sh: DrawDocShell, bTemplate: boolean): { content: string
     if (pNotes) {
       notes = `<presentation:notes draw:style-name="dp2">${ExportPageThumbnail(pNotes, i + 1, '')}${[...pNotes].map((o) => ExportFrame(pNotes, o, sMaster, false)).join('')}</presentation:notes>`;
     }
-    const timing = exportTiming(p);
-    body.push(`<draw:page draw:name="${escapeXml(sName)}" draw:style-name="${p.IsExcluded() ? 'dp3' : 'dp1'}" draw:master-page-name="${escapeXml(sMaster)}"${sLayout ? ` presentation:presentation-page-layout-name="${sLayout}"` : ''}>${[...p].map((o) => exportObject(p, o)).join('')}${timing}${notes}</draw:page>`);
+    // a slide with a transition has an id its transition node begins with
+    const sPageId = p.getTransitionType() ? `id${++nIds}` : '';
+    const timing = exportTiming(p, sPageId);
+    body.push(`<draw:page draw:name="${escapeXml(sName)}" draw:style-name="${pageStyle(p)}" draw:master-page-name="${escapeXml(sMaster)}"${sLayout ? ` presentation:presentation-page-layout-name="${sLayout}"` : ''}${sPageId ? ` xml:id="${sPageId}" draw:id="${sPageId}"` : ''}>${[...p].map((o) => exportObject(p, o)).join('')}${timing}${notes}</draw:page>`);
   }
   const dp = (sName: string, sExtra: string): string => `<style:style style:name="${sName}" style:family="drawing-page"><style:drawing-page-properties ${sExtra}presentation:background-visible="true" presentation:background-objects-visible="true" presentation:display-footer="true" presentation:display-page-number="false" presentation:display-date-time="true"/></style:style>`;
-  const contentAuto = dp('dp1', '') + '<style:style style:name="dp2" style:family="drawing-page"><style:drawing-page-properties presentation:display-header="true" presentation:display-footer="true" presentation:display-page-number="false" presentation:display-date-time="true"/></style:style>' + dp('dp3', 'presentation:visibility="hidden" ');
+  const contentAuto = dp('dp1', '') + '<style:style style:name="dp2" style:family="drawing-page"><style:drawing-page-properties presentation:display-header="true" presentation:display-footer="true" presentation:display-page-number="false" presentation:display-date-time="true"/></style:style>'
+    + [...aPageStyles].filter(([, n]) => n !== 'dp1').map(([x, n]) => dp(n, x)).join('');
   // the outline's bullets as the automatic list style its lists name (as LibreOffice writes them)
   const aBullets = pPool.GetItem(pPool.Find(S.STR_LAYOUT_DEFAULT_NAME + S.SD_LT_SEPARATOR + S.STR_LAYOUT_OUTLINE + ' 1', SfxStyleFamily.Page), 'EE_PARA_NUMBULLET');
   const listAuto = aBullets ? ListStyleXml('L1', aBullets) : '';

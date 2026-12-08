@@ -3,12 +3,15 @@
 // shapes: hidden shapes left out, the others painted with their opacity, moved, scaled, rotated
 // and skewed around their centre, clipped by a transition filter's polygons, their fill and line
 // colour (or none) changed; paragraphs animated on their own the same way.
+// A slide transition's layers (the slide show engine's slide changes) composed from the bitmaps
+// of the leaving and entering slide.
 // Not shown (see README): changes of character attributes (colour, size, weight, posture,
 // underline).
 import type { AnimatedShape, AnimatedShapeState } from '@lo/slideshow/source/engine/slide/slideanimations.ts';
 import type { SdPage } from '@lo/sd/source/core/sdpage.ts';
 import type { SdrObject } from '@lo/svx/source/svdraw/svdobj.ts';
 import type { PaintOptions } from './render.ts';
+import type { SlideLayer } from '@lo/slideshow/source/engine/transitions/slidetransitionfactory.ts';
 
 /** Applies a state to the canvas (in the slide's 1/100 mm) for an object of a bounds. */
 function applyState(ctx: CanvasRenderingContext2D, s: AnimatedShapeState, rPage: SdPage, b: { x: number; y: number; w: number; h: number }): void {
@@ -76,4 +79,41 @@ export function animatedPaintOptions(rPage: SdPage, states: Map<SdrObject, Anima
       ctx.restore();
     },
   };
+}
+
+/**
+ * Paints a slide change's layers (bottom first) over black into a context of the bitmaps' size:
+ * a colour, or a slide's bitmap with its opacity, moved by its offset, its clip moving with it.
+ */
+export function paintSlideChange(ctx: CanvasRenderingContext2D, layers: readonly SlideLayer[], leaving: CanvasImageSource, entering: CanvasImageSource): void {
+  const W = ctx.canvas.width, H = ctx.canvas.height;
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, W, H);
+  for (const l of layers) {
+    if (l.mfAlpha <= 0) continue;
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, l.mfAlpha);
+    if (l.meSource === 'color') {
+      ctx.fillStyle = l.maColor ?? '#000000';
+      ctx.fillRect(0, 0, W, H);
+    } else {
+      ctx.translate(l.maOffset[0] * W, l.maOffset[1] * H);
+      if (l.maClip) {
+        const path = new Path2D();
+        for (const poly of l.maClip) {
+          for (let i = 0; i < poly.length; i += 2) {
+            if (i === 0) path.moveTo(poly[i]! * W, poly[i + 1]! * H); else path.lineTo(poly[i]! * W, poly[i + 1]! * H);
+          }
+          path.closePath();
+        }
+        ctx.clip(path, 'evenodd');
+      }
+      ctx.drawImage(l.meSource === 'leaving' ? leaving : entering, 0, 0);
+    }
+    ctx.restore();
+  }
+  ctx.restore();
 }

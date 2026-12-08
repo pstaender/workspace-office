@@ -53,6 +53,25 @@
   }
   .animation-preview { display: flex; flex-direction: column; align-items: center; gap: 6px; & canvas { border: 1px solid var(--line); } }
 
+  /* the Slide Transition pane: the transitions as tiles (Impress's ValueSet of transition icons) */
+  .transition-list {
+    list-style: none; margin: 0; padding: 4px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px;
+    max-height: 260px; overflow-y: auto; outline: none; border: 1px solid var(--line); background: var(--bg);
+    &:focus-visible { box-shadow: 0 0 0 2px var(--accent, #fe9604); }
+    & li {
+      display: grid; place-items: center; text-align: center; min-height: 40px; padding: 2px; font-size: 12px; cursor: default;
+      border: 1px solid var(--line); border-radius: 3px;
+    }
+    & li:hover { background: var(--bg-raised); }
+    & li.selected { background: var(--accent-soft); border-color: var(--accent, #fe9604); }
+  }
+  .transition-advance {
+    margin: 0; padding: 4px 8px 8px; border: 1px solid var(--line); border-radius: 3px; display: grid; gap: 4px;
+    & legend { padding: 0 4px; }
+    & label { display: flex; align-items: center; gap: 6px; }
+    & input[type="number"] { margin-inline-start: 22px; width: 6em; }
+  }
+
   .slide-show {
     position: fixed; inset: 0; z-index: 2000; display: grid; place-items: center; background: #000; outline: none; cursor: none;
   }

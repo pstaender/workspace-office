@@ -9,6 +9,13 @@
 //   [category name, its label, its preset ids].
 // - labels: Effects.xcu's UserInterface/Effects (a preset's label) and UserInterface/Properties (the
 //   label of a sub type or of a property value), in English.
+//
+// It also generates src/lo/sd/source/core/generated/transitions.json, the slide transition presets
+// TransitionPreset reads (sd/source/core/TransitionPreset.cxx): sd/xml/transitions.xml's presets
+// (the OpenGL ones of transitions-ogl.xml are left out: the slide show does not play them), each
+// [preset id, type, sub type, direction (true: forward), fade colour, set, variant], and
+// Effects.xcu's TransitionSets ([set id, label, group]), TransitionVariants and TransitionGroups
+// (id: label), in English.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CORE, ROOT, requireCore } from './lib.ts';
@@ -72,4 +79,31 @@ writeFileSync(join(out, 'effects.json'), `${JSON.stringify({
   properties: Object.fromEntries(propertyLabels),
   presets,
 }).replace(/\],\["anim:(par|iterate)"/g, '],\n["anim:$1"')}\n`);
-console.log(`effects.json: ${presets.length} preset nodes, ${effectLabels.size} labels, ${Object.values(categories).flat().length} categories`);
+// transitions.xml: anim:seq > anim:par (preset-id) > anim:transitionFilter
+const transitionsXcu = (name: string) => {
+  const from = xcu.indexOf(`<node oor:name="${name}">`);
+  return xcu.slice(from, xcu.indexOf('\n    </node>', from));
+};
+const node = (src: string) => [...src.matchAll(/<node oor:name="([^"]+)" oor:op="replace">([\s\S]*?)\n {6}<\/node>/g)];
+const prop = (src: string, name: string) => {
+  const m = new RegExp(`<prop oor:name="${name}" oor:type="xs:string">\\s*<value(?: xml:lang="en-US")?>([^<]*)</value>`).exec(src);
+  return m ? decode(m[1]!) : '';
+};
+const groups = Object.fromEntries(node(transitionsXcu('TransitionGroups')).map((m) => [m[1]!, prop(m[2]!, 'Label')]));
+const sets = node(transitionsXcu('TransitionSets')).map((m) => [m[1]!, prop(m[2]!, 'Label'), prop(m[2]!, 'Group')]);
+const variants = Object.fromEntries(node(transitionsXcu('TransitionVariants')).map((m) => [m[1]!, prop(m[2]!, 'Label')]));
+const transitionNodes = new Map(node(transitionsXcu('Transitions')).map((m) => [m[1]!, [prop(m[2]!, 'Set'), prop(m[2]!, 'Variant')]]));
+const transitionPresets: (string | boolean | number)[][] = [];
+for (const par of parseXml(read('sd/xml/transitions.xml')).children.find((c) => c.tag === 'anim:seq')!.children) {
+  const id = par.attrs['pres:preset-id'] ?? '';
+  const f = par.children[0];
+  const t = transitionNodes.get(id);
+  // TransitionPreset::importTransitionsFile keeps the presets Effects.xcu places in a set
+  if (!f || !t || !sets.some((x) => x[0] === t[0])) continue;
+  const color = f.attrs['smil:fadeColor'];
+  // no sub type is TransitionSubType::DEFAULT
+  transitionPresets.push([id, f.attrs['smil:type'] ?? '', f.attrs['smil:subtype'] ?? 'default', f.attrs['smil:direction'] !== 'reverse', color ? parseInt(color.slice(1), 16) : 0, t[0]!, t[1]!]);
+}
+writeFileSync(join(out, 'transitions.json'), `${JSON.stringify({ groups, sets, variants, presets: transitionPresets }).replace(/\],\[/g, '],\n[')}\n`);
+
+console.log(`effects.json: ${presets.length} preset nodes, ${effectLabels.size} labels, ${Object.values(categories).flat().length} categories; transitions.json: ${transitionPresets.length} presets in ${sets.length} sets`);

@@ -93,8 +93,10 @@ const PRESENTATION_COMMANDS: CommandTable<Controller> = {
   // View > Slide Pane
   '.uno:LeftPaneImpress': { exec: (c) => { c.slidePane = !c.slidePane; c.notify(); }, checked: (c) => c.slidePane },
   // View > Animation (the Animation pane), and Format's (and the context menu's) Animation, which shows it
-  '.uno:CustomAnimation': { exec: (c) => { c.animationPane = !c.animationPane; c.notify(); }, checked: (c) => c.animationPane },
-  '.uno:AnimationEffects': { exec: (c) => { c.animationPane = true; c.notify(); }, enabled: notShowing },
+  '.uno:CustomAnimation': { exec: (c) => { c.animationPane = !c.animationPane; if (c.animationPane) c.transitionPane = false; c.notify(); }, checked: (c) => c.animationPane },
+  '.uno:AnimationEffects': { exec: (c) => { c.animationPane = true; c.transitionPane = false; c.notify(); }, enabled: notShowing },
+  // Slide > Slide Transition (the Slide Transition pane)
+  '.uno:SlideChangeWindow': { exec: (c) => { c.transitionPane = !c.transitionPane; if (c.transitionPane) c.animationPane = false; c.notify(); }, checked: (c) => c.transitionPane, enabled: notShowing },
   // Insert > Image, Text Box and the shapes; the select tool
   '.uno:InsertGraphic': { exec: (c) => insertImageFromDisk(c), enabled: notShowing },
   '.uno:Text': drawTool('text'),

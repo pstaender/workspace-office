@@ -2,11 +2,12 @@
 // @upstream xmloff/source/draw/animationimport.cxx reduced
 // AnimationNodeContext: a page's anim: elements (the timing root and everything below it) read
 // into the animation node tree, each element's attributes kept as the node's (see animcore.ts),
-// smil:targetElement resolved to the shape (or paragraph) of that id.
+// smil:targetElement resolved to the shape (or paragraph) of that id; the page's slide transition
+// read from the transition node the timing root begins with (importTransitionNode).
 // Reduced: the attributes are not converted to UNO values; an element of an unknown kind is
 // skipped with its children; an audio's sound file is kept as its reference only.
 import { childElements, type XmlElement } from '../core/xmlparse.ts';
-import { AnimationNode, NodeTypeOfElement } from '../../../animations/source/animcore/animcore.ts';
+import { AnimationNode, AnimationNodeType, NodeTypeOfElement } from '../../../animations/source/animcore/animcore.ts';
 import type { SdrObject } from '../../../svx/source/svdraw/svdobj.ts';
 
 /** A target of an id: a shape, or one of its paragraphs. */
@@ -34,4 +35,31 @@ export function ImportAnimationNode(el: XmlElement, fnTarget: (sId: string) => A
     if (n) x.appendChild(n);
   }
   return x;
+}
+
+/** The transition settings of a page read from its timing root (the TransitionType … properties AnimationsImport sets). */
+export interface PageTransitionImport { nTransition: string; nSubtype: string; bDirection: boolean; nFadeColor: number; fDuration?: number; /** an anim:audio (the transition's sound) or a command (stop the sound) */ bSound: boolean }
+
+/**
+ * AnimationsImport::importTransitionNode: the transition of the timing root's first child, a par
+ * beginning with the page (a begin event) holding an anim:transitionFilter; null without one.
+ * The par is taken out of the tree: the page's transition settings keep it.
+ */
+export function ImportTransitionNode(xRoot: AnimationNode): PageTransitionImport | null {
+  const xNode = xRoot.maChildren[0];
+  if (!xNode || xNode.getType() !== AnimationNodeType.PAR || !/\.begin$/.test(xNode.get('smil:begin') ?? '')) return null;
+  let r: PageTransitionImport = { nTransition: '', nSubtype: '', bDirection: true, nFadeColor: 0, bSound: false };
+  for (const xChild of xNode.maChildren) {
+    if (xChild.getType() === AnimationNodeType.AUDIO || xChild.getType() === AnimationNodeType.COMMAND) r.bSound = true;
+    if (xChild.getType() !== AnimationNodeType.TRANSITIONFILTER) continue;
+    const sColor = xChild.get('smil:fadeColor');
+    const fDuration = xChild.getDuration();
+    r = {
+      ...r, nTransition: xChild.get('smil:type') ?? '', nSubtype: xChild.get('smil:subtype') ?? 'default',
+      bDirection: xChild.get('smil:direction') !== 'reverse', nFadeColor: sColor ? parseInt(sColor.slice(1), 16) || 0 : 0,
+      ...(typeof fDuration === 'number' ? { fDuration } : {}),
+    };
+  }
+  xRoot.removeChild(xNode);
+  return r;
 }

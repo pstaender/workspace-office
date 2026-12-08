@@ -18,11 +18,12 @@
 // DrawingML shape contexts (oox/source/drawingml/shape.ts), with their text's paragraphs, alignment
 // and anchor; a text box (txBox) without fill and line becomes a text frame growing with its text
 // when its body says spAutoFit. The slides' custom animations (p:timing) are read by the time
-// node contexts (timenodelistcontext.ts), their targets the shapes of the ids.
+// node contexts (timenodelistcontext.ts), their targets the shapes of the ids; their transitions
+// (p:transition) by slidetransition.ts.
 // Reduced: the import runs on parsed XML trees instead of SAX contexts, onto the ported sd model
 // (only one master page). Not imported, and reported through `lost`:
 // tables, charts, diagrams, OLE and media objects, groups, the
-// masters' and layouts' own objects and other masters, backgrounds, transitions, sounds and media in animations,
+// masters' and layouts' own objects and other masters, backgrounds, transition sounds, sounds and media in animations,
 // comments, custom shows, macros, hyperlinks, fields (their text is kept), and the character
 // formatting and line spacing the presentation styles do not give (the title's and subtitle's font size,
 // alignment and anchor are kept on the object).
@@ -45,6 +46,8 @@ import { OutlinerMode, OutlinerParaObject, type OutlinerParagraph } from '../../
 import { SdrObject, SdrObjKind, SdrTextVertAdjust, SvxAdjust, type SdrTextItems } from '../../../svx/source/svdraw/svdobj.ts';
 import { ImportShape as ImportDrawingMLShape, type ShapeImportContext } from '../drawingml/shape.ts';
 import { ImportTiming } from './timenodelistcontext.ts';
+import { FindTransitionElement, ImportSlideTransition } from './slidetransition.ts';
+import { PresChange } from '../../../sd/inc/diadef.ts';
 
 export interface ImportPPTXResult { doc: DrawDocShell; lost: string[]; template: boolean }
 
@@ -640,7 +643,21 @@ export async function ImportPPTX(bytes: Uint8Array, bRepairPackage = false): Pro
       pDoc.GetSdPage(nSlide, PageKind.Notes)?.SetName(sName);
     }
     if (attr(slide, 'show') === '0' || attr(slide, 'show') === 'false') pPage.SetExcluded(true);
-    if (kid(slide, 'transition') || kids(slide, 'AlternateContent').some((a) => treeChildren(a).some((x) => localName(x) === 'transition'))) lost.add('Slide transitions');
+    // SlideTransitionContext: the slide's transition and its advance
+    const xTransition = FindTransitionElement(slide);
+    const rTransition = xTransition ? ImportSlideTransition(xTransition) : null;
+    if (rTransition) {
+      pPage.setTransitionType(rTransition.mnTransitionType);
+      pPage.setTransitionSubtype(rTransition.mnTransitionSubType);
+      pPage.setTransitionDirection(rTransition.mbTransitionDirectionNormal);
+      pPage.setTransitionFadeColor(rTransition.mnTransitionFadeColor);
+      if (rTransition.mfTransitionDurationInSeconds >= 0) pPage.setTransitionDuration(rTransition.mfTransitionDurationInSeconds);
+      if (rTransition.mnAdvanceTime !== -1) {
+        pPage.SetTime(Math.trunc(rTransition.mnAdvanceTime / 1000));
+        pPage.SetPresChange(PresChange.Auto);
+      }
+      if (rTransition.mbSound) lost.add('Slide transition sounds');
+    }
     if (hasBackground(slide, theme)) lost.add('Slide backgrounds');
     if (pkg.hasRelationOfType(aSlidePath, 'comments')) lost.add('Comments');
     if (layoutRoot && treeChildren(path(layoutRoot, 'cSld', 'spTree')).some((e) => lostName(e) && !(localName(e) === 'sp' && placeholderOf(e)))) lost.add('Master slides');

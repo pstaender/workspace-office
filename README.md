@@ -130,27 +130,31 @@ their line and fill set from the drawing object bar, and the text of shapes and 
 as the placeholders' is; custom animations (View > Animation, the Animation pane: effects of
 Impress's Entrance, Emphasis, Exit, Motion Paths and Misc categories added to the marked objects,
 their effect, direction, start, duration and delay changed, removed and reordered, previewed in the
-pane; `src/lo/sd/source/core/CustomAnimation*.ts`, `src/lo/animations`); undo and redo; the slide show from the first or the current slide (F5, Shift+F5) in full screen,
+pane; `src/lo/sd/source/core/CustomAnimation*.ts`, `src/lo/animations`); slide transitions (Slide >
+Slide Transition, the Slide Transition pane: Impress's transitions and their variants, the duration,
+advancing on a click or automatically after a time, Apply Transition to All Slides, a preview;
+`src/lo/slideshow/source/engine/transitions`); undo and redo; the slide show from the first or the current slide (F5, Shift+F5) in full screen,
 skipping hidden slides, playing the animations click by click (`src/lo/slideshow`: their timing,
 the shapes' and paragraphs' visibility, position, size, rotation, opacity, colours and the
-transition filters' wipes); printing the slides; zoom; ODP and OTP open and save (slides, their names,
+transition filters' wipes), the slides' transitions (wipes, fades, cuts, push, cover, uncover, comb, random)
+and their automatic advance; printing the slides; zoom; ODP and OTP open and save (slides, their names,
 layouts, hidden state, the placeholders' text and paragraph levels, the slide size, the presentation
-styles, notes text, the drawing objects with their pictures, the animations), autosave and versions as in Writer; PowerPoint presentations (PPTX, PPTM, PPSX,
+styles, notes text, the drawing objects with their pictures, the animations, the transitions), autosave and versions as in Writer; PowerPoint presentations (PPTX, PPTM, PPSX,
 and the templates POTX and POTM) open as copies kept as ODP (`src/lo/oox/source/ppt`: the slides
 with their layouts, the placeholders' text and levels where the slide, its layout or master place
 them, the master's text styles and the theme's fonts as the presentation styles, the notes, hidden
-slides, pictures, shapes, connectors (as lines) and text boxes, the animations, the slide size and the document properties; what is left out is listed when the file opens),
+slides, pictures, shapes, connectors (as lines) and text boxes, the animations, the transitions and their advance times, the slide size and the document properties; what is left out is listed when the file opens),
 and Download As writes PowerPoint (.pptx) with the same content (`src/lo/sd/source/filter/eppt`).
 
 | Presentation: not ported yet | |
 | --- | --- |
-| Views | The Outline, Notes, Handout and Slide Sorter views, master slide editing (View > Master Slide), the Navigator, the sidebar (Layouts, Slide Transition, Master Slides; the Animation pane is there, see below) |
+| Views | The Outline, Notes, Handout and Slide Sorter views, master slide editing (View > Master Slide), the Navigator, the sidebar (Layouts, Master Slides; the Animation and Slide Transition panes are there, see below) |
 | Content | Tables, charts, media, groups and connectors on slides (an ODP with them opens as a copy listing what was left out); master slide objects (backgrounds, logos, date, footer and slide number fields) |
 | Drawing objects | Rotating with the mouse, point editing, the Position and Size, Line, Area and Text dialogs, dashes, line ends' widths, gradient, hatch and bitmap fills, shadows, cropping images, the Image filters, formatting the text in shapes, alt text (Format > Name/Description) |
 | Text | Character and paragraph formatting of the placeholders' text (the presentation styles apply; Format menu), fields, hyperlinks, numbered lists, spelling while editing in the edit view, find and replace |
-| Slide show | Transitions, custom slide shows, rehearse timings, the presenter console, the slide show settings |
+| Slide show | The OpenGL transitions (3D, Fall, Vortex …: not offered, shown as a cut when a file has them), transition sounds, custom slide shows, rehearse timings, the presenter console, the slide show settings |
 | Animations | Effects on events (a shape's click: interactive sequences are kept but not played), sounds and media in effects, physics effects, text animated by word or letter (it is animated as a whole), changes of character attributes (colour, size, weight, posture, underline are kept but not shown), formulas of values, the effect options dialog (sound, after-effect dimming, text grouping, repeat), motion path editing, automatic preview |
-| Files | The PowerPoint template and macro formats as export targets (POTX, PPTM, PPSX), the old binary format (PPT), PowerPoint content beyond the above (see Content; line spacing and character formatting are not imported), PDF export, ODP features beyond the above (master pages other than one, slide backgrounds, transitions) |
+| Files | The PowerPoint template and macro formats as export targets (POTX, PPTM, PPSX), the old binary format (PPT), PowerPoint content beyond the above (see Content; line spacing and character formatting are not imported), PDF export, ODP features beyond the above (master pages other than one, slide backgrounds) |
 
 **Opening a file with unsupported content:** the missing content is listed in a notice, and the
 document opens as a copy, so saving can never overwrite your original file. Word documents always

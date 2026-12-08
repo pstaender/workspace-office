@@ -77,13 +77,13 @@ describe('PPTX', () => {
   });
 
   test('what is not imported is reported', async () => {
-    // a picture and a transition added to the spec's second slide
+    // a picture and a transition with a sound added to the spec's second slide
     const files = await readZip(spec());
     const s = new TextDecoder().decode(files.get('ppt/slides/slide2.xml'));
     const pic = '<p:pic><p:nvPicPr><p:cNvPr id="9" name="Picture"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill/><p:spPr/></p:pic>';
-    files.set('ppt/slides/slide2.xml', new TextEncoder().encode(s.replace('</p:spTree>', `${pic}</p:spTree>`).replace('</p:sld>', '<p:transition><p:fade/></p:transition></p:sld>')));
+    files.set('ppt/slides/slide2.xml', new TextEncoder().encode(s.replace('</p:spTree>', `${pic}</p:spTree>`).replace('</p:sld>', '<p:transition><p:fade/><p:sndAc><p:stSnd><p:snd r:embed="rId9" name="x.wav"/></p:stSnd></p:sndAc></p:transition></p:sld>')));
     const { lost } = await ImportPPTX(await writeZip([...files].map(([name, data]) => ({ name, data }))));
-    expect(lost).toEqual(expect.arrayContaining(['Pictures', 'Slide transitions']));
+    expect(lost).toEqual(expect.arrayContaining(['Pictures', 'Slide transition sounds']));
   });
 
   test('the old binary format and encrypted files are refused', async () => {

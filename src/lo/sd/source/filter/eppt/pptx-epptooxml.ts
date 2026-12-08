@@ -13,9 +13,10 @@
 // every paragraph and run) and the notes slides (ImplWriteNotes), and presProps.xml.
 // The slides' drawing objects (pictures with their media in ppt/media, shapes, lines and text
 // boxes with their paragraphs' alignment and anchor) go through oox's ShapeExport (shapes.ts), their
-// custom animations through PPTXAnimationExport (pptx-animations.ts).
+// custom animations through PPTXAnimationExport (pptx-animations.ts), their transitions through
+// WriteTransition (with PPTWriterBase::GetTransition and EffectMigration's FadeEffects).
 // Reduced: the model has one master page, so there are no
-// equivalent masters, backgrounds, groups, transitions, comments, custom shows,
+// equivalent masters, backgrounds, groups, transition sounds, comments, custom shows,
 // embedded fonts, VBA or modify verifier to write; the theme is the "LibreOffice" colour set with
 // the title's and outline's fonts; a placeholder's fill and line are none; footer, date and slide
 // number placeholders are not written on slides (the model has no header and footer settings).
@@ -39,6 +40,8 @@ import { SfxStyleFamily, type SdStyleItems } from '../../core/stlpool.ts';
 import type { DrawDocShell } from '../../ui/docshell/docshell.ts';
 import * as S from '../../../inc/strings.ts';
 import { PPTXAnimationExport } from './pptx-animations.ts';
+import { EffectMigration, FadeEffect_NONE, type FadeEffect } from '../../core/EffectMigration.ts';
+import { PresChange } from '../../../inc/diadef.ts';
 
 export const MIME_PPTX = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
 export const MIME_POTX = 'application/vnd.openxmlformats-officedocument.presentationml.template';
@@ -513,7 +516,7 @@ class PowerPointExport {
     const sShapes = this.WriteShapeTree(pPage, PageType.NORMAL);
     // the slide's custom animation (PPTXAnimationExport)
     const sTiming = pPage.hasAnimationNode() ? new PPTXAnimationExport((o) => this.maShapeIds.get(o)).WriteAnimations(pPage.getAnimationNode()) : '';
-    pFS.data = `${HEAD}<p:sld ${presentationNamespaces}${pShow}><p:cSld>${sShapes}</p:cSld>${sTiming}</p:sld>`;
+    pFS.data = `${HEAD}<p:sld ${presentationNamespaces}${pShow}><p:cSld>${sShapes}</p:cSld>${WriteTransition(pPage)}${sTiming}</p:sld>`;
     // add implicit relation to slide layout
     pFS.addRelation(`${NS_REL}/slideLayout`, `../slideLayouts/slideLayout${this.mLayoutInfo.get(pPage.GetAutoLayout()) ?? 1}.xml`);
     return { sldId, pFS };
@@ -612,6 +615,216 @@ class PowerPointExport {
 }
 
 /** The presentation as a PowerPoint file (PPTX), or its template (POTX). */
+// --- slide transitions (PPTWriterBase::GetTransition, PowerPointExport::WriteTransition) ---
+
+/** sd/source/filter/ppt/pptanimations.hxx's PPT_TRANSITION_TYPE_* */
+const PPT_TRANSITION_TYPE = {
+  NONE: 0, RANDOM: 1, BLINDS: 2, CHECKER: 3, COVER: 4, DISSOLVE: 5, FADE: 6, PULL: 7, RANDOM_BARS: 8, STRIPS: 9, WIPE: 10,
+  ZOOM: 11, SPLIT: 13, DIAMOND: 17, PLUS: 18, WEDGE: 19, PUSH: 20, COMB: 21, NEWSFLASH: 22, SMOOTHFADE: 23, WHEEL: 26,
+  CIRCLE: 27, FLASH: 30,
+} as const;
+const COL_WHITE = 0xffffff;
+
+/** PPTWriterBase::GetTransition (by transition type): the PowerPoint transition and its direction. */
+function GetTransitionOfType(nTransitionType: string, nTransitionSubtype: string, eEffect: FadeEffect, nTransitionFadeColor: number): { nPPTTransitionType: number; nDirection: number } {
+  let nPPTTransitionType = 0;
+  let nDirection = 0;
+  switch (nTransitionType) {
+    case 'fade':
+      if (nTransitionSubtype === 'crossfade') nPPTTransitionType = PPT_TRANSITION_TYPE.SMOOTHFADE;
+      else if (nTransitionSubtype === 'fadeOverColor') nPPTTransitionType = nTransitionFadeColor === COL_WHITE ? PPT_TRANSITION_TYPE.FLASH : PPT_TRANSITION_TYPE.FADE;
+      break;
+    case 'pushWipe':
+      nPPTTransitionType = nTransitionSubtype === 'combVertical' || nTransitionSubtype === 'combHorizontal' ? PPT_TRANSITION_TYPE.COMB : PPT_TRANSITION_TYPE.PUSH;
+      switch (nTransitionSubtype) {
+        case 'fromRight': nDirection = 0; break;
+        case 'fromBottom': nDirection = 1; break;
+        case 'fromLeft': nDirection = 2; break;
+        case 'fromTop': nDirection = 3; break;
+        case 'combHorizontal': nDirection = 0; break;
+        case 'combVertical': nDirection = 1; break;
+      }
+      break;
+    case 'pinWheelWipe':
+      nPPTTransitionType = PPT_TRANSITION_TYPE.WHEEL;
+      switch (nTransitionSubtype) {
+        case 'oneBlade': nDirection = 1; break;
+        case 'twoBladeVertical': nDirection = 2; break;
+        case 'threeBlade': nDirection = 3; break;
+        case 'fourBlade': nDirection = 4; break;
+        case 'eightBlade': nDirection = 8; break;
+      }
+      break;
+    case 'fanWipe': nPPTTransitionType = PPT_TRANSITION_TYPE.WEDGE; break;
+    // no ellipse or oval in PPT or OOXML, fallback to circle
+    case 'ellipseWipe': nPPTTransitionType = PPT_TRANSITION_TYPE.CIRCLE; break;
+    case 'fourBoxWipe': nPPTTransitionType = PPT_TRANSITION_TYPE.PLUS; break;
+    case 'irisWipe':
+      if (nTransitionSubtype === 'rectangle') {
+        nPPTTransitionType = PPT_TRANSITION_TYPE.ZOOM;
+        nDirection = eEffect === 'FADE_FROM_CENTER' ? 0 : 1;
+      } else nPPTTransitionType = PPT_TRANSITION_TYPE.DIAMOND;
+      break;
+    case 'zoom':
+      if (nTransitionSubtype === 'rotateIn') nPPTTransitionType = PPT_TRANSITION_TYPE.NEWSFLASH;
+      break;
+  }
+  return { nPPTTransitionType, nDirection };
+}
+
+/** PPTWriterBase::GetTransition (by FadeEffect): the PowerPoint transition and its direction. */
+function GetTransitionOfEffect(eEffect: FadeEffect): { nPPTTransitionType: number; nDirection: number } {
+  // the effects of a group in the order their direction counts up (the fallthroughs of the switch)
+  const groups: [number, FadeEffect[], number?][] = [
+    [PPT_TRANSITION_TYPE.BLINDS, ['VERTICAL_STRIPES', 'HORIZONTAL_STRIPES']],
+    [PPT_TRANSITION_TYPE.CHECKER, ['HORIZONTAL_CHECKERBOARD', 'VERTICAL_CHECKERBOARD']],
+    [PPT_TRANSITION_TYPE.COVER, ['MOVE_FROM_RIGHT', 'MOVE_FROM_BOTTOM', 'MOVE_FROM_LEFT', 'MOVE_FROM_TOP', 'MOVE_FROM_LOWERRIGHT', 'MOVE_FROM_LOWERLEFT', 'MOVE_FROM_UPPERRIGHT', 'MOVE_FROM_UPPERLEFT']],
+    [PPT_TRANSITION_TYPE.DISSOLVE, ['DISSOLVE']],
+    [PPT_TRANSITION_TYPE.RANDOM_BARS, ['HORIZONTAL_LINES', 'VERTICAL_LINES']],
+    [PPT_TRANSITION_TYPE.SPLIT, ['OPEN_VERTICAL', 'CLOSE_VERTICAL', 'OPEN_HORIZONTAL', 'CLOSE_HORIZONTAL']],
+    [PPT_TRANSITION_TYPE.STRIPS, ['FADE_FROM_LOWERRIGHT', 'FADE_FROM_LOWERLEFT', 'FADE_FROM_UPPERRIGHT', 'FADE_FROM_UPPERLEFT'], 4],
+    [PPT_TRANSITION_TYPE.PULL, ['UNCOVER_TO_LEFT', 'UNCOVER_TO_TOP', 'UNCOVER_TO_RIGHT', 'UNCOVER_TO_BOTTOM', 'UNCOVER_TO_UPPERLEFT', 'UNCOVER_TO_UPPERRIGHT', 'UNCOVER_TO_LOWERLEFT', 'UNCOVER_TO_LOWERRIGHT']],
+    [PPT_TRANSITION_TYPE.WIPE, ['FADE_FROM_RIGHT', 'FADE_FROM_BOTTOM', 'FADE_FROM_LEFT', 'FADE_FROM_TOP']],
+    // ROLL_FROM_RIGHT wipes as FADE_FROM_RIGHT; the other rolls fall through to the zoom
+    [PPT_TRANSITION_TYPE.WIPE, ['ROLL_FROM_RIGHT']],
+    [PPT_TRANSITION_TYPE.ZOOM, ['FADE_FROM_CENTER', 'FADE_TO_CENTER', 'ROLL_FROM_BOTTOM', 'ROLL_FROM_LEFT', 'ROLL_FROM_TOP']],
+  ];
+  if (eEffect === FadeEffect_NONE) return { nPPTTransitionType: 0, nDirection: 2 };
+  for (const [nType, aEffects, nBase] of groups) {
+    const i = aEffects.indexOf(eEffect);
+    if (i >= 0) return { nPPTTransitionType: nType, nDirection: (nBase ?? 0) + i };
+  }
+  return { nPPTTransitionType: PPT_TRANSITION_TYPE.RANDOM, nDirection: 0 };
+}
+
+const GetSideDirection = (nDirection: number): string | undefined => ['l', 'u', 'r', 'd'][nDirection];
+const GetCornerDirection = (nDirection: number): string | undefined => ({ 4: 'lu', 5: 'ru', 6: 'ld', 7: 'rd' } as Record<number, string>)[nDirection];
+const Get8Direction = (nDirection: number): string | undefined => GetSideDirection(nDirection) ?? GetCornerDirection(nDirection);
+
+/** An element with the attributes that are set. */
+const element = (sName: string, a: Record<string, string | undefined>, sContent?: string): string => {
+  const sAttrs = Object.entries(a).filter(([, v]) => v !== undefined).map(([k, v]) => ` ${k}="${v}"`).join('');
+  // an element without content is written empty, as the serializer does
+  return !sContent ? `<${sName}${sAttrs}/>` : `<${sName}${sAttrs}>${sContent}</${sName}>`;
+};
+
+/** PowerPointExport::WriteTransition: the slide's p:transition (in an mc:AlternateContent for p14's and p15's transitions and durations). */
+export function WriteTransition(pPage: SdPage): string {
+  const eFadeEffect = EffectMigration.GetFadeEffect(pPage);
+  const nTransitionType = pPage.getTransitionType(), nTransitionSubtype = pPage.getTransitionSubtype();
+  let nPPTTransitionType = 0, nDirection = 0;
+  if (nTransitionType) {
+    // FADEOVERCOLOR with black -> fade, with white -> flash
+    ({ nPPTTransitionType, nDirection } = GetTransitionOfType(nTransitionType, nTransitionSubtype, eFadeEffect, pPage.getTransitionFadeColor()));
+  }
+  if (!nPPTTransitionType && eFadeEffect !== FadeEffect_NONE) ({ nPPTTransitionType, nDirection } = GetTransitionOfEffect(eFadeEffect));
+
+  let bOOXmlSpecificTransition = false;
+  let nTransition = '';
+  let pDirection: string | undefined, pOrientation: string | undefined, pThruBlk: string | undefined, pSpokes: string | undefined;
+  // p14
+  let nTransition14 = '';
+  let pDirection14: string | undefined, pInverted: string | undefined, pPattern: string | undefined;
+  // p15
+  let pPresetTransition: string | undefined;
+
+  if (!nPPTTransitionType) {
+    switch (nTransitionType) {
+      case 'barWipe':
+        if (nTransitionSubtype === 'fadeOverColor') { nTransition = 'cut'; pThruBlk = 'true'; bOOXmlSpecificTransition = true; }
+        break;
+      case 'miscShapeWipe':
+        switch (nTransitionSubtype) {
+          case 'topToBottom': nTransition = 'fade'; nTransition14 = 'flip'; pDirection14 = 'l'; bOOXmlSpecificTransition = true; break; // Turn around
+          case 'bottomRight': nTransition = 'fade'; nTransition14 = 'switch'; pDirection14 = 'r'; bOOXmlSpecificTransition = true; break; // Rochade
+          case 'vertical': nTransition = 'fade'; nTransition14 = 'vortex'; bOOXmlSpecificTransition = true; break; // Vortex
+          case 'horizontal': nTransition = 'fade'; nTransition14 = 'ripple'; bOOXmlSpecificTransition = true; break; // Ripple
+          case 'leftToRight': nTransition = 'fade'; pPresetTransition = 'fallOver'; bOOXmlSpecificTransition = true; break; // Fall
+          case 'cornersIn': // Inside turning cube
+          case 'cornersOut': // Outside turning cube
+            if (nTransitionSubtype === 'cornersIn') pInverted = 'true';
+            nTransition = 'fade'; nTransition14 = 'prism'; bOOXmlSpecificTransition = true;
+            break;
+          case 'diamond': nTransition = 'fade'; nTransition14 = 'glitter'; pDirection14 = 'l'; pPattern = 'hexagon'; bOOXmlSpecificTransition = true; break; // Glitter
+          case 'heart': nTransition = 'fade'; nTransition14 = 'honeycomb'; bOOXmlSpecificTransition = true; break; // Honeycomb
+        }
+        break;
+    }
+  }
+
+  let speed: string | undefined;
+  let advanceTiming = -1;
+  let isTransitionDurationSet = false;
+  // try to use TransitionDuration instead of old Speed property
+  const nTransitionDuration = Math.trunc(pPage.getTransitionDuration() * 1000.0);
+  if (nTransitionDuration >= 0) {
+    // override values because in MS formats meaning of fast/medium/slow is different
+    if (nTransitionDuration <= 500) speed = undefined; // fast is default
+    else if (nTransitionDuration >= 1000) speed = 'slow';
+    else speed = 'med';
+    const isStandardValue = nTransitionDuration === 500 || nTransitionDuration === 750 || nTransitionDuration === 1000;
+    if (!isStandardValue) isTransitionDurationSet = true;
+  }
+
+  // check if we resolved what transition to export or time is set
+  if (!nPPTTransitionType && !bOOXmlSpecificTransition && !isTransitionDurationSet) return '';
+
+  // 1 means automatic, 2 half automatic - not sure what it means - at least I don't see it in UI
+  if (pPage.GetPresChange() === PresChange.Auto) advanceTiming = Math.trunc(pPage.GetTime() + 0.5);
+
+  if (!bOOXmlSpecificTransition) {
+    switch (nPPTTransitionType) {
+      case PPT_TRANSITION_TYPE.BLINDS: nTransition = 'blinds'; pDirection = nDirection === 0 ? 'vert' : 'horz'; break;
+      case PPT_TRANSITION_TYPE.CHECKER: nTransition = 'checker'; pDirection = nDirection === 1 ? 'vert' : 'horz'; break;
+      case PPT_TRANSITION_TYPE.CIRCLE: nTransition = 'circle'; break;
+      case PPT_TRANSITION_TYPE.COMB: nTransition = 'comb'; pDirection = nDirection === 1 ? 'vert' : 'horz'; break;
+      case PPT_TRANSITION_TYPE.COVER: nTransition = 'cover'; pDirection = Get8Direction(nDirection); break;
+      case PPT_TRANSITION_TYPE.DIAMOND: nTransition = 'diamond'; break;
+      case PPT_TRANSITION_TYPE.DISSOLVE: nTransition = 'dissolve'; break;
+      case PPT_TRANSITION_TYPE.FADE: nTransition = 'fade'; pThruBlk = 'true'; break;
+      case PPT_TRANSITION_TYPE.SMOOTHFADE: nTransition = 'fade'; break;
+      case PPT_TRANSITION_TYPE.NEWSFLASH: nTransition = 'newsflash'; break;
+      case PPT_TRANSITION_TYPE.PLUS: nTransition = 'plus'; break;
+      case PPT_TRANSITION_TYPE.PULL: nTransition = 'pull'; pDirection = Get8Direction(nDirection); break;
+      case PPT_TRANSITION_TYPE.PUSH: nTransition = 'push'; pDirection = GetSideDirection(nDirection); break;
+      case PPT_TRANSITION_TYPE.RANDOM: nTransition = 'random'; break;
+      case PPT_TRANSITION_TYPE.RANDOM_BARS: nTransition = 'randomBar'; pDirection = nDirection === 1 ? 'vert' : 'horz'; break;
+      case PPT_TRANSITION_TYPE.SPLIT:
+        nTransition = 'split';
+        pDirection = nDirection & 1 ? 'in' : 'out';
+        pOrientation = nDirection < 2 ? 'horz' : 'vert';
+        break;
+      case PPT_TRANSITION_TYPE.STRIPS: nTransition = 'strips'; pDirection = GetCornerDirection(nDirection); break;
+      case PPT_TRANSITION_TYPE.WEDGE: nTransition = 'wedge'; break;
+      case PPT_TRANSITION_TYPE.WHEEL:
+        nTransition = 'wheel';
+        if (nDirection !== 4 && nDirection <= 9) pSpokes = String(nDirection);
+        break;
+      case PPT_TRANSITION_TYPE.WIPE: nTransition = 'wipe'; pDirection = GetSideDirection(nDirection); break;
+      case PPT_TRANSITION_TYPE.ZOOM: nTransition = 'zoom'; pDirection = nDirection === 1 ? 'in' : 'out'; break;
+      case PPT_TRANSITION_TYPE.FLASH: nTransition14 = 'flash'; nTransition = 'fade'; bOOXmlSpecificTransition = true; break;
+      default: nTransition = ''; break;
+    }
+  }
+
+  const isAdvanceTimingSet = advanceTiming !== -1;
+  const sAdvTm = isAdvanceTimingSet ? String(advanceTiming * 1000) : undefined;
+  const transitionAttrs = { dir: pDirection, orient: pOrientation, spokes: pSpokes, thruBlk: pThruBlk };
+  let out = '';
+  if (nTransition14 || pPresetTransition || isTransitionDurationSet) {
+    const pRequiresNS = nTransition14 || isTransitionDurationSet ? 'p14' : 'p15';
+    let sInner = '';
+    if (nTransition14) sInner = element(`p14:${nTransition14}`, { isInverted: pInverted, dir: pDirection14, pattern: pPattern });
+    else if (pPresetTransition) sInner = element('p15:prstTrans', { prst: pPresetTransition });
+    else if (isTransitionDurationSet && nTransition) sInner = element(`p:${nTransition}`, transitionAttrs);
+    const sChoice = element('p:transition', { spd: speed, advTm: sAdvTm, 'p14:dur': isTransitionDurationSet ? String(nTransitionDuration) : undefined }, sInner);
+    out += `<mc:AlternateContent><mc:Choice Requires="${pRequiresNS}">${sChoice}</mc:Choice><mc:Fallback>`;
+  }
+  out += element('p:transition', { spd: speed, advTm: sAdvTm }, nTransition ? element(`p:${nTransition}`, transitionAttrs) : '');
+  if (nTransition14 || pPresetTransition || isTransitionDurationSet) out += '</mc:Fallback></mc:AlternateContent>';
+  return out;
+}
+
 export function ExportPPTX(sh: DrawDocShell, bTemplate = false): Promise<Uint8Array> {
   return new PowerPointExport(sh, bTemplate).exportDocument();
 }

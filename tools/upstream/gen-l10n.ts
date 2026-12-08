@@ -8,9 +8,10 @@
 //   `modules.<app>` what differs. Only translated fields are written: the app falls back to the
 //   English one field by field, as LibreOffice shows an untranslated string in English.
 // - `ribbon.<app>`: the notebookbar's tab labels (notebookbar.ui, from the module's messages.po).
-// - `effects`: the labels of Effects.xcu (custom animation effects, their properties and the
-//   categories of the presets), by their node path below Effects (`UserInterface.Effects.<id>`,
-//   `UserInterface.Properties.<id>`, `Presets.Entrance.<id>`).
+// - `effects`: the labels of Effects.xcu (custom animation effects, their properties, the
+//   categories of the presets, and the slide transitions' sets, variants and groups), by their node
+//   path below Effects (`UserInterface.Effects.<id>`, `UserInterface.Properties.<id>`,
+//   `Presets.Entrance.<id>`, `UserInterface.TransitionSets.<id>`).
 // - `shell`: the web shell's own texts (src/shell/i18n.ts's English catalogue) that have the same
 //   English text in LibreOffice's translations: they take LibreOffice's translation of it (the most
 //   frequent one where it has several). A language's catalogue in i18n.ts, written by hand, wins over these.
@@ -144,7 +145,7 @@ for (const lang of languages) {
   for (const e of officecfg) {
     const [file, path, prop] = e.ctx.split('\n');
     if (file !== 'Effects.xcu' || prop !== 'Label' || !e.str || !path?.startsWith('..Effects.')) continue;
-    if (/^\.\.Effects\.(UserInterface\.(Effects|Properties)|Presets)\./.test(path) && e.str !== e.id) effects[path.slice('..Effects.'.length)] = e.str;
+    if (/^\.\.Effects\.(UserInterface\.(Effects|Properties|TransitionSets|TransitionVariants|TransitionGroups)|Presets)\./.test(path) && e.str !== e.id) effects[path.slice('..Effects.'.length)] = e.str;
   }
 
   // The ribbons' tab labels.

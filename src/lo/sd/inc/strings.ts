@@ -64,6 +64,7 @@ export const STR_LAYOUT_SUBTITLE = 'Untertitel';
 export const SD_LT_SEPARATOR = '~LT~';
 export const STR_UNDO_MODIFY_PAGE = 'Slide layout';
 export const STR_UNDO_ANIMATION = 'Animation parameters';
+export const STR_UNDO_SLIDE_PARAMS = 'Slide parameter';
 export const STR_UNDO_HIDE_SLIDE = 'Hide slide';
 export const STR_UNDO_SHOW_SLIDE = 'Show slide';
 export const STR_TITLE_RENAMESLIDE = 'Rename Slide';

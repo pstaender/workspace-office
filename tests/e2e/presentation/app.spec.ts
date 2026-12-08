@@ -456,3 +456,59 @@ test('animations: an effect added in the Animation pane plays in the slide show'
   expect(await effects()).toEqual([]);
   expect(errors).toEqual([]);
 });
+
+test('slide transitions: the pane, undo and the show', async ({ page }) => {
+  const errors = await fresh(page);
+  const transition = (n: number) => model<[string, string, boolean, number, number, number]>(page,
+    `(() => { const p = c.slide(${n}); return [p.getTransitionType(), p.getTransitionSubtype(), p.getTransitionDirection(), p.getTransitionDuration(), p.GetPresChange(), p.GetTime()]; })()`);
+  await run(page, '.uno:InsertPage');
+  expect(await count(page)).toBe(2);
+
+  // Slide > Slide Transition: the pane, Push (its first variant) on the second slide
+  await run(page, '.uno:SlideChangeWindow');
+  const pane = page.getByTestId('transition-pane');
+  await expect(pane).toBeVisible();
+  await expect(pane.getByTestId('transition-none')).toHaveAttribute('aria-selected', 'true');
+  await pane.getByTestId('transition-push').click();
+  expect((await transition(1)).slice(0, 2)).toEqual(['pushWipe', 'fromTop']);
+  await expect(pane.getByTestId('transition-preview')).toHaveAttribute('data-played', '1');
+  await pane.getByTestId('transition-variant').selectOption('push-left');
+  expect((await transition(1)).slice(0, 2)).toEqual(['pushWipe', 'fromRight']);
+  await pane.getByTestId('transition-duration').fill('0.4');
+  await pane.getByTestId('transition-duration').press('Enter');
+  expect((await transition(1))[3]).toBeCloseTo(0.4);
+  // each change is one undo step (a text field keeps its own undo: from the list)
+  await pane.getByTestId('transition-list').focus();
+  await page.keyboard.press(`${mod}+z`);
+  expect((await transition(1))[3]).toBe(2);
+  await page.keyboard.press(`${mod}+y`);
+  expect((await transition(1))[3]).toBeCloseTo(0.4);
+  // the first slide changes automatically after a second
+  await clickThumb(page, 0);
+  await expect(pane.getByTestId('transition-none')).toHaveAttribute('aria-selected', 'true');
+  await pane.getByTestId('transition-auto').check();
+  await pane.getByTestId('transition-time').fill('1');
+  await pane.getByTestId('transition-time').press('Enter');
+  expect((await transition(0)).slice(4)).toEqual([1, 1]);
+  // the Animation pane takes the transition pane's place
+  await run(page, '.uno:CustomAnimation');
+  await expect(pane).toBeHidden();
+  await run(page, '.uno:SlideChangeWindow');
+  await expect(pane).toBeVisible();
+
+  // the show: the first slide moves on by itself, the push plays, then the end
+  await page.getByTestId('slide-view').focus();
+  await page.keyboard.press('F5');
+  await expect(page.getByTestId('slide-show')).toBeVisible();
+  await expect.poll(() => model<number>(page, 'c.slideShow.nPage'), { timeout: 5000 }).toBe(1);
+  await expect(page.getByTestId('show-canvas')).toHaveAttribute('data-effects-done', 'true');
+  await page.keyboard.press('Space');
+  await expect(page.getByTestId('show-canvas')).toHaveAttribute('data-end', 'true');
+  await page.keyboard.press('Escape');
+
+  // Apply Transition to All Slides
+  await clickThumb(page, 1);
+  await pane.getByTestId('transition-apply-all').click();
+  expect((await transition(0)).slice(0, 4)).toEqual(['pushWipe', 'fromRight', true, 0.4]);
+  expect(errors).toEqual([]);
+});
