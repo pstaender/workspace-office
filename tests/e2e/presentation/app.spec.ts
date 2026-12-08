@@ -561,3 +561,61 @@ test('text formatting: the selection, typing on, the bar and marked objects', as
   expect(await runs(0)).toEqual([{ runs: [] }]);
   expect(errors).toEqual([]);
 });
+
+test('slide backgrounds: Slide Properties, the master background, an image and undo', async ({ page }) => {
+  const errors = await fresh(page);
+  const fill = (n: number) => model<{ XATTR_FILLSTYLE?: string; XATTR_FILLCOLOR?: string; XATTR_FILLBMP_STRETCH?: boolean }>(page,
+    `(() => { const f = c.slide(${n}).getSdrPageProperties().GetItemSet(); return { XATTR_FILLSTYLE: f.XATTR_FILLSTYLE, XATTR_FILLCOLOR: f.XATTR_FILLCOLOR, XATTR_FILLBMP_STRETCH: f.XATTR_FILLBMP_STRETCH }; })()`);
+  // a pixel near the slide's bottom right corner, where no placeholder is
+  const pixel = () => page.evaluate(() => {
+    const cv = document.querySelector('[data-testid=slide-canvas]') as HTMLCanvasElement;
+    const d = cv.getContext('2d')!.getImageData(Math.round(cv.width * 0.98), Math.round(cv.height * 0.97), 1, 1).data;
+    return [d[0], d[1], d[2]];
+  });
+  await run(page, '.uno:InsertPage');
+  expect(await pixel()).toEqual([255, 255, 255]);
+
+  // Slide > Slide Properties: a colour on the second slide
+  await run(page, '.uno:SlideSetup');
+  const dlg = page.getByRole('dialog', { name: 'Slide Properties' });
+  await expect(dlg.getByTestId('background-none')).toBeChecked();
+  await dlg.getByTestId('background-color').check();
+  await dlg.getByTestId('background-color-value').fill('#ff0000');
+  await dlg.getByRole('button', { name: 'OK' }).click();
+  await expect(dlg).toBeHidden();
+  expect(await fill(1)).toEqual({ XATTR_FILLSTYLE: 'SOLID', XATTR_FILLCOLOR: '#ff0000' });
+  await expect.poll(pixel).toEqual([255, 0, 0]);
+  // a gradient instead
+  await run(page, '.uno:SlideSetup');
+  await expect(dlg.getByTestId('background-color')).toBeChecked();
+  await dlg.getByTestId('background-gradient').check();
+  await dlg.getByTestId('background-gradient-style').selectOption('radial');
+  await dlg.getByRole('button', { name: 'OK' }).click();
+  expect((await fill(1)).XATTR_FILLSTYLE).toBe('GRADIENT');
+  expect(await model<string>(page, 'c.slide(1).getSdrPageProperties().GetItemSet().XATTR_FILLGRADIENT.eStyle')).toBe('radial');
+  // undo: the colour again, then none
+  await page.getByTestId('slide-view').focus();
+  await page.keyboard.press(`${mod}+z`);
+  expect(await fill(1)).toEqual({ XATTR_FILLSTYLE: 'SOLID', XATTR_FILLCOLOR: '#ff0000' });
+  await page.keyboard.press(`${mod}+z`);
+  expect(await fill(1)).toEqual({});
+  await expect.poll(pixel).toEqual([255, 255, 255]);
+
+  // Set Background Image: the image stretched over the slide; Save Background Image is enabled
+  const chooser = page.waitForEvent('filechooser');
+  await run(page, '.uno:SelectBackground');
+  await (await chooser).setFiles({ name: 'icon.png', mimeType: 'image/png', buffer: readFileSync(new URL('../../../public/writer/icon-192.png', import.meta.url)) });
+  await expect.poll(() => fill(1)).toEqual({ XATTR_FILLSTYLE: 'BITMAP', XATTR_FILLBMP_STRETCH: true });
+  const download = page.waitForEvent('download');
+  await run(page, '.uno:SaveBackground');
+  expect((await download).suggestedFilename()).toBe('Background.png');
+
+  // the master's background shows where a slide has none, unless Master Background is off
+  await model(page, `(() => { d.BegUndo(); d.GetMasterSdPage(0, 0).getSdrPageProperties().PutItemSet({ XATTR_FILLSTYLE: 'SOLID', XATTR_FILLCOLOR: '#00ff00' }); d.EndUndo(); c.notify(); })()`);
+  await clickThumb(page, 0);
+  await expect.poll(pixel).toEqual([0, 255, 0]);
+  await run(page, '.uno:DisplayMasterBackground');
+  expect(await model<boolean>(page, 'c.slide(0).IsMasterBackgroundVisible()')).toBe(false);
+  await expect.poll(pixel).toEqual([255, 255, 255]);
+  expect(errors).toEqual([]);
+});

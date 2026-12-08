@@ -1538,7 +1538,8 @@
       "include/svx/svdobjkind.hxx": "1517bbeba4aa9999b709d5f0c6dcc6f1318623c2",
       "svx/source/svdraw/svdobj.cxx": "88b72034f559288ac855b6ea2e8a7d7dc51335ea",
       "svx/source/svdraw/svdoole2.cxx": "466b6eeb9ccc72ab2298aa08b81efc5be9899df2",
-      "svx/source/svdraw/svdotext.cxx": "31fe9103a92d9b86b240169fc7be52964ddb9359"
+      "svx/source/svdraw/svdotext.cxx": "31fe9103a92d9b86b240169fc7be52964ddb9359",
+      "svx/source/svdraw/svdpage.cxx": "7dae19930b48022e376f313fb4047a0017617352"
     },
     "src/lo/svx/source/xoutdev/xtablend.ts": {
       "svx/source/svdraw/constructhelper.cxx": "dfa170a717c5b21a2444445b58ce72b98d07672f",

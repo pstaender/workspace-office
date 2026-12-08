@@ -34,10 +34,12 @@ import { GetGeneratorString } from '../../../../unotools/source/config/docinfohe
 import { CleanParagraph, OutlinerMode, OutlinerParaObject, type OutlinerParagraph } from '../../../../editeng/source/outliner/outlobj.ts';
 import { ExpandAttribs, SetAttribs, type CharAttribList, type EditCharItems } from '../../../../editeng/source/editeng/ContentNode.ts';
 import { Point, Rectangle, Size } from '../../../../tools/source/generic/gen.ts';
-import { SdrObject, SdrObjKind, SdrTextVertAdjust, SvxAdjust } from '../../../../svx/source/svdraw/svdobj.ts';
+import { FillStyle, SdrObject, SdrObjKind, SdrTextVertAdjust, SvxAdjust, type SdrGraphic, type SdrPageFillItems } from '../../../../svx/source/svdraw/svdobj.ts';
+import { ExportGradientStyle, ImportGradientStyle } from '../../../../xmloff/source/style/GradientStyle.ts';
+import type { BGradient } from '../../../../basegfx/source/tools/gradienttools.ts';
 import { ImportShape as ImportXMLShape } from '../../../../xmloff/source/draw/ximpshap.ts';
 import { ExportShape as ExportXMLShape } from '../../../../xmloff/source/draw/shapeexport.ts';
-import { EXT_BY_MIME } from '../../../../xmloff/source/core/xmluconv.ts';
+import { EXT_BY_MIME, MIME_BY_EXT } from '../../../../xmloff/source/core/xmluconv.ts';
 import { ImportAnimationNode, ImportTransitionNode, type AnimationTarget } from '../../../../xmloff/source/draw/animationimport.ts';
 import { CollectAnimationTargets, ExportAnimationNode, ExportTransitionNode } from '../../../../xmloff/source/draw/animationexport.ts';
 import { AutoLayout } from '../../../../include/xmloff/autolayout.ts';
@@ -768,6 +770,47 @@ function ImportPageTransition(pPage: SdPage, dp: XmlElement | undefined, lost: S
   if (child(dp, 'presentation:sound')) lost.add('Slide transition sounds');
 }
 
+/**
+ * A drawing page style's fill (XMLShapeImportHelper's page properties, SdXMLDrawPageContext's
+ * background): a colour, a gradient or a bitmap (stretched or tiled) of the named styles of
+ * office:styles; a hatch is reported lost.
+ */
+function ImportPageFill(dp: XmlElement | undefined, fnNamed: (sElement: string, sName: string | undefined) => XmlElement | undefined, files: Map<string, Uint8Array>, lost: Set<string>): SdrPageFillItems | null {
+  const sFill = attr(dp, 'draw:fill');
+  if (!sFill || sFill === 'none') return null;
+  switch (sFill) {
+    case 'solid':
+      return { XATTR_FILLSTYLE: FillStyle.SOLID, XATTR_FILLCOLOR: (attr(dp, 'draw:fill-color') ?? '#729fcf').toLowerCase() };
+    case 'gradient': {
+      const g = fnNamed('draw:gradient', attr(dp, 'draw:fill-gradient-name'));
+      if (g) return { XATTR_FILLSTYLE: FillStyle.GRADIENT, XATTR_FILLGRADIENT: ImportGradientStyle(g) };
+      break;
+    }
+    case 'bitmap': {
+      const img = fnNamed('draw:fill-image', attr(dp, 'draw:fill-image-name'));
+      const sHref = attr(img, 'xlink:href');
+      const data = sHref ? files.get(sHref.replace(/^\.\//, '')) : undefined;
+      if (data) {
+        const sRepeat = attr(dp, 'style:repeat') ?? 'repeat';
+        return { XATTR_FILLSTYLE: FillStyle.BITMAP, XATTR_FILLBITMAP: { maData: data, maMimeType: MIME_BY_EXT[(sHref!.split('.').pop() ?? '').toLowerCase()] ?? 'image/png' }, XATTR_FILLBMP_STRETCH: sRepeat === 'stretch', XATTR_FILLBMP_TILE: sRepeat === 'repeat' };
+      }
+      break;
+    }
+  }
+  lost.add('Slide backgrounds');
+  return null;
+}
+
+/** The draw:fill attributes of a page's fill (with the names of the gradient and image it writes to office:styles). */
+function ExportPageFill(f: Readonly<SdrPageFillItems>, fnGradient: (g: BGradient) => string, fnImage: (g: SdrGraphic) => string): string {
+  switch (f.XATTR_FILLSTYLE) {
+    case FillStyle.SOLID: return `draw:fill="solid" draw:fill-color="${f.XATTR_FILLCOLOR ?? '#729fcf'}" `;
+    case FillStyle.GRADIENT: return f.XATTR_FILLGRADIENT ? `draw:fill="gradient" draw:fill-gradient-name="${fnGradient(f.XATTR_FILLGRADIENT)}" ` : '';
+    case FillStyle.BITMAP: return f.XATTR_FILLBITMAP ? `draw:fill="bitmap" draw:fill-image-name="${fnImage(f.XATTR_FILLBITMAP)}" style:repeat="${f.XATTR_FILLBMP_STRETCH ? 'stretch' : f.XATTR_FILLBMP_TILE === false ? 'no-repeat' : 'repeat'}" ` : '';
+    default: return '';
+  }
+}
+
 function ImportDocument(styles: XmlElement | undefined, content: XmlElement | undefined, meta: XmlElement | undefined, settings: XmlElement | undefined, lost: Set<string>, files: Map<string, Uint8Array> = new Map()): DrawDocShell {
   const pDoc = new SdDrawDocument();
   pDoc.CreateFirstPages();
@@ -799,9 +842,11 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
     picture: (sHref) => files.get(sHref) ?? null,
     lost,
   };
-  // drawing page styles: the hidden slides
+  // drawing page styles: the hidden slides, the transitions, the backgrounds
   const pageStyles = new Map<string, XmlElement>();
   for (const el of autoStyles) for (const s of el ? childElements(el) : []) if (s.name === 'style:style' && attr(s, 'style:family') === 'drawing-page') pageStyles.set(attr(s, 'style:name') ?? '', s);
+  // the gradients and fill images of office:styles, by name
+  const fnNamed = (sElement: string, sName: string | undefined) => (sName && officeStyles ? childElements(officeStyles).find((e) => e.name === sElement && attr(e, 'draw:name') === sName) : undefined);
 
   // the master page
   const masters = masterStyles ? childElements(masterStyles).filter((m) => m.name === 'style:master-page') : [];
@@ -818,6 +863,9 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
     for (let i = pMaster.GetObjCount() - 1; i >= 0; i--) pMaster.RemoveObject(i);
     pSlide.SetAutoLayout(AutoLayout.AUTOLAYOUT_TITLE, true, true);
   }
+  // the master's background (its drawing page style's fill)
+  const aMasterFill = ImportPageFill(child(pageStyles.get(attr(master, 'draw:style-name') ?? ''), 'style:drawing-page-properties'), fnNamed, files, lost);
+  if (aMasterFill) pMaster.getSdrPageProperties().PutItemSet(aMasterFill);
   if (master) {
     // the master's title and outline areas
     for (const f of childElements(master)) {
@@ -859,7 +907,9 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
     const dp = child(pageStyles.get(attr(page, 'draw:style-name') ?? ''), 'style:drawing-page-properties');
     if (attr(dp, 'presentation:visibility') === 'hidden') pPage.SetExcluded(true);
     ImportPageTransition(pPage, dp, lost);
-    if (attr(dp, 'draw:fill') && attr(dp, 'draw:fill') !== 'none') lost.add('Slide backgrounds');
+    const aFill = ImportPageFill(dp, fnNamed, files, lost);
+    if (aFill) pPage.getSdrPageProperties().PutItemSet(aFill);
+    if (attr(dp, 'presentation:background-visible') === 'false') pPage.SetMasterBackgroundVisible(false);
     if (attr(page, 'draw:master-page-name') && master && attr(page, 'draw:master-page-name') !== attr(master, 'style:name')) lost.add('Master slides');
     ImportShapes(pPage, page, rShapes);
     const notes = child(page, 'presentation:notes');
@@ -1007,22 +1057,36 @@ function ExportDocument(sh: DrawDocShell, bTemplate: boolean): { content: string
   const aGraphicStyles = new Map<string, string>(), aParaStyles = new Map<string, string>(), aTextStyles = new Map<string, string>();
   const aPictures = new Map<Uint8Array, string>();
   const pictures: ZipEntry[] = [];
+  /** The package path a graphic is written to (once for equal data). */
+  const picturePath = (g: SdrGraphic): string => {
+    let sPath = aPictures.get(g.maData);
+    if (!sPath) {
+      sPath = `Pictures/${String(aPictures.size + 1).padStart(4, '0')}.${EXT_BY_MIME[g.maMimeType] ?? 'png'}`;
+      aPictures.set(g.maData, sPath);
+      pictures.push({ name: sPath, data: g.maData, store: true });
+    }
+    return sPath;
+  };
+  // the backgrounds' gradients and fill images (named styles of office:styles)
+  const aFillStyles: string[] = [];
+  const aGradientNames = new Map<BGradient, string>(), aImageNames = new Map<SdrGraphic, string>();
+  const fnGradient = (g: BGradient): string => {
+    let n = aGradientNames.get(g);
+    if (!n) { n = `Gradient_${aGradientNames.size + 1}`; aGradientNames.set(g, n); aFillStyles.push(ExportGradientStyle(g, n)); }
+    return n;
+  };
+  const fnImage = (g: SdrGraphic): string => {
+    let n = aImageNames.get(g);
+    if (!n) { n = `Bitmap_${aImageNames.size + 1}`; aImageNames.set(g, n); aFillStyles.push(`<draw:fill-image draw:name="${n}" xlink:href="${picturePath(g)}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>`); }
+    return n;
+  };
   const rShapes: ShapeExportContext = {
     graphicStyle: (sProps) => { let n = aGraphicStyles.get(sProps); if (!n) { n = `gr${aGraphicStyles.size + 1}`; aGraphicStyles.set(sProps, n); } return n; },
     textStyles: {
       paragraph: (sProps) => { let n = aParaStyles.get(sProps); if (!n) { n = `P${aParaStyles.size + 1}`; aParaStyles.set(sProps, n); } return n; },
       text: (sProps) => { let n = aTextStyles.get(sProps); if (!n) { n = `T${aTextStyles.size + 1}`; aTextStyles.set(sProps, n); } return n; },
     },
-    picture: (pObj) => {
-      const g = pObj.mpGraphic!;
-      let sPath = aPictures.get(g.maData);
-      if (!sPath) {
-        sPath = `Pictures/${String(aPictures.size + 1).padStart(4, '0')}.${EXT_BY_MIME[g.maMimeType] ?? 'png'}`;
-        aPictures.set(g.maData, sPath);
-        pictures.push({ name: sPath, data: g.maData, store: true });
-      }
-      return sPath;
-    },
+    picture: (pObj) => picturePath(pObj.mpGraphic!),
   };
   /** A slide's object: a presentation object, or a drawing object; with the ids its animations need. */
   let aIds = new Map<SdrObject, Map<number, string>>();
@@ -1075,6 +1139,9 @@ function ExportDocument(sh: DrawDocShell, bTemplate: boolean): { content: string
     if (fDuration !== 2.0) x += `presentation:transition-speed="${fDuration < 2.0 ? 'fast' : 'slow'}" `;
     if (eChange === PresChange.Auto) x += `presentation:duration="${DurationToString(p.GetTime())}" `;
     if (p.IsExcluded()) x += 'presentation:visibility="hidden" ';
+    // the slide's own background, and whether the master's shows
+    if (p.getSdrPageProperties().HasFill()) x += ExportPageFill(p.getSdrPageProperties().GetItemSet(), fnGradient, fnImage);
+    if (!p.IsMasterBackgroundVisible()) x += 'presentation:background-visible="false" ';
     const nType = p.getTransitionType();
     if (nType) {
       x += `smil:type="${escapeXml(nType)}" `;
@@ -1103,7 +1170,7 @@ function ExportDocument(sh: DrawDocShell, bTemplate: boolean): { content: string
     const timing = exportTiming(p, sPageId);
     body.push(`<draw:page draw:name="${escapeXml(sName)}" draw:style-name="${pageStyle(p)}" draw:master-page-name="${escapeXml(sMaster)}"${sLayout ? ` presentation:presentation-page-layout-name="${sLayout}"` : ''}${sPageId ? ` xml:id="${sPageId}" draw:id="${sPageId}"` : ''}>${[...p].map((o) => exportObject(p, o)).join('')}${timing}${notes}</draw:page>`);
   }
-  const dp = (sName: string, sExtra: string): string => `<style:style style:name="${sName}" style:family="drawing-page"><style:drawing-page-properties ${sExtra}presentation:background-visible="true" presentation:background-objects-visible="true" presentation:display-footer="true" presentation:display-page-number="false" presentation:display-date-time="true"/></style:style>`;
+  const dp = (sName: string, sExtra: string): string => `<style:style style:name="${sName}" style:family="drawing-page"><style:drawing-page-properties ${sExtra}${sExtra.includes('presentation:background-visible') ? '' : 'presentation:background-visible="true" '}presentation:background-objects-visible="true" presentation:display-footer="true" presentation:display-page-number="false" presentation:display-date-time="true"/></style:style>`;
   const contentAuto = dp('dp1', '') + '<style:style style:name="dp2" style:family="drawing-page"><style:drawing-page-properties presentation:display-header="true" presentation:display-footer="true" presentation:display-page-number="false" presentation:display-date-time="true"/></style:style>'
     + [...aPageStyles].filter(([, n]) => n !== 'dp1').map(([x, n]) => dp(n, x)).join('');
   // the outline's bullets as the automatic list style its lists name (as LibreOffice writes them)
@@ -1130,7 +1197,7 @@ function ExportDocument(sh: DrawDocShell, bTemplate: boolean): { content: string
   const pNotesPage = pDoc.GetSdPage(0, PageKind.Notes);
   const handoutLayout = pHandoutMaster && pHandout ? LayoutName(AutoLayout.AUTOLAYOUT_NONE, pHandout.GetSize()) : undefined;
   const stylesAuto = (pNotesPage ? pageLayoutXml('PM0', pNotesPage) : '') + pageLayoutXml('PM1', pMaster)
-    + '<style:style style:name="Mdp1" style:family="drawing-page"><style:drawing-page-properties draw:background-size="border" draw:fill="none"/></style:style>';
+    + `<style:style style:name="Mdp1" style:family="drawing-page"><style:drawing-page-properties draw:background-size="border" ${pMaster.getSdrPageProperties().HasFill() ? ExportPageFill(pMaster.getSdrPageProperties().GetItemSet(), fnGradient, fnImage) : 'draw:fill="none" '}/></style:style>`;
   const handoutMaster = pHandoutMaster
     ? `<style:handout-master${handoutLayout ? ` presentation:presentation-page-layout-name="${handoutLayout}"` : ''} style:page-layout-name="PM0">${[...pHandoutMaster].map((o) => ExportFrame(pHandoutMaster, o, sMaster, true)).join('')}</style:handout-master>`
     : '';
@@ -1139,7 +1206,7 @@ function ExportDocument(sh: DrawDocShell, bTemplate: boolean): { content: string
     : '';
   const masterPage = `<style:master-page style:name="${escapeXml(sMaster)}" style:page-layout-name="PM1" draw:style-name="Mdp1">${[...pMaster].map((o) => ExportFrame(pMaster, o, sMaster, true)).join('')}${masterNotes}</style:master-page>`;
   const layers = '<draw:layer-set><draw:layer draw:name="layout"/><draw:layer draw:name="background"/><draw:layer draw:name="backgroundobjects"/><draw:layer draw:name="controls"/><draw:layer draw:name="measurelines"/></draw:layer-set>';
-  const styles = `${HEAD}<office:document-styles ${NS}><office:styles>${aStyles.join('')}${aLayoutXml.join('')}</office:styles><office:automatic-styles>${stylesAuto}</office:automatic-styles><office:master-styles>${layers}${handoutMaster}${masterPage}</office:master-styles></office:document-styles>`;
+  const styles = `${HEAD}<office:document-styles ${NS}><office:styles>${aFillStyles.join('')}${aStyles.join('')}${aLayoutXml.join('')}</office:styles><office:automatic-styles>${stylesAuto}</office:automatic-styles><office:master-styles>${layers}${handoutMaster}${masterPage}</office:master-styles></office:document-styles>`;
 
   sh.m_xDocProps.setGenerator(GetGeneratorString());
   const meta = `${HEAD}<office:document-meta ${NS}>${sh.m_xDocProps.Write()}</office:document-meta>`;

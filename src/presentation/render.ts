@@ -10,7 +10,8 @@ import type { SdPage } from '@lo/sd/source/core/sdpage.ts';
 import type { SdDrawDocument } from '@lo/sd/source/core/drawdoc.ts';
 import { PresObjKind } from '@lo/sd/inc/pres.ts';
 import { SD_STANDARD_STYLESHEET_NAME, SfxStyleFamily, type SdStyleItems } from '@lo/sd/source/core/stlpool.ts';
-import { SdrObjKind, SdrTextVertAdjust, SvxAdjust, type SdrGraphic, type SdrObject } from '@lo/svx/source/svdraw/svdobj.ts';
+import { FillStyle, SdrObjKind, SdrTextVertAdjust, SvxAdjust, type SdrGraphic, type SdrObject } from '@lo/svx/source/svdraw/svdobj.ts';
+import { createGradientSteps } from '@lo/basegfx/source/tools/gradienttools.ts';
 import { Rectangle } from '@lo/tools/source/generic/gen.ts';
 import { PaintShape } from '@lo/svx/source/sdr/primitive2d/sdrcustomshapeprimitive2d.ts';
 import { EnhancedCustomShape2d } from '@lo/svx/source/customshapes/EnhancedCustomShape2d.ts';
@@ -442,10 +443,53 @@ export function paintObject(ctx: CanvasRenderingContext2D, m: CanvasTextMeasurer
   if (pObj.IsTextObj()) paintText(ctx, m, rDoc, rPage, pObj, o);
 }
 
+/**
+ * A page's background (its own fill, or its master page's): a colour, a gradient's steps, or a
+ * bitmap stretched over the page or tiled at its size (96 pixels an inch), over white.
+ */
+export function paintBackground(ctx: CanvasRenderingContext2D, rPage: SdPage, o: Pick<PaintOptions, 'fnGraphic'>): void {
+  const w = rPage.GetWidth(), h = rPage.GetHeight();
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, w, h);
+  const f = rPage.GetBackgroundFill();
+  if (!f) return;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 0, w, h);
+  ctx.clip();
+  if (f.XATTR_FILLSTYLE === FillStyle.SOLID && f.XATTR_FILLCOLOR) {
+    ctx.fillStyle = f.XATTR_FILLCOLOR;
+    ctx.fillRect(0, 0, w, h);
+  } else if (f.XATTR_FILLSTYLE === FillStyle.GRADIENT && f.XATTR_FILLGRADIENT) {
+    for (const step of createGradientSteps(f.XATTR_FILLGRADIENT, w, h)) {
+      const pts = step.poly.pts;
+      ctx.beginPath();
+      ctx.moveTo(pts[0]!.x, pts[0]!.y);
+      for (let k = 1; k <= pts.length; k++) {
+        const a = pts[k - 1]!, b = pts[k % pts.length]!;
+        if (a.next || b.prev) ctx.bezierCurveTo(...(a.next ?? [a.x, a.y]), ...(b.prev ?? [b.x, b.y]), b.x, b.y);
+        else ctx.lineTo(b.x, b.y);
+      }
+      ctx.closePath();
+      ctx.fillStyle = step.color;
+      ctx.fill();
+    }
+  } else if (f.XATTR_FILLSTYLE === FillStyle.BITMAP && f.XATTR_FILLBITMAP) {
+    const img = o.fnGraphic?.(f.XATTR_FILLBITMAP) ?? null;
+    if (img && typeof ctx.drawImage === 'function') {
+      if (f.XATTR_FILLBMP_TILE && !f.XATTR_FILLBMP_STRETCH) {
+        const iw = ((img as HTMLImageElement).naturalWidth || (img as { width: number }).width) * 2540 / 96;
+        const ih = ((img as HTMLImageElement).naturalHeight || (img as { height: number }).height) * 2540 / 96;
+        if (iw > 0 && ih > 0) for (let y = 0; y < h; y += ih) for (let x = 0; x < w; x += iw) ctx.drawImage(img, x, y, iw, ih);
+      } else ctx.drawImage(img, 0, 0, w, h);
+    }
+  }
+  ctx.restore();
+}
+
 /** Paints a slide into a canvas context whose transform maps the slide's 1/100 mm. */
 export function paintSlide(ctx: CanvasRenderingContext2D, m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: SdPage, o: PaintOptions): void {
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, rPage.GetWidth(), rPage.GetHeight());
+  paintBackground(ctx, rPage, o);
   for (const pObj of rPage) {
     if (!pObj.IsVisible() || (o.fnVisible && !o.fnVisible(pObj))) continue;
     const paint = () => paintObject(ctx, m, rDoc, rPage, pObj, o);

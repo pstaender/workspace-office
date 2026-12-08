@@ -76,3 +76,12 @@
     position: fixed; inset: 0; z-index: 2000; display: grid; place-items: center; background: #000; outline: none; cursor: none;
   }
 }
+
+/* Slide Properties' Background tab */
+.background-fill {
+  margin: 0 0 12px; padding: 4px 8px 8px; border: 1px solid var(--line); border-radius: 3px; display: grid; gap: 8px; min-width: 22em;
+  & legend { padding: 0 4px; }
+  & .background-styles { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+  & .background-styles label { display: flex; align-items: center; gap: 6px; }
+  & input[type="number"] { width: 6em; }
+}

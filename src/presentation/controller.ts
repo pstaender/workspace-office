@@ -38,7 +38,7 @@ import { SlideAnimations } from '@lo/slideshow/source/engine/slide/slideanimatio
 import { createSlideTransition, type SlideChange } from '@lo/slideshow/source/engine/transitions/slidetransitionfactory.ts';
 import { PresChange } from '@lo/sd/inc/diadef.ts';
 
-export type DialogId = ShellDialogId | 'renameslide' | 'gotoslide';
+export type DialogId = ShellDialogId | 'renameslide' | 'gotoslide' | 'slidesetup';
 
 /** Where a presentation was left: the current slide. */
 export interface ViewPosition { slide: number }
@@ -407,6 +407,8 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
 
   /** The decoded image of a graphic, repainting when it is ready. */
   readonly graphic = (g: SdrGraphic): CanvasImageSource | null => graphicImage(g, () => this.notify());
+  /** Saves a file to the browser's downloads. */
+  downloadBlob(blob: Blob, filename: string): void { this.saveBlob(blob, filename); }
 
   /** Chooses a drawing tool (a shape, a line or a text box), or none to select objects. */
   setDrawTool(sType: string | null): void {

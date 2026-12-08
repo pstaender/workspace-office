@@ -14,14 +14,16 @@
 // The slides' drawing objects (pictures with their media in ppt/media, shapes, lines and text
 // boxes with their paragraphs' alignment and anchor) go through oox's ShapeExport (shapes.ts), their
 // custom animations through PPTXAnimationExport (pptx-animations.ts), their transitions through
-// WriteTransition (with PPTWriterBase::GetTransition and EffectMigration's FadeEffects).
+// WriteTransition (with PPTWriterBase::GetTransition and EffectMigration's FadeEffects), the master's
+// and slides' backgrounds through ImplWriteBackground (solid, gradient and picture fills).
 // Reduced: the model has one master page, so there are no
-// equivalent masters, backgrounds, groups, transition sounds, comments, custom shows,
+// equivalent masters, groups, transition sounds, comments, custom shows,
 // embedded fonts, VBA or modify verifier to write; the theme is the "LibreOffice" colour set with
 // the title's and outline's fonts; a placeholder's fill and line are none; footer, date and slide
 // number placeholders are not written on slides (the model has no header and footer settings).
 import { escapeXml } from '../../../../xmloff/source/core/xmlparse.ts';
-import { MIME_BY_EXT } from '../../../../xmloff/source/core/xmluconv.ts';
+import { EXT_BY_MIME, MIME_BY_EXT } from '../../../../xmloff/source/core/xmluconv.ts';
+import { ExportGradFill } from '../../../../oox/source/drawingml/fillproperties.ts';
 import { writeZip, type ZipEntry } from '../../../../package/source/zipapi/zip.ts';
 import { writeAppProperties, writeCoreProperties, writeCustomProperties } from '../../../../oox/source/core/xmlfilterbase.ts';
 import {
@@ -30,7 +32,7 @@ import {
 } from '../../../../oox/source/export/drawingml.ts';
 import { LIBREOFFICE_COLOR_SET, THEME_CONTENT_TYPE, ThemeExport_write } from '../../../../oox/source/export/ThemeExport.ts';
 import { GetGeneratorString } from '../../../../unotools/source/config/docinfohelper.ts';
-import { SdrTextVertAdjust, SvxAdjust, type SdrObject } from '../../../../svx/source/svdraw/svdobj.ts';
+import { FillStyle, SdrTextVertAdjust, SvxAdjust, type SdrObject, type SdrPageFillItems } from '../../../../svx/source/svdraw/svdobj.ts';
 import { WriteShape as WriteDrawingShape, type ShapeExportMedia } from '../../../../oox/source/export/shapes.ts';
 import type { OutlinerParagraph } from '../../../../editeng/source/outliner/outlobj.ts';
 import type { EditCharItems } from '../../../../editeng/source/editeng/ContentNode.ts';
@@ -386,6 +388,29 @@ class PowerPointExport {
     }, pOut, nId, nId - 1);
   }
 
+  /**
+   * ImplWriteBackground: a page's fill as p:bg/p:bgPr (DrawingML::WriteFill); nothing for none (or
+   * a bitmap without a graphic).
+   */
+  private ImplWriteBackground(pFS: Fragment, f: Readonly<SdrPageFillItems>): string {
+    let sFill = '';
+    switch (f.XATTR_FILLSTYLE) {
+      case FillStyle.SOLID: sFill = `<a:solidFill><a:srgbClr val="${(f.XATTR_FILLCOLOR ?? '#729fcf').replace('#', '').toUpperCase()}"/></a:solidFill>`; break;
+      case FillStyle.GRADIENT: if (f.XATTR_FILLGRADIENT) sFill = ExportGradFill(f.XATTR_FILLGRADIENT); break;
+      case FillStyle.BITMAP: {
+        const g = f.XATTR_FILLBITMAP;
+        if (!g) break;
+        let r = this.maMedia.get(g.maData);
+        if (!r) { const aExt = EXT_BY_MIME[g.maMimeType] ?? 'png'; r = { sPath: `media/image${this.maMedia.size + 1}.${aExt}`, aExt }; this.maMedia.set(g.maData, r); }
+        const sRelId = pFS.addRelation(`${NS_REL}/image`, `../${r.sPath}`);
+        const bTile = !!f.XATTR_FILLBMP_TILE && !f.XATTR_FILLBMP_STRETCH;
+        sFill = `<a:blipFill rotWithShape="0"><a:blip r:embed="${sRelId}"/><a:srcRect/>${bTile ? '<a:tile tx="0" ty="0" sx="100000" sy="100000" flip="none" algn="tl"/>' : '<a:stretch><a:fillRect/></a:stretch>'}</a:blipFill>`;
+        break;
+      }
+    }
+    return sFill ? `<p:bg><p:bgPr>${sFill}<a:effectLst/></p:bgPr></p:bg>` : '';
+  }
+
   /** PowerPointShapeExport::WriteTextShape for the presentation objects of a page, WriteShape for its drawing objects. */
   private WriteShape(rPage: SdPage, pObj: SdrObject, mePageType: PageType): string {
     const eKind = rPage.GetPresObjKind(pObj);
@@ -462,7 +487,8 @@ class PowerPointExport {
     // add implicit relation to the presentation theme
     pFS.addRelation(`${NS_REL}/theme`, '../theme/theme1.xml');
 
-    let s = `${HEAD}<p:sldMaster ${presentationNamespaces}><p:cSld>${this.WriteShapeTree(pMaster, PageType.MASTER)}</p:cSld>`;
+    const sBg = pMaster.getSdrPageProperties().HasFill() ? this.ImplWriteBackground(pFS, pMaster.getSdrPageProperties().GetItemSet()) : '';
+    let s = `${HEAD}<p:sldMaster ${presentationNamespaces}><p:cSld>${sBg}${this.WriteShapeTree(pMaster, PageType.MASTER)}</p:cSld>`;
     // default clrMap to export ".odp" files to ".pptx"
     s += '<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>';
 
@@ -527,7 +553,9 @@ class PowerPointExport {
     const sShapes = this.WriteShapeTree(pPage, PageType.NORMAL);
     // the slide's custom animation (PPTXAnimationExport)
     const sTiming = pPage.hasAnimationNode() ? new PPTXAnimationExport((o) => this.maShapeIds.get(o)).WriteAnimations(pPage.getAnimationNode()) : '';
-    pFS.data = `${HEAD}<p:sld ${presentationNamespaces}${pShow}><p:cSld>${sShapes}</p:cSld>${WriteTransition(pPage)}${sTiming}</p:sld>`;
+    // the slide's own background (one the master's shows through is the master's)
+    const sBg = pPage.getSdrPageProperties().HasFill() ? this.ImplWriteBackground(pFS, pPage.getSdrPageProperties().GetItemSet()) : '';
+    pFS.data = `${HEAD}<p:sld ${presentationNamespaces}${pShow}><p:cSld>${sBg}${sShapes}</p:cSld>${WriteTransition(pPage)}${sTiming}</p:sld>`;
     // add implicit relation to slide layout
     pFS.addRelation(`${NS_REL}/slideLayout`, `../slideLayouts/slideLayout${this.mLayoutInfo.get(pPage.GetAutoLayout()) ?? 1}.xml`);
     return { sldId, pFS };

@@ -19,11 +19,12 @@
 // and anchor; a text box (txBox) without fill and line becomes a text frame growing with its text
 // when its body says spAutoFit. The slides' custom animations (p:timing) are read by the time
 // node contexts (timenodelistcontext.ts), their targets the shapes of the ids; their transitions
-// (p:transition) by slidetransition.ts.
+// (p:transition) by slidetransition.ts. The master's background is the master page's; a slide's
+// own, else its layout's (layouts are not master pages here), is the slide's.
 // Reduced: the import runs on parsed XML trees instead of SAX contexts, onto the ported sd model
 // (only one master page). Not imported, and reported through `lost`:
 // tables, charts, diagrams, OLE and media objects, groups, the
-// masters' and layouts' own objects and other masters, backgrounds, transition sounds, sounds and media in animations,
+// masters' and layouts' own objects and other masters, pattern backgrounds, transition sounds, sounds and media in animations,
 // comments, custom shows, macros, hyperlinks, fields (their text is kept), the character formatting
 // the edit engine's items do not keep (superscript, highlighting, gradient fills) and the line
 // spacing the presentation styles do not give. A run's font, size, weight, posture, underline,
@@ -47,8 +48,10 @@ import * as S from '../../../sd/inc/strings.ts';
 import { AutoLayout } from '../../../include/xmloff/autolayout.ts';
 import { CleanParagraph, OutlinerMode, OutlinerParaObject, type OutlinerParagraph } from '../../../editeng/source/outliner/outlobj.ts';
 import { ExpandAttribs, SetAttribs, type CharAttribList, type EditCharItems } from '../../../editeng/source/editeng/ContentNode.ts';
-import { SdrObject, SdrObjKind, SdrTextVertAdjust, SvxAdjust, type SdrTextItems } from '../../../svx/source/svdraw/svdobj.ts';
-import { ImportShape as ImportDrawingMLShape, type ShapeImportContext } from '../drawingml/shape.ts';
+import { FillStyle, SdrObject, SdrObjKind, SdrTextVertAdjust, SvxAdjust, type SdrPageFillItems, type SdrTextItems } from '../../../svx/source/svdraw/svdobj.ts';
+import { findDeep, ImportShape as ImportDrawingMLShape, type ShapeImportContext } from '../drawingml/shape.ts';
+import { ImportGradFill } from '../drawingml/fillproperties.ts';
+import { MIME_BY_EXT } from '../../../xmloff/source/core/xmluconv.ts';
 import { ImportTiming } from './timenodelistcontext.ts';
 import { FindTransitionElement, ImportSlideTransition } from './slidetransition.ts';
 import { PresChange } from '../../../sd/inc/diadef.ts';
@@ -540,19 +543,51 @@ function createDrawShape(e: XmlElement, cx: SlideContext): SdrObject | null {
   return pObj;
 }
 
-/** Whether a background (p:bg) is anything other than plain white. */
-function hasBackground(root: XmlElement | undefined, theme: ThemeColors): boolean {
+/**
+ * A slide's or master's background (SlideFragmentHandler's p:bg, SlidePersist::createBackground):
+ * p:bgPr's fill, or p:bgRef's background fill style of the theme (idx 1001 and up, its phClr the
+ * reference's colour). Solid, gradient and picture fills; a pattern is lost. null for none.
+ */
+function readBackground(root: XmlElement | undefined, theme: ThemeColors, themeRoot: XmlElement | undefined, rCxt: Pick<ShapeImportContext, 'bytes' | 'rels'>, lost: Set<string>): SdrPageFillItems | null {
   const bg = path(root, 'cSld', 'bg');
-  if (!bg) return false;
+  if (!bg) return null;
+  let fill: XmlElement | undefined;
+  let aTheme = theme;
   const pr = kid(bg, 'bgPr');
-  if (pr) {
-    if (kid(pr, 'noFill')) return false;
-    const solid = kid(pr, 'solidFill');
-    if (!solid) return true;
-    return (GetColor(solid, theme) ?? '#ffffff').toLowerCase() !== '#ffffff';
+  if (pr) fill = childElements(pr).find((e) => /Fill$/.test(localName(e)));
+  else {
+    const ref = kid(bg, 'bgRef');
+    const nIdx = Number(attr(ref, 'idx') ?? 0);
+    const lst = nIdx >= 1001 ? kids(path(themeRoot, 'themeElements', 'fmtScheme', 'bgFillStyleLst')) : nIdx >= 1 ? kids(path(themeRoot, 'themeElements', 'fmtScheme', 'fillStyleLst')) : [];
+    fill = lst[nIdx >= 1001 ? nIdx - 1001 : nIdx - 1];
+    const sPh = GetColor(ref, theme);
+    if (sPh) aTheme = { ...theme, phClr: sPh };
   }
-  const ref = kid(bg, 'bgRef');
-  return (GetColor(ref, theme) ?? '#ffffff').toLowerCase() !== '#ffffff';
+  switch (fill ? localName(fill) : '') {
+    case '': case 'noFill': return null;
+    case 'solidFill': {
+      const c = GetColor(fill, aTheme);
+      return c ? { XATTR_FILLSTYLE: FillStyle.SOLID, XATTR_FILLCOLOR: c.toLowerCase() } : null;
+    }
+    case 'gradFill': {
+      const g = ImportGradFill(fill!, aTheme);
+      if (g) return { XATTR_FILLSTYLE: FillStyle.GRADIENT, XATTR_FILLGRADIENT: g };
+      break;
+    }
+    case 'blipFill': {
+      const rid = attr(findDeep(fill, 'blip'), 'r:embed');
+      const rel = rid ? rCxt.rels.get(rid) : undefined;
+      const data = rel && !rel.external ? rCxt.bytes(rel.target) : undefined;
+      if (data) {
+        const ext = /\.([a-z0-9]+)$/i.exec(rel!.target)?.[1]?.toLowerCase() ?? '';
+        const bTile = !!kid(fill, 'tile');
+        return { XATTR_FILLSTYLE: FillStyle.BITMAP, XATTR_FILLBITMAP: { maData: data, maMimeType: MIME_BY_EXT[ext] ?? 'image/png' }, XATTR_FILLBMP_TILE: bTile, XATTR_FILLBMP_STRETCH: !bTile };
+      }
+      break;
+    }
+  }
+  lost.add('Slide backgrounds');
+  return null;
 }
 
 // --- the document ---
@@ -621,8 +656,9 @@ export async function ImportPPTX(bytes: Uint8Array, bRepairPackage = false): Pro
     if (t) pMaster.GetPresObj(PresObjKind.Title)?.SetLogicRect(t);
     if (b) pMaster.GetPresObj(PresObjKind.Outline)?.SetLogicRect(b);
     if (treeChildren(path(masterRoot, 'cSld', 'spTree')).some((e) => lostName(e) && !(localName(e) === 'sp' && placeholderOf(e)))) lost.add('Master slides');
-    if (hasBackground(masterRoot, theme)) lost.add('Slide backgrounds');
   }
+  const aMasterFill = masterRoot ? readBackground(masterRoot, theme, themeRoot, { bytes: (p) => files.get(p.replace(/^\//, '')), rels: pkg.getRelations(aMasterPath) }, lost) : null;
+  if (aMasterFill) pMaster.getSdrPageProperties().PutItemSet(aMasterFill);
   const tx = kid(masterRoot, 'txStyles');
   const titleLevels = readListStyle(kid(tx, 'titleStyle'), fonts, theme);
   const bodyLevels = readListStyle(kid(tx, 'bodyStyle'), fonts, theme);
@@ -675,7 +711,10 @@ export async function ImportPPTX(bytes: Uint8Array, bRepairPackage = false): Pro
       }
       if (rTransition.mbSound) lost.add('Slide transition sounds');
     }
-    if (hasBackground(slide, theme)) lost.add('Slide backgrounds');
+    // the slide's background, else its layout's (the master's is the master page's)
+    const aFill = readBackground(slide, theme, themeRoot, { bytes: (p) => files.get(p.replace(/^\//, '')), rels: pkg.getRelations(aSlidePath) }, lost)
+      ?? (layoutRoot ? readBackground(layoutRoot, theme, themeRoot, { bytes: (p) => files.get(p.replace(/^\//, '')), rels: pkg.getRelations(aLayoutPath) }, lost) : null);
+    if (aFill) pPage.getSdrPageProperties().PutItemSet(aFill);
     if (pkg.hasRelationOfType(aSlidePath, 'comments')) lost.add('Comments');
     if (layoutRoot && treeChildren(path(layoutRoot, 'cSld', 'spTree')).some((e) => lostName(e) && !(localName(e) === 'sp' && placeholderOf(e)))) lost.add('Master slides');
 

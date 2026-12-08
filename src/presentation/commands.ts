@@ -10,6 +10,7 @@ import { printSlides } from './print.ts';
 import { shapeAttributeCommands } from '@shell/drawcommands.ts';
 import { GetCustomShapeContent } from '@lo/svx/source/customshapes/EnhancedCustomShapeGeometry.ts';
 import { copyCommand, insertImageFromDisk, originalSize, pasteCommand } from './drawing.ts';
+import { hasBackgroundImage, saveBackground, selectBackground, toggleMasterBackground } from './background.ts';
 import { applyCharItems, applyParaItems, canFormatText, changeFontSize, charAttribs, clearDirectFormatting, paraAdjust, toggleChar } from './textformat.ts';
 import { SvxAdjust } from '@lo/svx/source/svdraw/svdobj.ts';
 import { fromColorInt, lastColor, rememberColor } from '@shell/colors.ts';
@@ -85,6 +86,11 @@ const PRESENTATION_COMMANDS: CommandTable<Controller> = {
   '.uno:DuplicateSlide': { exec: (c) => c.duplicateSlide(), enabled: notShowing },
   '.uno:DeleteSlide': { exec: (c) => c.deleteSlides(), enabled: (c) => notShowing(c) && c.canDeleteSlides() },
   '.uno:RenameSlide': { exec: (c) => { c.endTextEdit(); c.setDialog('renameslide'); }, enabled: notShowing },
+  // the slide's background (FuPage, SID_DISPLAY_MASTER_BACKGROUND)
+  '.uno:SlideSetup': { exec: (c) => { c.endTextEdit(); c.setDialog('slidesetup'); }, enabled: notShowing },
+  '.uno:SelectBackground': { exec: (c) => selectBackground(c), enabled: notShowing },
+  '.uno:SaveBackground': { exec: (c) => saveBackground(c), enabled: (c) => notShowing(c) && hasBackgroundImage(c) },
+  '.uno:DisplayMasterBackground': { exec: (c) => toggleMasterBackground(c), enabled: notShowing, checked: (c) => c.slide().IsMasterBackgroundVisible() },
   '.uno:HideSlide': { exec: (c) => c.setSlidesHidden(true), enabled: (c) => notShowing(c) && c.selectionHas(false) },
   '.uno:ShowSlide': { exec: (c) => c.setSlidesHidden(false), enabled: (c) => notShowing(c) && c.selectionHas(true) },
   // Slide > Layout (SID_ASSIGN_LAYOUT with ID_VAL_WHATLAYOUT); without one, the slide's own layout again
