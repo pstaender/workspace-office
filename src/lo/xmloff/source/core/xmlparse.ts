@@ -33,6 +33,9 @@ const CANONICAL: Record<string, string> = {
   'http://schemas.openxmlformats.org/drawingml/2006/picture': 'pic',
   'http://purl.oclc.org/ooxml/drawingml/picture': 'pic',
   'http://schemas.openxmlformats.org/markup-compatibility/2006': 'mc',
+  // PowerPoint 2010's and 2013's extensions (transitions, durations)
+  'http://schemas.microsoft.com/office/powerpoint/2010/main': 'p14',
+  'http://schemas.microsoft.com/office/powerpoint/2012/main': 'p15',
   'http://schemas.openxmlformats.org/officeDocument/2006/math': 'm',
   'http://purl.oclc.org/ooxml/officeDocument/math': 'm',
   // SpreadsheetML: most producers declare it as the default namespace (left unprefixed); a

@@ -26,7 +26,7 @@ const CLOCK = <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"
 
 /** A number field committed on change (Enter or leaving it), not on every key. */
 /** (Its key is its value: a new value starts it again.) */
-function NumberField({ value, onCommit, label, testId, min, disabled }: { value: number; onCommit: (v: number) => void; label: string; testId: string; min: number; disabled: boolean }) {
+export function NumberField({ value, onCommit, label, testId, min, disabled }: { value: number; onCommit: (v: number) => void; label: string; testId: string; min: number; disabled: boolean }) {
   const [text, setText] = useState(String(value));
   const commit = () => { const v = Number(text.replace(',', '.')); if (Number.isFinite(v) && v >= min && v !== value) onCommit(v); else setText(String(value)); };
   return (

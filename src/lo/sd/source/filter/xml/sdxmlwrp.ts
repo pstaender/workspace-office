@@ -31,16 +31,20 @@ import { child, childElements, escapeXml, parseXml, type XmlElement } from '../.
 import { readZip, writeZip, type ZipEntry } from '../../../../package/source/zipapi/zip.ts';
 import { SfxDocumentMetaData } from '../../../../sfx2/source/doc/SfxDocumentMetaData.ts';
 import { GetGeneratorString } from '../../../../unotools/source/config/docinfohelper.ts';
-import { OutlinerMode, OutlinerParaObject, type OutlinerParagraph } from '../../../../editeng/source/outliner/outlobj.ts';
+import { CleanParagraph, OutlinerMode, OutlinerParaObject, type OutlinerParagraph } from '../../../../editeng/source/outliner/outlobj.ts';
+import { ExpandAttribs, SetAttribs, type CharAttribList, type EditCharItems } from '../../../../editeng/source/editeng/ContentNode.ts';
 import { Point, Rectangle, Size } from '../../../../tools/source/generic/gen.ts';
-import { SdrObject, SdrObjKind, SdrTextVertAdjust, SvxAdjust } from '../../../../svx/source/svdraw/svdobj.ts';
+import { FillStyle, SdrObject, SdrObjKind, SdrTextVertAdjust, SvxAdjust, type SdrGraphic, type SdrPageFillItems } from '../../../../svx/source/svdraw/svdobj.ts';
+import { ExportGradientStyle, ImportGradientStyle } from '../../../../xmloff/source/style/GradientStyle.ts';
+import type { BGradient } from '../../../../basegfx/source/tools/gradienttools.ts';
 import { ImportShape as ImportXMLShape } from '../../../../xmloff/source/draw/ximpshap.ts';
 import { ExportShape as ExportXMLShape } from '../../../../xmloff/source/draw/shapeexport.ts';
-import { EXT_BY_MIME } from '../../../../xmloff/source/core/xmluconv.ts';
-import { ImportAnimationNode, type AnimationTarget } from '../../../../xmloff/source/draw/animationimport.ts';
-import { CollectAnimationTargets, ExportAnimationNode } from '../../../../xmloff/source/draw/animationexport.ts';
+import { EXT_BY_MIME, MIME_BY_EXT } from '../../../../xmloff/source/core/xmluconv.ts';
+import { ImportAnimationNode, ImportTransitionNode, type AnimationTarget } from '../../../../xmloff/source/draw/animationimport.ts';
+import { CollectAnimationTargets, ExportAnimationNode, ExportTransitionNode } from '../../../../xmloff/source/draw/animationexport.ts';
 import { AutoLayout } from '../../../../include/xmloff/autolayout.ts';
 import { PageKind, PresObjKind } from '../../../inc/pres.ts';
+import { PresChange } from '../../../inc/diadef.ts';
 import { SdDrawDocument } from '../../core/drawdoc.ts';
 import type { SdPage } from '../../core/sdpage.ts';
 import { SfxStyleFamily, type SdStyleItems, type SdStyleSheet, type SvxNumberFormat } from '../../core/stlpool.ts';
@@ -429,8 +433,37 @@ const IsCreateNecessary = (nTyp: AutoLayout): boolean => nTyp !== AutoLayout.AUT
 
 // --- text ---
 
-/** The paragraphs of a draw:text-box: text:p and text:h, and those in text:list (depth by nesting). */
-function ImportParagraphs(box: XmlElement, bOutline: boolean, lost: Set<string>, aIds?: Map<string, number>): OutlinerParagraph[] {
+/** The character items of a style:text-properties (XMLTextPropertySetMapper's EE_CHAR_* entries the edit engine keeps). */
+function ImportCharItems(t: XmlElement | undefined): EditCharItems {
+  if (!t) return {};
+  const r: EditCharItems = {};
+  const fam = attr(t, 'fo:font-family') ?? attr(t, 'style:font-name');
+  if (fam) r.EE_CHAR_FONTINFO = fam.replace(/^'(.*)'$/, '$1');
+  const h = ptToMm100(attr(t, 'fo:font-size'));
+  if (h !== undefined) r.EE_CHAR_FONTHEIGHT = h;
+  const w = attr(t, 'fo:font-weight');
+  if (w) r.EE_CHAR_WEIGHT = w === 'bold' || Number(w) >= 600;
+  const it = attr(t, 'fo:font-style');
+  if (it) r.EE_CHAR_ITALIC = it === 'italic' || it === 'oblique';
+  const u = attr(t, 'style:text-underline-style');
+  if (u) r.EE_CHAR_UNDERLINE = u !== 'none';
+  const x = attr(t, 'style:text-line-through-style');
+  if (x) r.EE_CHAR_STRIKEOUT = x !== 'none';
+  const c = attr(t, 'fo:color');
+  if (c) r.EE_CHAR_COLOR = c.toLowerCase();
+  else if (attr(t, 'style:use-window-font-color') === 'true') r.EE_CHAR_COLOR = null;
+  return r;
+}
+
+/** The automatic styles a text's paragraphs and spans name (family paragraph or text). */
+type TextStyleLookup = (sFamily: string, sName: string | undefined) => XmlElement | undefined;
+
+/**
+ * The paragraphs of a draw:text-box: text:p and text:h, and those in text:list (depth by nesting),
+ * with their paragraph style's adjustment, and their spans' (and paragraph style's) character
+ * properties as attribute runs (XMLParaContext, XMLImpSpanContext_Impl).
+ */
+function ImportParagraphs(box: XmlElement, bOutline: boolean, lost: Set<string>, aIds?: Map<string, number>, fnStyle?: TextStyleLookup): OutlinerParagraph[] {
   const out: OutlinerParagraph[] = [];
   const walk = (e: XmlElement, nLevel: number): void => {
     for (const c of childElements(e)) {
@@ -441,23 +474,36 @@ function ImportParagraphs(box: XmlElement, bOutline: boolean, lost: Set<string>,
         const nDepth = bOutline ? Math.max(0, nLevel - 1) : -1;
         // an outline paragraph outside a list has no bullet
         const bNoBullet = bOutline && nLevel === 0;
+        const pPara = fnStyle?.('paragraph', attr(c, 'text:style-name'));
+        const sAlign = attr(child(pPara, 'style:paragraph-properties'), 'fo:text-align');
+        const maParaAttribs = sAlign && XML_TO_ADJUST[sAlign] !== undefined ? { EE_PARA_JUST: XML_TO_ADJUST[sAlign] } : undefined;
         let s = '';
-        const flush = (): void => { out.push(bNoBullet ? { aText: s, nDepth, bBulletState: false } : { aText: s, nDepth }); s = ''; };
-        const text = (n: XmlElement): void => {
+        let runs: CharAttribList = [];
+        const flush = (): void => {
+          out.push(CleanParagraph({ aText: s, nDepth, ...(bNoBullet ? { bBulletState: false } : {}), maCharAttribs: runs, maParaAttribs }));
+          s = '';
+          runs = [];
+        };
+        const add = (sText: string, r: EditCharItems): void => {
+          if (!sText) return;
+          s += sText;
+          runs = SetAttribs(ExpandAttribs(runs, s.length - sText.length, s.length - sText.length, sText.length, {}), s.length, s.length - sText.length, s.length, r);
+        };
+        const text = (n: XmlElement, r: EditCharItems): void => {
           for (const k of n.children) {
-            if (typeof k === 'string') s += k;
-            else if (k.name === 'text:s') s += ' '.repeat(Number(attr(k, 'text:c') ?? 1) || 1);
-            else if (k.name === 'text:tab') s += '\t';
+            if (typeof k === 'string') add(k, r);
+            else if (k.name === 'text:s') add(' '.repeat(Number(attr(k, 'text:c') ?? 1) || 1), r);
+            else if (k.name === 'text:tab') add('\t', r);
             else if (k.name === 'text:line-break') flush();
             else if (k.name === 'text:span' || k.name === 'text:a') {
-              if (attr(k, 'text:style-name')) lost.add('Text formatting');
-              text(k);
+              const st = fnStyle?.('text', attr(k, 'text:style-name'));
+              text(k, st ? { ...r, ...ImportCharItems(child(st, 'style:text-properties')) } : r);
             } else if (k.name === 'text:page-number' || k.name === 'presentation:footer' || k.name === 'presentation:date-time' || k.name === 'presentation:header') {
               lost.add('Fields');
-            } else text(k);
+            } else text(k, r);
           }
         };
-        text(c);
+        text(c, ImportCharItems(child(pPara, 'style:text-properties')));
         flush();
       } else if (c.name === 'text:list' || c.name === 'text:list-item' || c.name === 'text:list-header') {
         walk(c, c.name === 'text:list' ? nLevel + 1 : nLevel);
@@ -468,15 +514,51 @@ function ImportParagraphs(box: XmlElement, bOutline: boolean, lost: Set<string>,
   return out;
 }
 
+/** The automatic styles the paragraphs' attributes are written as (XMLTextParagraphExport's P and T styles). */
+interface TextStyleContext {
+  /** The automatic paragraph style of these paragraph properties (P1 …). */
+  paragraph: (sProps: string) => string;
+  /** The automatic text style of these text properties (T1 …). */
+  text: (sProps: string) => string;
+}
+
+/** The style:text-properties attributes of character items. */
+function CharItemsXml(r: Readonly<EditCharItems>): string {
+  const t: string[] = [];
+  if (r.EE_CHAR_FONTINFO) t.push(`fo:font-family="${escapeXml(r.EE_CHAR_FONTINFO)}"`);
+  if (r.EE_CHAR_FONTHEIGHT !== undefined) t.push(`fo:font-size="${mm100ToPt(r.EE_CHAR_FONTHEIGHT)}"`);
+  if (r.EE_CHAR_WEIGHT !== undefined) t.push(`fo:font-weight="${r.EE_CHAR_WEIGHT ? 'bold' : 'normal'}"`);
+  if (r.EE_CHAR_ITALIC !== undefined) t.push(`fo:font-style="${r.EE_CHAR_ITALIC ? 'italic' : 'normal'}"`);
+  if (r.EE_CHAR_UNDERLINE !== undefined) t.push(r.EE_CHAR_UNDERLINE ? 'style:text-underline-style="solid" style:text-underline-width="auto" style:text-underline-color="font-color"' : 'style:text-underline-style="none"');
+  if (r.EE_CHAR_STRIKEOUT !== undefined) t.push(r.EE_CHAR_STRIKEOUT ? 'style:text-line-through-style="solid" style:text-line-through-type="single"' : 'style:text-line-through-style="none"');
+  if (r.EE_CHAR_COLOR) t.push(`fo:color="${r.EE_CHAR_COLOR}"`);
+  else if (r.EE_CHAR_COLOR === null) t.push('style:use-window-font-color="true"');
+  return t.join(' ');
+}
+
 /** The text:p and text:list elements of a text object (ImpWriteText for plain text). */
-function ExportParagraphs(pOPO: OutlinerParaObject | null, bOutline: boolean, sListStyle = 'L1'): string {
+function ExportParagraphs(pOPO: OutlinerParaObject | null, bOutline: boolean, sListStyle = 'L1', rStyles?: TextStyleContext): string {
   if (!pOPO) return '';
-  const para = (s: string): string => `<text:p>${escapeXml(s).replace(/\t/g, '<text:tab/>').replace(/ {2,}/g, (m) => ` <text:s${m.length > 2 ? ` text:c="${m.length - 1}"` : ''}/>`)}</text:p>`;
+  const chars = (s: string): string => escapeXml(s).replace(/\t/g, '<text:tab/>').replace(/ {2,}/g, (m) => ` <text:s${m.length > 2 ? ` text:c="${m.length - 1}"` : ''}/>`);
+  const para = (p: OutlinerParagraph): string => {
+    // the paragraph's adjustment as its paragraph style, its runs as spans (without the styles, plain text)
+    const eAdjust = p.maParaAttribs?.EE_PARA_JUST;
+    const sPara = rStyles && eAdjust !== undefined ? ` text:style-name="${rStyles.paragraph(`fo:text-align="${ADJUST_TO_XML[eAdjust] ?? 'start'}"`)}"` : '';
+    if (!rStyles || !p.maCharAttribs?.length) return `<text:p${sPara}>${chars(p.aText)}</text:p>`;
+    let x = '', n = 0;
+    for (const a of p.maCharAttribs) {
+      if (a.nStart > n) x += chars(p.aText.slice(n, a.nStart));
+      const sProps = CharItemsXml(a.aItems);
+      x += sProps ? `<text:span text:style-name="${rStyles.text(sProps)}">${chars(p.aText.slice(a.nStart, a.nEnd))}</text:span>` : chars(p.aText.slice(a.nStart, a.nEnd));
+      n = a.nEnd;
+    }
+    return `<text:p${sPara}>${x}${chars(p.aText.slice(n))}</text:p>`;
+  };
   return pOPO.GetParagraphs().map((p) => {
-    if (!bOutline || (p.nDepth <= 0 && p.bBulletState === false)) return para(p.aText);
+    if (!bOutline || (p.nDepth <= 0 && p.bBulletState === false)) return para(p);
     // the depth as nested lists, as LibreOffice writes an outline's deeper levels
     // (depth d is d + 1 lists deep: the first level is the outline's own)
-    return `<text:list text:style-name="${sListStyle}"><text:list-item>` + '<text:list><text:list-item>'.repeat(p.nDepth) + para(p.aText) + '</text:list-item></text:list>'.repeat(p.nDepth + 1);
+    return `<text:list text:style-name="${sListStyle}"><text:list-item>` + '<text:list><text:list-item>'.repeat(p.nDepth) + para(p) + '</text:list-item></text:list>'.repeat(p.nDepth + 1);
   }).join('');
 }
 
@@ -546,7 +628,7 @@ function ImportDrawShape(rCxt: ShapeImportContext, f: XmlElement): SdrObject | n
   const pObj = ImportXMLShape({ graphicProp: (st, k) => styleProp(rCxt, 'graphic', st, 'style:graphic-properties', k), picture: rCxt.picture, lost: rCxt.lost, bTextFrames: true }, f);
   if (!pObj || pObj.mpGraphic || pObj.GetObjIdentifier() === SdrObjKind.Line) return pObj;
   const box = child(f, 'draw:text-box');
-  const aParas = ImportParagraphs(box ?? f, false, rCxt.lost, rCxt.paraIds);
+  const aParas = ImportParagraphs(box ?? f, false, rCxt.lost, rCxt.paraIds, rCxt.style);
   pObj.maText = '';
   if (aParas.some((p) => p.aText)) pObj.SetOutlinerParaObject(new OutlinerParaObject(aParas, OutlinerMode.TextObject));
   // the paragraphs' alignment: the first paragraph's style, else the graphic style's paragraph properties
@@ -598,7 +680,7 @@ function ImportShapes(rPage: SdPage, e: XmlElement, rCxt: ShapeImportContext): v
     if (aRect) pObj.SetLogicRect(aRect);
     const bPlaceholder = attr(f, 'presentation:placeholder') === 'true';
     rCxt.paraIds!.clear();
-    const aParas = ImportParagraphs(box, eKind === PresObjKind.Outline, lost, rCxt.paraIds);
+    const aParas = ImportParagraphs(box, eKind === PresObjKind.Outline, lost, rCxt.paraIds, rCxt.style);
     aOrder.push(pObj);
     if (bPlaceholder || aParas.every((p) => !p.aText)) {
       // an empty placeholder shows its prompt
@@ -628,8 +710,104 @@ function ImportShapes(rPage: SdPage, e: XmlElement, rCxt: ShapeImportContext): v
       return r && rPage.GetOrdNum(r.pObj) >= 0 ? r : null;
     }, rMissing);
     if (rMissing.n) lost.add('Animations of objects not imported');
-    if (xRoot && xRoot.getUserData('node-type') === 'timing-root') rPage.setAnimationNode(xRoot);
+    if (xRoot && xRoot.getUserData('node-type') === 'timing-root') {
+      // the slide's transition (the node the timing root begins with) goes to the page's settings
+      const xTransition = ImportTransitionNode(xRoot);
+      if (xTransition?.nTransition) {
+        rPage.setTransitionType(xTransition.nTransition);
+        rPage.setTransitionSubtype(xTransition.nSubtype);
+        rPage.setTransitionDirection(xTransition.bDirection);
+        rPage.setTransitionFadeColor(xTransition.nFadeColor);
+        if (xTransition.fDuration !== undefined) rPage.setTransitionDuration(xTransition.fDuration);
+      }
+      if (xTransition?.bSound) lost.add('Slide transition sounds');
+      rPage.setAnimationNode(xRoot);
+    }
     else if (xRoot) lost.add('Animations');
+  }
+}
+
+/** sax::Converter::convertDuration: an ISO 8601 duration ("PT00H00M05S", "PT1.5S") in seconds. */
+export function convertDuration(s: string | undefined): number | undefined {
+  const m = s ? /^(-)?P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:([\d.]+)S)?)?$/.exec(s.trim()) : null;
+  if (!m) return undefined;
+  const f = Number(m[2] ?? 0) * 86400 + Number(m[3] ?? 0) * 3600 + Number(m[4] ?? 0) * 60 + Number(m[5] ?? 0);
+  return m[1] ? -f : f;
+}
+/** A duration in seconds as convertDuration writes it ("PT00H00M05S"). */
+function DurationToString(f: number): string {
+  const h = Math.floor(f / 3600), m = Math.floor((f % 3600) / 60), sec = Math.round((f % 60) * 1e6) / 1e6;
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `PT${two(h)}H${two(m)}M${sec < 10 ? '0' : ''}${sec}S`;
+}
+
+/**
+ * The slide's change and transition from its drawing page style (XMLPageExportPropertyMapper's
+ * properties: presentation:transition-type, -speed and duration, smil:type, subtype, direction
+ * and fadeColor); the transition node of the timing root, read after it, may change them again.
+ */
+function ImportPageTransition(pPage: SdPage, dp: XmlElement | undefined, lost: Set<string>): void {
+  if (!dp) return;
+  const sChange = attr(dp, 'presentation:transition-type');
+  if (sChange === 'automatic') pPage.SetPresChange(PresChange.Auto);
+  else if (sChange === 'semi-automatic') pPage.SetPresChange(PresChange.SemiAuto);
+  const fTime = convertDuration(attr(dp, 'presentation:duration'));
+  if (fTime !== undefined) pPage.SetTime(fTime);
+  // WID_PAGE_SPEED: slow, medium and fast are 3, 2 and 1 seconds
+  const sSpeed = attr(dp, 'presentation:transition-speed');
+  if (sSpeed) pPage.setTransitionDuration(sSpeed === 'slow' ? 3.0 : sSpeed === 'fast' ? 1.0 : 2.0);
+  const sType = attr(dp, 'smil:type');
+  if (sType) {
+    pPage.setTransitionType(sType);
+    pPage.setTransitionSubtype(attr(dp, 'smil:subtype') ?? 'default');
+    pPage.setTransitionDirection(attr(dp, 'smil:direction') !== 'reverse');
+    const sColor = attr(dp, 'smil:fadeColor');
+    if (sColor) pPage.setTransitionFadeColor(parseInt(sColor.slice(1), 16) || 0);
+  } else if (attr(dp, 'presentation:transition-style') && attr(dp, 'presentation:transition-style') !== 'none') {
+    // OpenOffice.org 1's effects (FadeEffect) without their transition
+    lost.add('Slide transitions');
+  }
+  if (child(dp, 'presentation:sound')) lost.add('Slide transition sounds');
+}
+
+/**
+ * A drawing page style's fill (XMLShapeImportHelper's page properties, SdXMLDrawPageContext's
+ * background): a colour, a gradient or a bitmap (stretched or tiled) of the named styles of
+ * office:styles; a hatch is reported lost.
+ */
+function ImportPageFill(dp: XmlElement | undefined, fnNamed: (sElement: string, sName: string | undefined) => XmlElement | undefined, files: Map<string, Uint8Array>, lost: Set<string>): SdrPageFillItems | null {
+  const sFill = attr(dp, 'draw:fill');
+  if (!sFill || sFill === 'none') return null;
+  switch (sFill) {
+    case 'solid':
+      return { XATTR_FILLSTYLE: FillStyle.SOLID, XATTR_FILLCOLOR: (attr(dp, 'draw:fill-color') ?? '#729fcf').toLowerCase() };
+    case 'gradient': {
+      const g = fnNamed('draw:gradient', attr(dp, 'draw:fill-gradient-name'));
+      if (g) return { XATTR_FILLSTYLE: FillStyle.GRADIENT, XATTR_FILLGRADIENT: ImportGradientStyle(g) };
+      break;
+    }
+    case 'bitmap': {
+      const img = fnNamed('draw:fill-image', attr(dp, 'draw:fill-image-name'));
+      const sHref = attr(img, 'xlink:href');
+      const data = sHref ? files.get(sHref.replace(/^\.\//, '')) : undefined;
+      if (data) {
+        const sRepeat = attr(dp, 'style:repeat') ?? 'repeat';
+        return { XATTR_FILLSTYLE: FillStyle.BITMAP, XATTR_FILLBITMAP: { maData: data, maMimeType: MIME_BY_EXT[(sHref!.split('.').pop() ?? '').toLowerCase()] ?? 'image/png' }, XATTR_FILLBMP_STRETCH: sRepeat === 'stretch', XATTR_FILLBMP_TILE: sRepeat === 'repeat' };
+      }
+      break;
+    }
+  }
+  lost.add('Slide backgrounds');
+  return null;
+}
+
+/** The draw:fill attributes of a page's fill (with the names of the gradient and image it writes to office:styles). */
+function ExportPageFill(f: Readonly<SdrPageFillItems>, fnGradient: (g: BGradient) => string, fnImage: (g: SdrGraphic) => string): string {
+  switch (f.XATTR_FILLSTYLE) {
+    case FillStyle.SOLID: return `draw:fill="solid" draw:fill-color="${f.XATTR_FILLCOLOR ?? '#729fcf'}" `;
+    case FillStyle.GRADIENT: return f.XATTR_FILLGRADIENT ? `draw:fill="gradient" draw:fill-gradient-name="${fnGradient(f.XATTR_FILLGRADIENT)}" ` : '';
+    case FillStyle.BITMAP: return f.XATTR_FILLBITMAP ? `draw:fill="bitmap" draw:fill-image-name="${fnImage(f.XATTR_FILLBITMAP)}" style:repeat="${f.XATTR_FILLBMP_STRETCH ? 'stretch' : f.XATTR_FILLBMP_TILE === false ? 'no-repeat' : 'repeat'}" ` : '';
+    default: return '';
   }
 }
 
@@ -664,9 +842,11 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
     picture: (sHref) => files.get(sHref) ?? null,
     lost,
   };
-  // drawing page styles: the hidden slides
+  // drawing page styles: the hidden slides, the transitions, the backgrounds
   const pageStyles = new Map<string, XmlElement>();
   for (const el of autoStyles) for (const s of el ? childElements(el) : []) if (s.name === 'style:style' && attr(s, 'style:family') === 'drawing-page') pageStyles.set(attr(s, 'style:name') ?? '', s);
+  // the gradients and fill images of office:styles, by name
+  const fnNamed = (sElement: string, sName: string | undefined) => (sName && officeStyles ? childElements(officeStyles).find((e) => e.name === sElement && attr(e, 'draw:name') === sName) : undefined);
 
   // the master page
   const masters = masterStyles ? childElements(masterStyles).filter((m) => m.name === 'style:master-page') : [];
@@ -683,6 +863,9 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
     for (let i = pMaster.GetObjCount() - 1; i >= 0; i--) pMaster.RemoveObject(i);
     pSlide.SetAutoLayout(AutoLayout.AUTOLAYOUT_TITLE, true, true);
   }
+  // the master's background (its drawing page style's fill)
+  const aMasterFill = ImportPageFill(child(pageStyles.get(attr(master, 'draw:style-name') ?? ''), 'style:drawing-page-properties'), fnNamed, files, lost);
+  if (aMasterFill) pMaster.getSdrPageProperties().PutItemSet(aMasterFill);
   if (master) {
     // the master's title and outline areas
     for (const f of childElements(master)) {
@@ -723,8 +906,10 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
     }
     const dp = child(pageStyles.get(attr(page, 'draw:style-name') ?? ''), 'style:drawing-page-properties');
     if (attr(dp, 'presentation:visibility') === 'hidden') pPage.SetExcluded(true);
-    if (attr(dp, 'presentation:transition-type') || attr(dp, 'smil:type') || attr(dp, 'presentation:transition-style')) lost.add('Slide transitions');
-    if (attr(dp, 'draw:fill') && attr(dp, 'draw:fill') !== 'none') lost.add('Slide backgrounds');
+    ImportPageTransition(pPage, dp, lost);
+    const aFill = ImportPageFill(dp, fnNamed, files, lost);
+    if (aFill) pPage.getSdrPageProperties().PutItemSet(aFill);
+    if (attr(dp, 'presentation:background-visible') === 'false') pPage.SetMasterBackgroundVisible(false);
     if (attr(page, 'draw:master-page-name') && master && attr(page, 'draw:master-page-name') !== attr(master, 'style:name')) lost.add('Master slides');
     ImportShapes(pPage, page, rShapes);
     const notes = child(page, 'presentation:notes');
@@ -780,7 +965,7 @@ const NS = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmln
 const HEAD = '<?xml version="1.0" encoding="UTF-8"?>';
 
 /** A presentation object as a draw:frame (SdXMLShapeExport for a presentation text object). */
-function ExportFrame(pPage: SdPage, pObj: SdrObject, sMaster: string, bMasterPage: boolean): string {
+function ExportFrame(pPage: SdPage, pObj: SdrObject, sMaster: string, bMasterPage: boolean, rStyles?: TextStyleContext): string {
   const eKind = pPage.GetPresObjKind(pObj);
   const sClass = KIND_CLASS[eKind];
   if (!sClass) return '';
@@ -793,7 +978,7 @@ function ExportFrame(pPage: SdPage, pObj: SdrObject, sMaster: string, bMasterPag
   else if (eKind === PresObjKind.Footer) sText = '<text:p><presentation:footer/></text:p>';
   else if (eKind === PresObjKind.DateTime) sText = '<text:p><presentation:date-time/></text:p>';
   else if (eKind === PresObjKind.SlideNumber) sText = '<text:p><text:page-number>&lt;number&gt;</text:page-number></text:p>';
-  else if (!bEmpty) sText = ExportParagraphs(pObj.GetOutlinerParaObject(), eKind === PresObjKind.Outline);
+  else if (!bEmpty) sText = ExportParagraphs(pObj.GetOutlinerParaObject(), eKind === PresObjKind.Outline, 'L1', rStyles);
   const bPlaceholder = bEmpty && eKind !== PresObjKind.Header && eKind !== PresObjKind.Footer && eKind !== PresObjKind.DateTime && eKind !== PresObjKind.SlideNumber;
   return `<draw:frame${sStyle ? ` presentation:style-name="${escapeXml(sStyle)}"` : ''} draw:layer="${bMasterPage ? 'backgroundobjects' : 'layout'}" svg:width="${mm100ToXml(r.GetWidth())}" svg:height="${mm100ToXml(r.GetHeight())}" svg:x="${mm100ToXml(r.Left())}" svg:y="${mm100ToXml(r.Top())}" presentation:class="${sClass}"${bPlaceholder ? ' presentation:placeholder="true"' : ''}>`
     + (sText ? `<draw:text-box>${sText}</draw:text-box>` : '<draw:text-box/>') + '</draw:frame>';
@@ -803,8 +988,8 @@ function ExportFrame(pPage: SdPage, pObj: SdrObject, sMaster: string, bMasterPag
 interface ShapeExportContext {
   /** The automatic graphic style of these properties (gr1, gr2 …). */
   graphicStyle: (sProps: string) => string;
-  /** The automatic paragraph style of an alignment (P1 …). */
-  paragraphStyle: (sAlign: string) => string;
+  /** The automatic paragraph and text styles of the text (P1 …, T1 …). */
+  textStyles: TextStyleContext;
   /** The package path a graphic is written to. */
   picture: (pObj: SdrObject) => string;
 }
@@ -814,8 +999,8 @@ function ExportDrawShape(rCxt: ShapeExportContext, pObj: SdrObject): string {
   const it = pObj.GetMergedItemSet();
   const eAdjust = it.EE_PARA_JUST;
   const sAlign = eAdjust === SvxAdjust.Center ? 'center' : eAdjust === SvxAdjust.Right ? 'end' : eAdjust === SvxAdjust.Block ? 'justify' : eAdjust === SvxAdjust.Left ? 'start' : '';
-  const sPara = sAlign ? ` text:style-name="${rCxt.paragraphStyle(sAlign)}"` : '';
-  const text = (o: SdrObject) => ExportParagraphs(o.GetOutlinerParaObject(), false).replace(/<text:p>/g, `<text:p${sPara}>`);
+  const sPara = sAlign ? ` text:style-name="${rCxt.textStyles.paragraph(`fo:text-align="${sAlign}"`)}"` : '';
+  const text = (o: SdrObject) => ExportParagraphs(o.GetOutlinerParaObject(), false, 'L1', rCxt.textStyles).replace(/<text:p>/g, `<text:p${sPara}>`);
   const eV = it.SDRATTR_TEXT_VERTADJUST;
   const sV = eV === SdrTextVertAdjust.SDRTEXTVERTADJUST_CENTER ? 'middle' : eV === SdrTextVertAdjust.SDRTEXTVERTADJUST_BOTTOM ? 'bottom' : 'top';
   // a shape's anchor is its SdrShape's (ExportShape writes it); a text frame's its items'
@@ -869,28 +1054,45 @@ function ExportDocument(sh: DrawDocShell, bTemplate: boolean): { content: string
   };
 
   // the drawing objects' automatic styles and pictures
-  const aGraphicStyles = new Map<string, string>(), aParaStyles = new Map<string, string>();
+  const aGraphicStyles = new Map<string, string>(), aParaStyles = new Map<string, string>(), aTextStyles = new Map<string, string>();
   const aPictures = new Map<Uint8Array, string>();
   const pictures: ZipEntry[] = [];
+  /** The package path a graphic is written to (once for equal data). */
+  const picturePath = (g: SdrGraphic): string => {
+    let sPath = aPictures.get(g.maData);
+    if (!sPath) {
+      sPath = `Pictures/${String(aPictures.size + 1).padStart(4, '0')}.${EXT_BY_MIME[g.maMimeType] ?? 'png'}`;
+      aPictures.set(g.maData, sPath);
+      pictures.push({ name: sPath, data: g.maData, store: true });
+    }
+    return sPath;
+  };
+  // the backgrounds' gradients and fill images (named styles of office:styles)
+  const aFillStyles: string[] = [];
+  const aGradientNames = new Map<BGradient, string>(), aImageNames = new Map<SdrGraphic, string>();
+  const fnGradient = (g: BGradient): string => {
+    let n = aGradientNames.get(g);
+    if (!n) { n = `Gradient_${aGradientNames.size + 1}`; aGradientNames.set(g, n); aFillStyles.push(ExportGradientStyle(g, n)); }
+    return n;
+  };
+  const fnImage = (g: SdrGraphic): string => {
+    let n = aImageNames.get(g);
+    if (!n) { n = `Bitmap_${aImageNames.size + 1}`; aImageNames.set(g, n); aFillStyles.push(`<draw:fill-image draw:name="${n}" xlink:href="${picturePath(g)}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>`); }
+    return n;
+  };
   const rShapes: ShapeExportContext = {
     graphicStyle: (sProps) => { let n = aGraphicStyles.get(sProps); if (!n) { n = `gr${aGraphicStyles.size + 1}`; aGraphicStyles.set(sProps, n); } return n; },
-    paragraphStyle: (sAlign) => { let n = aParaStyles.get(sAlign); if (!n) { n = `P${aParaStyles.size + 1}`; aParaStyles.set(sAlign, n); } return n; },
-    picture: (pObj) => {
-      const g = pObj.mpGraphic!;
-      let sPath = aPictures.get(g.maData);
-      if (!sPath) {
-        sPath = `Pictures/${String(aPictures.size + 1).padStart(4, '0')}.${EXT_BY_MIME[g.maMimeType] ?? 'png'}`;
-        aPictures.set(g.maData, sPath);
-        pictures.push({ name: sPath, data: g.maData, store: true });
-      }
-      return sPath;
+    textStyles: {
+      paragraph: (sProps) => { let n = aParaStyles.get(sProps); if (!n) { n = `P${aParaStyles.size + 1}`; aParaStyles.set(sProps, n); } return n; },
+      text: (sProps) => { let n = aTextStyles.get(sProps); if (!n) { n = `T${aTextStyles.size + 1}`; aTextStyles.set(sProps, n); } return n; },
     },
+    picture: (pObj) => picturePath(pObj.mpGraphic!),
   };
   /** A slide's object: a presentation object, or a drawing object; with the ids its animations need. */
   let aIds = new Map<SdrObject, Map<number, string>>();
   let nIds = 0;
   const exportObject = (p: SdPage, o: SdrObject): string => {
-    let x = p.GetPresObjKind(o) !== PresObjKind.NONE ? ExportFrame(p, o, sMaster, false) : ExportDrawShape(rShapes, o);
+    let x = p.GetPresObjKind(o) !== PresObjKind.NONE ? ExportFrame(p, o, sMaster, false, rShapes.textStyles) : ExportDrawShape(rShapes, o);
     const ids = aIds.get(o);
     if (!ids || !x) return x;
     const id = ids.get(-1);
@@ -900,19 +1102,56 @@ function ExportDocument(sh: DrawDocShell, bTemplate: boolean): { content: string
     x = x.replace(/<text:p(?=[\s>/])/g, (m) => { const pid = ids.get(n++); return pid ? `${m} xml:id="${pid}"` : m; });
     return x;
   };
-  /** The slide's custom animation, its targets' ids made first. */
-  const exportTiming = (p: SdPage): string => {
+  /**
+   * The slide's timing root: its transition node (the page's id given) and custom animation, the
+   * animation's targets' ids made first.
+   */
+  const exportTiming = (p: SdPage, sPageId: string): string => {
     aIds = new Map();
-    if (!p.hasAnimationNode()) return '';
-    const xRoot = p.getAnimationNode();
-    if (p.getMainSequence().isEmpty() && xRoot.maChildren.every((c) => c.getUserData('node-type') === 'main-sequence')) return '';
+    const sTransition = ExportTransitionNode(sPageId, {
+      nTransition: p.getTransitionType(), nSubtype: p.getTransitionSubtype(), bDirection: p.getTransitionDirection(),
+      nFadeColor: p.getTransitionFadeColor(), fDuration: p.getTransitionDuration(),
+    });
+    const xRoot = p.hasAnimationNode() ? p.getAnimationNode() : null;
+    if (!xRoot || (p.getMainSequence().isEmpty() && xRoot.maChildren.every((c) => c.getUserData('node-type') === 'main-sequence'))) {
+      return sTransition ? `<anim:par presentation:node-type="timing-root">${sTransition}</anim:par>` : '';
+    }
     for (const t of CollectAnimationTargets(xRoot)) {
       if (p.GetOrdNum(t.pObj) < 0) continue;
       let m = aIds.get(t.pObj);
       if (!m) { m = new Map(); aIds.set(t.pObj, m); }
       if (!m.has(t.nPara)) m.set(t.nPara, `id${++nIds}`);
     }
-    return ExportAnimationNode(xRoot, (o, n) => aIds.get(o)?.get(n) ?? null);
+    // exportContainer: the timing root's transition node comes first
+    return ExportAnimationNode(xRoot, (o, n) => aIds.get(o)?.get(n) ?? null).replace(/^(<anim:par\b[^>]*?)(\/?)>/, (_, sOpen: string, bEmpty: string) => (bEmpty ? `${sOpen}>${sTransition}</anim:par>` : `${sOpen}>${sTransition}`));
+  };
+  /**
+   * The automatic drawing page style of a slide (XMLPageExportPropertyMapper::ContextFilter): its
+   * change (the time only for an automatic one), speed (not medium), transition (fade colour only
+   * for a fade) and visibility; dp1 for none of them, dp3 for a hidden slide only.
+   */
+  const aPageStyles = new Map<string, string>([['', 'dp1'], ['presentation:visibility="hidden" ', 'dp3']]);
+  const pageStyle = (p: SdPage): string => {
+    let x = '';
+    const eChange = p.GetPresChange();
+    if (eChange !== PresChange.Manual) x += `presentation:transition-type="${eChange === PresChange.Auto ? 'automatic' : 'semi-automatic'}" `;
+    const fDuration = p.getTransitionDuration();
+    if (fDuration !== 2.0) x += `presentation:transition-speed="${fDuration < 2.0 ? 'fast' : 'slow'}" `;
+    if (eChange === PresChange.Auto) x += `presentation:duration="${DurationToString(p.GetTime())}" `;
+    if (p.IsExcluded()) x += 'presentation:visibility="hidden" ';
+    // the slide's own background, and whether the master's shows
+    if (p.getSdrPageProperties().HasFill()) x += ExportPageFill(p.getSdrPageProperties().GetItemSet(), fnGradient, fnImage);
+    if (!p.IsMasterBackgroundVisible()) x += 'presentation:background-visible="false" ';
+    const nType = p.getTransitionType();
+    if (nType) {
+      x += `smil:type="${escapeXml(nType)}" `;
+      if (p.getTransitionSubtype() && p.getTransitionSubtype() !== 'default') x += `smil:subtype="${escapeXml(p.getTransitionSubtype())}" `;
+      if (!p.getTransitionDirection()) x += 'smil:direction="reverse" ';
+      if (nType === 'fade') x += `smil:fadeColor="#${(p.getTransitionFadeColor() & 0xffffff).toString(16).padStart(6, '0')}" `;
+    }
+    let n = aPageStyles.get(x);
+    if (!n) { n = `dp${aPageStyles.size + 2}`; aPageStyles.set(x, n); }
+    return n;
   };
 
   // content.xml: the slides with their notes pages
@@ -924,18 +1163,22 @@ function ExportDocument(sh: DrawDocShell, bTemplate: boolean): { content: string
     const sName = p.GetRealName() || `page${i + 1}`;
     let notes = '';
     if (pNotes) {
-      notes = `<presentation:notes draw:style-name="dp2">${ExportPageThumbnail(pNotes, i + 1, '')}${[...pNotes].map((o) => ExportFrame(pNotes, o, sMaster, false)).join('')}</presentation:notes>`;
+      notes = `<presentation:notes draw:style-name="dp2">${ExportPageThumbnail(pNotes, i + 1, '')}${[...pNotes].map((o) => ExportFrame(pNotes, o, sMaster, false, rShapes.textStyles)).join('')}</presentation:notes>`;
     }
-    const timing = exportTiming(p);
-    body.push(`<draw:page draw:name="${escapeXml(sName)}" draw:style-name="${p.IsExcluded() ? 'dp3' : 'dp1'}" draw:master-page-name="${escapeXml(sMaster)}"${sLayout ? ` presentation:presentation-page-layout-name="${sLayout}"` : ''}>${[...p].map((o) => exportObject(p, o)).join('')}${timing}${notes}</draw:page>`);
+    // a slide with a transition has an id its transition node begins with
+    const sPageId = p.getTransitionType() ? `id${++nIds}` : '';
+    const timing = exportTiming(p, sPageId);
+    body.push(`<draw:page draw:name="${escapeXml(sName)}" draw:style-name="${pageStyle(p)}" draw:master-page-name="${escapeXml(sMaster)}"${sLayout ? ` presentation:presentation-page-layout-name="${sLayout}"` : ''}${sPageId ? ` xml:id="${sPageId}" draw:id="${sPageId}"` : ''}>${[...p].map((o) => exportObject(p, o)).join('')}${timing}${notes}</draw:page>`);
   }
-  const dp = (sName: string, sExtra: string): string => `<style:style style:name="${sName}" style:family="drawing-page"><style:drawing-page-properties ${sExtra}presentation:background-visible="true" presentation:background-objects-visible="true" presentation:display-footer="true" presentation:display-page-number="false" presentation:display-date-time="true"/></style:style>`;
-  const contentAuto = dp('dp1', '') + '<style:style style:name="dp2" style:family="drawing-page"><style:drawing-page-properties presentation:display-header="true" presentation:display-footer="true" presentation:display-page-number="false" presentation:display-date-time="true"/></style:style>' + dp('dp3', 'presentation:visibility="hidden" ');
+  const dp = (sName: string, sExtra: string): string => `<style:style style:name="${sName}" style:family="drawing-page"><style:drawing-page-properties ${sExtra}${sExtra.includes('presentation:background-visible') ? '' : 'presentation:background-visible="true" '}presentation:background-objects-visible="true" presentation:display-footer="true" presentation:display-page-number="false" presentation:display-date-time="true"/></style:style>`;
+  const contentAuto = dp('dp1', '') + '<style:style style:name="dp2" style:family="drawing-page"><style:drawing-page-properties presentation:display-header="true" presentation:display-footer="true" presentation:display-page-number="false" presentation:display-date-time="true"/></style:style>'
+    + [...aPageStyles].filter(([, n]) => n !== 'dp1').map(([x, n]) => dp(n, x)).join('');
   // the outline's bullets as the automatic list style its lists name (as LibreOffice writes them)
   const aBullets = pPool.GetItem(pPool.Find(S.STR_LAYOUT_DEFAULT_NAME + S.SD_LT_SEPARATOR + S.STR_LAYOUT_OUTLINE + ' 1', SfxStyleFamily.Page), 'EE_PARA_NUMBULLET');
   const listAuto = aBullets ? ListStyleXml('L1', aBullets) : '';
   const shapeAuto = [...aGraphicStyles].map(([sProps, n]) => `<style:style style:name="${n}" style:family="graphic" style:parent-style-name="standard"><style:graphic-properties ${sProps}/></style:style>`).join('')
-    + [...aParaStyles].map(([sAlign, n]) => `<style:style style:name="${n}" style:family="paragraph"><style:paragraph-properties fo:text-align="${sAlign}"/></style:style>`).join('');
+    + [...aParaStyles].map(([sProps, n]) => `<style:style style:name="${n}" style:family="paragraph"><style:paragraph-properties ${sProps}/></style:style>`).join('')
+    + [...aTextStyles].map(([sProps, n]) => `<style:style style:name="${n}" style:family="text"><style:text-properties ${sProps}/></style:style>`).join('');
   const content = `${HEAD}<office:document-content ${NS}><office:automatic-styles>${contentAuto}${shapeAuto}${listAuto}</office:automatic-styles><office:body><office:presentation>${body.join('')}<presentation:settings presentation:mouse-visible="false"/></office:presentation></office:body></office:document-content>`;
 
   // styles.xml: the presentation styles, page layouts and the master pages
@@ -954,7 +1197,7 @@ function ExportDocument(sh: DrawDocShell, bTemplate: boolean): { content: string
   const pNotesPage = pDoc.GetSdPage(0, PageKind.Notes);
   const handoutLayout = pHandoutMaster && pHandout ? LayoutName(AutoLayout.AUTOLAYOUT_NONE, pHandout.GetSize()) : undefined;
   const stylesAuto = (pNotesPage ? pageLayoutXml('PM0', pNotesPage) : '') + pageLayoutXml('PM1', pMaster)
-    + '<style:style style:name="Mdp1" style:family="drawing-page"><style:drawing-page-properties draw:background-size="border" draw:fill="none"/></style:style>';
+    + `<style:style style:name="Mdp1" style:family="drawing-page"><style:drawing-page-properties draw:background-size="border" ${pMaster.getSdrPageProperties().HasFill() ? ExportPageFill(pMaster.getSdrPageProperties().GetItemSet(), fnGradient, fnImage) : 'draw:fill="none" '}/></style:style>`;
   const handoutMaster = pHandoutMaster
     ? `<style:handout-master${handoutLayout ? ` presentation:presentation-page-layout-name="${handoutLayout}"` : ''} style:page-layout-name="PM0">${[...pHandoutMaster].map((o) => ExportFrame(pHandoutMaster, o, sMaster, true)).join('')}</style:handout-master>`
     : '';
@@ -963,7 +1206,7 @@ function ExportDocument(sh: DrawDocShell, bTemplate: boolean): { content: string
     : '';
   const masterPage = `<style:master-page style:name="${escapeXml(sMaster)}" style:page-layout-name="PM1" draw:style-name="Mdp1">${[...pMaster].map((o) => ExportFrame(pMaster, o, sMaster, true)).join('')}${masterNotes}</style:master-page>`;
   const layers = '<draw:layer-set><draw:layer draw:name="layout"/><draw:layer draw:name="background"/><draw:layer draw:name="backgroundobjects"/><draw:layer draw:name="controls"/><draw:layer draw:name="measurelines"/></draw:layer-set>';
-  const styles = `${HEAD}<office:document-styles ${NS}><office:styles>${aStyles.join('')}${aLayoutXml.join('')}</office:styles><office:automatic-styles>${stylesAuto}</office:automatic-styles><office:master-styles>${layers}${handoutMaster}${masterPage}</office:master-styles></office:document-styles>`;
+  const styles = `${HEAD}<office:document-styles ${NS}><office:styles>${aFillStyles.join('')}${aStyles.join('')}${aLayoutXml.join('')}</office:styles><office:automatic-styles>${stylesAuto}</office:automatic-styles><office:master-styles>${layers}${handoutMaster}${masterPage}</office:master-styles></office:document-styles>`;
 
   sh.m_xDocProps.setGenerator(GetGeneratorString());
   const meta = `${HEAD}<office:document-meta ${NS}>${sh.m_xDocProps.Write()}</office:document-meta>`;

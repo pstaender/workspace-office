@@ -18,14 +18,19 @@
 // DrawingML shape contexts (oox/source/drawingml/shape.ts), with their text's paragraphs, alignment
 // and anchor; a text box (txBox) without fill and line becomes a text frame growing with its text
 // when its body says spAutoFit. The slides' custom animations (p:timing) are read by the time
-// node contexts (timenodelistcontext.ts), their targets the shapes of the ids.
+// node contexts (timenodelistcontext.ts), their targets the shapes of the ids; their transitions
+// (p:transition) by slidetransition.ts. The master's background is the master page's; a slide's
+// own, else its layout's (layouts are not master pages here), is the slide's.
 // Reduced: the import runs on parsed XML trees instead of SAX contexts, onto the ported sd model
 // (only one master page). Not imported, and reported through `lost`:
 // tables, charts, diagrams, OLE and media objects, groups, the
-// masters' and layouts' own objects and other masters, backgrounds, transitions, sounds and media in animations,
-// comments, custom shows, macros, hyperlinks, fields (their text is kept), and the character
-// formatting and line spacing the presentation styles do not give (the title's and subtitle's font size,
-// alignment and anchor are kept on the object).
+// masters' and layouts' own objects and other masters, pattern backgrounds, transition sounds, sounds and media in animations,
+// comments, custom shows, macros, hyperlinks, fields (their text is kept), the character formatting
+// the edit engine's items do not keep (superscript, highlighting, gradient fills) and the line
+// spacing the presentation styles do not give. A run's font, size, weight, posture, underline,
+// strikeout and colour where they differ from its level's, and a paragraph's own alignment, are
+// kept as the paragraph's attributes (the title's and subtitle's font size, alignment and anchor on
+// the object).
 import { BrokenPackageError, readZip } from '../../../package/source/zipapi/zip.ts';
 import { childElements, type XmlElement } from '../../../xmloff/source/core/xmlparse.ts';
 import { ReadAppProperties, ReadCoreProperties, ReadCustomProperties } from '../docprop/docprophandler.ts';
@@ -41,10 +46,15 @@ import { DrawDocShell } from '../../../sd/source/ui/docshell/docshell.ts';
 import { PageKind, PresObjKind } from '../../../sd/inc/pres.ts';
 import * as S from '../../../sd/inc/strings.ts';
 import { AutoLayout } from '../../../include/xmloff/autolayout.ts';
-import { OutlinerMode, OutlinerParaObject, type OutlinerParagraph } from '../../../editeng/source/outliner/outlobj.ts';
-import { SdrObject, SdrObjKind, SdrTextVertAdjust, SvxAdjust, type SdrTextItems } from '../../../svx/source/svdraw/svdobj.ts';
-import { ImportShape as ImportDrawingMLShape, type ShapeImportContext } from '../drawingml/shape.ts';
+import { CleanParagraph, OutlinerMode, OutlinerParaObject, type OutlinerParagraph } from '../../../editeng/source/outliner/outlobj.ts';
+import { ExpandAttribs, SetAttribs, type CharAttribList, type EditCharItems } from '../../../editeng/source/editeng/ContentNode.ts';
+import { FillStyle, SdrObject, SdrObjKind, SdrTextVertAdjust, SvxAdjust, type SdrPageFillItems, type SdrTextItems } from '../../../svx/source/svdraw/svdobj.ts';
+import { findDeep, ImportShape as ImportDrawingMLShape, type ShapeImportContext } from '../drawingml/shape.ts';
+import { ImportGradFill } from '../drawingml/fillproperties.ts';
+import { MIME_BY_EXT } from '../../../xmloff/source/core/xmluconv.ts';
 import { ImportTiming } from './timenodelistcontext.ts';
+import { FindTransitionElement, ImportSlideTransition } from './slidetransition.ts';
+import { PresChange } from '../../../sd/inc/diadef.ts';
 
 export interface ImportPPTXResult { doc: DrawDocShell; lost: string[]; template: boolean }
 
@@ -297,23 +307,31 @@ function applyMasterStyles(rDoc: SdDrawDocument, master: XmlElement, fonts: Them
 
 // --- text bodies ---
 
-/** What a run's formatting has that the presentation styles do not give. */
-function runFormattingLost(r: XmlElement | undefined, level: LevelProps, fonts: ThemeFonts, theme: ThemeColors): boolean {
-  if (!r) return false;
+/**
+ * TextCharacterPropertiesContext, as far as kept: a run's character properties (a:rPr) as the
+ * edit engine's items, those the presentation styles (the run's level) give left out.
+ */
+function runItems(r: XmlElement | undefined, level: LevelProps, fonts: ThemeFonts, theme: ThemeColors): EditCharItems {
+  const out: EditCharItems = {};
+  if (!r) return out;
   const on = (n: string) => { const v = attr(r, n); return v === '1' || v === 'true'; };
-  if (on('b') !== !!level.bold && attr(r, 'b') !== undefined) return true;
-  if (on('i') !== !!level.italic && attr(r, 'i') !== undefined) return true;
-  if ((attr(r, 'u') ?? 'none') !== 'none') return true;
-  if ((attr(r, 'strike') ?? 'noStrike') !== 'noStrike') return true;
-  if (num(r, 'baseline')) return true;
+  if (attr(r, 'b') !== undefined && on('b') !== !!level.bold) out.EE_CHAR_WEIGHT = on('b');
+  if (attr(r, 'i') !== undefined && on('i') !== !!level.italic) out.EE_CHAR_ITALIC = on('i');
+  if ((attr(r, 'u') ?? 'none') !== 'none') out.EE_CHAR_UNDERLINE = true;
+  if ((attr(r, 'strike') ?? 'noStrike') !== 'noStrike') out.EE_CHAR_STRIKEOUT = true;
   const sz = num(r, 'sz');
-  if (sz !== undefined && level.sz !== undefined && Math.abs(convertPointToMm100(sz) - level.sz) > 2) return true;
+  if (sz !== undefined && (level.sz === undefined || Math.abs(convertPointToMm100(sz) - level.sz) > 2)) out.EE_CHAR_FONTHEIGHT = convertPointToMm100(sz);
   const font = resolveTypeface(attr(kid(r, 'latin'), 'typeface'), fonts);
-  if (font && level.font && font !== level.font) return true;
+  if (font && font !== level.font) out.EE_CHAR_FONTINFO = font;
   const color = GetColor(kid(r, 'solidFill'), theme);
-  if (color && color.toLowerCase() !== (level.color ?? '#000000').toLowerCase()) return true;
-  if (kid(r, 'highlight') || kid(r, 'gradFill')) return true;
-  return false;
+  if (color && color.toLowerCase() !== (level.color ?? '#000000').toLowerCase()) out.EE_CHAR_COLOR = color.toLowerCase();
+  return out;
+}
+
+/** What a run's formatting has that neither the presentation styles nor the edit engine's items keep. */
+function runFormattingLost(r: XmlElement | undefined): boolean {
+  if (!r) return false;
+  return !!num(r, 'baseline') || !!kid(r, 'highlight') || !!kid(r, 'gradFill');
 }
 
 /**
@@ -329,18 +347,23 @@ function readParagraphs(txBody: XmlElement | undefined, bOutline: boolean, level
     const level = levels[nLvl] ?? {};
     const own = readLevel(pPr, fonts, theme);
     const bBullet = own.bullet !== undefined ? own.bullet !== null : level.bullet !== null;
+    // the paragraph's own adjustment where its level's differs
+    const maParaAttribs = own.algn !== undefined && own.algn !== (level.algn ?? SvxAdjust.Left) ? { EE_PARA_JUST: own.algn } : undefined;
+    let runs: CharAttribList = [];
     const push = (aText: string) => {
-      if (!bOutline) out.push({ aText, nDepth: -1 });
-      else out.push(bBullet ? { aText, nDepth: nLvl } : { aText, nDepth: nLvl, bBulletState: false });
+      out.push(CleanParagraph({ aText, nDepth: bOutline ? nLvl : -1, ...(bOutline && !bBullet ? { bBulletState: false } : {}), maCharAttribs: runs, maParaAttribs }));
+      runs = [];
     };
     let s = '';
     for (const r of kids(p)) {
       const n = localName(r);
       if (n === 'r' || n === 'fld') {
-        s += textOf(kid(r, 't'));
-        if (n === 'fld') lost.add('Fields');
+        const t = textOf(kid(r, 't'));
         const rPr = kid(r, 'rPr');
-        if (runFormattingLost(rPr, level, fonts, theme)) lost.add('Text formatting');
+        if (t) runs = SetAttribs(ExpandAttribs(runs, s.length, s.length, t.length, {}), s.length + t.length, s.length, s.length + t.length, runItems(rPr, level, fonts, theme));
+        s += t;
+        if (n === 'fld') lost.add('Fields');
+        if (runFormattingLost(rPr)) lost.add('Text formatting');
         if (kid(rPr, 'hlinkClick')) lost.add('Hyperlinks');
       } else if (n === 'br') { push(s); s = ''; }
     }
@@ -520,19 +543,51 @@ function createDrawShape(e: XmlElement, cx: SlideContext): SdrObject | null {
   return pObj;
 }
 
-/** Whether a background (p:bg) is anything other than plain white. */
-function hasBackground(root: XmlElement | undefined, theme: ThemeColors): boolean {
+/**
+ * A slide's or master's background (SlideFragmentHandler's p:bg, SlidePersist::createBackground):
+ * p:bgPr's fill, or p:bgRef's background fill style of the theme (idx 1001 and up, its phClr the
+ * reference's colour). Solid, gradient and picture fills; a pattern is lost. null for none.
+ */
+function readBackground(root: XmlElement | undefined, theme: ThemeColors, themeRoot: XmlElement | undefined, rCxt: Pick<ShapeImportContext, 'bytes' | 'rels'>, lost: Set<string>): SdrPageFillItems | null {
   const bg = path(root, 'cSld', 'bg');
-  if (!bg) return false;
+  if (!bg) return null;
+  let fill: XmlElement | undefined;
+  let aTheme = theme;
   const pr = kid(bg, 'bgPr');
-  if (pr) {
-    if (kid(pr, 'noFill')) return false;
-    const solid = kid(pr, 'solidFill');
-    if (!solid) return true;
-    return (GetColor(solid, theme) ?? '#ffffff').toLowerCase() !== '#ffffff';
+  if (pr) fill = childElements(pr).find((e) => /Fill$/.test(localName(e)));
+  else {
+    const ref = kid(bg, 'bgRef');
+    const nIdx = Number(attr(ref, 'idx') ?? 0);
+    const lst = nIdx >= 1001 ? kids(path(themeRoot, 'themeElements', 'fmtScheme', 'bgFillStyleLst')) : nIdx >= 1 ? kids(path(themeRoot, 'themeElements', 'fmtScheme', 'fillStyleLst')) : [];
+    fill = lst[nIdx >= 1001 ? nIdx - 1001 : nIdx - 1];
+    const sPh = GetColor(ref, theme);
+    if (sPh) aTheme = { ...theme, phClr: sPh };
   }
-  const ref = kid(bg, 'bgRef');
-  return (GetColor(ref, theme) ?? '#ffffff').toLowerCase() !== '#ffffff';
+  switch (fill ? localName(fill) : '') {
+    case '': case 'noFill': return null;
+    case 'solidFill': {
+      const c = GetColor(fill, aTheme);
+      return c ? { XATTR_FILLSTYLE: FillStyle.SOLID, XATTR_FILLCOLOR: c.toLowerCase() } : null;
+    }
+    case 'gradFill': {
+      const g = ImportGradFill(fill!, aTheme);
+      if (g) return { XATTR_FILLSTYLE: FillStyle.GRADIENT, XATTR_FILLGRADIENT: g };
+      break;
+    }
+    case 'blipFill': {
+      const rid = attr(findDeep(fill, 'blip'), 'r:embed');
+      const rel = rid ? rCxt.rels.get(rid) : undefined;
+      const data = rel && !rel.external ? rCxt.bytes(rel.target) : undefined;
+      if (data) {
+        const ext = /\.([a-z0-9]+)$/i.exec(rel!.target)?.[1]?.toLowerCase() ?? '';
+        const bTile = !!kid(fill, 'tile');
+        return { XATTR_FILLSTYLE: FillStyle.BITMAP, XATTR_FILLBITMAP: { maData: data, maMimeType: MIME_BY_EXT[ext] ?? 'image/png' }, XATTR_FILLBMP_TILE: bTile, XATTR_FILLBMP_STRETCH: !bTile };
+      }
+      break;
+    }
+  }
+  lost.add('Slide backgrounds');
+  return null;
 }
 
 // --- the document ---
@@ -601,8 +656,9 @@ export async function ImportPPTX(bytes: Uint8Array, bRepairPackage = false): Pro
     if (t) pMaster.GetPresObj(PresObjKind.Title)?.SetLogicRect(t);
     if (b) pMaster.GetPresObj(PresObjKind.Outline)?.SetLogicRect(b);
     if (treeChildren(path(masterRoot, 'cSld', 'spTree')).some((e) => lostName(e) && !(localName(e) === 'sp' && placeholderOf(e)))) lost.add('Master slides');
-    if (hasBackground(masterRoot, theme)) lost.add('Slide backgrounds');
   }
+  const aMasterFill = masterRoot ? readBackground(masterRoot, theme, themeRoot, { bytes: (p) => files.get(p.replace(/^\//, '')), rels: pkg.getRelations(aMasterPath) }, lost) : null;
+  if (aMasterFill) pMaster.getSdrPageProperties().PutItemSet(aMasterFill);
   const tx = kid(masterRoot, 'txStyles');
   const titleLevels = readListStyle(kid(tx, 'titleStyle'), fonts, theme);
   const bodyLevels = readListStyle(kid(tx, 'bodyStyle'), fonts, theme);
@@ -640,8 +696,25 @@ export async function ImportPPTX(bytes: Uint8Array, bRepairPackage = false): Pro
       pDoc.GetSdPage(nSlide, PageKind.Notes)?.SetName(sName);
     }
     if (attr(slide, 'show') === '0' || attr(slide, 'show') === 'false') pPage.SetExcluded(true);
-    if (kid(slide, 'transition') || kids(slide, 'AlternateContent').some((a) => treeChildren(a).some((x) => localName(x) === 'transition'))) lost.add('Slide transitions');
-    if (hasBackground(slide, theme)) lost.add('Slide backgrounds');
+    // SlideTransitionContext: the slide's transition and its advance
+    const xTransition = FindTransitionElement(slide);
+    const rTransition = xTransition ? ImportSlideTransition(xTransition) : null;
+    if (rTransition) {
+      pPage.setTransitionType(rTransition.mnTransitionType);
+      pPage.setTransitionSubtype(rTransition.mnTransitionSubType);
+      pPage.setTransitionDirection(rTransition.mbTransitionDirectionNormal);
+      pPage.setTransitionFadeColor(rTransition.mnTransitionFadeColor);
+      if (rTransition.mfTransitionDurationInSeconds >= 0) pPage.setTransitionDuration(rTransition.mfTransitionDurationInSeconds);
+      if (rTransition.mnAdvanceTime !== -1) {
+        pPage.SetTime(Math.trunc(rTransition.mnAdvanceTime / 1000));
+        pPage.SetPresChange(PresChange.Auto);
+      }
+      if (rTransition.mbSound) lost.add('Slide transition sounds');
+    }
+    // the slide's background, else its layout's (the master's is the master page's)
+    const aFill = readBackground(slide, theme, themeRoot, { bytes: (p) => files.get(p.replace(/^\//, '')), rels: pkg.getRelations(aSlidePath) }, lost)
+      ?? (layoutRoot ? readBackground(layoutRoot, theme, themeRoot, { bytes: (p) => files.get(p.replace(/^\//, '')), rels: pkg.getRelations(aLayoutPath) }, lost) : null);
+    if (aFill) pPage.getSdrPageProperties().PutItemSet(aFill);
     if (pkg.hasRelationOfType(aSlidePath, 'comments')) lost.add('Comments');
     if (layoutRoot && treeChildren(path(layoutRoot, 'cSld', 'spTree')).some((e) => lostName(e) && !(localName(e) === 'sp' && placeholderOf(e)))) lost.add('Master slides');
 

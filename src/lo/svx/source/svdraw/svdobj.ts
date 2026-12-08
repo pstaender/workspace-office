@@ -4,6 +4,7 @@
 // @upstream svx/source/svdraw/svdobj.cxx reduced
 // @upstream svx/source/svdraw/svdoole2.cxx reduced
 // @upstream svx/source/svdraw/svdotext.cxx reduced
+// @upstream svx/source/svdraw/svdpage.cxx partial
 // SdrObject, reduced to what Calc's drawing layer keeps: the kind (a graphic, a custom shape or a
 // line), the name, title and description, the logic rectangle (1/100 mm), the layer, visibility
 // and the move and resize protection, the user data (Calc's anchor, ScDrawObjData), and the
@@ -22,6 +23,7 @@ import { Point, Rectangle } from '../../../tools/source/generic/gen.ts';
 import type { SdrShape } from '../../../sw/inc/frmfmt.ts';
 import type { ChartModel } from '../../../chart2/source/model/main/ChartModel.ts';
 import type { OutlinerParaObject } from '../../../editeng/source/outliner/outlobj.ts';
+import type { BGradient } from '../../../basegfx/source/tools/gradienttools.ts';
 
 /** SdrObjKind */
 export const SdrObjKind = {
@@ -219,9 +221,45 @@ export class SdrObject {
   }
 }
 
-/** SdrPage: the objects of a page (a sheet in Calc), the first at the back. */
+/** css::drawing::FillStyle */
+export const FillStyle = { NONE: 'NONE', SOLID: 'SOLID', GRADIENT: 'GRADIENT', HATCH: 'HATCH', BITMAP: 'BITMAP' } as const;
+export type FillStyle = (typeof FillStyle)[keyof typeof FillStyle];
+
+/**
+ * A page's fill items (XATTR_FILL_FIRST … XATTR_FILL_LAST of SdrPageProperties): the style, the
+ * colour, the gradient, and the bitmap with whether it is tiled or stretched over the page.
+ */
+export interface SdrPageFillItems {
+  readonly XATTR_FILLSTYLE?: FillStyle;
+  readonly XATTR_FILLCOLOR?: string;
+  readonly XATTR_FILLGRADIENT?: BGradient;
+  readonly XATTR_FILLBITMAP?: SdrGraphic;
+  /** XFillBmpTileItem */
+  readonly XATTR_FILLBMP_TILE?: boolean;
+  /** XFillBmpStretchItem */
+  readonly XATTR_FILLBMP_STRETCH?: boolean;
+}
+
+/**
+ * SdrPageProperties: a page's own attributes, its background fill. Reduced: the items only (a
+ * master page's style sheet, the "background" presentation style, is not connected); an item set
+ * is replaced, never changed, so a copy of the page can share it.
+ */
+export class SdrPageProperties {
+  private maItemSet: Readonly<SdrPageFillItems> = {};
+  GetItemSet(): Readonly<SdrPageFillItems> { return this.maItemSet; }
+  PutItemSet(r: Readonly<SdrPageFillItems>): void { this.maItemSet = { ...this.maItemSet, ...r }; }
+  /** ClearItem without a which: all items. */
+  ClearItem(): void { this.maItemSet = {}; }
+  /** Whether the page has a fill of its own (a fill style other than none). */
+  HasFill(): boolean { return !!this.maItemSet.XATTR_FILLSTYLE && this.maItemSet.XATTR_FILLSTYLE !== FillStyle.NONE; }
+}
+
+/** SdrPage: the objects of a page (a sheet in Calc), the first at the back, and its own attributes. */
 export class SdrPage {
   private maList: SdrObject[] = [];
+  private mpSdrPageProperties = new SdrPageProperties();
+  getSdrPageProperties(): SdrPageProperties { return this.mpSdrPageProperties; }
   GetObjCount(): number { return this.maList.length; }
   GetObj(nNum: number): SdrObject | null { return this.maList[nNum] ?? null; }
   [Symbol.iterator](): Iterator<SdrObject> { return this.maList[Symbol.iterator](); }

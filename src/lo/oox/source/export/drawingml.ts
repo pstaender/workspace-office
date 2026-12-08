@@ -57,6 +57,8 @@ export interface DrawingMLParagraph {
   nParaBottomMargin: number;
   /** The paragraph's character properties. */
   aRun: DrawingMLRunProps;
+  /** The paragraph's text portions with their own character properties (the whole text in aRun's where absent). */
+  aPortions?: { sText: string; aRun: DrawingMLRunProps }[];
   /** A text field the paragraph's text is (GetFieldValue): its type and id (a:fld). */
   aField?: { sType: string; sId: string };
 }
@@ -70,6 +72,8 @@ export interface DrawingMLRunProps {
   bBold?: boolean;
   bItalic?: boolean;
   bUnderline?: boolean;
+  /** CharStrikeout: STRIKEOUT_SINGLE */
+  bStrikeout?: boolean;
   /** CharColor as "#rrggbb"; null is COL_AUTO. */
   sColor?: string | null;
 }
@@ -115,7 +119,7 @@ const WriteSolidFill = (sColor: string | null | undefined): string =>
  */
 export function WriteRunProperties(r: DrawingMLRunProps, nElement: 'rPr' | 'defRPr' | 'endParaRPr'): string {
   const nSize = r.nHeight !== undefined ? Math.round((r.nHeight * 72) / 254) * 10 : 1800;
-  const sAttrs = attrs({ sz: nSize, b: r.bBold ? '1' : '0', i: r.bItalic ? '1' : undefined, u: r.bUnderline ? 'sng' : 'none', strike: 'noStrike' });
+  const sAttrs = attrs({ sz: nSize, b: r.bBold ? '1' : '0', i: r.bItalic ? '1' : undefined, u: r.bUnderline ? 'sng' : 'none', strike: r.bStrikeout ? 'sngStrike' : 'noStrike' });
   return `<a:${nElement}${sAttrs}>${WriteSolidFill(r.sColor)}${r.sFontName ? `<a:latin typeface="${escapeXml(r.sFontName)}"/>` : ''}</a:${nElement}>`;
 }
 
@@ -224,9 +228,10 @@ export function WriteRun(sText: string, r: DrawingMLRunProps, aField?: DrawingML
   return sText.split('\n').map((t) => `<a:r>${WriteRunProperties(r, 'rPr')}<a:t>${escapeXml(encodeXString(t))}</a:t></a:r>`).join(`<a:br>${WriteRunProperties(r, 'rPr')}</a:br>`);
 }
 
-/** DrawingML::WriteParagraph: properties, the run of its text, the end paragraph run properties. */
+/** DrawingML::WriteParagraph: properties, a run for each of its text portions, the end paragraph run properties. */
 export function WriteParagraph(p: DrawingMLParagraph, bPlaceholder: boolean): string {
-  return `<a:p>${WriteParagraphProperties(p, 'pPr', bPlaceholder)}${p.aText ? WriteRun(p.aText, p.aRun, p.aField) : ''}${WriteRunProperties(p.aRun, 'endParaRPr')}</a:p>`;
+  const runs = !p.aText ? '' : p.aPortions && !p.aField ? p.aPortions.map((r) => WriteRun(r.sText, r.aRun)).join('') : WriteRun(p.aText, p.aRun, p.aField);
+  return `<a:p>${WriteParagraphProperties(p, 'pPr', bPlaceholder)}${runs}${WriteRunProperties(p.aRun, 'endParaRPr')}</a:p>`;
 }
 
 /** DrawingML::WriteLstStyles: the levels of a list style, each with its default run properties. */

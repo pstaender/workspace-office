@@ -1,7 +1,9 @@
-// The slide show (sd's SlideshowImpl, without slide transitions): the slides shown in turn,
-// fitted into the screen on black, in full screen where the browser allows it, their custom
-// animations played by the slide show engine (SlideAnimations): each click starts the slide's
-// next effects (a click while they run ends them), after the last the next slide comes. Space,
+// The slide show (sd's SlideshowImpl): the slides shown in turn, fitted into the screen on black,
+// in full screen where the browser allows it, each going forward entering with its transition
+// (the slide show engine's slide changes: the slides as bitmaps composed in the change's layers;
+// a click ends it), their custom animations played by the slide show engine (SlideAnimations):
+// each click starts the slide's next effects (a click while they run ends them), after the last
+// the next slide comes, by itself after the slide's time when it changes automatically. Space,
 // Enter, Right, Down, Page Down, N and a click go on; Left, Up, Page Up, Backspace and P go back
 // (an effect at a time); Home and End go to the first and last slide; Escape and - end the show.
 // After the last slide a black screen says so ("Click to exit presentation..."). Slides and that
@@ -9,7 +11,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Controller } from '../controller.ts';
 import { paintSlide } from '../render.ts';
-import { animatedPaintOptions } from '../showpaint.ts';
+import { animatedPaintOptions, paintSlideChange } from '../showpaint.ts';
 import { SdResId } from '@lo/sd/source/ui/app/sdmod.ts';
 import { STR_PRES_SOFTEND } from '@lo/sd/inc/strings.ts';
 import { t } from '@shell/i18n.ts';
@@ -63,29 +65,75 @@ export function SlideShow({ c, version }: { c: Controller; version: number }) {
     const p = c.slide(s.nPage);
     const scale = Math.min(size.w / p.GetWidth(), size.h / p.GetHeight());
     const ctx = size2(Math.floor(p.GetWidth() * scale), Math.floor(p.GetHeight() * scale));
+    /** A slide at its clicks' effects at a time, painted into a context. */
+    const paintPage = (x: CanvasRenderingContext2D, nPage: number, nClicks: number, fTime: number): void => {
+      const pPage = c.slide(nPage);
+      const anim = c.slideAnimations(nPage);
+      const nGroup = anim.getGroupAfterClicks(nClicks);
+      x.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0);
+      x.globalAlpha = 1;
+      const o = anim.hasEffects() ? animatedPaintOptions(pPage, anim.getStates(nGroup, fTime)) : {};
+      paintSlide(x, c.measurer, c.doc, pPage, { bEditView: false, fnGraphic: c.graphic, ...o });
+    };
+    // the transition: the slides it changes between as bitmaps (the leaving one with all its
+    // effects, the entering one before its first), composed in the change's layers
+    const tr = s.trans;
+    let paintTransition: ((t: number) => void) | null = null;
+    if (tr) {
+      const bitmap = (nPage: number, nClicks: number, fTime: number): HTMLCanvasElement => {
+        const b = document.createElement('canvas');
+        b.width = cv.width;
+        b.height = cv.height;
+        const x = b.getContext('2d')!;
+        if (nPage < 0) { x.fillStyle = '#000000'; x.fillRect(0, 0, b.width, b.height); } else paintPage(x, nPage, nClicks, fTime);
+        return b;
+      };
+      const leaving = bitmap(tr.nFrom, tr.nFrom < 0 ? 0 : c.slideAnimations(tr.nFrom).getClickCount(), Infinity);
+      const entering = bitmap(s.nPage, 0, 0);
+      paintTransition = (t: number) => paintSlideChange(ctx, tr.change(t), leaving, entering);
+    }
     const anim = c.slideAnimations(s.nPage);
     const nGroup = anim.getGroupAfterClicks(s.nClicks);
     const fDuration = nGroup >= 0 ? anim.getGroupDuration(nGroup) : 0;
     // the slide at a time of its last click's effects
-    const paint = (fTime: number): void => {
-      ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0);
-      ctx.globalAlpha = 1;
-      const o = anim.hasEffects() ? animatedPaintOptions(p, anim.getStates(nGroup, fTime)) : {};
-      paintSlide(ctx, c.measurer, c.doc, p, { bEditView: false, fnGraphic: c.graphic, ...o });
-    };
-    if (s.fStart === -Infinity || nGroup < 0 || fDuration === 0) { paint(Infinity); return; }
-    // the effects run: a frame at a time until their end
+    const paint = (fTime: number): void => paintPage(ctx, s.nPage, s.nClicks, fTime);
+    const bTransition = (now: number) => !!tr && paintTransition && (now - tr.fStart) / 1000 < tr.fDuration;
+    if (!bTransition(performance.now()) && (s.fStart === -Infinity || nGroup < 0 || fDuration === 0)) {
+      paint(Infinity);
+      canvas.current?.setAttribute('data-effects-done', 'true');
+      return;
+    }
+    // the transition, then the effects run: a frame at a time until their end
     let nFrame = 0;
     const frame = (): void => {
-      const fTime = (performance.now() - s.fStart) / 1000;
-      paint(fTime >= fDuration ? Infinity : fTime);
-      if (fTime < fDuration) nFrame = requestAnimationFrame(frame);
+      const now = performance.now();
+      if (bTransition(now)) {
+        paintTransition!((now - tr!.fStart) / 1000 / tr!.fDuration);
+        nFrame = requestAnimationFrame(frame);
+        return;
+      }
+      const fTime = Math.max(0, (now - s.fStart) / 1000);
+      paint(nGroup < 0 || fTime >= fDuration ? Infinity : fTime);
+      if (nGroup >= 0 && fTime < fDuration) nFrame = requestAnimationFrame(frame);
       else canvas.current?.setAttribute('data-effects-done', 'true');
     };
     canvas.current?.removeAttribute('data-effects-done');
     frame();
     return () => cancelAnimationFrame(nFrame);
-  }, [s.nPage, s.bEnd, s.nClicks, s.fStart, size, version, c]);
+  }, [s.nPage, s.bEnd, s.nClicks, s.fStart, s.trans, size, version, c]);
+
+  // a slide that changes automatically goes on its time after its transition and effects
+  // (notifySlideAnimationsEnded's interruptable delay)
+  useEffect(() => {
+    const fWait = c.showAutomaticNext();
+    if (fWait === null) return;
+    const now = performance.now();
+    const anim = c.slideAnimations(s.nPage);
+    const nGroup = anim.getGroupAfterClicks(s.nClicks);
+    const fEnd = s.fStart === -Infinity ? now : s.fStart + (nGroup >= 0 ? anim.getGroupDuration(nGroup) : 0) * 1000;
+    const id = setTimeout(() => c.showNext(), Math.max(0, fEnd - now) + fWait * 1000);
+    return () => clearTimeout(id);
+  }, [s, c]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;

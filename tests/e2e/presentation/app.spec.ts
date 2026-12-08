@@ -456,3 +456,166 @@ test('animations: an effect added in the Animation pane plays in the slide show'
   expect(await effects()).toEqual([]);
   expect(errors).toEqual([]);
 });
+
+test('slide transitions: the pane, undo and the show', async ({ page }) => {
+  const errors = await fresh(page);
+  const transition = (n: number) => model<[string, string, boolean, number, number, number]>(page,
+    `(() => { const p = c.slide(${n}); return [p.getTransitionType(), p.getTransitionSubtype(), p.getTransitionDirection(), p.getTransitionDuration(), p.GetPresChange(), p.GetTime()]; })()`);
+  await run(page, '.uno:InsertPage');
+  expect(await count(page)).toBe(2);
+
+  // Slide > Slide Transition: the pane, Push (its first variant) on the second slide
+  await run(page, '.uno:SlideChangeWindow');
+  const pane = page.getByTestId('transition-pane');
+  await expect(pane).toBeVisible();
+  await expect(pane.getByTestId('transition-none')).toHaveAttribute('aria-selected', 'true');
+  await pane.getByTestId('transition-push').click();
+  expect((await transition(1)).slice(0, 2)).toEqual(['pushWipe', 'fromTop']);
+  await expect(pane.getByTestId('transition-preview')).toHaveAttribute('data-played', '1');
+  await pane.getByTestId('transition-variant').selectOption('push-left');
+  expect((await transition(1)).slice(0, 2)).toEqual(['pushWipe', 'fromRight']);
+  await pane.getByTestId('transition-duration').fill('0.4');
+  await pane.getByTestId('transition-duration').press('Enter');
+  expect((await transition(1))[3]).toBeCloseTo(0.4);
+  // each change is one undo step (a text field keeps its own undo: from the list)
+  await pane.getByTestId('transition-list').focus();
+  await page.keyboard.press(`${mod}+z`);
+  expect((await transition(1))[3]).toBe(2);
+  await page.keyboard.press(`${mod}+y`);
+  expect((await transition(1))[3]).toBeCloseTo(0.4);
+  // the first slide changes automatically after a second
+  await clickThumb(page, 0);
+  await expect(pane.getByTestId('transition-none')).toHaveAttribute('aria-selected', 'true');
+  await pane.getByTestId('transition-auto').check();
+  await pane.getByTestId('transition-time').fill('1');
+  await pane.getByTestId('transition-time').press('Enter');
+  expect((await transition(0)).slice(4)).toEqual([1, 1]);
+  // the Animation pane takes the transition pane's place
+  await run(page, '.uno:CustomAnimation');
+  await expect(pane).toBeHidden();
+  await run(page, '.uno:SlideChangeWindow');
+  await expect(pane).toBeVisible();
+
+  // the show: the first slide moves on by itself, the push plays, then the end
+  await page.getByTestId('slide-view').focus();
+  await page.keyboard.press('F5');
+  await expect(page.getByTestId('slide-show')).toBeVisible();
+  await expect.poll(() => model<number>(page, 'c.slideShow.nPage'), { timeout: 5000 }).toBe(1);
+  await expect(page.getByTestId('show-canvas')).toHaveAttribute('data-effects-done', 'true');
+  await page.keyboard.press('Space');
+  await expect(page.getByTestId('show-canvas')).toHaveAttribute('data-end', 'true');
+  await page.keyboard.press('Escape');
+
+  // Apply Transition to All Slides
+  await clickThumb(page, 1);
+  await pane.getByTestId('transition-apply-all').click();
+  expect((await transition(0)).slice(0, 4)).toEqual(['pushWipe', 'fromRight', true, 0.4]);
+  expect(errors).toEqual([]);
+});
+
+test('text formatting: the selection, typing on, the bar and marked objects', async ({ page }) => {
+  const errors = await fresh(page);
+  /** The runs of a placeholder's paragraphs ([text, items]) and their paragraph attributes. */
+  const runs = (i: number) => model<{ runs: [string, Record<string, unknown>][]; para?: Record<string, unknown> }[]>(page,
+    `(() => { const o = [...c.slide()][${i}]; const ps = c.textEdit && c.editedObject() === o ? c.textEdit.edit.paras : o.GetOutlinerParaObject().GetParagraphs(); return ps.map((p) => ({ runs: (p.maCharAttribs ?? []).map((a) => [p.aText.slice(a.nStart, a.nEnd), a.aItems]), para: p.maParaAttribs })); })()`);
+
+  await clickObject(page, 0);
+  await page.keyboard.type('Plain bold');
+  // the Text Formatting bar while editing
+  const bar = page.getByTestId('text-formatting-bar');
+  await expect(bar).toBeVisible();
+  // the last word selected and bold (Ctrl+B); the bar shows it
+  await page.keyboard.press(`${mod === 'Meta' ? 'Alt' : 'Control'}+Shift+ArrowLeft`);
+  await page.keyboard.press(`${mod}+b`);
+  expect((await runs(0))[0]!.runs).toEqual([['bold', { EE_CHAR_WEIGHT: true }]]);
+  await expect(bar.getByRole('button', { name: 'Bold' })).toHaveAttribute('aria-pressed', 'true');
+  // typing on after it stays bold
+  await page.keyboard.press('End');
+  await page.keyboard.type('er');
+  expect((await runs(0))[0]!.runs).toEqual([['bolder', { EE_CHAR_WEIGHT: true }]]);
+  // the font size box sets the selection's size; Ctrl+E centres the paragraph
+  await page.keyboard.press('Shift+Home');
+  const size = bar.getByRole('combobox', { name: 'Font size', exact: true });
+  await size.fill('40');
+  await size.press('Enter');
+  expect((await runs(0))[0]!.runs.map(([, r]) => r['EE_CHAR_FONTHEIGHT'])).toEqual([1411, 1411]);
+  await expect(page.getByTestId('text-editor')).toBeFocused();
+  await page.keyboard.press(`${mod}+e`);
+  expect((await runs(0))[0]!.para).toEqual({ EE_PARA_JUST: 3 });
+  await page.keyboard.press('Escape');
+  await expect(bar).toBeHidden();
+  expect((await runs(0))[0]!.runs.map(([t]) => t)).toEqual(['Plain ', 'bolder']);
+
+  // the object marked: italic and a colour go to all its text, as one undo step each
+  await clickObject(page, 0);
+  await page.keyboard.press('Escape');
+  await run(page, '.uno:SelectAll');
+  await run(page, '.uno:Italic');
+  await run(page, '.uno:Color', { Color: 0xff0000 });
+  expect((await runs(0))[0]!.runs.every(([, r]) => r['EE_CHAR_ITALIC'] === true && r['EE_CHAR_COLOR'] === '#ff0000')).toBe(true);
+  await page.getByTestId('slide-view').focus();
+  await page.keyboard.press(`${mod}+z`);
+  expect((await runs(0))[0]!.runs.every(([, r]) => r['EE_CHAR_COLOR'] === undefined)).toBe(true);
+  // Clear Direct Formatting
+  await run(page, '.uno:SetDefault');
+  expect(await runs(0)).toEqual([{ runs: [] }]);
+  expect(errors).toEqual([]);
+});
+
+test('slide backgrounds: Slide Properties, the master background, an image and undo', async ({ page }) => {
+  const errors = await fresh(page);
+  const fill = (n: number) => model<{ XATTR_FILLSTYLE?: string; XATTR_FILLCOLOR?: string; XATTR_FILLBMP_STRETCH?: boolean }>(page,
+    `(() => { const f = c.slide(${n}).getSdrPageProperties().GetItemSet(); return { XATTR_FILLSTYLE: f.XATTR_FILLSTYLE, XATTR_FILLCOLOR: f.XATTR_FILLCOLOR, XATTR_FILLBMP_STRETCH: f.XATTR_FILLBMP_STRETCH }; })()`);
+  // a pixel near the slide's bottom right corner, where no placeholder is
+  const pixel = () => page.evaluate(() => {
+    const cv = document.querySelector('[data-testid=slide-canvas]') as HTMLCanvasElement;
+    const d = cv.getContext('2d')!.getImageData(Math.round(cv.width * 0.98), Math.round(cv.height * 0.97), 1, 1).data;
+    return [d[0], d[1], d[2]];
+  });
+  await run(page, '.uno:InsertPage');
+  expect(await pixel()).toEqual([255, 255, 255]);
+
+  // Slide > Slide Properties: a colour on the second slide
+  await run(page, '.uno:SlideSetup');
+  const dlg = page.getByRole('dialog', { name: 'Slide Properties' });
+  await expect(dlg.getByTestId('background-none')).toBeChecked();
+  await dlg.getByTestId('background-color').check();
+  await dlg.getByTestId('background-color-value').fill('#ff0000');
+  await dlg.getByRole('button', { name: 'OK' }).click();
+  await expect(dlg).toBeHidden();
+  expect(await fill(1)).toEqual({ XATTR_FILLSTYLE: 'SOLID', XATTR_FILLCOLOR: '#ff0000' });
+  await expect.poll(pixel).toEqual([255, 0, 0]);
+  // a gradient instead
+  await run(page, '.uno:SlideSetup');
+  await expect(dlg.getByTestId('background-color')).toBeChecked();
+  await dlg.getByTestId('background-gradient').check();
+  await dlg.getByTestId('background-gradient-style').selectOption('radial');
+  await dlg.getByRole('button', { name: 'OK' }).click();
+  expect((await fill(1)).XATTR_FILLSTYLE).toBe('GRADIENT');
+  expect(await model<string>(page, 'c.slide(1).getSdrPageProperties().GetItemSet().XATTR_FILLGRADIENT.eStyle')).toBe('radial');
+  // undo: the colour again, then none
+  await page.getByTestId('slide-view').focus();
+  await page.keyboard.press(`${mod}+z`);
+  expect(await fill(1)).toEqual({ XATTR_FILLSTYLE: 'SOLID', XATTR_FILLCOLOR: '#ff0000' });
+  await page.keyboard.press(`${mod}+z`);
+  expect(await fill(1)).toEqual({});
+  await expect.poll(pixel).toEqual([255, 255, 255]);
+
+  // Set Background Image: the image stretched over the slide; Save Background Image is enabled
+  const chooser = page.waitForEvent('filechooser');
+  await run(page, '.uno:SelectBackground');
+  await (await chooser).setFiles({ name: 'icon.png', mimeType: 'image/png', buffer: readFileSync(new URL('../../../public/writer/icon-192.png', import.meta.url)) });
+  await expect.poll(() => fill(1)).toEqual({ XATTR_FILLSTYLE: 'BITMAP', XATTR_FILLBMP_STRETCH: true });
+  const download = page.waitForEvent('download');
+  await run(page, '.uno:SaveBackground');
+  expect((await download).suggestedFilename()).toBe('Background.png');
+
+  // the master's background shows where a slide has none, unless Master Background is off
+  await model(page, `(() => { d.BegUndo(); d.GetMasterSdPage(0, 0).getSdrPageProperties().PutItemSet({ XATTR_FILLSTYLE: 'SOLID', XATTR_FILLCOLOR: '#00ff00' }); d.EndUndo(); c.notify(); })()`);
+  await clickThumb(page, 0);
+  await expect.poll(pixel).toEqual([0, 255, 0]);
+  await run(page, '.uno:DisplayMasterBackground');
+  expect(await model<boolean>(page, 'c.slide(0).IsMasterBackgroundVisible()')).toBe(false);
+  await expect.poll(pixel).toEqual([255, 255, 255]);
+  expect(errors).toEqual([]);
+});

@@ -170,13 +170,15 @@ export function FontNameField({ c, name, value, onChange, label, readOnly, requi
 export function FontSizeCombo({ value, label, name, onApply, onCancel }: {
   value: number; label: string; name?: string; onApply?: (pt: number) => void; onCancel?: () => void;
 }) {
-  const [text, setText] = useState(String(value));
+  // no value (a selection of several sizes) shows an empty box, as FontSizeBox does
+  const shownValue = Number.isNaN(value) ? '' : String(value);
+  const [text, setText] = useState(shownValue);
   const pick = useRef<HTMLSelectElement>(null);
-  useEffect(() => { setText(String(value)); }, [value]);
+  useEffect(() => { setText(shownValue); }, [shownValue]);
   const apply = (v: number) => {
     // FontSizeBox: sizes from 1 to 999.9 pt, in tenths. The field shows the size at once, also
     // when it only applies to the next text typed.
-    if (!(v >= 1 && v <= 999.9)) { setText(String(value)); return; }
+    if (!(v >= 1 && v <= 999.9)) { setText(shownValue); return; }
     setText(String(Math.round(v * 10) / 10));
     onApply?.(Math.round(v * 10) / 10);
   };
@@ -192,7 +194,7 @@ export function FontSizeCombo({ value, label, name, onApply, onCancel }: {
         inputMode="decimal" required={!!name}
         onChange={(e) => setText(e.target.value)}
         onFocus={(e) => e.currentTarget.select()}
-        onBlur={() => { if (name && !(shown >= 1 && shown <= 999.9)) setText(String(value)); }}
+        onBlur={() => { if (name && !(shown >= 1 && shown <= 999.9)) setText(shownValue); }}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && onApply) {
             // The key is the box's: it must not reach the text as a new paragraph.
@@ -201,7 +203,7 @@ export function FontSizeCombo({ value, label, name, onApply, onCancel }: {
             apply(shown);
           } else if (e.key === 'Escape' && onCancel) {
             e.preventDefault();
-            setText(String(value));
+            setText(shownValue);
             onCancel();
           } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
             e.preventDefault();

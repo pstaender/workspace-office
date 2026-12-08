@@ -12,19 +12,21 @@
 // the title and layout areas (GetTitleRect, GetLayoutRect) from objectlist.xml, SetAutoLayout with
 // CalcAutoLayoutRectangles (layoutlist.xml), findAutoLayoutShapesImpl, InsertAutoLayoutShape and
 // convertPresentationObjectImpl, SetObjText, RestoreDefaultText, GetPresObjText, the page names
-// and the selection and exclusion (hidden slide) flags of sdpage2.cxx.
+// and the selection and exclusion (hidden slide) flags of sdpage2.cxx, and the slide's transition
+// and change settings (sdpage2.cxx; the transition type and sub type by their ODF names).
 // Left out: undo inside these functions (SdDrawDocument's undo keeps snapshots of the pages
 // instead), custom prompt texts, the handout's page objects (CalculateHandoutAreas), the master
-// page background's style, vertical text, header and footer settings, transitions, animations,
-// annotations, links and the UNO page. Text objects keep a plain OutlinerParaObject; the item sets
+// page background's style sheet (the background is the pages' SdrPageProperties), vertical text, header and footer settings, transition sounds,
+// annotations, links and the UNO page. Text objects keep a reduced OutlinerParaObject; the item sets
 // CreatePresObj puts are the reduced SdrTextItems.
 import { AnimationNode } from '../../../animations/source/animcore/animcore.ts';
 import { CreateTimingRoot, MainSequence } from './CustomAnimationEffect.ts';
 import { Point, Rectangle, Size } from '../../../tools/source/generic/gen.ts';
-import { SdrObject, SdrObjKind, SdrPage, SdrTextVertAdjust, SvxAdjust } from '../../../svx/source/svdraw/svdobj.ts';
+import { SdrObject, SdrObjKind, SdrPage, SdrTextVertAdjust, SvxAdjust, type SdrPageFillItems } from '../../../svx/source/svdraw/svdobj.ts';
 import { OutlinerMode, OutlinerParaObject } from '../../../editeng/source/outliner/outlobj.ts';
 import { AutoLayout } from '../../../include/xmloff/autolayout.ts';
 import { DocumentType, PageKind, PresObjKind } from '../../inc/pres.ts';
+import { PresChange } from '../../inc/diadef.ts';
 import { SdAnimationInfo, SD_ANIMATIONINFO_ID } from './anminfo.ts';
 import { SfxStyleFamily, type SdStyleSheet } from './stlpool.ts';
 import { SdResId } from '../ui/app/sdmod.ts';
@@ -220,6 +222,16 @@ export class SdPage extends SdrPage {
   private mxAnimationNode: AnimationNode | null = null;
   /** mpMainSequence: the view of the timing tree's main sequence. */
   private mpMainSequence: MainSequence | null = null;
+  /** mePresChange: manual / automatic / semi automatic */
+  private mePresChange: PresChange = PresChange.Manual;
+  /** mfTime: display time in seconds (before an automatic change) */
+  private mfTime = 1.0;
+  // new transition settings (the type and sub type by their ODF names: '' for no transition, sub type 'default' for TransitionSubType::DEFAULT)
+  private mnTransitionType = '';
+  private mnTransitionSubtype = '';
+  private mbTransitionDirection = true;
+  private mnTransitionFadeColor = 0;
+  private mfTransitionDuration = 2.0;
 
   constructor(rNewDoc: SdDrawDocument, bMasterPage: boolean) {
     super();
@@ -256,6 +268,23 @@ export class SdPage extends SdrPage {
   TRG_SetMasterPage(rNew: SdPage): void { this.mpMasterPage = rNew; }
   TRG_HasMasterPage(): boolean { return !!this.mpMasterPage; }
   TRG_GetMasterPage(): SdPage { return this.mpMasterPage!; }
+  /**
+   * Whether the master page's background shows (its "background" layer among
+   * TRG_GetMasterPageVisibleLayers; Slide > Master Background).
+   */
+  private mbMasterBackgroundVisible = true;
+  IsMasterBackgroundVisible(): boolean { return this.mbMasterBackgroundVisible; }
+  SetMasterBackgroundVisible(b: boolean): void { this.mbMasterBackgroundVisible = b; }
+  /**
+   * The fill the page shows behind its objects (ViewContactOfMasterPageDescriptor's background):
+   * its own, else its master page's where the master's background layer is visible; null for none.
+   */
+  GetBackgroundFill(): Readonly<SdrPageFillItems> | null {
+    if (this.getSdrPageProperties().HasFill()) return this.getSdrPageProperties().GetItemSet();
+    const pMaster = this.mbMaster ? null : this.mpMasterPage;
+    if (pMaster && this.mbMasterBackgroundVisible && pMaster.getSdrPageProperties().HasFill()) return pMaster.getSdrPageProperties().GetItemSet();
+    return null;
+  }
 
   /** SdrPage::GetPageNum: the page's position in the model's pages (or master pages). */
   GetPageNum(): number { return this.mbMaster ? this.mpModel.GetMasterPageNum(this) : this.mpModel.GetPageNum(this); }
@@ -296,6 +325,23 @@ export class SdPage extends SdrPage {
   IsSelected(): boolean { return this.mbSelected; }
   SetExcluded(bNewExcluded: boolean): void { this.mbExcluded = bNewExcluded; }
   IsExcluded(): boolean { return this.mbExcluded; }
+
+  // --- the slide's change in the slide show (sdpage2.cxx) ---
+
+  SetPresChange(eChange: PresChange): void { this.mePresChange = eChange; }
+  GetPresChange(): PresChange { return this.mePresChange; }
+  SetTime(fNewTime: number): void { this.mfTime = fNewTime; }
+  GetTime(): number { return this.mfTime; }
+  getTransitionType(): string { return this.mnTransitionType; }
+  setTransitionType(nTransitionType: string): void { this.mnTransitionType = nTransitionType; }
+  getTransitionSubtype(): string { return this.mnTransitionSubtype; }
+  setTransitionSubtype(nTransitionSubtype: string): void { this.mnTransitionSubtype = nTransitionSubtype; }
+  getTransitionDirection(): boolean { return this.mbTransitionDirection; }
+  setTransitionDirection(bTransitionbDirection: boolean): void { this.mbTransitionDirection = bTransitionbDirection; }
+  getTransitionFadeColor(): number { return this.mnTransitionFadeColor; }
+  setTransitionFadeColor(nTransitionFadeColor: number): void { this.mnTransitionFadeColor = nTransitionFadeColor; }
+  getTransitionDuration(): number { return this.mfTransitionDuration; }
+  setTransitionDuration(fTransitionDuration: number): void { this.mfTransitionDuration = fTransitionDuration; }
 
   SetLayoutName(aName: string): void {
     this.maLayoutName = aName;
@@ -869,6 +915,15 @@ export class SdPage extends SdrPage {
     p.mpMasterPage = this.mpMasterPage;
     p.mbSelected = this.mbSelected;
     p.mbExcluded = this.mbExcluded;
+    p.mnTransitionType = this.mnTransitionType;
+    p.mnTransitionSubtype = this.mnTransitionSubtype;
+    p.mbTransitionDirection = this.mbTransitionDirection;
+    p.mnTransitionFadeColor = this.mnTransitionFadeColor;
+    p.mfTransitionDuration = this.mfTransitionDuration;
+    p.mePresChange = this.mePresChange;
+    p.mfTime = this.mfTime;
+    p.getSdrPageProperties().PutItemSet(this.getSdrPageProperties().GetItemSet());
+    p.mbMasterBackgroundVisible = this.mbMasterBackgroundVisible;
     const aMap = new Map<SdrObject, SdrObject>();
     for (const pObj of this) {
       const pNew = pObj.CloneSdrObject();

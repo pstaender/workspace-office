@@ -2,13 +2,23 @@
 // paragraphs with their levels, the caret and the selection, and what typing, deleting, moving
 // and changing the level do to them. The slide view paints it on the canvas and feeds it the keys;
 // the edit's own undo (Ctrl+Z while editing) steps back through its changes, and ending the edit
-// puts the paragraphs into the object as one undo action of the document.
-import type { OutlinerParagraph } from '@lo/editeng/source/outliner/outlobj.ts';
+// puts the paragraphs into the object as one undo action of the document. The paragraphs keep
+// their character attribute runs and paragraph attributes through every change (editeng's
+// ContentNode); attributes set without a selection are the ones typed text gets next (the edit
+// engine's empty attributes at the cursor), until the caret moves.
+import { CleanParagraph, type EditParaItems, type OutlinerParagraph } from '@lo/editeng/source/outliner/outlobj.ts';
+import {
+  AppendAttribs, CollapseAttribs, ExpandAttribs, GetCharItems, GetInsertItems, GetRangeItems, RemoveCharAttribs, SetAttribs, SplitAttribs,
+  EDIT_CHAR_ITEMS, type CharAttribList, type EditCharItems,
+} from '@lo/editeng/source/editeng/ContentNode.ts';
 
 /** A position in the text: a paragraph and the index of a character in it. */
 export interface TextPos { nPara: number; nIndex: number }
 
 interface Snapshot { paras: OutlinerParagraph[]; caret: TextPos; anchor: TextPos }
+
+/** A paragraph with other text and runs (the rest kept). */
+const withText = (p: OutlinerParagraph, aText: string, maCharAttribs: CharAttribList): OutlinerParagraph => CleanParagraph({ ...p, aText, maCharAttribs });
 
 const cmp = (a: TextPos, b: TextPos): number => a.nPara - b.nPara || a.nIndex - b.nIndex;
 
@@ -39,6 +49,8 @@ export class SlideTextEdit {
   private redoStack: Snapshot[] = [];
   /** What the last change was: typing joins the change before it into one undo step. */
   private lastChange: 'type' | 'other' | null = null;
+  /** The attributes set at the caret without a selection: what typed text gets (null: those of the text before it). */
+  typing: Readonly<EditCharItems> | null = null;
 
   constructor(paras: readonly OutlinerParagraph[], bOutline: boolean) {
     this.bOutline = bOutline;
@@ -47,9 +59,8 @@ export class SlideTextEdit {
   }
 
   private normalise(p: OutlinerParagraph): OutlinerParagraph {
-    if (!this.bOutline) return { aText: p.aText, nDepth: -1 };
-    const nDepth = Math.max(0, p.nDepth);
-    return p.bBulletState === false ? { aText: p.aText, nDepth, bBulletState: false } : { aText: p.aText, nDepth };
+    if (!this.bOutline) return CleanParagraph({ ...p, nDepth: -1, bBulletState: undefined });
+    return CleanParagraph({ ...p, nDepth: Math.max(0, p.nDepth) });
   }
 
   /** The end of the text. */
@@ -84,8 +95,9 @@ export class SlideTextEdit {
     if (!bExtend) this.anchor = this.caret;
     if (!bKeepX) this.preferredX = null;
     this.lastChange = null;
+    this.typing = null;
   }
-  selectAll(): void { this.anchor = { nPara: 0, nIndex: 0 }; this.caret = this.end(); this.preferredX = null; }
+  selectAll(): void { this.anchor = { nPara: 0, nIndex: 0 }; this.caret = this.end(); this.preferredX = null; this.typing = null; }
   /** Selects the word at a position (a double click). */
   selectWord(p: TextPos): void {
     const t = this.paras[p.nPara]!.aText;
@@ -94,11 +106,13 @@ export class SlideTextEdit {
     if (k < 0) { this.setCaret(p, false); return; }
     this.anchor = { nPara: p.nPara, nIndex: starts[k]! };
     this.caret = { nPara: p.nPara, nIndex: ends[k]! };
+    this.typing = null;
   }
   /** Selects the paragraph at a position (a triple click). */
   selectParagraph(nPara: number): void {
     this.anchor = { nPara, nIndex: 0 };
     this.caret = { nPara, nIndex: this.paras[nPara]!.aText.length };
+    this.typing = null;
   }
 
   // --- moves within the text (the vertical ones and those along a line need the layout) ---
@@ -146,6 +160,7 @@ export class SlideTextEdit {
     ({ paras: this.paras, caret: this.caret, anchor: this.anchor } = s);
     this.lastChange = null;
     this.preferredX = null;
+    this.typing = null;
     return true;
   }
   redo(): boolean {
@@ -155,17 +170,31 @@ export class SlideTextEdit {
     ({ paras: this.paras, caret: this.caret, anchor: this.anchor } = s);
     this.lastChange = null;
     this.preferredX = null;
+    this.typing = null;
     return true;
   }
 
-  /** The selection removed (without an undo step of its own); the caret where it began. */
+  /**
+   * The selection removed (without an undo step of its own); the caret where it began. Text typed
+   * there gets the attributes of the first character removed (CollapseAttribs keeps an attribute
+   * the deletion covers as an empty one).
+   */
   private removeSelection(): void {
     if (!this.hasSelection()) return;
     const [a, b] = this.selection();
     const first = this.paras[a.nPara]!, last = this.paras[b.nPara]!;
-    const joined = { ...first, aText: first.aText.slice(0, a.nIndex) + last.aText.slice(b.nIndex) };
+    const typing = GetCharItems(first.maCharAttribs, a.nIndex);
+    let runs: CharAttribList;
+    if (a.nPara === b.nPara) runs = CollapseAttribs(first.maCharAttribs, first.aText.length, a.nIndex, b.nIndex - a.nIndex);
+    else {
+      const [head] = SplitAttribs(first.maCharAttribs, first.aText.length, a.nIndex);
+      const [, tail] = SplitAttribs(last.maCharAttribs, last.aText.length, b.nIndex);
+      runs = AppendAttribs(head, a.nIndex, tail, last.aText.length - b.nIndex);
+    }
+    const joined = withText(first, first.aText.slice(0, a.nIndex) + last.aText.slice(b.nIndex), runs);
     this.paras = [...this.paras.slice(0, a.nPara), joined, ...this.paras.slice(b.nPara + 1)];
     this.caret = this.anchor = a;
+    this.typing = typing;
   }
 
   /** Types a text at the caret, replacing the selection; a line break in it starts a new paragraph (a paste). */
@@ -179,14 +208,27 @@ export class SlideTextEdit {
     const c = this.caret;
     const p = this.paras[c.nPara]!;
     const before = p.aText.slice(0, c.nIndex), after = p.aText.slice(c.nIndex);
-    const made: OutlinerParagraph[] = parts.map((s, i) => ({ ...p, aText: (i === 0 ? before : '') + s + (i === parts.length - 1 ? after : '') }));
-    // a new paragraph keeps the level of the one it was split from, and has its bullet again
-    for (let i = 1; i < made.length; i++) made[i] = this.normalise({ aText: made[i]!.aText, nDepth: p.nDepth });
+    // the text inserted with the attributes it gets (ExpandAttribs), then split into its paragraphs (InsertParaBreak)
+    const nNew = parts.reduce((n, s) => n + s.length, 0);
+    const typing = this.typing ?? GetInsertItems(p.maCharAttribs, c.nIndex);
+    let rest = ExpandAttribs(p.maCharAttribs, p.aText.length, c.nIndex, nNew, typing);
+    let restLen = p.aText.length + nNew;
+    const made: OutlinerParagraph[] = parts.map((s, i) => {
+      const aText = (i === 0 ? before : '') + s + (i === parts.length - 1 ? after : '');
+      const [own, next] = i === parts.length - 1 ? [rest, [] as CharAttribList] : SplitAttribs(rest, restLen, aText.length);
+      rest = next;
+      restLen -= aText.length;
+      // a new paragraph keeps the level and paragraph attributes of the one it was split from, and has its bullet again
+      return i === 0 ? withText(p, aText, own) : this.normalise({ aText, nDepth: p.nDepth, maCharAttribs: own, ...(p.maParaAttribs ? { maParaAttribs: p.maParaAttribs } : {}) });
+    });
+    // an empty paragraph made keeps the attributes for typing
+    if (parts.length > 1 && !after && !parts[parts.length - 1]) this.typing = typing;
     this.paras = [...this.paras.slice(0, c.nPara), ...made, ...this.paras.slice(c.nPara + 1)];
     const last = parts[parts.length - 1]!;
     this.caret = this.anchor = { nPara: c.nPara + parts.length - 1, nIndex: (parts.length === 1 ? c.nIndex : 0) + last.length };
     this.preferredX = null;
     if (bLines) this.lastChange = 'other';
+    if (!(parts.length > 1 && !after && !last)) this.typing = null;
   }
 
   /** Enter: a new paragraph at the caret, of the same level. */
@@ -223,8 +265,88 @@ export class SlideTextEdit {
     this.paras = this.paras.map((p, i) => {
       if (i < a.nPara || i > b.nPara) return p;
       // a level changed gets its bullet (OutlineView switches the bullet on with the level)
-      return { aText: p.aText, nDepth: Math.min(8, Math.max(0, p.nDepth + nDelta)) };
+      return CleanParagraph({ ...p, nDepth: Math.min(8, Math.max(0, p.nDepth + nDelta)), bBulletState: undefined });
     });
+    this.lastChange = null;
+  }
+
+  // --- attributes (OutlinerView::SetAttribs, GetAttribs, RemoveAttribs) ---
+
+  /** The selected part [nStart, nEnd) of each paragraph the selection touches. */
+  private selectedRanges(): [number, number, number][] {
+    const [a, b] = this.selection();
+    const out: [number, number, number][] = [];
+    for (let i = a.nPara; i <= b.nPara; i++) out.push([i, i === a.nPara ? a.nIndex : 0, i === b.nPara ? b.nIndex : this.paras[i]!.aText.length]);
+    return out;
+  }
+
+  /**
+   * The character items of the selection: those all its characters have alike (an item that
+   * differs is undefined); without a selection those typed text gets.
+   */
+  charItems(): Readonly<EditCharItems> {
+    if (!this.hasSelection()) return this.typing ?? GetInsertItems(this.paras[this.caret.nPara]!.maCharAttribs, this.caret.nIndex);
+    let out: Record<string, unknown> | null = null;
+    for (const [i, s, e] of this.selectedRanges()) {
+      if (s === e) continue;
+      const r = GetRangeItems(this.paras[i]!.maCharAttribs, s, e);
+      if (!out) { out = { ...r }; continue; }
+      for (const k of EDIT_CHAR_ITEMS) if (out[k] !== r[k]) delete out[k];
+    }
+    return (out ?? {}) as EditCharItems;
+  }
+
+  /**
+   * Character items set on the selection, each run's items mapped by a function of them and its
+   * paragraph (Grow and Shrink); without a selection, on what is typed next.
+   */
+  setCharItems(fn: Readonly<EditCharItems> | ((r: Readonly<EditCharItems>, nPara: number) => EditCharItems)): void {
+    const map = typeof fn === 'function' ? fn : (r: Readonly<EditCharItems>) => ({ ...r, ...fn });
+    if (!this.hasSelection()) { this.typing = map(this.charItems(), this.caret.nPara); return; }
+    this.snapshot('other');
+    const caret = this.caret, anchor = this.anchor;
+    for (const [i, s, e] of this.selectedRanges()) {
+      const p = this.paras[i]!;
+      let runs = p.maCharAttribs ?? [];
+      // each part of the range with the items its characters have
+      for (let k = s; k < e;) {
+        const r = GetCharItems(runs, k);
+        let n = k + 1;
+        while (n < e && GetCharItems(runs, n) === r) n++;
+        runs = SetAttribs(RemoveCharAttribs(runs, p.aText.length, k, n), p.aText.length, k, n, map(r, i));
+        k = n;
+      }
+      this.paras[i] = withText(p, p.aText, runs);
+    }
+    this.paras = [...this.paras];
+    this.caret = caret; this.anchor = anchor;
+    this.lastChange = null;
+  }
+
+  /** The paragraph attributes of the first selected paragraph. */
+  paraItems(): EditParaItems { return this.paras[this.selection()[0].nPara]!.maParaAttribs ?? {}; }
+
+  /** Paragraph attributes set on the selected paragraphs (or the caret's). */
+  setParaItems(r: EditParaItems): void {
+    this.snapshot('other');
+    const [a, b] = this.selection();
+    this.paras = this.paras.map((p, i) => (i < a.nPara || i > b.nPara ? p : CleanParagraph({ ...p, maParaAttribs: { ...p.maParaAttribs, ...r } })));
+    this.lastChange = null;
+  }
+
+  /**
+   * Format > Clear Direct Formatting (SetAttributes with an empty set, replacing all): the
+   * character attributes of the selection and the paragraph attributes of its paragraphs removed.
+   */
+  clearAttribs(): void {
+    this.typing = null;
+    this.snapshot('other');
+    const ranges = this.selectedRanges();
+    for (const [i, s, e] of ranges) {
+      const p = this.paras[i]!;
+      this.paras[i] = CleanParagraph({ ...p, maCharAttribs: RemoveCharAttribs(p.maCharAttribs, p.aText.length, s, e), maParaAttribs: undefined });
+    }
+    this.paras = [...this.paras];
     this.lastChange = null;
   }
 }

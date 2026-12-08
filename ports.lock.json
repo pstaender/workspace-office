@@ -96,9 +96,17 @@
       "drawinglayer/source/primitive2d/graphicprimitivehelper2d.cxx": "245ae950a1c06cfdcc982caf8aa75a8981293463",
       "include/vcl/GraphicAttributes.hxx": "c46c67df57406f9f47dfccd89f39e89f6d841781"
     },
+    "src/lo/editeng/source/editeng/ContentNode.ts": {
+      "editeng/source/editeng/ContentNode.cxx": "56c2659c70256db5e6a733c1e6914f6776ff8e91",
+      "editeng/source/editeng/editdoc.cxx": "5b88a60955759109aecc433b35be8ee538423463"
+    },
     "src/lo/editeng/source/editeng/editobj.ts": {
       "editeng/source/editeng/editobj.cxx": "371cb90d325b3727b19a5fba56472299943a03a8",
       "include/editeng/editobj.hxx": "840f2e291da75ae4c49ae6d53e37608073550ddd"
+    },
+    "src/lo/editeng/source/editeng/editview.ts": {
+      "editeng/source/editeng/editview.cxx": "7e0cfa2819c3287cb2e9d5708ed42fb49b3ca23e",
+      "svtools/source/control/ctrltool.cxx": "f8a4e7249229b9671a3c8c37c298e1c42f5975cc"
     },
     "src/lo/editeng/source/misc/acorrcfg.ts": {
       "editeng/source/misc/acorrcfg.cxx": "049affe6fa6979b8e8ce9c3c8c990bbecc9ebd32",
@@ -340,6 +348,10 @@
       "oox/source/ppt/slidefragmenthandler.cxx": "f7e5c63539edb86d1fae665f92d2d4ea27197bcf",
       "oox/source/ppt/slidemastertextstylescontext.cxx": "42f164f09c51a704c909174d47f149c3a5645939",
       "oox/source/ppt/slidepersist.cxx": "5ec9913e80a8fee2a4bea3db1a09360297bf07ea"
+    },
+    "src/lo/oox/source/ppt/slidetransition.ts": {
+      "oox/source/ppt/slidetransition.cxx": "8379f9e4b6b97fbe4986fff3bc8f2b0885f505e2",
+      "oox/source/ppt/slidetransitioncontext.cxx": "a3ad670a676d4583bd71bed41ad8ade14207fec5"
     },
     "src/lo/oox/source/ppt/timenodelistcontext.ts": {
       "oox/source/ppt/commonbehaviorcontext.cxx": "f6e13c9b0823e2787db2f9e2fbc236553bfff77c",
@@ -1242,6 +1254,9 @@
     "src/lo/scaddins/source/datefunc/deffuncname.ts": {
       "scaddins/source/datefunc/deffuncname.hxx": "6e5ae192cd7a2c05ef6f1e7439742380fb38e6df"
     },
+    "src/lo/sd/inc/diadef.ts": {
+      "sd/inc/diadef.h": "6d0f9a266c7c26d9c83619b26f91d86bb9de26a2"
+    },
     "src/lo/sd/inc/pres.ts": {
       "sd/inc/pres.hxx": "ab2b44adf6c5df0cc37d68ed317f5867359fcebc"
     },
@@ -1270,6 +1285,9 @@
       "sd/source/core/drawdoc3.cxx": "7177d64045572b276dafa9c1845e45772b44c2fe",
       "svx/source/svdraw/svdmodel.cxx": "3d62edd23b44387ee108c0cb999b5af9d123f224"
     },
+    "src/lo/sd/source/core/EffectMigration.ts": {
+      "sd/source/core/EffectMigration.cxx": "0520455f8bf66b0e2d6ac5f058dceb50f88fcb36"
+    },
     "src/lo/sd/source/core/sdpage.ts": {
       "sd/inc/sdpage.hxx": "cc29130429955de68ca7b5a991c2855b92fe7419",
       "sd/source/core/sdpage_animations.cxx": "81f9d2355078ce2320b884aa88476db4286c2aa2",
@@ -1282,6 +1300,10 @@
       "sd/inc/stlpool.hxx": "a72acb6d933016ea1d242a14a8e676e1d292da79",
       "sd/inc/stlsheet.hxx": "89646915f24b6dc49280103eaefd72fc562c87df",
       "sd/source/core/stlpool.cxx": "7316a8f6a5473f496d84d3b5401e06660730bdde"
+    },
+    "src/lo/sd/source/core/TransitionPreset.ts": {
+      "sd/inc/TransitionPreset.hxx": "0075e32057fbf7497befb68790fa29aa0c422066",
+      "sd/source/core/TransitionPreset.cxx": "4bb2f7fffbee30f5f1842cbbf2f45b7ba997f0fc"
     },
     "src/lo/sd/source/filter/eppt/pptx-animations.ts": {
       "sd/source/filter/eppt/pptx-animations-cond.cxx": "ba2dd1da154633fe3f090323d89666aaa343885a",
@@ -1383,6 +1405,11 @@
       "slideshow/source/engine/transitions/pinwheelwipe.cxx": "74522a8e6dfc3b6808da55b80b1360305006aae4",
       "slideshow/source/engine/transitions/randomwipe.cxx": "dec874c8b90d21c99069583a0adb98edc09c4462",
       "slideshow/source/engine/transitions/transitionfactorytab.cxx": "6a22fdd0a4c91bfb3c00d4343cca02706b3e4e8d"
+    },
+    "src/lo/slideshow/source/engine/transitions/slidetransitionfactory.ts": {
+      "slideshow/source/engine/transitions/combtransition.cxx": "b5685194e4aa19997deb96b74aff1bdee4569baf",
+      "slideshow/source/engine/transitions/slidechangebase.cxx": "ef389f0f4d76e3e8de2bc53a5f54b047fd3a0970",
+      "slideshow/source/engine/transitions/slidetransitionfactory.cxx": "f183fc6d818a3369e9fd515d5f2ac569226ba01a"
     },
     "src/lo/sot/source/sdstor/storage.ts": {
       "sot/source/sdstor/stgdir.cxx": "69ca094f370f53b5dd25ca06fbe1ed1eec4c67d6",
@@ -1511,7 +1538,8 @@
       "include/svx/svdobjkind.hxx": "1517bbeba4aa9999b709d5f0c6dcc6f1318623c2",
       "svx/source/svdraw/svdobj.cxx": "88b72034f559288ac855b6ea2e8a7d7dc51335ea",
       "svx/source/svdraw/svdoole2.cxx": "466b6eeb9ccc72ab2298aa08b81efc5be9899df2",
-      "svx/source/svdraw/svdotext.cxx": "31fe9103a92d9b86b240169fc7be52964ddb9359"
+      "svx/source/svdraw/svdotext.cxx": "31fe9103a92d9b86b240169fc7be52964ddb9359",
+      "svx/source/svdraw/svdpage.cxx": "7dae19930b48022e376f313fb4047a0017617352"
     },
     "src/lo/svx/source/xoutdev/xtablend.ts": {
       "svx/source/svdraw/constructhelper.cxx": "dfa170a717c5b21a2444445b58ce72b98d07672f",

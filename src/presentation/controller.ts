@@ -35,8 +35,10 @@ import type { SdrGraphic } from '@lo/svx/source/svdraw/svdobj.ts';
 import { grownHeight } from './render.ts';
 import * as S from '@lo/sd/inc/strings.ts';
 import { SlideAnimations } from '@lo/slideshow/source/engine/slide/slideanimations.ts';
+import { createSlideTransition, type SlideChange } from '@lo/slideshow/source/engine/transitions/slidetransitionfactory.ts';
+import { PresChange } from '@lo/sd/inc/diadef.ts';
 
-export type DialogId = ShellDialogId | 'renameslide' | 'gotoslide';
+export type DialogId = ShellDialogId | 'renameslide' | 'gotoslide' | 'slidesetup';
 
 /** Where a presentation was left: the current slide. */
 export interface ViewPosition { slide: number }
@@ -68,7 +70,13 @@ export const sdTranslate = (aId: string): string => { const k = SD_KEYS.get(aId)
  * on the slide's effects, and when the effects of the last one started (performance.now(), or
  * -Infinity when they are shown at their end).
  */
-export interface SlideShowState { nPage: number; bEnd: boolean; nClicks: number; fStart: number }
+export interface SlideShowState {
+  nPage: number; bEnd: boolean; nClicks: number; fStart: number;
+  /** The slide's transition while it runs: the slide it comes from (-1: black), when it started and its duration (seconds), the change it makes. */
+  trans?: { nFrom: number; fStart: number; fDuration: number; change: SlideChange } | null;
+  /** Whether the show came to the slide going forward (only then does a slide change automatically, SlideShowImpl::mbMovingForward). */
+  bForward?: boolean;
+}
 
 /** The text being edited: the object (by page and position, as undo replaces objects), and its text, caret and selection. */
 export interface TextEdit { nPage: number; ePageKind: PageKind; nObj: number; edit: SlideTextEdit; bNewObj?: boolean }
@@ -87,6 +95,8 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
   /** View > Animation (.uno:CustomAnimation): the Animation pane, and the effect selected in it (an index into the slide's main sequence). */
   animationPane = false;
   animEffect = -1;
+  /** Slide > Slide Transition (.uno:SlideChangeWindow): the Slide Transition pane (the sidebar shows one of the two panes). */
+  transitionPane = false;
   /** View > Slide Pane (.uno:LeftPaneImpress). */
   slidePane = true;
   /** Zoom Page: the slide fitted into the window (as Impress opens a presentation); else `zoom`. */
@@ -238,10 +248,15 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
     this.measurer.Invalidate();
     this.notify();
   }
-  /** The font names the presentation uses (its styles'). */
+  /** The font names the presentation uses (its styles' and its texts'). */
   override documentFonts(): Set<string> {
     const out = new Set<string>();
     for (const s of this.doc.GetStyleSheetPool().GetStyles()) { const f = s.GetItemSet().EE_CHAR_FONTINFO; if (f) out.add(f); }
+    for (let i = 0; i < this.slideCount(); i++) {
+      for (const o of this.slide(i)) {
+        for (const p of o.GetOutlinerParaObject()?.GetParagraphs() ?? []) for (const a of p.maCharAttribs ?? []) if (a.aItems.EE_CHAR_FONTINFO) out.add(a.aItems.EE_CHAR_FONTINFO);
+      }
+    }
     return out;
   }
 
@@ -392,6 +407,8 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
 
   /** The decoded image of a graphic, repainting when it is ready. */
   readonly graphic = (g: SdrGraphic): CanvasImageSource | null => graphicImage(g, () => this.notify());
+  /** Saves a file to the browser's downloads. */
+  downloadBlob(blob: Blob, filename: string): void { this.saveBlob(blob, filename); }
 
   /** Chooses a drawing tool (a shape, a line or a text box), or none to select objects. */
   setDrawTool(sType: string | null): void {
@@ -478,8 +495,36 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
     if (!shown.length) { this.setMessage(t('presentation.noSlidesToShow')); return; }
     const n = bFromCurrent ? (shown.find((i) => i >= this.curPage) ?? shown[shown.length - 1]!) : shown[0]!;
     this.showAnimations = null;
-    this.slideShow = { nPage: n, bEnd: false, nClicks: 0, fStart: performance.now() };
+    this.slideShow = this.enterSlide(n, -1);
     this.notify();
+  }
+  /**
+   * The show's state on a slide it goes to forward (displaySlide): the slide's transition from the
+   * slide before (or from black) runs first (createSlideTransition), its effects start after it.
+   */
+  private enterSlide(nPage: number, nFrom: number): SlideShowState {
+    const p = this.slide(nPage);
+    const now = performance.now();
+    const change = createSlideTransition(p.getTransitionType(), p.getTransitionSubtype(), p.getTransitionDirection(), p.getTransitionFadeColor(), p.GetWidth(), p.GetHeight());
+    const fDuration = p.getTransitionDuration();
+    const trans = change && fDuration > 0 ? { nFrom, fStart: now, fDuration, change } : null;
+    return { nPage, bEnd: false, nClicks: 0, fStart: trans ? now + fDuration * 1000 : now, trans, bForward: true };
+  }
+  /** Whether the slide show's transition still runs. */
+  showTransitionRunning(): boolean {
+    const tr = this.slideShow?.trans;
+    return !!tr && (performance.now() - tr.fStart) / 1000 < tr.fDuration;
+  }
+  /**
+   * The time a slide changing automatically waits after its effects (notifySlideAnimationsEnded's
+   * delay, seconds), null for a slide changed by a click or reached going back.
+   */
+  showAutomaticNext(): number | null {
+    const s = this.slideShow;
+    if (!s || s.bEnd || !s.bForward) return null;
+    const p = this.slide(s.nPage);
+    if (p.GetPresChange() !== PresChange.Auto || s.nClicks < this.slideAnimations(s.nPage).getClickCount()) return null;
+    return p.GetTime();
   }
   /** The slide show engine's animations of a slide. */
   slideAnimations(nPage: number): SlideAnimations {
@@ -510,6 +555,8 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
     const s = this.slideShow;
     if (!s) return;
     if (s.bEnd) { this.endShow(); return; }
+    // a click while the transition runs ends it, the slide's effects start
+    if (this.showTransitionRunning()) { this.slideShow = { ...s, trans: null, fStart: performance.now() }; this.notify(); return; }
     if (this.showEffectsRunning()) { this.slideShow = { ...s, fStart: -Infinity }; this.notify(); return; }
     if (s.nClicks < this.slideAnimations(s.nPage).getClickCount()) {
       this.slideShow = { ...s, nClicks: s.nClicks + 1, fStart: performance.now() };
@@ -517,22 +564,23 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
       return;
     }
     const next = this.shownSlides().find((i) => i > s.nPage);
-    this.slideShow = next === undefined ? { ...s, bEnd: true } : { nPage: next, bEnd: false, nClicks: 0, fStart: performance.now() };
+    this.slideShow = next === undefined ? { ...s, bEnd: true, trans: null } : this.enterSlide(next, s.nPage);
     this.notify();
   }
   /** The slide show goes back: the last click's effects are undone; on a slide without, the previous slide with all its effects shown. */
   showPrevious(): void {
     const s = this.slideShow;
     if (!s) return;
-    if (s.bEnd) { this.slideShow = { ...s, bEnd: false, fStart: -Infinity }; this.notify(); return; }
-    if (s.nClicks > 0) { this.slideShow = { ...s, nClicks: s.nClicks - 1, fStart: -Infinity }; this.notify(); return; }
+    if (s.bEnd) { this.slideShow = { ...s, bEnd: false, fStart: -Infinity, trans: null, bForward: false }; this.notify(); return; }
+    if (s.nClicks > 0) { this.slideShow = { ...s, nClicks: s.nClicks - 1, fStart: -Infinity, trans: null, bForward: false }; this.notify(); return; }
     const prev = this.shownSlides().filter((i) => i < s.nPage).pop();
     if (prev !== undefined) { this.slideShow = { nPage: prev, bEnd: false, nClicks: this.slideAnimations(prev).getClickCount(), fStart: -Infinity }; this.notify(); }
   }
   showFirstOrLast(bLast: boolean): void {
     const shown = this.shownSlides();
     if (!this.slideShow || !shown.length) return;
-    this.slideShow = { nPage: bLast ? shown[shown.length - 1]! : shown[0]!, bEnd: false, nClicks: 0, fStart: performance.now() };
+    const n = bLast ? shown[shown.length - 1]! : shown[0]!;
+    this.slideShow = this.enterSlide(n, this.slideShow.bEnd ? -1 : this.slideShow.nPage);
     this.notify();
   }
   /** The show ends on the slide it was at (as the edit view goes to it in Impress). */

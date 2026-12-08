@@ -10,6 +10,10 @@ import { printSlides } from './print.ts';
 import { shapeAttributeCommands } from '@shell/drawcommands.ts';
 import { GetCustomShapeContent } from '@lo/svx/source/customshapes/EnhancedCustomShapeGeometry.ts';
 import { copyCommand, insertImageFromDisk, originalSize, pasteCommand } from './drawing.ts';
+import { hasBackgroundImage, saveBackground, selectBackground, toggleMasterBackground } from './background.ts';
+import { applyCharItems, applyParaItems, canFormatText, changeFontSize, charAttribs, clearDirectFormatting, paraAdjust, toggleChar } from './textformat.ts';
+import { SvxAdjust } from '@lo/svx/source/svdraw/svdobj.ts';
+import { fromColorInt, lastColor, rememberColor } from '@shell/colors.ts';
 import upstreamUi from './generated/upstream-ui.json';
 
 export type Command = ShellCommand<Controller>;
@@ -56,6 +60,19 @@ const mirror = (bHorizontal: boolean): Command => ({
   enabled: (c) => marked(c) && c.view.IsMirrorAllowed(),
 });
 
+/** A character attribute switched on and off (TextObjectBar's SID_ATTR_CHAR_WEIGHT …). */
+const charToggle = (k: Parameters<typeof toggleChar>[1]): Command => ({
+  exec: (c) => toggleChar(c, k),
+  checked: (c) => canFormatText(c) && !!charAttribs(c)[k],
+  enabled: canFormatText,
+});
+/** A paragraph adjustment (SID_ATTR_PARA_ADJUST_LEFT …). */
+const adjust = (e: SvxAdjust): Command => ({
+  exec: (c) => applyParaItems(c, { EE_PARA_JUST: e }),
+  checked: (c) => canFormatText(c) && paraAdjust(c) === e,
+  enabled: canFormatText,
+});
+
 const PRESENTATION_COMMANDS: CommandTable<Controller> = {
   // File
   '.uno:Print': { exec: (c) => printSlides(c) },
@@ -69,6 +86,11 @@ const PRESENTATION_COMMANDS: CommandTable<Controller> = {
   '.uno:DuplicateSlide': { exec: (c) => c.duplicateSlide(), enabled: notShowing },
   '.uno:DeleteSlide': { exec: (c) => c.deleteSlides(), enabled: (c) => notShowing(c) && c.canDeleteSlides() },
   '.uno:RenameSlide': { exec: (c) => { c.endTextEdit(); c.setDialog('renameslide'); }, enabled: notShowing },
+  // the slide's background (FuPage, SID_DISPLAY_MASTER_BACKGROUND)
+  '.uno:SlideSetup': { exec: (c) => { c.endTextEdit(); c.setDialog('slidesetup'); }, enabled: notShowing },
+  '.uno:SelectBackground': { exec: (c) => selectBackground(c), enabled: notShowing },
+  '.uno:SaveBackground': { exec: (c) => saveBackground(c), enabled: (c) => notShowing(c) && hasBackgroundImage(c) },
+  '.uno:DisplayMasterBackground': { exec: (c) => toggleMasterBackground(c), enabled: notShowing, checked: (c) => c.slide().IsMasterBackgroundVisible() },
   '.uno:HideSlide': { exec: (c) => c.setSlidesHidden(true), enabled: (c) => notShowing(c) && c.selectionHas(false) },
   '.uno:ShowSlide': { exec: (c) => c.setSlidesHidden(false), enabled: (c) => notShowing(c) && c.selectionHas(true) },
   // Slide > Layout (SID_ASSIGN_LAYOUT with ID_VAL_WHATLAYOUT); without one, the slide's own layout again
@@ -93,8 +115,10 @@ const PRESENTATION_COMMANDS: CommandTable<Controller> = {
   // View > Slide Pane
   '.uno:LeftPaneImpress': { exec: (c) => { c.slidePane = !c.slidePane; c.notify(); }, checked: (c) => c.slidePane },
   // View > Animation (the Animation pane), and Format's (and the context menu's) Animation, which shows it
-  '.uno:CustomAnimation': { exec: (c) => { c.animationPane = !c.animationPane; c.notify(); }, checked: (c) => c.animationPane },
-  '.uno:AnimationEffects': { exec: (c) => { c.animationPane = true; c.notify(); }, enabled: notShowing },
+  '.uno:CustomAnimation': { exec: (c) => { c.animationPane = !c.animationPane; if (c.animationPane) c.transitionPane = false; c.notify(); }, checked: (c) => c.animationPane },
+  '.uno:AnimationEffects': { exec: (c) => { c.animationPane = true; c.transitionPane = false; c.notify(); }, enabled: notShowing },
+  // Slide > Slide Transition (the Slide Transition pane)
+  '.uno:SlideChangeWindow': { exec: (c) => { c.transitionPane = !c.transitionPane; if (c.transitionPane) c.animationPane = false; c.notify(); }, checked: (c) => c.transitionPane, enabled: notShowing },
   // Insert > Image, Text Box and the shapes; the select tool
   '.uno:InsertGraphic': { exec: (c) => insertImageFromDisk(c), enabled: notShowing },
   '.uno:Text': drawTool('text'),
@@ -135,6 +159,28 @@ const PRESENTATION_COMMANDS: CommandTable<Controller> = {
     enabled: (c) => marked(c) && c.view.GetMarkedObjectList().every((o) => !o.IsMoveProtect()),
   },
   // the drawing object bar's line and fill controls
+  // Format > Text, the Text Formatting bar: the edited text's selection, or the marked objects' text
+  '.uno:Bold': charToggle('EE_CHAR_WEIGHT'),
+  '.uno:Italic': charToggle('EE_CHAR_ITALIC'),
+  '.uno:Underline': charToggle('EE_CHAR_UNDERLINE'),
+  '.uno:Strikeout': charToggle('EE_CHAR_STRIKEOUT'),
+  '.uno:Grow': { exec: (c) => changeFontSize(c, true), enabled: canFormatText },
+  '.uno:Shrink': { exec: (c) => changeFontSize(c, false), enabled: canFormatText },
+  // the font colour (its control's colours; without one the colour chosen last)
+  '.uno:Color': {
+    exec: (c, a) => {
+      const v = a?.Color;
+      const color = v === undefined ? lastColor('font') : v < 0 ? null : fromColorInt(v);
+      if (color) rememberColor('font', color);
+      applyCharItems(c, { EE_CHAR_COLOR: color });
+    },
+    enabled: canFormatText,
+  },
+  '.uno:SetDefault': { exec: clearDirectFormatting, enabled: canFormatText },
+  '.uno:LeftPara': adjust(SvxAdjust.Left),
+  '.uno:CenterPara': adjust(SvxAdjust.Center),
+  '.uno:RightPara': adjust(SvxAdjust.Right),
+  '.uno:JustifyPara': adjust(SvxAdjust.Block),
   ...shapeAttributeCommands<Controller>({
     marked: (c) => (c.textEdit || c.slideShow ? [] : c.view.GetMarkedObjectList()),
     change: (c, f) => { c.view.SetAttrToMarked(f); done(c); },
