@@ -16,7 +16,7 @@ import {
   CHART2_SERVICE_NAME_CHARTTYPE_AREA, CHART2_SERVICE_NAME_CHARTTYPE_LINE, CHART2_SERVICE_NAME_CHARTTYPE_PIE, CHART2_SERVICE_NAME_CHARTTYPE_SCATTER,
   type Axis, type ChartLine, type ChartModel, type Title, type XDataSequence,
 } from '../../../chart2/source/model/main/ChartModel.ts';
-import { FormatValue } from '../../../chart2/source/tools/InternalDataProvider.ts';
+import { CachedDataSequence, FormatValue } from '../../../chart2/source/tools/InternalDataProvider.ts';
 
 /** The content type of a chart part. */
 export const CHART_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.drawingml.chart+xml';
@@ -38,8 +38,10 @@ export function ExportChartSpace(m: ChartModel, fnRef: (q: XDataSequence) => str
 
   const solid = (c: string) => `<a:solidFill><a:srgbClr val="${hex(c)}"/></a:solidFill>`;
   const lnXml = (l: ChartLine | null) => (l ? `<a:ln w="${emu(l.mnWidth || 26)}">${solid(l.maColor)}</a:ln>` : '<a:ln><a:noFill/></a:ln>');
-  const txPr = (pt: number, bBold = false) => `<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${Math.round(pt * 100)}" b="${bBold ? 1 : 0}"/></a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr>`;
-  const title = (t: Title) => `<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/>${t.maText.split('\n').map((l) => `<a:p><a:pPr><a:defRPr sz="${Math.round(t.mfCharHeight * 100)}" b="${t.mbBold ? 1 : 0}"/></a:pPr><a:r><a:rPr lang="en-US" sz="${Math.round(t.mfCharHeight * 100)}" b="${t.mbBold ? 1 : 0}"/><a:t>${escapeXml(l)}</a:t></a:r></a:p>`).join('')}</c:rich></c:tx><c:overlay val="0"/></c:title>`;
+  /** A run property element with the texts' colour, when it is not automatic. */
+  const rPr = (sElement: string, sAttrs: string) => (m.maTextColor ? `<${sElement} ${sAttrs}>${solid(m.maTextColor)}</${sElement}>` : `<${sElement} ${sAttrs}/>`);
+  const txPr = (pt: number, bBold = false) => `<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr>${rPr('a:defRPr', `sz="${Math.round(pt * 100)}" b="${bBold ? 1 : 0}"`)}</a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr>`;
+  const title = (t: Title) => `<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/>${t.maText.split('\n').map((l) => `<a:p><a:pPr>${rPr('a:defRPr', `sz="${Math.round(t.mfCharHeight * 100)}" b="${t.mbBold ? 1 : 0}"`)}</a:pPr><a:r>${rPr('a:rPr', `lang="en-US" sz="${Math.round(t.mfCharHeight * 100)}" b="${t.mbBold ? 1 : 0}"`)}<a:t>${escapeXml(l)}</a:t></a:r></a:p>`).join('')}</c:rich></c:tx><c:overlay val="0"/></c:title>`;
 
   /** A data source: the reference with its cache, else the cache as a literal (exportDataSeq). */
   const source = (q: XDataSequence | null | undefined, bNum: boolean): string => {
@@ -49,7 +51,7 @@ export function ExportChartSpace(m: ChartModel, fnRef: (q: XDataSequence) => str
       ? q.getNumericalData().map((v, i) => (Number.isNaN(v) ? '' : `<c:pt idx="${i}"><c:v>${FormatValue(v)}</c:v></c:pt>`)).join('')
       : q.getTextualData().map((v, i) => `<c:pt idx="${i}"><c:v>${escapeXml(v)}</c:v></c:pt>`).join('');
     const n = bNum ? q.getNumericalData().length : q.getTextualData().length;
-    const cache = `${bNum ? '<c:formatCode>General</c:formatCode>' : ''}<c:ptCount val="${n}"/>${pts}`;
+    const cache = `${bNum ? `<c:formatCode>${escapeXml(q instanceof CachedDataSequence ? q.getNumberFormatByIndex() : 'General')}</c:formatCode>` : ''}<c:ptCount val="${n}"/>${pts}`;
     if (sRef) return bNum ? `<c:numRef><c:f>${escapeXml(sRef)}</c:f><c:numCache>${cache}</c:numCache></c:numRef>` : `<c:strRef><c:f>${escapeXml(sRef)}</c:f><c:strCache>${cache}</c:strCache></c:strRef>`;
     return bNum ? `<c:numLit>${cache}</c:numLit>` : `<c:strLit>${cache}</c:strLit>`;
   };
@@ -133,5 +135,6 @@ export function ExportChartSpace(m: ChartModel, fnRef: (q: XDataSequence) => str
   if (l?.mbShow) s += `<c:legend><c:legendPos val="${l.mePosition === 'start' ? 'l' : l.mePosition === 'top' ? 't' : l.mePosition === 'bottom' ? 'b' : 'r'}"/><c:overlay val="0"/>${txPr(l.mfCharHeight)}</c:legend>`;
   s += `<c:plotVisOnly val="${m.mbIncludeHiddenCells ? 0 : 1}"/><c:dispBlanksAs val="gap"/></c:chart>`;
   s += `<c:spPr>${m.maPageFill ? solid(m.maPageFill) : '<a:noFill/>'}${lnXml(m.maPageLine)}</c:spPr>`;
+  if (m.maTextColor) s += txPr(10);
   return `${s}</c:chartSpace>`;
 }

@@ -27,11 +27,18 @@ import {
   ChartModel, DataSeries, Diagram, Legend, Title, CHART2_SERVICE_NAME_CHARTTYPE_AREA, CHART2_SERVICE_NAME_CHARTTYPE_LINE,
   CHART2_SERVICE_NAME_CHARTTYPE_PIE, CHART2_SERVICE_NAME_CHARTTYPE_SCATTER, type Axis, type ChartLine, type XDataSequence,
 } from '../../../../chart2/source/model/main/ChartModel.ts';
+import { GetOutputString } from '../../../../svl/source/numbers/zforlist.ts';
 import { CachedDataSequence } from '../../../../chart2/source/tools/InternalDataProvider.ts';
 
 /** What the import needs from the document: a sequence of a formula reference (DataSourceConverter::createDataSequence). */
 export interface ChartConverterContext {
   theme: ThemeColors;
+  /**
+   * A presentation's chart: its automatic area has no fill or border (tdf#150176), its texts keep
+   * their colour and the chart space's text size, its cached values their number format (which shows
+   * date categories as dates), and a pie of one colour stays so.
+   */
+  bPresentation?: boolean;
   /** Whether the chart shows hidden cells (set by the import from c:plotVisOnly). */
   bIncludeHiddenCells?: boolean;
   /** The document's data sequence of a reference (c:f, "Sheet1!$B$2:$B$5"), null when it cannot be resolved. */
@@ -69,6 +76,23 @@ function CharHeight(e: XmlElement | undefined): number | undefined {
     return undefined;
   };
   return find(e);
+}
+
+/** The colour of a chart's texts: the chart space's, else an axis', legend's or title's, else the theme's first text colour; null for black. */
+function TextColor(space: XmlElement, theme: ThemeColors): string | null {
+  const chart = kid(space, 'chart');
+  const aAxes = childElements(kid(chart, 'plotArea') ?? space).filter((e) => /Ax$/.test(ln(e)));
+  const find = (e: XmlElement | undefined): string | null => {
+    for (const c of e ? childElements(e) : []) {
+      const s = ln(c) === 'defRPr' || ln(c) === 'rPr' ? GetColor(kid(c, 'solidFill'), theme) : find(c);
+      if (s) return s;
+    }
+    return null;
+  };
+  let s: string | null = null;
+  for (const e of [kid(space, 'txPr'), ...aAxes.map((a) => kid(a, 'txPr')), kid(kid(chart, 'legend'), 'txPr'), kid(chart, 'title')]) s ??= find(e);
+  s ??= GetColor({ name: 'a:solidFill', attrs: new Map(), children: [{ name: 'a:schemeClr', attrs: new Map([['val', 'tx1']]), children: [] }] }, theme) ?? null;
+  return s && s.toLowerCase() !== '#000000' ? s.toLowerCase() : null;
 }
 
 /** Whether a text is bold (a:defRPr or a:rPr b), undefined when it does not say. */
@@ -125,6 +149,12 @@ function DataSequence(rCxt: ChartConverterContext, e: XmlElement | undefined): X
       const s = textOf(kid(pt, 'v'));
       if (i >= 0 && i < 100000) out[i] = bNum ? Number(s) : s;
     }
+    const sFormat = rCxt.bPresentation ? textOf(kid(cache, 'formatCode')) : '';
+    if (sFormat && sFormat !== 'General') {
+      // categories show their text: dates as such
+      if (ln(e) === 'cat') return new CachedDataSequence(out.map((v) => (typeof v === 'number' && !Number.isNaN(v) ? GetOutputString(v, sFormat, 'en-US').text : '')));
+      return new CachedDataSequence(out, '', sFormat);
+    }
     return new CachedDataSequence(out);
   }
   const v = kid(e, 'v');
@@ -144,9 +174,13 @@ export function ImportChartSpace(rCxt: ChartConverterContext, rRoot: XmlElement,
   d.maYAxis.mbMajorGrid = false;
   // the page: the chart space's fill (white by default)
   const pageFill = SpFill(kid(space, 'spPr'), theme);
-  m.maPageFill = pageFill === undefined ? '#ffffff' : pageFill;
+  m.maPageFill = pageFill === undefined ? (rCxt.bPresentation ? null : '#ffffff') : pageFill;
   const pageLine = SpLine(kid(space, 'spPr'), theme);
-  m.maPageLine = pageLine ? { maColor: pageLine.color ?? '#d9d9d9', mnWidth: pageLine.width ?? 0 } : pageLine === null ? null : { maColor: '#d9d9d9', mnWidth: 0 };
+  m.maPageLine = pageLine && (pageLine.color || !rCxt.bPresentation) ? { maColor: pageLine.color ?? '#d9d9d9', mnWidth: pageLine.width ?? 0 } : pageLine === null || rCxt.bPresentation ? null : { maColor: '#d9d9d9', mnWidth: 0 };
+  if (rCxt.bPresentation) m.maTextColor = TextColor(space, theme);
+  // TextFormatter: the chart space's text size, a title's 120% of it
+  const fHeight = rCxt.bPresentation ? CharHeight(kid(space, 'txPr')) : undefined;
+  const fTitleHeight = fHeight === undefined ? 18 : fHeight * 1.2;
   if (!chart) return m;
   // c:plotVisOnly: hidden cells are left out
   m.mbIncludeHiddenCells = !bool(kid(chart, 'plotVisOnly'), true);
@@ -253,7 +287,7 @@ export function ImportChartSpace(rCxt: ChartConverterContext, rRoot: XmlElement,
     }
     if (bPie && d.mbVaryColorsByPoint) {
       const nPoints = xValues?.getNumericalData().length ?? 0;
-      for (let n = 0; n < nPoints; n++) if (!p.maPointColors.has(n)) p.maPointColors.set(n, phColor(n, nPoints - 1));
+      for (let n = 0; n < nPoints; n++) if (!p.maPointColors.has(n)) p.maPointColors.set(n, (rCxt.bPresentation && fillColor) || phColor(n, nPoints - 1));
     }
     d.maSeries.push(p);
   });
@@ -274,7 +308,7 @@ export function ImportChartSpace(rCxt: ChartConverterContext, rRoot: XmlElement,
       ax.mbMajorGrid = !!kid(e, 'majorGridlines');
       ax.mbMinorGrid = !!kid(e, 'minorGridlines');
       const t = kid(e, 'title');
-      if (t) ax.mxTitle = ImportTitle(t, 10, true, '');
+      if (t) ax.mxTitle = ImportTitle(t, fHeight ?? 10, true, '');
       const sc = kid(e, 'scaling');
       const num = (x: XmlElement | undefined) => { const v = Number(val(x)); return x && Number.isFinite(v) ? v : undefined; };
       const sMin = num(kid(sc, 'min')), sMax = num(kid(sc, 'max')), sUnit = num(kid(e, 'majorUnit'));
@@ -284,7 +318,7 @@ export function ImportChartSpace(rCxt: ChartConverterContext, rRoot: XmlElement,
       if (sUnit !== undefined) ax.maScale.Distance = sUnit;
       if (kid(sc, 'logBase')) ax.maScale.Logarithmic = true;
       if (val(kid(sc, 'orientation')) === 'maxMin') ax.maScale.Reverse = true;
-      ax.mfCharHeight = CharHeight(kid(e, 'txPr')) ?? 10;
+      ax.mfCharHeight = CharHeight(kid(e, 'txPr')) ?? fHeight ?? 10;
       const l = SpLine(kid(e, 'spPr'), theme);
       ax.maLine = { maColor: l?.color ?? sAxisColor, mnWidth: l?.width ?? 0 };
       ax.mbShowLine = l !== null;
@@ -306,7 +340,7 @@ export function ImportChartSpace(rCxt: ChartConverterContext, rRoot: XmlElement,
   const sAutoTitle = groups.length === 1 && (bPie || sers.length === 1) ? sSingleTitle : '';
   if (!bAutoTitleDel || title) {
     if (title || sAutoTitle) {
-      const t = title ? ImportTitle(title, 18, true, sAutoTitle) : new Title(sAutoTitle, 18);
+      const t = title ? ImportTitle(title, fTitleHeight, true, sAutoTitle) : new Title(sAutoTitle, fTitleHeight);
       if (!title) t.mbBold = true;
       if (!t.maText) t.maText = STR_DIAGRAM_TITLE;
       m.mxTitle = t;
@@ -319,7 +353,7 @@ export function ImportChartSpace(rCxt: ChartConverterContext, rRoot: XmlElement,
     const l = new Legend();
     const pos = val(kid(legend, 'legendPos')) ?? 'r';
     l.mePosition = pos === 'l' ? 'start' : pos === 't' ? 'top' : pos === 'b' ? 'bottom' : 'end';
-    l.mfCharHeight = CharHeight(kid(legend, 'txPr')) ?? 10;
+    l.mfCharHeight = CharHeight(kid(legend, 'txPr')) ?? fHeight ?? 10;
     d.mxLegend = l;
   }
   // the wall: the plot area's fill and border

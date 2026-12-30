@@ -3,6 +3,7 @@
 // SdDrawDocument::RenameLayoutTemplate (as a function of the document): a master page's styles, the
 // pages using it and its own pages take the new name. The objects hold their style by its full
 // name, so theirs is changed instead of the style names inside the texts (ChangeStyleSheets).
+import { IterNoGroups } from '../../../svx/source/svdraw/svdogrp.ts';
 import { SD_LT_SEPARATOR, STR_LAYOUT_OUTLINE } from '../../inc/strings.ts';
 import type { SdDrawDocument } from './drawdoc.ts';
 import type { SdPage } from './sdpage.ts';
@@ -27,7 +28,7 @@ export function RenameLayoutTemplate(rDoc: SdDrawDocument, rOldLayoutName: strin
   const aPageLayoutName = rNewName + SD_LT_SEPARATOR + STR_LAYOUT_OUTLINE;
   const renamePage = (pPage: SdPage): void => {
     pPage.SetLayoutName(aPageLayoutName);
-    for (const pObj of pPage) {
+    for (const pObj of IterNoGroups(pPage)) {
       const aSheetName = pObj.GetStyleSheetName();
       if (aSheetName?.startsWith(aOldName + SD_LT_SEPARATOR)) pObj.SetStyleSheet(rNewName + aSheetName.slice(aOldName.length));
     }

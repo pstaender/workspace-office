@@ -28,6 +28,11 @@ import { CalcFieldValue } from '@lo/sd/source/ui/app/sdmod2.ts';
 import { paintPortion } from './textpaint.ts';
 import * as S from '@lo/sd/inc/strings.ts';
 import type { TextPos } from './textedit.ts';
+import { Cell } from '@lo/svx/source/table/cell.ts';
+import { SdrTableObj } from '@lo/svx/source/table/svdotable.ts';
+import { paintTable } from './tablepaint.ts';
+import { PaintChart, type ChartRenderContext } from '@lo/chart2/source/view/main/ChartView.ts';
+import { GetOutputString } from '@lo/svl/source/numbers/zforlist.ts';
 
 /** SdrTextObj's text distances (SDRATTR_TEXT_LEFTDIST and so on), 1/100 mm. */
 export interface TextDistances { left: number; upper: number; right: number; lower: number }
@@ -39,7 +44,8 @@ export interface TextDistances { left: number; upper: number; right: number; low
  */
 export function textDistances(rDoc: SdDrawDocument, rPage: SdPage, pObj: SdrObject, nWidth: number, nHeight: number): TextDistances {
   const own = pObj.GetMergedItemSet(), st = paragraphStyle(rDoc, rPage, rPage.GetPresObjKind(pObj), 0);
-  const [left, upper, right, lower] = SDR_TEXT_DIST_ITEMS.map((k) => own[k] ?? st[k] ?? 0) as [number, number, number, number];
+  // (a table's cell has the distances of its cell style)
+  const [left, upper, right, lower] = (pObj instanceof Cell ? [pObj.GetTextLeftDistance(), pObj.GetTextUpperDistance(), pObj.GetTextRightDistance(), pObj.GetTextLowerDistance()] : SDR_TEXT_DIST_ITEMS.map((k) => own[k] ?? st[k] ?? 0)) as [number, number, number, number];
   const fit = (a: number, b: number, n: number): [number, number] => {
     if (n <= 0 || a + b < n) return [a, b];
     const f = (a + b - n) / 2;
@@ -52,7 +58,9 @@ export function textDistances(rDoc: SdDrawDocument, rPage: SdPage, pObj: SdrObje
 export type { TextLayout, TextLine, TextPortion } from '@lo/editeng/source/editeng/impedit3.ts';
 
 /** The style of a presentation object's paragraph (SdPage::GetStyleSheetForPresObj, by outline level). */
-export function paragraphStyle(rDoc: SdDrawDocument, rPage: SdPage, eKind: PresObjKind, nDepth: number): SdStyleItems {
+export function paragraphStyle(rDoc: SdDrawDocument, rPage: SdPage, eKind: PresObjKind, nDepth: number, pObj?: SdrObject): SdStyleItems {
+  // a table's cell: its style's and own items over the default drawing style
+  if (pObj instanceof Cell) return { ...paragraphStyle(rDoc, rPage, PresObjKind.NONE, nDepth), ...pObj.GetItemSet() };
   const pPool = rDoc.GetStyleSheetPool();
   const sLayout = rPage.GetLayoutName();
   const sPrefix = sLayout.slice(0, sLayout.indexOf(S.SD_LT_SEPARATOR) + S.SD_LT_SEPARATOR.length);
@@ -68,6 +76,9 @@ export function paragraphStyle(rDoc: SdDrawDocument, rPage: SdPage, eKind: PresO
   }
   return pPool.GetResolvedItems(pPool.Find(sName, SfxStyleFamily.Page) ?? pPool.Find('standard', SfxStyleFamily.Frame));
 }
+
+/** The turn of a cell's text (SvxTextRotateItem), clockwise degrees. */
+export const cellRotation = (pObj: SdrObject): number => (pObj instanceof Cell ? (360 - (pObj.GetItemSet().SDRATTR_TABLE_TEXT_ROTATION ?? 0)) % 360 : 0);
 
 /** The rule of a paragraph without its own: its style's, else the default drawing style's bullets. */
 export function styleNumRule(rDoc: SdDrawDocument, rPage: SdPage, eKind: PresObjKind, own?: EditParaItems): (p: OutlinerParagraph) => SvxNumRule {
@@ -87,7 +98,7 @@ function layoutParagraphs(m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: Sd
   const own = pObj.GetMergedItemSet();
   const fnRule = styleNumRule(rDoc, rPage, eKind, own);
   return FormatDoc(m, paras.map((p, i): LayoutParagraph => {
-    const st = paragraphStyle(rDoc, rPage, eKind, p.nDepth);
+    const st = paragraphStyle(rDoc, rPage, eKind, p.nDepth, pObj);
     // a paragraph of an outline without a level or its bullet has no indent
     const pFmt = p.bBulletState === false && p.nDepth <= 0 ? null : GetNumberFormat(p, fnRule);
     return {
@@ -127,7 +138,12 @@ export function layoutText(m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: S
   const opo = pObj.GetOutlinerParaObject();
   const list = paras ?? opo?.GetParagraphs() ?? [];
   let r = shapeTextArea(pObj);
-  const st = paragraphStyle(rDoc, rPage, eKind, 0);
+  // a cell's turned text is laid out in the turned cell (and edited upright)
+  if (!paras && cellRotation(pObj)) {
+    const x = r.Center(), w = r.GetHeight(), h = r.GetWidth();
+    r = new Rectangle(Math.round(x.X() - w / 2), Math.round(x.Y() - h / 2), Math.round(x.X() - w / 2) + w - 1, Math.round(x.Y() - h / 2) + h - 1);
+  }
+  const st = paragraphStyle(rDoc, rPage, eKind, 0, pObj);
   // (the height of a frame growing with its text does not reduce the distances)
   const aDist = textDistances(rDoc, rPage, pObj, r.GetWidth(), autoGrows(pObj) ? 0 : r.GetHeight());
   const own = pObj.GetMergedItemSet();
@@ -167,6 +183,16 @@ export function layoutText(m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: S
   return { frame: r, lines: lay.lines.map((l) => ({ ...l, x: l.x + aDist.left + nMoveX, y: l.y + dy, ...(l.bullet ? { bullet: { ...l.bullet, x: l.bullet.x + aDist.left + nMoveX } } : {}) })), height: lay.height };
 }
 
+/** The height of a cell's text (or of paras, being edited) in a width, and its width without wrapping (the table layout's outliner). */
+export function cellTextSize(m: CanvasTextMeasurer, rDoc: SdDrawDocument, pCell: Cell, paras: readonly OutlinerParagraph[] | null, nWidth: number, bWidth = false): { width: number; height: number } {
+  const rPage = rDoc.GetPage(0);
+  if (!rPage) return { width: 0, height: 0 };
+  const list = paras ?? pCell.GetOutlinerParaObject()?.GetParagraphs() ?? [];
+  const aParas = (list.length ? list : [{ aText: '', nDepth: -1 }]).map((p) => (bWidth ? { ...p, maParaAttribs: { ...p.maParaAttribs, EE_PARA_JUST: SvxAdjust.Left } } : p));
+  const lay = layoutParagraphs(m, rDoc, rPage, pCell, nWidth, aParas, PresObjKind.NONE, 1, rPage);
+  return { width: Math.ceil(Math.max(0, ...lay.lines.map((l) => l.x + (l.portions.at(-1)?.x ?? 0) + (l.portions.at(-1)?.width ?? 0)))), height: lay.height };
+}
+
 /** The height a text frame growing with its text takes for its text (null for other objects). */
 export function grownHeight(m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: SdPage, pObj: SdrObject): number | null {
   return autoGrows(pObj) ? layoutText(m, rDoc, rPage, pObj).frame.GetHeight() : null;
@@ -182,6 +208,8 @@ export interface PaintOptions {
   fnGraphic?: (g: SdrGraphic) => CanvasImageSource | null;
   /** The slide an object of its master page is painted on (its fields show the slide's values). */
   pVisualizedPage?: SdPage;
+  /** The edit view with a group entered: whether an object is outside it (painted paler). */
+  fnGhosted?: (pObj: SdrObject) => boolean;
   /** Whether an object is painted (the slide show's animation hides objects not shown yet); all by default. */
   fnVisible?: (pObj: SdrObject) => boolean;
   /** Paints an object in another state (the slide show's running effects): it calls fnPaint inside the changes it makes. */
@@ -331,8 +359,8 @@ function paintText(ctx: CanvasRenderingContext2D, m: CanvasTextMeasurer, rDoc: S
   if (!e && !pObj.HasText()) return;
   const lay = layoutText(m, rDoc, rPage, pObj, e?.paras, o.pVisualizedPage);
   const r = lay.frame;
-  // a rotated object's text turns with it (around its centre), except while it is edited
-  const nRotate = !e ? pObj.GetRotateAngle() : 0;
+  // a rotated object's text (and a cell's turned one) turns with it (around its centre), except while it is edited
+  const nRotate = !e ? pObj.GetRotateAngle() || cellRotation(pObj) : 0;
   ctx.save();
   if (nRotate) {
     const c = r0.Center();
@@ -406,9 +434,49 @@ function paintPageObject(ctx: CanvasRenderingContext2D, m: CanvasTextMeasurer, r
   ctx.restore();
 }
 
+/** An empty placeholder of an image, a chart, a table …: its outline and its prompt in the middle. */
+function paintEmptyObject(ctx: CanvasRenderingContext2D, rPage: SdPage, pObj: SdrObject): void {
+  const r = pObj.GetLogicRect();
+  ctx.save();
+  ctx.strokeStyle = '#a0a0a0';
+  ctx.lineWidth = 2 * (ctx.getTransform().a ? 1 / ctx.getTransform().a : 1);
+  ctx.setLineDash([60, 60]);
+  ctx.strokeRect(r.Left(), r.Top(), r.GetWidth(), r.GetHeight());
+  ctx.fillStyle = '#808080';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '700px "Liberation Sans", sans-serif';
+  const s = rPage.GetPresObjText(rPage.GetPresObjKind(pObj));
+  if (s) ctx.fillText(s, r.Left() + r.GetWidth() / 2, r.Top() + r.GetHeight() / 2, r.GetWidth() * 0.9);
+  ctx.restore();
+}
+
+/** Paints an object paler when it is outside the entered group (ViewObjectContact's ghosted objects). */
+function ghosted(ctx: CanvasRenderingContext2D, pObj: SdrObject, o: PaintOptions, fnPaint: () => void): void {
+  if (!o.fnGhosted?.(pObj)) { fnPaint(); return; }
+  ctx.save();
+  ctx.globalAlpha *= 0.5;
+  fnPaint();
+  ctx.restore();
+}
+
+/** A chart (SdrOle2Obj::IsChart), laid out for the object's size, its numbers in the document's language. */
+function paintChart(ctx: CanvasRenderingContext2D, m: CanvasTextMeasurer, rDoc: SdDrawDocument, pObj: SdrObject): void {
+  const r = pObj.GetLogicRect(), aSize = { Width: r.GetWidth(), Height: r.GetHeight() };
+  PaintChart(ctx as unknown as ChartRenderContext, pObj.mpChart!, r.Left(), r.Top(), aSize.Width, aSize.Height, aSize, {
+    pMeasurer: m, fnFormat: (v, sFormat) => GetOutputString(v, sFormat === 'percent' ? '0%' : sFormat || 'General', rDoc.maFieldInfo.eLanguage).text,
+  });
+}
+
 /** One object of a slide. */
 export function paintObject(ctx: CanvasRenderingContext2D, m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: SdPage, pObj: SdrObject, o: PaintOptions): void {
   if (pObj.GetObjIdentifier() === SdrObjKind.Page) { paintPageObject(ctx, m, rDoc, rPage, pObj, o); return; }
+  // a group: its objects
+  const pSub = pObj.GetSubList();
+  if (pSub) { for (const p of pSub) if (p.IsVisible()) ghosted(ctx, p, o, () => paintObject(ctx, m, rDoc, rPage, p, o)); return; }
+  if (pObj instanceof SdrTableObj) { paintTable(ctx, pObj, (pCell) => paintText(ctx, m, rDoc, rPage, pCell, o)); return; }
+  if (pObj.mpChart) { paintChart(ctx, m, rDoc, pObj); return; }
+  if (pObj.IsEmptyPresObj() && !pObj.IsTextObj() && !pObj.mpGraphic) { if (o.bEditView) paintEmptyObject(ctx, rPage, pObj); return; }
   const sh = pObj.mpShape ?? rectAttr(rDoc, rPage, pObj);
   // (an empty placeholder shows in the edit view only)
   const bShown = !!pObj.mpShape || !pObj.IsEmptyPresObj() || o.bEditView || rPage.IsMasterPage();
@@ -507,7 +575,7 @@ export function paintSlide(ctx: CanvasRenderingContext2D, m: CanvasTextMeasurer,
   }
   for (const pObj of rPage) {
     if (!pObj.IsVisible() || (o.fnVisible && !o.fnVisible(pObj))) continue;
-    const paint = () => paintObject(ctx, m, rDoc, rPage, pObj, o);
+    const paint = () => ghosted(ctx, pObj, o, () => paintObject(ctx, m, rDoc, rPage, pObj, o));
     if (!o.fnAnimate?.(pObj, ctx, paint)) paint();
   }
 }

@@ -6,7 +6,7 @@
 // paragraph's presentation style (or the default drawing style).
 import type { Controller } from './controller.ts';
 import { SdrObjKind, SvxAdjust, type SdrObject } from '@lo/svx/source/svdraw/svdobj.ts';
-import { EDIT_PARA_ITEMS, EqualItemValue, OutlinerMode, OutlinerParaObject, CleanParagraph, type EditParaItems, type OutlinerParagraph } from '@lo/editeng/source/outliner/outlobj.ts';
+import { EDIT_PARA_ITEMS, EqualItemValue, OutlinerMode, OutlinerParaObject, CleanParagraph, EqualParagraph, type EditParaItems, type OutlinerParagraph } from '@lo/editeng/source/outliner/outlobj.ts';
 import { DFLT_ESC_AUTO_SUB, DFLT_ESC_AUTO_SUPER, DFLT_ESC_PROP } from '@lo/editeng/source/items/svxfont.ts';
 import type { SvxNumRule } from '@lo/editeng/source/items/numitem.ts';
 import { GetBulletsNumberingStatus, type StyleNumRule } from '@lo/editeng/source/outliner/outliner.ts';
@@ -22,6 +22,9 @@ import { Rectangle } from '@lo/tools/source/generic/gen.ts';
 import { grownHeight, paragraphStyle, resolvedParaItems, styleNumRule } from './render.ts';
 import { isStylePlaceholder, setMasterNumRule, setMasterStyles } from './masterview.ts';
 import type { ParagraphSource } from './outlineedit.ts';
+import { Cell } from '@lo/svx/source/table/cell.ts';
+import { STR_EditSetAttributes } from '@lo/include/svx/strings.ts';
+import { IterTextObjects } from './objectpath.ts';
 
 /** An item the characters differ in. */
 const MIXED = Symbol('mixed');
@@ -37,10 +40,16 @@ const editSource = (c: Controller, nPara: number): ParagraphSource | null => {
   return pObj && objSource(c, pObj);
 };
 
-/** The text objects of the marked ones that have text (an empty placeholder's prompt is not its text). */
+/** The marked objects, those of a group and the cells of a table (the selected ones) in their place. */
+const textObjects = (c: Controller): SdrObject[] => (c.tables.GetTable() ? c.tables.controller.selectedCells() : [...IterTextObjects(c.view.GetMarkedObjectList())]);
+
+/** The text objects of the marked ones that have text (an empty placeholder's prompt is not its text), and a table's cells without. */
 function markedTextObjects(c: Controller): SdrObject[] {
-  return c.view.GetMarkedObjectList().filter((o) => o.IsTextObj() && (!o.IsEmptyPresObj() || isStylePlaceholder(c.slide(), o)) && !!o.GetOutlinerParaObject());
+  return textObjects(c).filter((o) => o.IsTextObj() && (!o.IsEmptyPresObj() || isStylePlaceholder(c.slide(), o)) && (!!o.GetOutlinerParaObject() || o instanceof Cell));
 }
+/** An object's paragraphs; an empty cell's one. */
+const parasOf = (o: SdrObject): readonly OutlinerParagraph[] => { const l = o.GetOutlinerParaObject()?.GetParagraphs(); return l?.length ? l : [{ aText: '', nDepth: -1 }]; };
+const modeOf = (o: SdrObject): OutlinerMode => o.GetOutlinerParaObject()?.GetOutlinerMode() ?? OutlinerMode.TextObject;
 
 /** Whether text formatting applies: a text is edited, or text objects are marked. */
 export function canFormatText(c: Controller): boolean {
@@ -49,7 +58,7 @@ export function canFormatText(c: Controller): boolean {
 
 /** The paragraph's style's items (its presentation style by level, or the default drawing style). */
 function styleItems(c: Controller, { pPage, eKind, pObj }: ParagraphSource, nDepth: number): Readonly<EditCharItems> & EditParaItems {
-  const st = paragraphStyle(c.doc, pPage, eKind, nDepth);
+  const st = paragraphStyle(c.doc, pPage, eKind, nDepth, pObj ?? undefined);
   const own = pObj?.GetMergedItemSet() ?? {};
   return { ...st, ...(own.EE_CHAR_FONTHEIGHT !== undefined ? { EE_CHAR_FONTHEIGHT: own.EE_CHAR_FONTHEIGHT } : {}), ...(own.EE_PARA_JUST !== undefined ? { EE_PARA_JUST: own.EE_PARA_JUST } : {}) };
 }
@@ -75,15 +84,17 @@ function changeMarkedTexts(c: Controller, fn: (rParas: readonly OutlinerParagrap
   const objs = markedTextObjects(c).filter((o) => !isStylePlaceholder(c.slide(), o));
   if (!objs.length) return;
   const pPage = c.slide();
-  c.view.SetAttrToMarked((o) => {
-    if (!objs.includes(o)) return;
-    const opo = o.GetOutlinerParaObject()!;
-    o.SetOutlinerParaObject(new OutlinerParaObject(fn(opo.GetParagraphs(), o), opo.GetOutlinerMode()));
+  // (all of them at the first marked object, as they may be in groups and tables)
+  c.view.SetAttrToMarked(() => { for (const o of objs.splice(0)) change(o); });
+  function change(o: SdrObject): void {
+    const aOld = parasOf(o), aNew = fn(aOld, o);
+    if (!o.GetOutlinerParaObject() && aNew.length === 1 && EqualParagraph(aNew[0]!, aOld[0]!)) return;
+    o.SetOutlinerParaObject(new OutlinerParaObject(aNew, modeOf(o)));
     if (o.GetObjIdentifier() === SdrObjKind.Text) {
       const h = grownHeight(c.measurer, c.doc, pPage, o);
       if (h !== null && h !== o.GetLogicRect().GetHeight()) { const r = o.GetLogicRect(); o.SetLogicRect(new Rectangle(r.Left(), r.Top(), r.Right(), r.Top() + h - 1)); }
     }
-  });
+  }
 }
 
 /** Character items set (or mapped run by run) on the edit's selection or the marked objects' text. */
@@ -95,8 +106,16 @@ export function applyCharItems(c: Controller, r: Readonly<EditCharItems> | CharF
   if (e) {
     const pObj = c.editedObject();
     e.setCharItems(typeof r === 'function' ? (x, nPara) => r(x, nPara, pObj) : r);
+  } else if (c.tables.GetTable() && typeof r !== 'function') {
+    // the selected cells' own items, for empty cells too (SvxTableController::SetAttributes)
+    c.tables.controller.SetAttrToSelectedCells(r);
   } else {
+    c.doc.BegUndo(STR_EditSetAttributes);
+    // (a cell without text takes them itself)
+    const aEmpty = markedTextObjects(c).filter((o) => o instanceof Cell).filter((o) => !o.hasText());
+    if (aEmpty.length) c.view.SetAttrToMarked(() => { for (const o of aEmpty.splice(0)) o.SetCellItems(typeof r === 'function' ? r({}, 0, o) : r); });
     changeMarked(c, (p, i, o) => mapRuns(p, 0, p.aText.length, (x) => (typeof r === 'function' ? r(x, i, o) : { ...x, ...r })));
+    c.doc.EndUndo();
   }
   c.editChanged();
 }
@@ -107,6 +126,7 @@ export function applyParaItems(c: Controller, r: EditParaItems): void {
   const e = c.activeEdit;
   if (e?.bReadOnly) { c.notify(); return; }
   if (e) e.setParaItems(r);
+  else if (c.tables.GetTable()) c.tables.controller.SetAttrToSelectedCells(r);
   else changeMarked(c, (p) => CleanParagraph({ ...p, maParaAttribs: { ...p.maParaAttribs, ...r } }));
   c.editChanged();
 }
@@ -116,7 +136,14 @@ export function clearDirectFormatting(c: Controller): void {
   const e = c.activeEdit;
   if (e?.bReadOnly) return;
   if (e) e.clearAttribs();
-  else changeMarked(c, (p) => CleanParagraph({ ...p, maCharAttribs: undefined, maParaAttribs: undefined }));
+  else {
+    c.doc.BegUndo(STR_EditSetAttributes);
+    changeMarked(c, (p) => CleanParagraph({ ...p, maCharAttribs: undefined, maParaAttribs: undefined }));
+    // a cell keeps its borders, background and distances
+    const aCells = markedTextObjects(c).filter((o) => o instanceof Cell);
+    if (aCells.length) c.view.SetAttrToMarked(() => { for (const x of aCells.splice(0)) x.SetCellItems(Object.fromEntries(Object.entries(x.GetObjectItemSet()).filter(([k]) => !k.startsWith('EE_'))), true); });
+    c.doc.EndUndo();
+  }
   c.editChanged();
 }
 
@@ -138,7 +165,7 @@ export function charAttribs(c: Controller): Readonly<EditCharItems> {
   let out: Record<string, unknown> | null = null;
   for (const o of objs) {
     // (a master page's outline shows its first level's style, which formatting it changes)
-    for (const p of o.GetOutlinerParaObject()!.GetParagraphs().slice(0, isStylePlaceholder(c.slide(), o) ? 1 : undefined)) {
+    for (const p of parasOf(o).slice(0, isStylePlaceholder(c.slide(), o) ? 1 : undefined)) {
       const st = styleItems(c, objSource(c, o), p.nDepth);
       const own = p.aText ? GetRangeItems(p.maCharAttribs, 0, p.aText.length) : {};
       const r: Record<string, unknown> = {};
@@ -187,7 +214,7 @@ function formattedParagraphs(c: Controller): { p: OutlinerParagraph; src: Paragr
     const [a, b] = e.selection();
     return e.paras.slice(a.nPara, b.nPara + 1).flatMap((p, i) => { const src = editSource(c, a.nPara + i); return src ? [{ p, src }] : []; });
   }
-  return markedTextObjects(c).flatMap((pObj) => pObj.GetOutlinerParaObject()!.GetParagraphs().map((p) => ({ p, src: objSource(c, pObj) })));
+  return markedTextObjects(c).flatMap((pObj) => parasOf(pObj).map((p) => ({ p, src: objSource(c, pObj) })));
 }
 
 /** A paragraph's attributes over its style's. */
@@ -225,7 +252,7 @@ export function toggleUnderline(c: Controller, eNew: EditLineStyle): void {
 /** Format > Text > UPPERCASE and so on (OutlinerView::TransliterateText): the selection, the word at the caret or the marked objects' text. */
 export function changeCase(c: Controller, eMode: TransliterationFlags): void {
   if (c.activeEdit) c.activeEdit.transliterate(eMode);
-  else changeMarkedTexts(c, (l, o) => { const e = new SlideTextEdit(l, o.GetOutlinerParaObject()!.GetOutlinerMode() === OutlinerMode.OutlineObject); e.selectAll(); e.transliterate(eMode); return e.paras; });
+  else changeMarkedTexts(c, (l, o) => { const e = new SlideTextEdit(l, modeOf(o) === OutlinerMode.OutlineObject); e.selectAll(); e.transliterate(eMode); return e.paras; });
   c.editChanged();
 }
 
@@ -271,7 +298,7 @@ export const canFormatBullets = (c: Controller): boolean => canFormatText(c) && 
 export function bulletsNumberingStatus(c: Controller): 0 | 1 | 2 {
   const e = c.activeEdit, src = e && editSource(c, e.selection()[0].nPara);
   if (e && src) { const [a, b] = e.selection(); return GetBulletsNumberingStatus(e.paras, a.nPara, b.nPara, ruleOf(c, src)); }
-  const st = markedTextObjects(c).map((o) => { const l = o.GetOutlinerParaObject()!.GetParagraphs(); return GetBulletsNumberingStatus(l, 0, l.length - 1, ruleOf(c, objSource(c, o))); });
+  const st = markedTextObjects(c).map((o) => { const l = parasOf(o); return GetBulletsNumberingStatus(l, 0, l.length - 1, ruleOf(c, objSource(c, o))); });
   return st.length && st.every((x) => x === st[0]) ? st[0]! : 2;
 }
 
@@ -297,7 +324,7 @@ export function toggleBullets(c: Controller, bHandleBullets: boolean): void {
   } else {
     const bOn = bulletsNumberingStatus(c) !== (bHandleBullets ? 0 : 1);
     changeMarkedTexts(c, (l, o) => (bOn ? ApplyBulletsNumbering(l, 0, l.length - 1, bHandleBullets, aRule, true, ruleOf(c, objSource(c, o)))
-      : SwitchOffBulletsNumbering(l, 0, l.length - 1, o.GetOutlinerParaObject()!.GetOutlinerMode())));
+      : SwitchOffBulletsNumbering(l, 0, l.length - 1, modeOf(o))));
   }
   c.editChanged();
 }
@@ -309,7 +336,7 @@ export function applyNumRule(c: Controller, aRule: SvxNumRule | null): void {
     .map((p, i) => (i < a || i > b ? p : CleanParagraph({ ...p, maParaAttribs: { ...p.maParaAttribs, EE_PARA_NUMBULLET: aRule } }))) : SwitchOffBulletsNumbering(l, a, b, eMode));
   const e = c.activeEdit;
   if (e) { e.changeParagraphs((l, a, b) => f(l, a, b, e.bOutline ? OutlinerMode.OutlineObject : OutlinerMode.TextObject)); }
-  else changeMarkedTexts(c, (l, o) => f(l, 0, l.length - 1, o.GetOutlinerParaObject()!.GetOutlinerMode()));
+  else changeMarkedTexts(c, (l, o) => f(l, 0, l.length - 1, modeOf(o)));
   c.editChanged();
 }
 

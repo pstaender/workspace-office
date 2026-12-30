@@ -12,15 +12,17 @@
 // the text, its outline levels and bullets and the presentation styles' formatting written on
 // every paragraph and run) and the notes slides (ImplWriteNotes), and presProps.xml.
 // The slides' drawing objects (pictures with their media in ppt/media, shapes, lines and text
-// boxes with their paragraphs' items, lists and links, and their anchor) go through oox's ShapeExport (shapes.ts), their
+// boxes with their paragraphs' items, lists and links, and their anchor, tables (tableexport.ts), charts
+// (chartexport.ts, in ppt/charts), groups) go through oox's ShapeExport (shapes.ts), their
 // custom animations through PPTXAnimationExport (pptx-animations.ts), their transitions through
 // WriteTransition (with PPTWriterBase::GetTransition and EffectMigration's FadeEffects), the master's
 // and slides' backgrounds through ImplWriteBackground (solid, gradient and picture fills).
 // Every master page is a slide master with its drawing objects, its own theme and the layouts of the
 // slides that use it; a slide's footer, slide number and date are the placeholders referring to its
-// master's (WritePlaceholderReferenceShapes), its hidden master objects showMasterSp.
+// master's (WritePlaceholderReferenceShapes), its hidden master objects showMasterSp. An empty image,
+// chart or table placeholder, and a table or chart in the place of one, keep their p:ph (upstream drops it).
 // Reduced: there are no equivalent masters (the master pages made of one master's layouts are
-// written as a master each), groups, transition sounds, comments, custom shows,
+// written as a master each), embedded workbooks of the charts, transition sounds, comments, custom shows,
 // embedded fonts, VBA or modify verifier to write; the theme is the "LibreOffice" colour set with
 // the title's and outline's fonts; a placeholder's fill and line are none; notes pages' headers and footers are not written.
 import { escapeXml } from '../../../../xmloff/source/core/xmlparse.ts';
@@ -36,11 +38,15 @@ import { LIBREOFFICE_COLOR_SET, THEME_CONTENT_TYPE, ThemeExport_write } from '..
 import { GetGeneratorString } from '../../../../unotools/source/config/docinfohelper.ts';
 import { FillStyle, SDR_TEXT_DIST_ITEMS, SdrTextVertAdjust, SvxAdjust, type SdrObject, type SdrPageFillItems } from '../../../../svx/source/svdraw/svdobj.ts';
 import { HasShapeAttr } from '../../../../oox/source/drawingml/shapepropertiescontext.ts';
-import { WriteRectAttr, WriteShape as WriteDrawingShape, type ShapeExportMedia } from '../../../../oox/source/export/shapes.ts';
+import { WriteNonVisualDrawingProperties, WriteRectAttr, WriteShape as WriteDrawingShape, type ShapeExportContext, type ShapeExportMedia } from '../../../../oox/source/export/shapes.ts';
 import { EDIT_PARA_ITEMS, type EditParaItems, type OutlinerParagraph } from '../../../../editeng/source/outliner/outlobj.ts';
 import { GetNumberFormat } from '../../../../editeng/source/outliner/outliner.ts';
 import { IsItemize, type SvxNumberFormat, type SvxNumRule } from '../../../../editeng/source/items/numitem.ts';
-import type { EditCharItems } from '../../../../editeng/source/editeng/ContentNode.ts';
+import { EDIT_CHAR_ITEMS, type EditCharItems } from '../../../../editeng/source/editeng/ContentNode.ts';
+import { CHART_CONTENT_TYPE, ExportChartSpace } from '../../../../oox/source/export/chartexport.ts';
+import { WriteTableShape } from '../../../../oox/source/export/tableexport.ts';
+import { SdrTableObj } from '../../../../svx/source/table/svdotable.ts';
+import type { Cell } from '../../../../svx/source/table/cell.ts';
 import { SvxDateTimeField_GetFormatted, ToFieldTime, type SvxFieldData } from '../../../../editeng/source/items/flditem.ts';
 import { CalcFieldValue } from '../../ui/app/sdmod2.ts';
 import { AutoLayout } from '../../../../include/xmloff/autolayout.ts';
@@ -200,6 +206,7 @@ class PowerPointExport {
   private mnPlaceholderIndexMax = 1;
   /** mLayoutInfo's file ids, by the master's number and the AutoLayout. */
   private readonly mLayoutInfo = new Map<string, number>();
+  private mnChartIdMax = 0;
   private mbCreateNotes = false;
   /** The part whose shape tree is written (the relations of its pictures go there). */
   private mpCurFS: Fragment | null = null;
@@ -462,7 +469,10 @@ class PowerPointExport {
   private WriteDrawingObject(rPage: SdPage, pObj: SdrObject): string {
     const pFS = this.mpCurFS;
     if (!pFS) return '';
+    if (pObj.IsGroupObject()) return this.WriteGroupShape(rPage, pObj);
     const nId = ++this.mnShapeIdMax;
+    if (pObj.mpChart) return this.WriteChartObj(rPage, pFS, pObj, nId);
+    if (pObj instanceof SdrTableObj) return WriteTableShape('p', pObj, nId, nId - 1, (pCell) => this.WriteCellText(rPage, pCell), rPage.GetPresObjKind(pObj) === PresObjKind.Table ? '<p:ph type="tbl"/>' : '');
     const sV = pObj.GetMergedItemSet().SDRATTR_TEXT_VERTADJUST;
     // the shape's text anchor is its items' (as the ODF filter writes it)
     let pOut = pObj;
@@ -470,8 +480,65 @@ class PowerPointExport {
       pOut = pObj.CloneSdrObject();
       pOut.mpShape = { ...pObj.mpShape, m_eTextVertAdjust: sV === SdrTextVertAdjust.SDRTEXTVERTADJUST_CENTER ? 'center' : sV === SdrTextVertAdjust.SDRTEXTVERTADJUST_BOTTOM ? 'bottom' : 'top' };
     }
+    return WriteDrawingShape(this.shapeExportContext(rPage, pFS), pOut, nId, nId - 1);
+  }
+
+  /** ShapeExport::WriteOLE2Shape and ChartExport::WriteChartObj: the graphic frame of a chart, its part with the data as literals. */
+  private WriteChartObj(rPage: SdPage, pFS: Fragment, pObj: SdrObject, nId: number): string {
+    const nChart = ++this.mnChartIdMax;
+    this.openFragment(`ppt/charts/chart${nChart}.xml`, CHART_CONTENT_TYPE).data = ExportChartSpace(pObj.mpChart!, () => null);
+    const sRelId = pFS.addRelation(`${NS_REL}/chart`, `../charts/chart${nChart}.xml`);
+    const r = pObj.GetLogicRect(), emu = (n: number) => Math.round(n * 360);
+    const NS_CHART = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
+    return `<p:graphicFrame><p:nvGraphicFramePr>${WriteNonVisualDrawingProperties('p', pObj, nId, `Object ${nId - 1}`)}<p:cNvGraphicFramePr/>${rPage.GetPresObjKind(pObj) === PresObjKind.Chart ? '<p:nvPr><p:ph type="chart"/></p:nvPr>' : '<p:nvPr/>'}</p:nvGraphicFramePr>`
+      + `<p:xfrm><a:off x="${emu(r.Left())}" y="${emu(r.Top())}"/><a:ext cx="${emu(r.GetWidth())}" cy="${emu(r.GetHeight())}"/></p:xfrm>`
+      + `<a:graphic><a:graphicData uri="${NS_CHART}"><c:chart xmlns:c="${NS_CHART}" r:id="${sRelId}"/></a:graphicData></a:graphic></p:graphicFrame>`;
+  }
+
+  /** ShapeExport::WriteGroupShape: a group's objects, in the page's coordinates (chOff and chExt are off and ext). */
+  private WriteGroupShape(rPage: SdPage, pObj: SdrObject): string {
+    const sObjects = [...pObj.GetSubList()!].map((o) => this.WriteDrawingObject(rPage, o)).join('');
+    if (!sObjects) return '';
+    const nId = ++this.mnShapeIdMax;
+    const r = pObj.GetSnapRect(), emu = (n: number) => Math.round(n * 360);
+    const x = `x="${emu(r.Left())}" y="${emu(r.Top())}"/>`, c = `cx="${emu(r.GetWidth())}" cy="${emu(r.GetHeight())}"/>`;
+    return `<p:grpSp><p:nvGrpSpPr>${WriteNonVisualDrawingProperties('p', pObj, nId, `Group ${nId - 1}`)}<p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>`
+      + `<p:grpSpPr><a:xfrm><a:off ${x}<a:ext ${c}<a:chOff ${x}<a:chExt ${c}</a:xfrm></p:grpSpPr>${sObjects}</p:grpSp>`;
+  }
+
+  /** WriteTextBox for a table's cell: its paragraphs, with the character items of the cell (its design's, too). */
+  private WriteCellText(rPage: SdPage, pCell: Cell): string {
+    const aSet = pCell.GetItemSet() as Readonly<Record<string, unknown>>, sFill = pCell.GetItemSet().XATTR_FILLCOLOR;
+    // (an automatic colour is written as what it shows on the cell's fill)
+    const f = sFill ? [1, 3, 5].map((i) => parseInt(sFill.slice(i, i + 2), 16)) : null;
+    const sAuto = f && (f[0]! * 77 + f[1]! * 151 + f[2]! * 28) >> 8 <= 62 ? '#ffffff' : '#000000';
+    const aBase = Object.fromEntries(EDIT_CHAR_ITEMS.filter((k) => aSet[k] !== undefined).map((k) => [k, aSet[k]])) as EditCharItems;
+    aBase.EE_CHAR_FONTHEIGHT ??= 635;
+    aBase.EE_CHAR_WEIGHT ??= false;
+    aBase.EE_CHAR_ITALIC ??= false;
+    aBase.EE_CHAR_COLOR ??= sAuto;
+    return this.WriteParagraphs(rPage, pCell.GetOutlinerParaObject()?.GetParagraphs() ?? [{ aText: '', nDepth: -1 }], { EE_PARA_JUST: SvxAdjust.Left, ...pCell.GetMergedItemSet() }, aBase);
+  }
+
+  /** The paragraphs of a shape's or cell's text with the attributes of their own, over the object's items. */
+  private WriteParagraphs(rPage: SdPage, aParas: readonly OutlinerParagraph[], own: EditParaItems, aBase: Readonly<EditCharItems> = {}): string {
+    return aParas.map((p, i) => {
+      const items: Record<string, unknown> = {};
+      for (const k of EDIT_PARA_ITEMS) items[k] = p.maParaAttribs?.[k] ?? own[k];
+      const bNumber = p.nDepth >= 0 && p.bBulletState !== false;
+      return WriteParagraph({
+        aText: p.aText, nLevel: p.nDepth, bNumberingIsNumber: bNumber,
+        aNumbering: bNumber ? this.numberingOf(aParas, i, own.EE_PARA_NUMBULLET ?? SdStyleSheetPool.GetStandardNumRule()) : null,
+        ...this.paraItemsOf(items as EditParaItems, p.maParaAttribs, p.aText), bOwnAdjust: items.EE_PARA_JUST !== undefined,
+        aPortions: TextPortions(p).map(([s, e, r]) => ({ sText: p.aText.slice(s, e), ...(r.EE_FEATURE_FIELD ? this.fieldOf(rPage, r.EE_FEATURE_FIELD) : {}), aRun: this.runOf(aBase, r) })), aRun: this.runOf(aBase, {}),
+      }, false, true);
+    }).join('');
+  }
+
+  /** The context of the shapes of a page: their pictures and their text. */
+  private shapeExportContext(rPage: SdPage, pFS: Fragment): ShapeExportContext {
     const aStandard = this.mpPool.GetResolvedItems(this.mpPool.Find(SD_STANDARD_STYLESHEET_NAME, SfxStyleFamily.Para));
-    return WriteDrawingShape({
+    return {
       ns: 'p',
       bUprightFill: true,
       insets: (o) => SDR_TEXT_DIST_ITEMS.map((k) => o.GetMergedItemSet()[k] ?? aStandard[k] ?? 0) as unknown as TextInsets,
@@ -480,23 +547,9 @@ class PowerPointExport {
         if (!r) { r = { sPath: `media/image${this.maMedia.size + 1}.${m.aExt}`, aExt: m.aExt }; this.maMedia.set(m.aData, r); }
         return pFS.addRelation(`${NS_REL}/image`, `../${r.sPath}`);
       },
-      text: (o) => {
-        const own = o.GetMergedItemSet();
-        const aParas = o.GetOutlinerParaObject()?.GetParagraphs() ?? [];
-        // the attributes the text has of its own; its style's are what the reader takes for a shape
-        return aParas.map((p, i) => {
-          const items: Record<string, unknown> = {};
-          for (const k of EDIT_PARA_ITEMS) items[k] = p.maParaAttribs?.[k] ?? own[k];
-          const bNumber = p.nDepth >= 0 && p.bBulletState !== false;
-          return WriteParagraph({
-            aText: p.aText, nLevel: p.nDepth, bNumberingIsNumber: bNumber,
-            aNumbering: bNumber ? this.numberingOf(aParas, i, own.EE_PARA_NUMBULLET ?? SdStyleSheetPool.GetStandardNumRule()) : null,
-            ...this.paraItemsOf(items as EditParaItems, p.maParaAttribs, p.aText), bOwnAdjust: items.EE_PARA_JUST !== undefined,
-            aPortions: TextPortions(p).map(([s, e, r]) => ({ sText: p.aText.slice(s, e), ...(r.EE_FEATURE_FIELD ? this.fieldOf(rPage, r.EE_FEATURE_FIELD) : {}), aRun: this.runOf({}, r) })), aRun: {},
-          }, false, true);
-        }).join('');
-      },
-    }, pOut, nId, nId - 1);
+      // the attributes the text has of its own; its style's are what the reader takes for a shape
+      text: (o) => this.WriteParagraphs(rPage, o.GetOutlinerParaObject()?.GetParagraphs() ?? [], o.GetMergedItemSet()),
+    };
   }
 
   /**
@@ -526,7 +579,10 @@ class PowerPointExport {
   private WriteShape(rPage: SdPage, pObj: SdrObject, mePageType: PageType): string {
     const eKind = rPage.GetPresObjKind(pObj);
     const ePlaceholder = placeholderOf(eKind);
-    if (ePlaceholder === PlaceholderType.None) return eKind === PresObjKind.NONE && (mePageType === PageType.NORMAL || mePageType === PageType.MASTER) ? this.WriteDrawingObject(rPage, pObj) : '';
+    // the presentation objects without text: an empty one stays a placeholder
+    const sEmpty = pObj.IsEmptyPresObj() && mePageType === PageType.NORMAL ? { [PresObjKind.Graphic]: 'pic', [PresObjKind.Chart]: 'chart', [PresObjKind.Table]: 'tbl' }[eKind as number] : undefined;
+    if (sEmpty) return `<p:sp><p:nvSpPr><p:cNvPr id="${++this.mnShapeIdMax}" name="PlaceHolder ${this.mnShapeIdMax - 1}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="${sEmpty}"/></p:nvPr></p:nvSpPr><p:spPr>${WriteShapeTransformation(pObj.GetLogicRect())}</p:spPr></p:sp>`;
+    if (ePlaceholder === PlaceholderType.None) return !pObj.IsEmptyPresObj() && (mePageType === PageType.NORMAL || mePageType === PageType.MASTER || mePageType === PageType.NOTICE) ? this.WriteDrawingObject(rPage, pObj) : '';
     // MSO does not like subtitles on master slides
     if (ePlaceholder === PlaceholderType.Subtitle && mePageType === PageType.MASTER) return '';
     // the notes page's slide image (WritePageShape)
@@ -657,6 +713,7 @@ class PowerPointExport {
     const nThemeNum = this.mpDoc.GetMasterSdPageCount(PageKind.Standard) + 1;
     this.WriteTheme(nThemeNum, { ...this.themeOf(this.mpDoc.GetMasterSdPage(0, PageKind.Standard)!), aName: 'Office Theme' });
     pFS.addRelation(`${NS_REL}/theme`, `../theme/theme${nThemeNum}.xml`);
+    this.mpCurFS = pFS;
     const pNotesMaster = this.mpDoc.GetMasterSdPage(0, PageKind.Notes);
     pFS.data = `${HEAD}<p:notesMaster ${presentationNamespaces}><p:cSld>${pNotesMaster ? this.WriteShapeTree(pNotesMaster, PageType.NOTICE) : `<p:spTree>${MAIN_GROUP}</p:spTree>`}</p:cSld>`
       // color map - now it uses colors from hardcoded theme, once we eventually generate theme, this might need update
@@ -687,11 +744,12 @@ class PowerPointExport {
     return { sldId, pFS };
   }
 
-  /** ImplWriteNotes: a slide's notes, when they have text. */
+  /** ImplWriteNotes: a slide's notes, when they have text or drawing objects. */
   private ImplWriteNotes(nPageNum: number, pSlideFS: Fragment): void {
     const pNotes = this.mpDoc.GetSdPage(nPageNum, PageKind.Notes);
     if (!this.mbCreateNotes || !pNotes || !this.ContainsOtherShapeThanPlaceholders(pNotes)) return;
     const pFS = this.openFragment(`ppt/notesSlides/notesSlide${nPageNum + 1}.xml`, `${CT}notesSlide+xml`);
+    this.mpCurFS = pFS;
     pFS.data = `${HEAD}<p:notes ${presentationNamespaces}><p:cSld>${this.WriteShapeTree(pNotes, PageType.NOTICE)}</p:cSld></p:notes>`;
     // add implicit relation to slide
     pFS.addRelation(`${NS_REL}/slide`, `../slides/slide${nPageNum + 1}.xml`);

@@ -103,7 +103,7 @@ const MODULES: Module[] = [
     // ImpressWindowState.xcu's visible docked toolbars of Normal view (standard, presentation,
     // drawing, line and filling, text formatting), the colour bar, the quick access toolbox
     // and the master view's bar.
-    toolbars: ['standardbar', 'commontaskbar', 'masterviewtoolbar', 'toolbar', 'drawingobjectbar', 'textobjectbar', 'outlinetoolbar', 'colorbar', 'notebookbarshortcuts'],
+    toolbars: ['standardbar', 'commontaskbar', 'masterviewtoolbar', 'toolbar', 'drawingobjectbar', 'textobjectbar', 'tableobjectbar', 'outlinetoolbar', 'colorbar', 'notebookbarshortcuts'],
     out: 'src/presentation/generated/upstream-ui.json',
   },
 ];

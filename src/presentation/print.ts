@@ -9,6 +9,7 @@ import { PageKind } from '@lo/sd/inc/pres.ts';
 import type { SdPage } from '@lo/sd/source/core/sdpage.ts';
 import { t } from '@shell/i18n.ts';
 import type { Controller } from './controller.ts';
+import { IterTextObjects } from './objectpath.ts';
 import { paintSlide, rectAttr } from './render.ts';
 import { BrowserBlob } from '@lo/vcl/source/graphic/Manager.ts';
 import type { SdrGraphic } from '@lo/svx/source/svdraw/svdobj.ts';
@@ -32,7 +33,7 @@ async function GraphicURLs(c: Controller): Promise<Map<SdrGraphic, string>> {
   const pages: SdPage[] = [];
   for (const eKind of new Set([PageKind.Standard, c.pageKind()])) for (let i = 0; i < rDoc.GetSdPageCount(eKind); i++) pages.push(rDoc.GetSdPage(i, eKind)!);
   for (const p of [...pages, ...new Set(pages.map((x) => x.TRG_GetMasterPage()))]) {
-    for (const g of [p.getSdrPageProperties().GetItemSet().XATTR_FILLBITMAP, ...[...p].flatMap((o) => [o.mpGraphic, o.mpShape?.m_aFillBitmap?.aGraphic, rectAttr(rDoc, p, o)?.m_aFillBitmap?.aGraphic])]) {
+    for (const g of [p.getSdrPageProperties().GetItemSet().XATTR_FILLBITMAP, ...[...IterTextObjects(p)].flatMap((o) => [o.mpGraphic, o.mpShape?.m_aFillBitmap?.aGraphic, rectAttr(rDoc, p, o)?.m_aFillBitmap?.aGraphic])]) {
       if (!g || urls.has(g)) continue;
       try {
         const blob = await BrowserBlob(g.maData, g.maMimeType);

@@ -4,6 +4,7 @@
 // @upstream svx/source/svdraw/svdedtv1.cxx reduced
 // @upstream svx/source/svdraw/svdedtv2.cxx reduced
 // @upstream svx/source/svdraw/svdhdl.cxx reduced
+// @upstream svx/source/svdraw/svdpagv.cxx reduced
 // SdrEditView with the share of SdrMarkView it needs, for an application whose model records undo
 // between BegUndo and EndUndo (Impress's SdDrawDocument): the marked objects of the shown page
 // (MarkObj, UnmarkAll, MarkAllObj, CheckMarked), the hit test (PickObj), the handles of the marked
@@ -11,13 +12,16 @@
 // edits of the marked objects, each one undo action: DeleteMarked, MoveMarkedObj, SetMarkedObjRect
 // (ResizeMarkedObj), the order (PutMarkedToTop, MovMarkedToTop, MovMarkedToBtm, PutMarkedToBtm),
 // the mirroring of shapes (MirrorMarkedObjHorizontal and Vertical) and attributes
-// (SetAttrToMarked), and inserting (InsertObjectAtView). Reduced: there are no page views, mark
-// views per page, groups, glue points, point editing, snapping or drag objects (the rotation, slant and
+// (SetAttrToMarked), inserting (InsertObjectAtView, ReplaceObjectAtView), and groups: GroupMarked,
+// UnGroupMarked, and entering a group (SdrPageView's current group), whose objects are then the
+// ones marked, picked and edited. Reduced: there are no page views, mark
+// views per page, glue points, point editing, snapping or drag objects (the rotation, slant and
 // the drag of a turned object's handles are in svddrgmt.ts, alignment in svdedtv2.ts);
 // the hit test uses the objects' turned rectangles (a line its distance to the line).
 import { Point, Rectangle } from '../../../tools/source/generic/gen.ts';
-import { SdrObjKind, type SdrObject, type SdrPage } from './svdobj.ts';
-import { TurnedCorners, UnturnPoint } from './svdtrans.ts';
+import { SdrObjKind, type SdrObjList, type SdrObject, type SdrPage } from './svdobj.ts';
+import { SdrObjGroup } from './svdogrp.ts';
+import { ImpMirror, IsRotatable, NbcMirror, TurnedCorners, UnturnPoint } from './svdtrans.ts';
 import * as S from '../../../include/svx/strings.ts';
 
 /** What the view needs from the model: undo brackets and change notification (SdrModel). */
@@ -35,6 +39,9 @@ export interface SdrHdl { eKind: SdrHdlKind; aPos: Point }
 /** SdrObject::TakeObjNameSingul */
 export function TakeObjNameSingul(pObj: SdrObject): string {
   if (pObj.mpGraphic) return S.STR_ObjNameSingulGRAF;
+  if (pObj.IsGroupObject()) return S.STR_ObjNameSingulGRUP;
+  if (pObj.GetObjIdentifier() === SdrObjKind.Table) return S.STR_ObjNameSingulTable;
+  if (pObj.mpChart) return S.STR_ObjNameSingulCHART;
   if (pObj.GetObjIdentifier() === SdrObjKind.Line) return S.STR_ObjNameSingulLINE;
   if (pObj.mpShape) return S.STR_ObjNameSingulCUSTOMSHAPE;
   return S.STR_ObjNameSingulTEXT;
@@ -69,6 +76,101 @@ export class SdrEditView {
   /** The shown page (SdrPageView's page). */
   GetPage(): SdrPage | null { return this.mfnPage(); }
 
+  // --- the current group (SdrPageView's EnterGroup, LeaveOneGroup) ---
+
+  /** The entered groups, each by its place in the list around it (undo replaces the objects). */
+  private maGroupPath: number[] = [];
+  /** The entered groups, the innermost last. */
+  GetGroups(): SdrObject[] {
+    const out: SdrObject[] = [];
+    let pList: SdrObjList | null = this.GetPage();
+    for (const n of this.maGroupPath) {
+      const p: SdrObject | null = pList?.GetObj(n) ?? null;
+      pList = p?.GetSubList() ?? null;
+      if (!p || !pList) { this.maGroupPath = this.maGroupPath.slice(0, out.length); break; }
+      out.push(p);
+    }
+    return out;
+  }
+  GetCurrentGroup(): SdrObject | null { return this.GetGroups().at(-1) ?? null; }
+  /** The list whose objects are edited: the entered group's, else the page. */
+  GetObjList(): SdrObjList | null { return this.GetCurrentGroup()?.GetSubList() ?? this.GetPage(); }
+  IsGroupEntered(): boolean { return !!this.GetCurrentGroup(); }
+  /** EnterMarkedGroup: the marked group is entered, its frontmost object marked. */
+  EnterMarkedGroup(): boolean {
+    const pObj = this.GetMarkedObj(), pList = pObj?.GetSubList();
+    if (!pObj || !pList) return false;
+    const pFrom = this.GetObjList()!;
+    this.maGroupPath = [...this.maGroupPath, pFrom.GetOrdNum(pObj)];
+    this.maMarkList = [];
+    const pFirst = pList.GetObj(pList.GetObjCount() - 1);
+    if (pFirst) this.MarkObj(pFirst);
+    return true;
+  }
+  /** LeaveOneGroup: the group left is marked. */
+  LeaveOneGroup(): void {
+    const pGroup = this.GetCurrentGroup();
+    if (!pGroup) return;
+    this.maGroupPath = this.maGroupPath.slice(0, -1);
+    this.MarkObj(pGroup);
+  }
+  LeaveAllGroup(): void { this.maGroupPath = []; }
+
+  IsGroupPossible(): boolean { return this.maMarkList.length >= 2; }
+  IsUnGroupPossible(): boolean { return this.maMarkList.some((o) => o.IsGroupObject()); }
+
+  /** GroupMarked: the marked objects as a group, at the place of the frontmost of them. */
+  GroupMarked(): void {
+    const pCurrentLst = this.GetObjList();
+    if (!pCurrentLst || !this.maMarkList.length) return;
+    this.SortMarkedObjects();
+    this.mrModel.BegUndo(this.ImpGetDescriptionString(S.STR_EditGroup));
+    const aObjs = [...this.maMarkList];
+    let nInsPos = pCurrentLst.GetOrdNum(aObjs.at(-1)!) + 1;
+    for (const o of [...aObjs].reverse()) { pCurrentLst.RemoveObject(pCurrentLst.GetOrdNum(o)); nInsPos--; }
+    const pGrp = new SdrObjGroup(aObjs);
+    pCurrentLst.InsertObject(pGrp, nInsPos);
+    this.mrModel.SetChanged();
+    this.mrModel.EndUndo();
+    this.MarkObj(pGrp);
+  }
+
+  /** UnGroupMarked: the objects of the marked groups in their groups' places, marked. */
+  UnGroupMarked(): void {
+    const pLst = this.GetObjList();
+    const aGroups = this.maMarkList.filter((o) => o.IsGroupObject());
+    if (!pLst || !aGroups.length) return;
+    this.mrModel.BegUndo(this.ImpGetDescriptionString(S.STR_EditUngroup));
+    const aNewMark: SdrObject[] = this.maMarkList.filter((o) => !o.IsGroupObject());
+    for (const pGrp of [...aGroups].reverse()) {
+      const nObj = pLst.GetOrdNum(pGrp);
+      pLst.RemoveObject(nObj);
+      const aSub = [...pGrp.GetSubList()!];
+      pGrp.GetSubList()!.ClearSdrObjList();
+      aSub.forEach((o, i) => pLst.InsertObject(o, nObj + i));
+      aNewMark.push(...aSub);
+    }
+    this.mrModel.SetChanged();
+    this.mrModel.EndUndo();
+    this.maMarkList = aNewMark;
+    this.SortMarkedObjects();
+  }
+
+  /** ReplaceObjectAtView: an object in another's place, marked. */
+  ReplaceObjectAtView(pOldObj: SdrObject, pNewObj: SdrObject, rComment: string, fnReplaced?: () => void): void {
+    const pLst = this.GetPage();
+    const n = pLst?.GetOrdNum(pOldObj) ?? -1;
+    if (!pLst || n < 0) return;
+    this.LeaveAllGroup();
+    this.mrModel.BegUndo(rComment);
+    pLst.RemoveObject(n);
+    pLst.InsertObject(pNewObj, n);
+    fnReplaced?.();
+    this.mrModel.SetChanged();
+    this.mrModel.EndUndo();
+    this.MarkObj(pNewObj);
+  }
+
   // --- marking (SdrMarkView) ---
 
   GetMarkedObjectList(): readonly SdrObject[] { return this.maMarkList; }
@@ -85,11 +187,11 @@ export class SdrEditView {
   UnmarkAll(): void { this.maMarkList = []; }
   IsObjMarked(pObj: SdrObject): boolean { return this.maMarkList.includes(pObj); }
   /** Marks every object of the page that can be marked. */
-  MarkAllObj(fnMarkable: (pObj: SdrObject) => boolean = () => true): void { this.maMarkList = [...(this.GetPage() ?? [])].filter((o) => o.IsVisible() && fnMarkable(o)); }
+  MarkAllObj(fnMarkable: (pObj: SdrObject) => boolean = () => true): void { this.maMarkList = [...(this.GetObjList() ?? [])].filter((o) => o.IsVisible() && fnMarkable(o)); }
   /** Marks the objects inside a rectangle (MarkObj with a rectangle: those whose snap rectangle it contains). */
   MarkObjInRect(rRect: Rectangle, bAdd: boolean, fnMarkable: (pObj: SdrObject) => boolean = () => true): void {
     if (!bAdd) this.maMarkList = [];
-    for (const o of this.GetPage() ?? []) {
+    for (const o of this.GetObjList() ?? []) {
       const r = o.GetSnapRect();
       if (o.IsVisible() && fnMarkable(o) && r.Left() >= rRect.Left() && r.Top() >= rRect.Top() && r.Right() <= rRect.Right() && r.Bottom() <= rRect.Bottom() && !this.maMarkList.includes(o)) this.maMarkList.push(o);
     }
@@ -97,12 +199,12 @@ export class SdrEditView {
   }
   /** Drops the marks of objects no longer on the page (after undo or a page switch). */
   CheckMarked(): void {
-    const pPage = this.GetPage();
+    const pPage = this.GetObjList();
     this.maMarkList = pPage ? this.maMarkList.filter((o) => pPage.GetOrdNum(o) >= 0) : [];
   }
   /** The mark list in the objects' order (SdrMarkList::ForceSort). */
   private SortMarkedObjects(): void {
-    const pPage = this.GetPage();
+    const pPage = this.GetObjList();
     if (pPage) this.maMarkList.sort((a, b) => pPage.GetOrdNum(a) - pPage.GetOrdNum(b));
   }
   /** The union of the marked objects' snap rectangles. */
@@ -126,7 +228,7 @@ export class SdrEditView {
    * the model), which a line is hit within. fnPickable filters the objects (sd's layers).
    */
   PickObj(rPnt: Point, nTol: number, fnPickable: (pObj: SdrObject) => boolean = () => true): SdrObject | null {
-    const objs = [...(this.GetPage() ?? [])];
+    const objs = [...(this.GetObjList() ?? [])];
     for (let i = objs.length - 1; i >= 0; i--) {
       const o = objs[i]!;
       if (!o.IsVisible() || !fnPickable(o)) continue;
@@ -187,7 +289,7 @@ export class SdrEditView {
 
   /** InsertObjectAtView: the object onto the page (in front), marked alone. */
   InsertObjectAtView(pObj: SdrObject, rComment = S.STR_ExchangePaste): void {
-    const pPage = this.GetPage();
+    const pPage = this.GetObjList();
     if (!pPage) return;
     this.mrModel.BegUndo(rComment);
     pPage.InsertObject(pObj);
@@ -198,7 +300,7 @@ export class SdrEditView {
 
   /** DeleteMarked: the marked objects removed from the page. */
   DeleteMarked(): void {
-    const pPage = this.GetPage();
+    const pPage = this.GetObjList();
     if (!pPage || !this.maMarkList.length) return;
     this.mrModel.BegUndo(this.ImpGetDescriptionString(S.STR_EditDelete));
     for (const o of [...this.maMarkList].reverse()) {
@@ -206,6 +308,12 @@ export class SdrEditView {
       if (n >= 0) pPage.RemoveObject(n);
     }
     this.maMarkList = [];
+    // a group left without objects goes too
+    for (let pGrp = this.GetCurrentGroup(); pGrp && !pGrp.GetSubList()!.GetObjCount(); pGrp = this.GetCurrentGroup()) {
+      this.maGroupPath = this.maGroupPath.slice(0, -1);
+      const pLst = this.GetObjList()!;
+      pLst.RemoveObject(pLst.GetOrdNum(pGrp));
+    }
     this.mrModel.SetChanged();
     this.mrModel.EndUndo();
   }
@@ -255,26 +363,20 @@ export class SdrEditView {
     this.mrModel.EndUndo();
   }
 
-  /** MirrorMarkedObjHorizontal and Vertical: the marked shapes flipped (around their own centres). */
+  /** MirrorMarkedObjHorizontal and Vertical: the marked shapes flipped (around their own centres), a group with its objects. */
   MirrorMarkedObj(bHorizontal: boolean): void {
-    const aShapes = this.maMarkList.filter((o) => o.mpShape);
-    if (!aShapes.length) return;
+    if (!this.IsMirrorAllowed()) return;
     this.mrModel.BegUndo(this.ImpGetDescriptionString(bHorizontal ? S.STR_EditMirrorHori : S.STR_EditMirrorVert));
     const aAll = this.GetMarkedObjRect()!;
-    for (const o of aShapes) {
-      const s = o.mpShape!;
-      o.mpShape = bHorizontal ? { ...s, m_bFlipH: !s.m_bFlipH, ...(s.m_nRotate ? { m_nRotate: (360 - s.m_nRotate) % 360 } : {}), ...(s.m_nShear ? { m_nShear: -s.m_nShear } : {}) } : { ...s, m_bFlipV: !s.m_bFlipV, ...(s.m_nRotate ? { m_nRotate: (360 - s.m_nRotate) % 360 } : {}), ...(s.m_nShear ? { m_nShear: -s.m_nShear } : {}) };
+    for (const o of this.maMarkList) {
       // several objects are mirrored around the centre of their union
-      if (this.maMarkList.length > 1) {
-        const r = o.GetSnapRect();
-        if (bHorizontal) o.NbcMove(aAll.Left() + aAll.Right() - r.Left() - r.Right(), 0);
-        else o.NbcMove(0, aAll.Top() + aAll.Bottom() - r.Top() - r.Bottom());
-      }
+      if (this.maMarkList.length > 1 || o.GetSubList()) NbcMirror(o, aAll, bHorizontal);
+      else ImpMirror(o, bHorizontal);
     }
     this.mrModel.SetChanged();
     this.mrModel.EndUndo();
   }
-  IsMirrorAllowed(): boolean { return this.maMarkList.length > 0 && this.maMarkList.every((o) => !!o.mpShape); }
+  IsMirrorAllowed(): boolean { return this.maMarkList.length > 0 && this.maMarkList.every((o) => (o.GetSubList() ? IsRotatable(o) : !!o.mpShape)); }
 
   /** SetAttrToMarked: a change of the marked objects (fnChange replaces what it changes), one undo action. */
   SetAttrToMarked(fnChange: (pObj: SdrObject) => void, rStr = S.STR_EditSetAttributes): void {
@@ -289,12 +391,12 @@ export class SdrEditView {
 
   /** The marked objects' places in the order. */
   private MarkedOrdNums(): number[] {
-    const pPage = this.GetPage();
+    const pPage = this.GetObjList();
     return pPage ? this.maMarkList.map((o) => pPage.GetOrdNum(o)).filter((n) => n >= 0).sort((a, b) => a - b) : [];
   }
   /** Whether a marked object can go further to the front, or back. */
   IsToTopPossible(): boolean {
-    const n = this.MarkedOrdNums(), nCount = this.GetPage()?.GetObjCount() ?? 0;
+    const n = this.MarkedOrdNums(), nCount = this.GetObjList()?.GetObjCount() ?? 0;
     return n.some((k, i) => k !== nCount - n.length + i);
   }
   IsToBtmPossible(): boolean { return this.MarkedOrdNums().some((k, i) => k !== i); }
@@ -320,7 +422,7 @@ export class SdrEditView {
     });
   }
   private Reorder(rStr: string, f: (rest: SdrObject[], marked: SdrObject[], all: SdrObject[]) => SdrObject[]): void {
-    const pPage = this.GetPage();
+    const pPage = this.GetObjList();
     if (!pPage || !this.maMarkList.length) return;
     const all = [...pPage];
     const aNew = f(all.filter((o) => !this.IsObjMarked(o)), all.filter((o) => this.IsObjMarked(o)), all);

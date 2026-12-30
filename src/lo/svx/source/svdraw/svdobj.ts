@@ -242,6 +242,11 @@ export class SdrObject {
   /** A copy: the user data is cloned, the graphic's bytes and the shape's attributes are shared (they are replaced, not changed). */
   CloneSdrObject(): SdrObject {
     const p = new SdrObject(this.meKind, this.maLogicRect);
+    this.CopyMembersTo(p);
+    return p;
+  }
+  /** What every kind of object copies (SdrObject's copy constructor). */
+  protected CopyMembersTo(p: SdrObject): void {
     p.maName = this.maName;
     p.maTitle = this.maTitle;
     p.maDescription = this.maDescription;
@@ -261,8 +266,11 @@ export class SdrObject {
     p.mbEmptyPresObj = this.mbEmptyPresObj;
     p.mbNotVisibleAsMaster = this.mbNotVisibleAsMaster;
     p.mpUserCall = this.mpUserCall;
-    return p;
   }
+
+  /** The objects of a group object (SdrObjGroup), null for others. */
+  GetSubList(): SdrObjList | null { return null; }
+  IsGroupObject(): boolean { return this.GetSubList() !== null; }
 }
 
 /** css::drawing::FillStyle */
@@ -299,11 +307,9 @@ export class SdrPageProperties {
   HasFill(): boolean { return !!this.maItemSet.XATTR_FILLSTYLE && this.maItemSet.XATTR_FILLSTYLE !== FillStyle.NONE; }
 }
 
-/** SdrPage: the objects of a page (a sheet in Calc), the first at the back, and its own attributes. */
-export class SdrPage {
+/** SdrObjList: the objects of a page or of a group, the first at the back. */
+export class SdrObjList {
   private maList: SdrObject[] = [];
-  private mpSdrPageProperties = new SdrPageProperties();
-  getSdrPageProperties(): SdrPageProperties { return this.mpSdrPageProperties; }
   GetObjCount(): number { return this.maList.length; }
   GetObj(nNum: number): SdrObject | null { return this.maList[nNum] ?? null; }
   [Symbol.iterator](): Iterator<SdrObject> { return this.maList[Symbol.iterator](); }
@@ -322,4 +328,10 @@ export class SdrPage {
   GetObjects(): readonly SdrObject[] { return this.maList; }
   SetObjects(a: readonly SdrObject[]): void { this.maList = [...a]; }
   ClearSdrObjList(): void { this.maList = []; }
+}
+
+/** SdrPage: the objects of a page (a sheet in Calc) and its own attributes. */
+export class SdrPage extends SdrObjList {
+  private mpSdrPageProperties = new SdrPageProperties();
+  getSdrPageProperties(): SdrPageProperties { return this.mpSdrPageProperties; }
 }

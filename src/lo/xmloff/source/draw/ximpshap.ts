@@ -11,12 +11,15 @@
 // and the polygon and path contexts, with SdXMLShapeContext's transformation, name, title,
 // description, protection and visibility. Reduced: the shape is read into the port's SdrObject
 // (geometry, the line, fill and shadow of sdpropls.ts, flips, rotation and slant, a graphic's crop,
-// the text as plain paragraphs); groups, connectors and text formatting are left out and reported.
+// the text as plain paragraphs); connectors and text formatting are left out and reported. Tables
+// (SdXMLTableShapeContext, in XMLTableImport.ts) and groups (SdXMLGroupShapeContext, ximpgrp.cxx)
+// are read for an application that has them.
 import { child, childElements, type XmlElement } from '../core/xmlparse.ts';
 import { convertMeasureToMm100, MIME_BY_EXT, Base64ToBytes } from '../core/xmluconv.ts';
 import { ImportEnhancedGeometry } from './ximpcustomshape.ts';
 import { GetCustomShapeContent } from '../../../svx/source/customshapes/EnhancedCustomShapeGeometry.ts';
 import { Rectangle } from '../../../tools/source/generic/gen.ts';
+import { SdrObjGroup } from '../../../svx/source/svdraw/svdogrp.ts';
 import { SdrObject, SdrObjKind } from '../../../svx/source/svdraw/svdobj.ts';
 import type { SdrShape } from '../../../sw/inc/frmfmt.ts';
 import { EnhancedCustomShapeSegmentCommand as C, type B2DPolygon, type CustomShapeGeometry, type EnhancedCustomShapeParameterPair } from '../../../svx/source/customshapes/EnhancedCustomShape2d.ts';
@@ -102,6 +105,10 @@ export interface XMLShapeImportContext {
   bObjectAttributes?: boolean;
   /** A named style of office:styles ("draw:gradient" …) by its draw:name. */
   named: (sElement: string, sName: string | undefined) => XmlElement | undefined;
+  /** draw:frame with table:table: the table object, for an application that has tables; otherwise it is lost. */
+  table?: (pTable: XmlElement, pFrame: XmlElement, aRect: Rectangle) => SdrObject | null;
+  /** A shape of a group (draw:g), for an application that has groups; otherwise groups are lost. */
+  groupChild?: (pChild: XmlElement) => SdrObject | null;
 }
 
 /** Rotation, line, fill and shadow of a text frame or graphic (a style without them has none). */
@@ -142,6 +149,7 @@ export function ApplyTransform(el: XmlElement, r: { x: number; y: number; w: num
   return g;
 }
 
+const IsTurned = (tr: { nRotate: number; nShear: number }): boolean => !!tr.nRotate || Math.abs(tr.nShear) >= 0.5;
 const rectOf = (r: { x: number; y: number; w: number; h: number }) => new Rectangle(r.x, r.y, r.x + Math.max(1, r.w) - 1, r.y + Math.max(1, r.h) - 1);
 
 /** The shape contexts of xmloff (SdXML…ShapeContext) for one drawing element, null for those not ported. */
@@ -158,15 +166,24 @@ export function ImportShape(rCxt: XMLShapeImportContext, el: XmlElement): SdrObj
       const kids = childElements(el);
       const pObject = kids.find((k) => k.name === 'draw:object');
       if (pObject) {
-        ApplyTransform(el, r);
+        const tr = ApplyTransform(el, r);
         const p = rCxt.object?.(pObject, rectOf(r)) ?? null;
         if (!p) { lost.add('Embedded objects'); return null; }
+        if (IsTurned(tr)) lost.add('Rotated charts (shown unrotated)');
         pObj = p;
         break;
       }
       if (kids.some((k) => k.name === 'draw:object-ole')) { lost.add('Embedded objects'); return null; }
       if (kids.some((k) => k.name === 'draw:plugin')) { lost.add('Media'); return null; }
-      if (kids.some((k) => k.name === 'table:table')) { lost.add('Tables'); return null; }
+      const pTable = kids.find((k) => k.name === 'table:table');
+      if (pTable) {
+        if (!rCxt.table) { lost.add('Tables'); return null; }
+        if (IsTurned(ApplyTransform(el, r))) lost.add('Rotated tables (shown unrotated)');
+        const p = rCxt.table(pTable, el, rectOf(r));
+        if (!p) return null;
+        pObj = p;
+        break;
+      }
       const box = kids.find((k) => k.name === 'draw:text-box');
       if (box && !kids.some((k) => k.name === 'draw:image')) {
         if (!rCxt.bTextFrames) { lost.add('Text boxes'); return null; }
@@ -269,7 +286,14 @@ export function ImportShape(rCxt: XMLShapeImportContext, el: XmlElement): SdrObj
       break;
     }
     case 'draw:control': lost.add('Form controls'); return null;
-    case 'draw:g': lost.add('Grouped shapes'); return null;
+    case 'draw:g': {
+      // SdXMLGroupShapeContext: a group of the shapes in it
+      if (!rCxt.groupChild) { lost.add('Grouped shapes'); return null; }
+      const aChildren = childElements(el).filter((k) => !/^(svg:(title|desc)|office:event-listeners|draw:glue-point)$/.test(k.name)).map((k) => rCxt.groupChild!(k)).filter((o) => !!o);
+      if (!aChildren.length) return null;
+      pObj = new SdrObjGroup(aChildren);
+      break;
+    }
     case 'draw:connector': lost.add('Connectors'); return null;
     case 'draw:measure': lost.add('Dimension lines'); return null;
     default: lost.add('Drawing objects'); return null;

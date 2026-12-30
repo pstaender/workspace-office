@@ -6,7 +6,8 @@
 // draw:text-box), a line (ImpExportLineShape) and every other shape as draw:custom-shape with its
 // enhanced geometry (ImpExportCustomShape), with the automatic graphic style of its fill, line,
 // text anchor, transparency and protection, its name, title and description. An embedded object
-// (draw:object) is written by the application. Reduced as the import (ximpshap.ts) is.
+// (draw:object) and a table (table:table) are written by the application, a group (ImpExportGroupShape)
+// for one that has groups. Reduced as the import (ximpshap.ts) is.
 import { escapeXml } from '../core/xmlparse.ts';
 import { BytesToBase64, convertMm100ToMeasure } from '../core/xmluconv.ts';
 import { ExportEnhancedGeometry } from './ximpcustomshape.ts';
@@ -32,6 +33,10 @@ export interface XMLShapeExportContext {
   named: NamedStyleExport;
   /** The package path a fill image is written to, or null to embed it (flat XML). */
   fillImage: (g: SdrGraphic) => string | null;
+  /** A table object's table:table element; '' for another object. */
+  table?: (pObj: SdrObject) => string;
+  /** The shapes of a group, written. */
+  groupChild?: (pObj: SdrObject) => string;
 }
 
 /** ImpExportNewTrans: the size with the position, or for a turned or slanted object its draw:transform. */
@@ -57,6 +62,12 @@ export function ExportShape(rCxt: XMLShapeExportContext, pObj: SdrObject, aSnap:
   if (pObj.GetName()) sAttrs += ` draw:name="${escapeXml(pObj.GetName())}"`;
   if (!pObj.IsVisible()) sAttrs += ' draw:display="none"';
   const titleDesc = (pObj.GetTitle() ? `<svg:title>${escapeXml(pObj.GetTitle())}</svg:title>` : '') + (pObj.GetDescription() ? `<svg:desc>${escapeXml(pObj.GetDescription())}</svg:desc>` : '');
+  const pSubList = pObj.GetSubList();
+  if (pSubList && rCxt.groupChild) {
+    // ImpExportGroupShape (a group has no layer attribute)
+    const style = rCxt.graphicStyle(props.join(' '));
+    return `<draw:g draw:style-name="${style}"${sAttrs.replace(/ draw:layer="[^"]*"/, '')}>${titleDesc}${[...pSubList].map(rCxt.groupChild).join('')}</draw:g>`;
+  }
   const text = (rCxt.text ?? PlainText)(pObj);
   const nRotate = pObj.GetRotateAngle(), nShear = pObj.GetShearAngle();
   // the unturned rectangle around the snap rectangle's centre
@@ -64,7 +75,7 @@ export function ExportShape(rCxt: XMLShapeExportContext, pObj: SdrObject, aSnap:
   const sFramePos = ExportTransformation(nRotate || nShear ? new Rectangle(r.Left() + cs.X() - c.X(), r.Top() + cs.Y() - c.Y(), r.Right() + cs.X() - c.X(), r.Bottom() + cs.Y() - c.Y()) : aSnap, nShear, nRotate);
   const attrProps = (sh: ShapeAttr) => ExportGraphicProperties(sh, rCxt.named, (g) => FillImageXml(rCxt.fillImage(g), g));
   const it = pObj.GetMergedItemSet();
-  const sObject = rCxt.object?.(pObj) ?? '';
+  const sObject = rCxt.object?.(pObj) || rCxt.table?.(pObj) || '';
   if (sObject) {
     const style = rCxt.graphicStyle(props.join(' '));
     return `<draw:frame draw:style-name="${style}"${sAttrs}${sFramePos}>${sObject}${titleDesc}</draw:frame>`;

@@ -9,6 +9,8 @@ import { readGraphic, setSlideBackground, slideBackground } from '../background.
 import type { Controller } from '../controller.ts';
 import { MasterDialog } from './MasterDialogs.tsx';
 import { ObjectDialog } from './ObjectDialogs.tsx';
+import { TableDialog } from './TableDialogs.tsx';
+import { ChartDialog } from './ChartDialog.tsx';
 import { Actions, Field, Modal, ShellDialogs } from '@shell/ui/Dialogs.tsx';
 import { SdResId } from '@lo/sd/source/ui/app/sdmod.ts';
 import { STR_DESC_RENAMESLIDE, STR_GOTO_SLIDE_DLG_TITLE, STR_TITLE_RENAMESLIDE, STR_WARN_PAGE_EXISTS } from '@lo/sd/inc/strings.ts';
@@ -145,6 +147,8 @@ export function Dialogs({ c }: { c: Controller }) {
     case 'numbullet': return <NumBullet c={c} />;
     case 'hyperlink': return <Hyperlink c={c} />;
     case 'find': return null;
+    case 'inserttable': case 'insertrows': case 'insertcolumns': case 'splitcell': case 'tableproperties': case 'tabledesign': return <TableDialog c={c} />;
+    case 'chart': return <ChartDialog c={c} />;
     default: return <ShellDialogs c={c} />;
   }
 }

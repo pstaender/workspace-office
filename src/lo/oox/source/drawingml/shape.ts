@@ -8,12 +8,14 @@
 // shapepropertiescontext.ts, flips, rotation and the text as plain paragraphs) and connectors (cxnSp, as lines),
 // with their name, description and hidden state, made into the port's SdrObject directly
 // (Shape::createAndInsert without the oox shape model). A graphic frame is the application's
-// (charts in Calc). Groups, linked pictures, picture effects and text formatting are left out and
-// reported; a picture's crop, rotation and frame too, for an application that does not show them.
+// (charts in Calc), as are the objects of a group (without them a group is reported). Linked pictures,
+// picture effects and text formatting are left out and reported; a picture's crop, rotation and
+// frame too, for an application that does not show them.
 import { childElements, type XmlElement } from '../../../xmloff/source/core/xmlparse.ts';
 import { BlipTransparency, HasShapeAttr, ImportBlip, ImportShapeProperties, RectOf, type ShapePropertiesImport } from './shapepropertiescontext.ts';
 import { GraphicLogicSize } from '../../../drawinglayer/source/attribute/sdrfillgraphicattribute.ts';
 import { ImportCustGeom } from './customshapegeometry.ts';
+import { ImportGroupShape } from './shapegroupcontext.ts';
 import { GetCustomShapeContent } from '../../../svx/source/customshapes/EnhancedCustomShapeGeometry.ts';
 import { Rectangle } from '../../../tools/source/generic/gen.ts';
 import { SdrObject, SdrObjKind, type SdrTextItems } from '../../../svx/source/svdraw/svdobj.ts';
@@ -28,6 +30,8 @@ export interface ShapeImportContext extends ShapePropertiesImport {
   bObjectAttributes?: boolean;
   /** A graphic frame (graphicFrame) made into an object, or null when it is not supported (then lost). */
   graphicFrame?: (e: XmlElement, aRect: Rectangle) => SdrObject | null;
+  /** An object of a group, its a:xfrm on the page (shapegroupcontext.ts); without it groups are lost. */
+  groupChild?: (e: XmlElement) => SdrObject | null;
 }
 
 const ln = (e: XmlElement) => e.name.replace(/^.*:/, '');
@@ -87,6 +91,7 @@ export function ImportShape(rCxt: ShapeImportContext, el: XmlElement, aAnchorRec
     e = inner;
   }
   const kind = ln(e);
+  if (kind === 'grpSp' && rCxt.groupChild) return ImportGroupShape(rCxt.groupChild, e, lost);
   if (kind === 'grpSp') { lost.add('Grouped shapes'); return null; }
   const aRect = aAnchorRect ?? XfrmRect(e);
   if (!aRect) return null;

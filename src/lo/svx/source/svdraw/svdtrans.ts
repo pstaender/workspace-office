@@ -71,8 +71,22 @@ export function UnturnPoint(p: Point, pObj: SdrObject): Point {
   return k ? new Point(Math.round(q.X() + k * (q.Y() - c.Y())), q.Y()) : q;
 }
 
+/** SdrObjTransformInfoRec::bRotateFreeAllowed: shapes, texts and graphics turn, groups of them (tables and charts do not). */
+export const IsRotatable = (pObj: SdrObject): boolean => { const l = pObj.GetSubList(); return l ? l.GetObjCount() > 0 && [...l].every(IsRotatable) : !!pObj.mpShape || !!pObj.mpGraphic || pObj.IsTextObj(); };
+/** SdrObjTransformInfoRec::bShearAllowed: shapes slant, and groups of them. */
+export const IsShearable = (pObj: SdrObject): boolean => { const l = pObj.GetSubList(); return l ? l.GetObjCount() > 0 && [...l].every(IsShearable) : !!pObj.mpShape; };
+
 /** Applies a map of the page (a rotation, slant or scale) to an object: TRSetBaseGeometry of the product. */
 export function TransformObj(pObj: SdrObject, m: HomMatrix): void {
+  // SdrObjGroup::NbcRotate and NbcShear: each of the group's objects about the same point
+  const pSub = pObj.GetSubList();
+  if (pSub) { for (const o of pSub) TransformObj(o, m); return; }
+  if (!IsRotatable(pObj)) {
+    // a table or chart goes to its new place upright
+    const c = pObj.GetSnapRect().Center();
+    pObj.NbcMove(Math.round(m.a * c.X() + m.c * c.Y() + m.e) - c.X(), Math.round(m.b * c.X() + m.d * c.Y() + m.f) - c.Y());
+    return;
+  }
   const r = pObj.GetLogicRect(), sh = pObj.mpShape;
   if (sh && sh.m_sType === 'line' && !sh.m_nRotate && !sh.m_nShear) {
     // a line is its two points
@@ -94,6 +108,30 @@ export function TransformObj(pObj: SdrObject, m: HomMatrix): void {
     pObj.SetShearAngle(g.nShear);
     if (g.bMirrorY) pObj.mpShape = { ...pObj.mpShape!, m_bFlipV: !sh.m_bFlipV };
   }
+}
+
+/** An object flipped where it is: a shape's flip, an image's mirroring (a text stays readable), its rotation and slant the other way round. */
+export function ImpMirror(pObj: SdrObject, bHorizontal: boolean): void {
+  const s = pObj.mpShape;
+  if (s) {
+    pObj.mpShape = { ...s, ...(bHorizontal ? { m_bFlipH: !s.m_bFlipH } : { m_bFlipV: !s.m_bFlipV }), ...(s.m_nRotate ? { m_nRotate: (360 - s.m_nRotate) % 360 } : {}), ...(s.m_nShear ? { m_nShear: -s.m_nShear } : {}) };
+    return;
+  }
+  if (pObj.GetRotateAngle()) pObj.SetRotateAngle(NormAngle360(-pObj.GetRotateAngle()));
+  if (!pObj.mpGraphic) return;
+  const m = pObj.GetMergedItemSet().SDRATTR_GRAFMIRROR ?? { bHori: false, bVert: false };
+  const n = bHorizontal ? { ...m, bHori: !m.bHori } : { ...m, bVert: !m.bVert };
+  pObj.SetMergedItemSet({ SDRATTR_GRAFMIRROR: n.bHori || n.bVert ? n : undefined });
+}
+
+/** SdrObject::NbcMirror about the middle of a rectangle, SdrObjGroup::NbcMirror every object of a group. */
+export function NbcMirror(pObj: SdrObject, rAround: Rectangle, bHorizontal: boolean): void {
+  const pSub = pObj.GetSubList();
+  if (pSub) { for (const o of pSub) NbcMirror(o, rAround, bHorizontal); return; }
+  ImpMirror(pObj, bHorizontal);
+  const r = pObj.GetSnapRect();
+  if (bHorizontal) pObj.NbcMove(rAround.Left() + rAround.Right() - r.Left() - r.Right(), 0);
+  else pObj.NbcMove(0, rAround.Top() + rAround.Bottom() - r.Top() - r.Bottom());
 }
 
 /** SdrObject::NbcRotate about a point, clockwise degrees. */
