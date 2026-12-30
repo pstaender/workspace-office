@@ -928,6 +928,13 @@ const en: Catalogue = {
   'app.calc': 'Calc Spreadsheet', 'app.calc.description': 'Tables, calculations, lists: ODS, Excel and CSV',
   // Calc
   "ribbon.newSpreadsheet": "New Spreadsheet",
+  "calc.entireRowAbove": "Entire row above",
+  "calc.entireRowBelow": "Entire row below",
+  "calc.entireColumnLeft": "Entire column to the left",
+  "calc.entireColumnRight": "Entire column to the right",
+  "calc.richInputLine": "Show Cell Formatting in the Formula Bar",
+  "menu.DeleteCellsUp": "Delete Cells Up",
+  "menu.DeleteCellsLeft": "Delete Cells Left",
   "calc.image.unreadable": "This image could not be read. Calc can insert PNG, JPEG, GIF, WebP, AVIF, SVG, BMP, TIFF, WMF and EMF images.",
   "calc.chart.wizard": "Chart Wizard",
   "calc.chart.edit": "Edit Chart",

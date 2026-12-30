@@ -85,6 +85,15 @@
     &.has-sub::before { content: ''; position: absolute; z-index: -1; inset: 0 -12px; }
     &:focus { outline: none; background: var(--hover); }
   }
+  /* Context menus: the commands' icons in the check marks' column; a checked one is framed. */
+  .menu-popup.with-icons > .menu-item {
+    grid-template-columns: 24px 1fr auto; min-height: 28px;
+    &.has-sub { grid-template-columns: 24px 1fr 12px; }
+    & > .menu-check { display: grid; place-items: center; width: 24px; height: 22px; border-radius: 4px; }
+    & > .menu-icon.checked { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+    & > .menu-icon > img { width: 18px; height: 18px; }
+  }
+  @media (prefers-color-scheme: dark) { .menu-icon > img:not(.icon-fallback) { filter: invert(0.9) hue-rotate(180deg); } }
   .menu-key { color: var(--muted); font-size: 11px; padding-inline-start: 24px; }
   .menu-sep { height: 1px; margin: 4px 6px; background: var(--line); }
   .toolbar {

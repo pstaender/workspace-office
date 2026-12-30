@@ -17,9 +17,15 @@ export const LIBREOFFICE_KEYMAP: Keymap = { ...(ui.shortcuts as Keymap) };
 /**
  * The application's keys: LibreOffice Calc's, with the shell's changes (SHELL_KEYMAP_EDITS):
  * Ctrl+/ (Cmd+/) opens Search Commands instead of selecting the array formula, Ctrl+F (Cmd+F)
- * opens Find & Replace, Shift+Ctrl+R (Repaint) is left to the browser.
+ * opens Find & Replace, Shift+Ctrl+R (Repaint) is left to the browser. So are Ctrl+Plus and
+ * Ctrl+Minus, its zoom: Insert Cells and Delete Cells have Ctrl+Alt (Cmd+Option) with these keys.
+ * Not Ctrl+Shift, which "+" itself takes on a US keyboard ("=" is that key without Shift).
  */
-export const DEFAULT_KEYMAP: Keymap = overlayKeymap(LIBREOFFICE_KEYMAP, SHELL_KEYMAP_EDITS);
+export const DEFAULT_KEYMAP: Keymap = overlayKeymap(LIBREOFFICE_KEYMAP, {
+  ...SHELL_KEYMAP_EDITS,
+  ADD_MOD1: null, ADD_SHIFT_MOD1: null, SUBTRACT_MOD1: null,
+  ADD_MOD1_MOD2: '.uno:InsertCell', EQUAL_MOD1_MOD2: '.uno:InsertCell', SUBTRACT_MOD1_MOD2: '.uno:DeleteCell',
+});
 
 const overlay = (o: Record<string, string | null>): Keymap => overlayKeymap(DEFAULT_KEYMAP, o);
 

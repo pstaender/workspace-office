@@ -45,7 +45,7 @@ test('values and formulas are entered, recalculated and undone', async ({ page }
   // the formula bar shows the formula
   await page.getByTestId('name-box').fill('A3');
   await page.keyboard.press('Enter');
-  await expect(page.getByTestId('input-line')).toHaveValue('=A1+A2');
+  await expect(page.getByTestId('input-line')).toHaveText('=A1+A2');
   // Escape drops an input
   await page.keyboard.type('99');
   await page.keyboard.press('Escape');

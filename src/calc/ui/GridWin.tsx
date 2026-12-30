@@ -23,7 +23,7 @@ import { IsFormulaText } from '@lo/sc/source/ui/app/inputhdl.ts';
 import { useFormulaAssist } from './FormulaAssist.tsx';
 import { isMac } from './labels.ts';
 import { commandForKeyEvent } from '@shell/ui/registry.ts';
-import { dispatch } from '../commands.ts';
+import { EDIT_SHELL_COMMANDS, dispatch } from '../commands.ts';
 import { ContextMenu } from '@shell/ui/Bars.tsx';
 import { t } from '@shell/i18n.ts';
 import { copySelection, pasteClipboard } from '../clipboard.ts';
@@ -81,8 +81,6 @@ const DARK_HEADERS: ScHeaderColors = {
   face: '#2b2d31', text: '#d0d0d0', line: '#45474c', selFace: '#33475f', selText: '#ffffff', fullFace: '#3f6aa5', fullText: '#ffffff', selLine: '#7aa7e6',
 };
 
-/** The commands of the keys that format the selected text while a cell is edited. */
-const EDIT_SHELL_COMMANDS = new Set(['.uno:Bold', '.uno:Italic', '.uno:Underline', '.uno:UnderlineDouble', '.uno:Strikeout', '.uno:SuperScript', '.uno:SubScript', '.uno:Grow', '.uno:Shrink']);
 
 /** The spelling popup: the suggestions, Ignore All, Add to Dictionary and the Spelling dialog. */
 function SpellMenu({ x, y, sugg, close, replace, ignoreAll, add, dialog }: { x: number; y: number; sugg: string[]; close: () => void; replace: (s: string) => void; ignoreAll: () => void; add: () => void; dialog: () => void }) {

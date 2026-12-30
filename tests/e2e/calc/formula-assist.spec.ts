@@ -44,7 +44,7 @@ test('typing a formula suggests functions with their syntax, in the cell and in 
   await expect(list.getByRole('option', { selected: true })).toHaveText('AVERAGE');
   await page.keyboard.press('Tab');
   await expect(list).toBeHidden();
-  await expect(page.getByTestId('input-line')).toHaveValue('=AVERAGE(');
+  await expect(page.getByTestId('input-line')).toHaveText('=AVERAGE(');
   await expect(page.getByRole('tooltip').locator('strong')).toHaveText(/Number\s?1/);
   await page.keyboard.type('4;6)');
   await page.keyboard.press('Enter');
@@ -55,6 +55,6 @@ test('typing a formula suggests functions with their syntax, in the cell and in 
   await expect(list).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(list).toBeHidden();
-  await expect(page.getByTestId('input-line')).toHaveValue('=MA');
+  await expect(page.getByTestId('input-line')).toHaveText('=MA');
   expect(errors).toEqual([]);
 });

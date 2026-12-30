@@ -7,6 +7,13 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
 
 ### Added
 
+- Context menus show their commands' icons, in every app; the icons of upstream's context menus are
+  packed by `npm run upstream:gen`
+- Calc: Insert and Delete in the cells' context menu are submenus (shift cells, entire rows above or
+  below, entire columns to the left or right); Insert Cells and Delete Cells have the shortcuts
+  Ctrl+Alt+Plus and Ctrl+Alt+Minus, leaving Ctrl+Plus and Ctrl+Minus to the browser's zoom
+- Calc: the input line shows and edits the text with its font, style and colour; its Aa button switches
+  to plain text
 - Presentation opens PowerPoint presentations (PPTX, PPTM, PPSX, POTX, POTM) as copies kept as ODP:
   a reduced port of oox's PowerPoint import (`src/lo/oox/source/ppt/pptimport.ts`, with the package
   relations in `src/lo/oox/source/core/relations.ts`) bringing the slides with their layouts, the

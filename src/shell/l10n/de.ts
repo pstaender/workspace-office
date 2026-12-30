@@ -925,6 +925,13 @@ const de: Catalogue = {
   'app.calc': 'Calc-Tabelle', 'app.calc.description': 'Tabellen, Berechnungen, Listen: ODS, Excel und CSV',
   // Calc
   "ribbon.newSpreadsheet": "Neue Tabelle",
+  "calc.entireRowAbove": "Ganze Zeile oberhalb",
+  "calc.entireRowBelow": "Ganze Zeile unterhalb",
+  "calc.entireColumnLeft": "Ganze Spalte links",
+  "calc.entireColumnRight": "Ganze Spalte rechts",
+  "calc.richInputLine": "Zellformatierung in der Formelleiste anzeigen",
+  "menu.DeleteCellsUp": "Zellen nach oben löschen",
+  "menu.DeleteCellsLeft": "Zellen nach links löschen",
   "calc.image.unreadable": "Dieses Bild konnte nicht gelesen werden. Calc kann PNG-, JPEG-, GIF-, WebP-, AVIF-, SVG-, BMP-, TIFF-, WMF- und EMF-Bilder einfügen.",
   "calc.chart.wizard": "Diagramm-Assistent",
   "calc.chart.edit": "Diagramm bearbeiten",
