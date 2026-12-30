@@ -25,6 +25,8 @@ import { SdPage } from './sdpage.ts';
 import { SdStyleSheetPool } from './stlpool.ts';
 import { STR_HANDOUT, STR_LAYOUT_DEFAULT_NAME, STR_UNDO_MOVEPAGES } from '../../inc/strings.ts';
 import { SdResId } from '../ui/app/sdmod.ts';
+import { CreateTableDesignFamily, type TableDesignFamily } from '../../../svx/source/table/tabledesign.ts';
+import type { CellOutliner, SdrTableHost } from '../../../svx/source/table/svdotable.ts';
 
 /** SvxPaperInfo::GetPaperSize(PAPER_SCREEN_16_9), portrait, 1/100 mm */
 export const PAPER_SCREEN_16_9 = new Size(15750, 28000);
@@ -63,7 +65,7 @@ export class SdUndoModelState extends SfxUndoAction {
   override GetComment(): string { return this.maComment; }
 }
 
-export class SdDrawDocument {
+export class SdDrawDocument implements SdrTableHost {
   private maPages: SdPage[] = [];
   private maMasterPages: SdPage[] = [];
   private meDocType: DocumentType;
@@ -79,6 +81,14 @@ export class SdDrawDocument {
   private mbSummationOfParagraphs = false;
   /** Broadcasts SdrModel::SetChanged (the document shell sets the modified flag). */
   private maChangeListeners: (() => void)[] = [];
+
+  /** The table styles (upstream the style sheet pool's table family); not part of undo, as nothing edits them. */
+  private mxTableFamily: TableDesignFamily | null = null;
+  GetTableDesignFamily(): TableDesignFamily { return (this.mxTableFamily ??= CreateTableDesignFamily()); }
+  /** What measures the texts of tables' cells (the draw outliner), set by what shows the document. */
+  private mpCellOutliner: CellOutliner | null = null;
+  GetCellOutliner(): CellOutliner | null { return this.mpCellOutliner; }
+  SetCellOutliner(p: CellOutliner | null): void { this.mpCellOutliner = p; }
 
   constructor(eType: DocumentType = DocumentType.Impress) {
     this.meDocType = eType;

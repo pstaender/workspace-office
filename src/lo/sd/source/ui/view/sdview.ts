@@ -35,6 +35,8 @@ export function SdrEndTextEdit(pDoc: SdDrawDocument, pPage: SdPage, pObj: SdrObj
   // An empty presentation object whose prompt was not replaced stays as it is.
   if (pObj.IsEmptyPresObj() && (bEmptyText || (pOld && pOld.equals(pText)))) return false;
   if (!pObj.IsEmptyPresObj() && pOld && pOld.equals(pText)) return false;
+  // an object (a table's cell) that had no text and got none
+  if (!pObj.IsEmptyPresObj() && !pOld && bEmptyText) return false;
 
   pDoc.BegUndo(SdResId(S.STR_UndoObjSetText).replace('%1', TakeObjNameSingul(pObj)));
   pObj.SetOutlinerParaObject(pText);

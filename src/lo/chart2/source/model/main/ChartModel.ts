@@ -228,6 +228,8 @@ export class ChartModel {
   /** The page background (PageBackground: white fill, no border). */
   maPageFill: string | null = '#ffffff';
   maPageLine: ChartLine | null = null;
+  /** The colour of the texts (their CharColor, one for the chart); null: automatic, black. */
+  maTextColor: string | null = null;
   /** The arguments of the data; null for a chart with its own data. */
   maArguments: ChartDataArguments | null = null;
   /** IncludeHiddenCells */
@@ -241,6 +243,7 @@ export class ChartModel {
     m.mxDiagram = this.mxDiagram.Clone();
     m.maPageFill = this.maPageFill;
     m.maPageLine = this.maPageLine ? { ...this.maPageLine } : null;
+    m.maTextColor = this.maTextColor;
     m.maArguments = this.maArguments ? { ...this.maArguments } : null;
     m.mbIncludeHiddenCells = this.mbIncludeHiddenCells;
     return m;

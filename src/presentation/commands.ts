@@ -12,6 +12,9 @@ import { printSlides } from './print.ts';
 import { OBJECT_COMMANDS } from './objectcommands.ts';
 import { GetCustomShapeContent } from '@lo/svx/source/customshapes/EnhancedCustomShapeGeometry.ts';
 import { copySlides, isSlideClipboard, pasteSlides } from './slideclipboard.ts';
+import { TABLE_COMMANDS } from './tables.ts';
+import { GROUP_COMMANDS } from './groups.ts';
+import { CHART_COMMANDS } from './charts.ts';
 import { copyCommand, insertImageFromDisk, originalSize, pasteCommand } from './drawing.ts';
 import { hasBackgroundImage, saveBackground, selectBackground, toggleMasterBackground } from './background.ts';
 import {
@@ -35,7 +38,7 @@ const onMasters = (c: Controller) => !c.slideShow && c.isMasterView();
 const onStandardPage = (c: Controller) => onSlides(c) && (c.mainView !== 'notes' || c.slidesFocused);
 const onSlideMasters = (c: Controller) => onMasters(c) && c.mainView !== 'notes';
 /** A page is shown for drawing (DrawViewShell): not the outline or the slide sorter. */
-const onPage = (c: Controller) => !c.slideShow && (c.mainView === 'normal' || c.mainView === 'notes');
+const onPage = (c: Controller) => c.showsPage();
 /** A view of the View menu (ViewShellBase::Execute's mode slots); the master views' with EditMode::MasterPage. */
 const view = (v: MainView, e: EditMode = EditMode.Page): Command => ({
   exec: (c) => c.setMainView(v, e),
@@ -152,6 +155,9 @@ const textDialog = (d: 'character' | 'paragraph' | 'numbullet'): Command => ({ e
 export const LINE_SPACINGS = [100, 115, 150, 200] as const;
 
 const PRESENTATION_COMMANDS: CommandTable<Controller> = {
+  ...TABLE_COMMANDS,
+  ...GROUP_COMMANDS,
+  ...CHART_COMMANDS,
   // File
   '.uno:Print': { exec: (c) => printSlides(c) },
   // Edit
@@ -232,11 +238,11 @@ const PRESENTATION_COMMANDS: CommandTable<Controller> = {
   '.uno:SelectObject': { exec: (c) => c.setDrawTool(null), checked: (c) => !c.drawTool, enabled: onPage },
   // Edit: the marked objects or the edited text
   '.uno:SelectAll': {
-    exec: (c) => { if (c.activeEdit && !(c.outline && c.slidesFocused)) { c.activeEdit.selectAll(); c.editChanged(); } else if (isSlideClipboard(c)) c.selectAllSlides(); else { c.view.MarkAllObj(); c.notify(); } },
+    exec: (c) => { if (c.activeEdit && !(c.outline && c.slidesFocused)) { c.activeEdit.selectAll(); c.editChanged(); } else if (isSlideClipboard(c)) c.selectAllSlides(); else if (c.tables.GetTable()) { c.tables.controller.selectAll(); c.notify(); } else { c.view.MarkAllObj(); c.notify(); } },
     enabled: notShowing,
   },
   '.uno:Delete': {
-    exec: (c) => { if (isSlideClipboard(c)) c.deleteSlides(); else { c.view.DeleteMarked(); done(c); } },
+    exec: (c) => { if (isSlideClipboard(c)) c.deleteSlides(); else { if (!c.tables.controller.DeleteMarked()) c.view.DeleteMarked(); done(c); } },
     enabled: (c) => (isSlideClipboard(c) ? c.canDeleteSlides() : marked(c)),
   },
   // Clipboard from the menus (the keys stay native)

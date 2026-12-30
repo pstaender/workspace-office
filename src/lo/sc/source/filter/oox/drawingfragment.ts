@@ -13,8 +13,8 @@
 // (oox/source/drawingml/shape.ts). Reduced: what those leave out, other graphic frames (OLE
 // objects, SmartArt, the chart types of Excel 2016) and the 90 degree rotation correction of the
 // anchor are left out and reported.
-import { childElements, parseXml, type XmlElement } from '../../../../xmloff/source/core/xmlparse.ts';
-import { ImportChartSpace } from '../../../../oox/source/drawingml/chart/chartspaceconverter.ts';
+import { childElements, type XmlElement } from '../../../../xmloff/source/core/xmlparse.ts';
+import { ImportGraphicFrameChart } from '../../../../oox/source/drawingml/chart/chartspacefragment.ts';
 import type { ChartModel } from '../../../../chart2/source/model/main/ChartModel.ts';
 import { ScRange } from '../../../inc/address.ts';
 import { ScChart2DataSequence } from '../../ui/unoobj/chart2uno.ts';
@@ -108,17 +108,6 @@ function calcCellAnchorEmu(doc: ScDocument, nTab: number, rModel: CellAnchorMode
   return { x, y };
 }
 
-/** The chart part of a relation (xl/charts/chartN.xml) as a chart model, null when it cannot be read. */
-function ImportChartPart(rCxt: DrawingContext, sId: string | undefined): ChartModel | null {
-  const rel = sId ? rCxt.rels.get(sId) : undefined;
-  const data = rel && !rel.external ? rCxt.bytes(rel.target) : undefined;
-  if (!data) return null;
-  let root: XmlElement;
-  try { root = parseXml(new TextDecoder().decode(data)); } catch { return null; }
-  const { doc } = rCxt;
-  return ImportChartSpace({ theme: rCxt.theme, createDataSequence: (s, bHidden) => lclCreateDataSequence(doc, s, bHidden) }, root, rCxt.lost);
-}
-
 /**
  * A chart's reference (c:f: "Sheet1!$B$2:$B$5", "'My sheet'!$A$1" or a list in parentheses) as
  * the document's data sequence (ScChart2DataProvider with the Excel A1 grammar); null for
@@ -148,9 +137,8 @@ function ImportShape(rCxt: DrawingContext, el: XmlElement, aRect: Rectangle): Sd
   return ImportDrawingMLShape({
     ...rCxt,
     graphicFrame: (e, aFrameRect) => {
-      const gd = findDeep(e, 'graphicData');
-      // ChartGraphicDataContext: the chart part of c:chart's r:id
-      const pChart = /chart$/.test(gd?.attrs.get('uri') ?? '') ? ImportChartPart(rCxt, kid(gd, 'chart')?.attrs.get('r:id')) : null;
+      const { doc } = rCxt;
+      const pChart = ImportGraphicFrameChart({ ...rCxt, createDataSequence: (sRef, bHidden) => lclCreateDataSequence(doc, sRef, bHidden) }, e);
       if (!pChart) return null;
       const pObj = new SdrObject(SdrObjKind.OLE2, aFrameRect);
       pObj.mpChart = pChart;

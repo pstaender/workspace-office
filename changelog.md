@@ -84,6 +84,14 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
   Footer, and Insert > Field; all of it kept in ODP and PPTX files. In a PowerPoint presentation every layout of
   every slide master is a master. Theme colours and the masters' colour maps are now applied when a
   PowerPoint presentation is opened, and tiled background images are printed
+- Presentation: tables on slides (`src/lo/svx/source/table`, `src/lo/sd/source/ui/table`): Insert > Table, the
+  cells' text edited in place, cell selection, inserting and deleting rows and columns, merging and splitting
+  cells, dragging column and row borders, table designs, borders, backgrounds and padding, with their ribbon tab, bar and context menu
+- Presentation: groups (Format > Group), nested ones too, entered to edit their objects
+- Presentation: charts (Insert > Chart), edited in a dialog with the chart's data table (`src/shell/ui/ChartData.tsx`,
+  on `src/lo/chart2/source/controller/dialogs/DataBrowserModel.ts`); the chart dialog and the reading of charts in
+  Office files are now shared with Calc (`src/shell/chart.ts`, `src/shell/ui/ChartDialog.tsx`)
+- Tables, groups and charts are read from and written to ODP and PPTX files
 - Document model: node array, paragraphs, character attributes, paragraph styles, page style
 - Editing: insert, delete, split and join paragraphs, undo and redo
 - Layout: line breaking, alignment, justification, tabs, line spacing, pagination with widow, orphan

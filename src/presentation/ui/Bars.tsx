@@ -88,6 +88,7 @@ export function ToolBar({ c }: { c: Controller }) {
         {render(drawing)}
         {objectBar.length > 0 && <><span className="tool-sep" />{render(objectBar)}{drawControl(c, '.uno:FillColor', marked.length === 1 ? objectShape(c, marked[0]!) : null)}</>}
       </div>}
+      {!c.slideShow && !c.outline && c.mainView !== 'sorter' && c.tables.GetTable() && <div className="tool-break" role="group" aria-label={tooltip('.uno:TableMenu')} data-testid="table-bar">{render(items('tableobjectbar').filter((tb) => tb.cmd !== '.uno:InsertTable' && !DRAW_CONTROLS.has(tb.cmd ?? '')))}</div>}
       {bText && <div className="tool-break" role="group" aria-label={tooltip('.uno:FontDialog')} data-testid="text-formatting-bar">{renderText(textItems)}</div>}
     </div>
   );

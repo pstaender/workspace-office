@@ -14,8 +14,8 @@
 // left out are groups, connectors, polygons and paths, OLE objects other than charts, form controls,
 // text formatting, the RTL sheet's
 // mirroring and the legacy absolute positions of old files (before LibreOffice 4.2).
-import { child, childElements, escapeXml, parseXml, type XmlElement } from '../../../../xmloff/source/core/xmlparse.ts';
-import { ImportChart } from '../../../../xmloff/source/chart/SchXMLImport.ts';
+import { escapeXml, type XmlElement } from '../../../../xmloff/source/core/xmlparse.ts';
+import { ImportChartObject as ImportXMLChartObject } from '../../../../xmloff/source/chart/SchXMLImport.ts';
 import { ExportChartFlat } from '../../../../xmloff/source/chart/SchXMLExport.ts';
 import type { ChartModel } from '../../../../chart2/source/model/main/ChartModel.ts';
 import { ScChart2DataProvider } from '../../ui/unoobj/chart2uno.ts';
@@ -106,24 +106,12 @@ function ImportShape(rCxt: ScXMLShapeImportContext, el: XmlElement): SdrObject |
   }, el);
 }
 
-/**
- * An embedded chart (draw:object): its package streams ("Object 1/content.xml" and styles.xml) or
- * the office:document inside it (flat XML), imported with the document's data provider; null
- * for an object that is not a chart.
- */
+/** An embedded chart (draw:object), imported with the document's data provider; null for an object that is not a chart. */
 function ImportChartObject(rCxt: ScXMLShapeImportContext, pObject: XmlElement): ChartModel | null {
-  let pDocument = child(pObject, 'office:document');
-  let pStyles: XmlElement | undefined;
-  if (!pDocument) {
-    const sHref = pObject.attrs.get('xlink:href')?.replace(/^\.\//, '').replace(/\/$/, '');
-    const read = (sName: string) => { const b = sHref ? rCxt.picture(`${sHref}/${sName}`) : null; try { return b ? parseXml(new TextDecoder().decode(b)) : undefined; } catch { return undefined; } };
-    pDocument = child(read('content.xml'), 'office:document-content');
-    pStyles = child(read('styles.xml'), 'office:document-styles');
-  }
-  if (!pDocument || !child(child(pDocument, 'office:body'), 'office:chart')) return null;
-  const { pModel, aLost } = ImportChart(pDocument, pStyles, new ScChart2DataProvider(rCxt.doc));
-  for (const s of aLost) rCxt.lost.add(s);
-  return pModel;
+  const r = ImportXMLChartObject(pObject, rCxt.picture, new ScChart2DataProvider(rCxt.doc));
+  if (!r) return null;
+  for (const s of r.aLost) rCxt.lost.add(s);
+  return r.pModel;
 }
 
 // ---- export ----

@@ -7,12 +7,13 @@ import { PresObjKind } from '@lo/sd/inc/pres.ts';
 
 /**
  * DrawViewShell's context (vcl::EnumContext): DrawPage for the slide, DrawText while a text is
- * edited, OutlineText while it is an outline.
+ * edited, OutlineText while it is an outline; Table for a marked table or an edited cell.
  */
 const shellContext = (c: Controller): string => {
   // (ViewShellBase's contexts of the views)
   if (c.mainView === 'outline') return 'OutlineText';
   if (c.mainView === 'sorter') return 'SlidesorterPage';
+  if (c.tables.GetTable()) return 'Table';
   const o = c.editedObject();
   if (!o) return c.mainView === 'notes' ? 'NotesPage' : c.isMasterView() ? 'MasterPage' : 'DrawPage';
   return c.slide().GetPresObjKind(o) === PresObjKind.Outline ? 'OutlineText' : 'DrawText';

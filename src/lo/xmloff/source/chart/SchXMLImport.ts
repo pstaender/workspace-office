@@ -21,7 +21,7 @@
 // stock, bubble and net charts (imported as column charts and reported), regression curves, error
 // bars, number formats of the axes (the source's are used), rich text titles, data label
 // placement and custom label texts are not read.
-import { child, childElements, type XmlElement } from '../core/xmlparse.ts';
+import { child, childElements, parseXml, type XmlElement } from '../core/xmlparse.ts';
 import {
   Axis, ChartModel, Diagram, DataSeries, Legend, Title, CHART2_SERVICE_NAME_CHARTTYPE_AREA, CHART2_SERVICE_NAME_CHARTTYPE_COLUMN,
   CHART2_SERVICE_NAME_CHARTTYPE_LINE, CHART2_SERVICE_NAME_CHARTTYPE_PIE, CHART2_SERVICE_NAME_CHARTTYPE_SCATTER,
@@ -162,6 +162,8 @@ export function ImportChart(pDocument: XmlElement, pStyles: XmlElement | undefin
   const sChartStyle = a(pChart, 'chart:style-name');
   pModel.maPageFill = Fill(st, sChartStyle, '#ffffff');
   pModel.maPageLine = Line(st, sChartStyle, null);
+  // (the texts of a chart with data of its own; Calc shows them in black)
+  if (!pProvider) pModel.maTextColor = TextColor(st, pChart);
   const sClass = (a(pChart, 'chart:class') ?? 'chart:bar').replace(/^chart:/, '');
 
   const d = new Diagram();
@@ -313,6 +315,35 @@ export function ImportChart(pDocument: XmlElement, pStyles: XmlElement | undefin
     }
   }
   return { pModel, aLost: [...aLost] };
+}
+
+/** The colour of the chart's texts: the first axis', the legend's or the title's; null when automatic or black. */
+function TextColor(st: StyleTable, pChart: XmlElement): string | null {
+  const aTexts = [...childElements(child(pChart, 'chart:plot-area') ?? pChart).filter((e) => e.name === 'chart:axis'), child(pChart, 'chart:legend'), child(pChart, 'chart:title')];
+  for (const e of aTexts) {
+    const sStyle = e?.attrs.get('chart:style-name');
+    if (st.Get(sStyle, 'style:use-window-font-color') === 'true') continue;
+    const s = st.Get(sStyle, 'fo:color');
+    if (s) return s.toLowerCase() === '#000000' ? null : s.toLowerCase();
+  }
+  return null;
+}
+
+/**
+ * The chart of a draw:object: its package streams ("Object 1/content.xml" and styles.xml, read by
+ * fnStream), or the office:document inside it (flat XML); null for an object that is not a chart.
+ */
+export function ImportChartObject(pObject: XmlElement, fnStream: (sPath: string) => Uint8Array | null | undefined, pProvider: SchXMLDataProvider | null): SchXMLImportResult | null {
+  let pDocument = child(pObject, 'office:document');
+  let pStyles: XmlElement | undefined;
+  if (!pDocument) {
+    const sHref = pObject.attrs.get('xlink:href')?.replace(/^\.\//, '').replace(/\/$/, '');
+    const read = (sName: string) => { const b = sHref ? fnStream(`${sHref}/${sName}`) : null; try { return b ? parseXml(new TextDecoder().decode(b)) : undefined; } catch { return undefined; } };
+    pDocument = child(read('content.xml'), 'office:document-content');
+    pStyles = child(read('styles.xml'), 'office:document-styles');
+  }
+  if (!pDocument || !child(child(pDocument, 'office:body'), 'office:chart')) return null;
+  return ImportChart(pDocument, pStyles, pProvider);
 }
 
 /** A title (SchXMLTitleContext): its text and character height. */
