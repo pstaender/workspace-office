@@ -30,6 +30,7 @@ README (Status, Known limitations), not here.
 | — | The ribbon's **New > New Template** starts a blank template. It is stored in the browser as a template and saved and downloaded as .ott (Download As offers .ott too); opening an .ott starts a new, untitled document from it, as in LibreOffice. | The quickest way to make a template from scratch; Save as Template makes one from a document. |
 | — | A document with content the filters do not support, and any Word or Excel file (.docx, .doc, .xlsx), opens **as a copy**, kept in the browser in the app's own format and editable right away, without a question. Only when content is missing does a notice say what. Saving can never overwrite the original file. File > Open lists each stored document with the format of the file it came from (DOCX, ODT …). | Saving would otherwise lose that content. Asking whether to edit is pointless when the file on disk is never changed. |
 | File > New opens a new window. | File > New replaces the document in the tab (asking first, without autosave, when there are unsaved changes). | One document per tab. |
+| The status bar shows whether the document is modified. | A dot before the document's name (and in the tab's title) marks unsaved changes only **with autosave off**. | Autosave stores every change by itself, so there is nothing for the user to save. |
 | Closing a modified document asks to save. | Leaving the tab warns when changes are not yet in the attached file, or (without autosave) not yet in the browser. | |
 
 ## Shared editing (File > Share)

@@ -180,6 +180,7 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
 
 ### Fixed
 
+- The dot for unsaved changes is shown only with autosave off
 - Calc: text typed right after Home (or another caret key) goes where the caret is; it sometimes went to
   the old place
 - A dialog that closes no longer takes the focus from a field the user is already in

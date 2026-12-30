@@ -406,7 +406,9 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
 
   /** Whether the open document has changes not saved (the title's dot). */
   isModified(): boolean { return this.document.IsModified(); }
-  get title(): string { return `${this.isModified() ? '● ' : ''}${this.name}`; }
+  /** Whether the title shows the dot for unsaved changes: not with autosave, which stores every change by itself. */
+  get showsModified(): boolean { return !this.autoSave && this.isModified(); }
+  get title(): string { return `${this.showsModified ? '● ' : ''}${this.name}`; }
   setDialog(d: D | ShellDialogId | null): void {
     // The "Save Document?" query closed without an answer (Escape) cancels.
     if (this.dialog === 'querysave' && d !== 'querysave' && this.querySave) void this.answerQuerySave(false);

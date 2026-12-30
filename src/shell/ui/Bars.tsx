@@ -159,10 +159,10 @@ export function ContextMenu({ c, name, x, y, close }: { c: Controller; name: str
 
 /**
  * The document's name, always shown and editable in place: Enter or leaving the field renames
- * the document, Escape restores the name. A dot marks unsaved changes.
+ * the document, Escape restores the name. Without autosave, a dot marks unsaved changes.
  */
 export function DocTitle({ c }: { c: Controller }) {
-  const modified = c.isModified();
+  const modified = c.showsModified;
   const commit = (el: HTMLInputElement) => { const n = el.value.trim(); if (n && n !== c.name) c.rename(n); else el.value = c.name; };
   return (
     <span className="doc-title">
