@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { AnyController as Controller } from '../appcontroller.ts';
-import { DEFAULT_PALETTE, lastColor, recentColors, toColorInt, type ColorKind } from '../colors.ts';
+import { DEFAULT_PALETTE, PALETTE_SHADES, lastColor, recentColors, toColorInt, type ColorKind } from '../colors.ts';
 import { t } from '../i18n.ts';
 import { dispatch, tooltip } from './registry.ts';
 import { iconClass, iconColorAreaUrl, iconUrl } from '../icons.ts';
@@ -84,15 +84,28 @@ function ColorWindow({ c, kind, anchor, value, used: usedColors, command, close 
     return () => el.removeEventListener('change', change);
   });
 
-  const swatches = (title: string, colors: readonly string[], names?: readonly string[]) => colors.length > 0 && (
+  const swatch = (col: string, label = col) => (
+    <button key={label} className={`color-swatch${value && value.toLowerCase() === col ? ' on' : ''}`} style={{ background: col }} title={label} aria-label={label}
+      onMouseDown={(e) => e.preventDefault()} onClick={() => apply(col)} />
+  );
+  const swatches = (title: string, colors: string[]) => colors.length > 0 && (
     <section aria-label={title}>
       <h4>{title}</h4>
       <div className="color-swatches">
-        {colors.map((col, i) => (
-          <button key={col} className={`color-swatch${value && value.toLowerCase() === col ? ' on' : ''}`} style={{ background: col }} title={names ? `${names[i]} (${col})` : col} aria-label={names ? `${names[i]} (${col})` : col}
-            onMouseDown={(e) => e.preventDefault()} onClick={() => apply(col)} />
-        ))}
+        {colors.map((col) => swatch(col))}
       </div>
+    </section>
+  );
+  // The default palette: a column per colour, light to dark, in two blocks of as many columns as the window has
+  const nHalf = DEFAULT_PALETTE.length / 2;
+  const palettePart = (
+    <section aria-label={t('color.palette')}>
+      <h4>{t('color.palette')}</h4>
+      {[DEFAULT_PALETTE.slice(0, nHalf), DEFAULT_PALETTE.slice(nHalf)].map((block, i) => (
+        <div key={i} className="color-swatches">
+          {PALETTE_SHADES.flatMap((nShade, n) => block.map((p) => swatch(p[n + 1]!, `${p[0]}-${nShade} (${p[n + 1]})`)))}
+        </div>
+      ))}
     </section>
   );
   const recentPart = swatches(t('color.recent'), recent), usedPart = swatches(t('color.document'), used);
@@ -106,7 +119,7 @@ function ColorWindow({ c, kind, anchor, value, used: usedColors, command, close 
       <hr />
       {recentPart}
       {usedPart}
-      {swatches(t('color.palette'), DEFAULT_PALETTE.map(([, col]) => col), DEFAULT_PALETTE.map(([name]) => name))}
+      {palettePart}
       <hr />
       <button className="color-item" onClick={() => { const el = picker.current; if (!el) return; try { el.showPicker(); } catch { el.click(); } }}>
         <Icon cmd="app:ColorCustom" />
