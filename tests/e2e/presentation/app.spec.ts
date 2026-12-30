@@ -627,9 +627,9 @@ test('the colour window offers the default palette', async ({ page }) => {
   await page.keyboard.press(`${mod}+a`);
   await page.locator('.color-control').first().click();
   const palette = page.locator('.color-window').getByRole('region', { name: 'Default Colors' });
-  await expect(palette.getByRole('button')).toHaveCount(26);
-  await palette.getByRole('button', { name: 'blue (#2b7fff)' }).click();
+  await expect(palette.getByRole('button')).toHaveCount(78);
+  await palette.getByRole('button', { name: 'blue-500 (#2b7fff)' }).click();
   await page.locator('.color-control').first().click();
-  await expect(page.locator('.color-window').getByRole('button', { name: 'blue (#2b7fff)' })).toHaveClass(/ on/);
+  await expect(page.locator('.color-window').getByRole('button', { name: 'blue-500 (#2b7fff)' })).toHaveClass(/ on/);
   expect(errors).toEqual([]);
 });

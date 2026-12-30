@@ -2448,9 +2448,17 @@ test('the colour window sets a custom colour at once, offers it again, and remov
   expect(await at('RES_CHRATR_BACKGROUND')).toBeNull();
   // The default palette.
   win = await open('Font Color');
-  await expect(win.getByRole('region', { name: 'Default Colors' }).getByRole('button')).toHaveCount(26);
-  await win.getByRole('button', { name: 'blue (#2b7fff)' }).click();
+  await expect(win.getByRole('region', { name: 'Default Colors' }).getByRole('button')).toHaveCount(78);
+  await win.getByRole('button', { name: 'blue-500 (#2b7fff)' }).click();
   expect(await at('RES_CHRATR_COLOR')).toBe('#2b7fff');
+  // Its lighter and darker shades are above and below, in the same column.
+  win = await open('Font Color');
+  const shade = async (name: RegExp) => (await win.getByRole('button', { name }).boundingBox())!;
+  const [light, normal, dark] = [await shade(/^blue-300/), await shade(/^blue-500/), await shade(/^blue-800/)];
+  expect([light.x, dark.x]).toEqual([normal.x, normal.x]);
+  expect(light.y < normal.y && normal.y < dark.y).toBe(true);
+  await win.getByRole('button', { name: /^blue-800/ }).click();
+  expect(await at('RES_CHRATR_COLOR')).toBe('#193cb8');
   // The selection stays for the next command.
   expect(await model<boolean>(page, 'sh.HasSelection()')).toBe(true);
   expect(errors).toEqual([]);
