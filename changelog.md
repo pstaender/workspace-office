@@ -12,6 +12,8 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
 - Calc: Insert and Delete in the cells' context menu are submenus (shift cells, entire rows above or
   below, entire columns to the left or right); Insert Cells and Delete Cells have the shortcuts
   Ctrl+Alt+Plus and Ctrl+Alt+Minus, leaving Ctrl+Plus and Ctrl+Minus to the browser's zoom
+- Calc: Delete and Backspace delete everything in the selected cells, formats and comments too;
+  Ctrl+Backspace (Cmd+Backspace) opens the Delete Contents dialog
 - Calc: the input line shows and edits the text with its font, style and colour; its Aa button switches
   to plain text
 - Presentation: drawing objects. The Line, Area (with Shadow and Transparency), Position and Size,
