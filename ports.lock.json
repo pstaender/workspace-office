@@ -2149,6 +2149,9 @@
     "src/lo/xmloff/source/draw/ximpshap.ts": {
       "xmloff/source/draw/ximpshap.cxx": "9675810e3f762df48e909f7ccb49c998c1772a13"
     },
+    "src/lo/xmloff/source/draw/XMLNumberStyles.ts": {
+      "xmloff/source/draw/XMLNumberStyles.cxx": "5c5a0e63c584e30e638276da32b248ec3fe5c53c"
+    },
     "src/lo/xmloff/source/meta/xmlversion.ts": {
       "xmloff/source/meta/xmlversion.cxx": "abd0615d097319d74ba5e0443381e20039e3bd0d"
     },
@@ -2162,6 +2165,12 @@
     "src/lo/xmloff/source/style/xmlnumfe.ts": {
       "xmloff/source/style/xmlnumfe.cxx": "d5f653e0b0720827a5787dcdbf511ad559b1bb9f",
       "xmloff/source/style/xmlnumfi.cxx": "778547724d17e052d051648e52704e24fbd39219"
+    },
+    "src/lo/xmloff/source/text/txtflde.ts": {
+      "xmloff/source/text/txtflde.cxx": "c841cb6014deb02c344870f58ef87c789305d477"
+    },
+    "src/lo/xmloff/source/text/txtfldi.ts": {
+      "xmloff/source/text/txtfldi.cxx": "ed14e1edb1a809d3f3cc708c07ec31d91347dcc5"
     }
   }
 }

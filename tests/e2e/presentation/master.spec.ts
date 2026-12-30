@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 
 const model = <T,>(page: Page, f: string) => page.evaluate(`(() => { const c = globalThis.__presentation; const d = c.doc; return (${f}); })()`) as Promise<T>;
 const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
@@ -129,5 +130,31 @@ test('Insert > Header and Footer: footer and slide number on the slides, not on 
   expect(await inkIn(page, 1400, 14300, 26000, 1000)).toBe(false);
   await run(page, '.uno:Undo');
   expect(await model(page, 'c.showSlide(1).getHeaderFooterSettings().maFooterText')).toBe('');
+  expect(errors).toEqual([]);
+});
+
+test('masters, their objects and the footers are kept in a saved presentation', async ({ page }) => {
+  const errors = await fresh(page);
+  await run(page, '.uno:InsertSlide');
+  await run(page, '.uno:SlideMasterPage');
+  await run(page, '.uno:InsertMasterPage');
+  await run(page, '.uno:CloseMasterView');
+  await run(page, '.uno:PresentationLayout');
+  await page.getByTestId('master-list').getByText('Default 1').click();
+  await page.keyboard.press('Enter');
+  await run(page, '.uno:HeaderAndFooter');
+  await page.getByTestId('hf-footer-text').fill('Kept');
+  await page.getByTestId('hf-apply').click();
+  for (const ext of ['odp', 'pptx'] as const) {
+    const [download] = await Promise.all([page.waitForEvent('download'), model(page, `c.download('m', '${ext}')`)]);
+    const buffer = readFileSync(await download.path());
+    await page.evaluate(async ([b64, ext]) => {
+      const bytes = Uint8Array.from(atob(b64!), (x) => x.charCodeAt(0));
+      await (globalThis as unknown as { __presentation: { openFile: (f: File) => Promise<unknown> } }).__presentation.openFile(new File([bytes], `m.${ext}`));
+    }, [buffer.toString('base64'), ext]);
+    expect(await model(page, 'c.showSlideCount()')).toBe(2);
+    expect(await model(page, 'c.showSlide(1).TRG_GetMasterPage() !== c.showSlide(0).TRG_GetMasterPage()')).toBe(true);
+    expect(await model(page, 'c.showSlide(1).getHeaderFooterSettings().maFooterText')).toBe('Kept');
+  }
   expect(errors).toEqual([]);
 });
