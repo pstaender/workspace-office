@@ -10,7 +10,7 @@
 // posture, colour, paragraph adjustment and upper spacing, the vertical anchor, the bullets of
 // each outline level, autofit); the CJK and CTL fonts, kerning, emphasis and relief are left out.
 // The default fonts are those of en-US (OutputDevice::GetDefaultFont: Liberation Sans).
-import { SdrTextVertAdjust, SvxAdjust, type SdrTextDistItems } from '../../../svx/source/svdraw/svdobj.ts';
+import { SdrTextVertAdjust, SvxAdjust, type SdrRectAttrItems, type SdrTextDistItems } from '../../../svx/source/svdraw/svdobj.ts';
 import type { EditCharItems } from '../../../editeng/source/editeng/ContentNode.ts';
 import type { EditParaItems } from '../../../editeng/source/outliner/outlobj.ts';
 import type { SvxNumberFormat } from '../../../editeng/source/items/numitem.ts';
@@ -23,7 +23,7 @@ export type SfxStyleFamily = (typeof SfxStyleFamily)[keyof typeof SfxStyleFamily
 export type { SvxNumberFormat };
 
 /** The items of a style (or set on text) that the ported code reads. */
-export interface SdStyleItems extends EditCharItems, EditParaItems, SdrTextDistItems {
+export interface SdStyleItems extends EditCharItems, EditParaItems, SdrTextDistItems, SdrRectAttrItems {
   EE_CHAR_FONTINFO?: string;
   /** 1/100 mm */
   EE_CHAR_FONTHEIGHT?: number;

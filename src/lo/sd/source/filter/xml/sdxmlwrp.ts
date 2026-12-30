@@ -46,11 +46,13 @@ import { CH_LINEBR } from '../../../../editeng/source/editeng/impedit3.ts';
 import { ExportParagraphProperties, ExportTextProperties, ImportParagraphProperties, ImportTextProperties } from '../../../../xmloff/source/text/txtprmap.ts';
 import { ExportListStyle, ImportListStyle } from '../../../../xmloff/source/style/xmlnume.ts';
 import { Point, Rectangle, Size } from '../../../../tools/source/generic/gen.ts';
-import { FillStyle, SDR_TEXT_DIST_ITEMS, SdrObject, SdrObjKind, SdrTextVertAdjust, SvxAdjust, type SdrGraphic, type SdrPageFillItems, type SdrTextDistItems, type SdrTextItems } from '../../../../svx/source/svdraw/svdobj.ts';
+import { FillStyle, SDR_TEXT_DIST_ITEMS, SdrObject, SdrObjKind, SdrTextVertAdjust, SvxAdjust, type SdrGraphic, type SdrPageFillItems, type SdrTextDistItems, type SdrTextHorzAdjust, type SdrTextItems } from '../../../../svx/source/svdraw/svdobj.ts';
 import { ExportGradientStyle, ImportGradientStyle } from '../../../../xmloff/source/style/GradientStyle.ts';
 import type { BGradient } from '../../../../basegfx/source/tools/gradienttools.ts';
-import { ImportShape as ImportXMLShape } from '../../../../xmloff/source/draw/ximpshap.ts';
-import { ExportShape as ExportXMLShape } from '../../../../xmloff/source/draw/shapeexport.ts';
+import type { SdrShape } from '../../../../sw/inc/frmfmt.ts';
+import { ExportGraphicProperties, ImportGraphicProperties, NamedStyles, type NamedStyleExport } from '../../../../xmloff/source/draw/sdpropls.ts';
+import { ApplyTransform, ImportShape as ImportXMLShape } from '../../../../xmloff/source/draw/ximpshap.ts';
+import { ExportShape as ExportXMLShape, ExportTransformation, FillImageXml } from '../../../../xmloff/source/draw/shapeexport.ts';
 import { ImportTextField } from '../../../../xmloff/source/text/txtfldi.ts';
 import { ExportTextField } from '../../../../xmloff/source/text/txtflde.ts';
 import { exportDateStyle, getDateStyleName, importDateStyle } from '../../../../xmloff/source/draw/XMLNumberStyles.ts';
@@ -133,6 +135,23 @@ function ImportPadding(fnProp: (sKey: string) => string | undefined): SdrTextDis
   for (const [k, sKey] of PADDING) { const n = convertMeasureToMm100(fnProp(sKey)) ?? nAll; if (n !== undefined) r[k] = n; }
   return r;
 }
+/** The text attributes of an object: word wrap, automatic fit and the horizontal anchor. */
+const HORZADJUST: Record<string, SdrTextHorzAdjust> = { left: 'left', center: 'center', right: 'right', justify: 'block' };
+function ImportTextFrameItems(gp: (sKey: string) => string | undefined): SdrTextItems {
+  const r: SdrTextItems = {};
+  if (gp('fo:wrap-option') === 'no-wrap') r.SDRATTR_TEXT_WORDWRAP = false;
+  const eH = HORZADJUST[gp('draw:textarea-horizontal-align') ?? ''];
+  if (eH && eH !== 'block') r.SDRATTR_TEXT_HORZADJUST = eH;
+  if (gp('style:shrink-to-fit') === 'true' || gp('draw:fit-to-size') === 'shrink-to-fit') r.SDRATTR_TEXT_FITTOSIZE_AUTOFIT = true;
+  return r;
+}
+function ExportTextFrameItems(r: Readonly<SdrTextItems>): string[] {
+  const out: string[] = [];
+  if (r.SDRATTR_TEXT_WORDWRAP !== undefined) out.push(`fo:wrap-option="${r.SDRATTR_TEXT_WORDWRAP ? 'wrap' : 'no-wrap'}"`);
+  if (r.SDRATTR_TEXT_HORZADJUST) out.push(`draw:textarea-horizontal-align="${r.SDRATTR_TEXT_HORZADJUST === 'block' ? 'justify' : r.SDRATTR_TEXT_HORZADJUST}"`);
+  if (r.SDRATTR_TEXT_FITTOSIZE_AUTOFIT !== undefined) out.push(`draw:fit-to-size="${r.SDRATTR_TEXT_FITTOSIZE_AUTOFIT ? 'shrink-to-fit' : 'false'}" style:shrink-to-fit="${r.SDRATTR_TEXT_FITTOSIZE_AUTOFIT}"`);
+  return out;
+}
 const ExportPadding = (r: SdrTextDistItems): string[] => PADDING.filter(([k]) => r[k] !== undefined).map(([k, sKey]) => `${sKey}="${mm100ToXml(r[k]!)}"`);
 
 /** The items of a style:style's properties the pool keeps. */
@@ -147,11 +166,11 @@ function ImportStyleItems(e: XmlElement, lost?: Set<string>): SdStyleItems {
 }
 
 /** A pool style as a style:style of the presentation family (its own items). */
-function ExportStyle(rName: string, rParent: string | undefined, r: Readonly<SdStyleItems>, bPresentation = true): string {
+function ExportStyle(rName: string, rParent: string | undefined, r: Readonly<SdStyleItems>, bPresentation = true, fnAttr?: (sh: SdrShape) => string[]): string {
   const t = ExportTextProperties(r);
-  // (the pool keeps no line attributes: presentation objects have no line, as LibreOffice's styles say)
-  const g: string[] = bPresentation ? ['draw:stroke="none"'] : [];
-  if (r.XATTR_FILLCOLOR === null) g.push('draw:fill="none"');
+  // presentation objects without a line, fill or shadow of their own have none, as LibreOffice's styles say
+  const g: string[] = r.XATTR_RECT && fnAttr ? fnAttr(r.XATTR_RECT) : bPresentation ? ['draw:stroke="none"'] : [];
+  if (r.XATTR_RECT && fnAttr) { /* written */ } else if (r.XATTR_FILLCOLOR === null) g.push('draw:fill="none"');
   else if (r.XATTR_FILLCOLOR) g.push(`draw:fill="solid" draw:fill-color="${r.XATTR_FILLCOLOR}"`);
   if (r.SDRATTR_TEXT_VERTADJUST !== undefined) g.push(`draw:textarea-vertical-align="${vertAdjustXml(r.SDRATTR_TEXT_VERTADJUST)}"`);
   if (r.SDRATTR_TEXT_AUTOGROWHEIGHT !== undefined) g.push(`draw:auto-grow-height="${r.SDRATTR_TEXT_AUTOGROWHEIGHT}"`);
@@ -649,7 +668,23 @@ interface ShapeImportContext {
   /** the numbering rule of a presentation object's style */
   rule: (rPage: SdPage, eKind: PresObjKind) => SvxNumRule;
   /** the text attributes of a frame's own (automatic) style, over the document's styles */
-  frameItems: (sFamily: string, sName: string | undefined) => Pick<TextDefaults, 'aParaItems' | 'aCharItems'> & { /** its graphic properties */ aGraphicProps: ReadonlyMap<string, string> };
+  frameItems: (sFamily: string, sName: string | undefined) => Pick<TextDefaults, 'aParaItems' | 'aCharItems'> & { /** its graphic properties */ aGraphicProps: ReadonlyMap<string, string>; /** the document's style it derives from */ sParent?: string };
+  /** A gradient, dash … of office:styles. */
+  named: (sElement: string, sName: string | undefined) => XmlElement | undefined;
+}
+
+/** The line, fill and shadow of a presentation style, or undefined when it shows none. */
+function PresentationAttr(rCxt: ShapeImportContext, sName: string | undefined): SdrShape | undefined {
+  const r = ImportGraphicProperties({ gp: (k) => styleProp(rCxt, 'presentation', sName, 'style:graphic-properties', k), named: rCxt.named, picture: rCxt.picture, lost: rCxt.lost }, 'none');
+  return r.m_aFill || r.m_aLine || r.m_aShadow ? { m_sType: 'rectangle', ...r } : undefined;
+}
+/** The properties of a line, fill and shadow. */
+const isAttrKey = (k: string): boolean => /^(draw:(fill|stroke|marker|shadow|opacity|tile|gradient)|svg:stroke|loext:shadow|style:repeat)/.test(k);
+/** The line, fill and shadow a presentation object has in place of its style's. */
+function ImportPresObjAttr(rCxt: ShapeImportContext, sStyle: string | undefined, r: ReturnType<ShapeImportContext['frameItems']>, pObj: SdrObject): void {
+  if (![...r.aGraphicProps.keys()].some(isAttrKey)) return;
+  const aOwn = PresentationAttr(rCxt, sStyle), aBase = PresentationAttr(rCxt, r.sParent);
+  if (!EqualItemValue(aOwn, aBase)) pObj.SetMergedItemSet({ XATTR_RECT: aOwn ?? { m_sType: 'rectangle', m_aFill: null, m_aLine: null } });
 }
 
 /** The ids of a shape (draw:id, xml:id) and of its paragraphs, for the animations. */
@@ -702,7 +737,7 @@ function ImportDrawShape(rCxt: ShapeImportContext, f: XmlElement): SdrObject | n
   const sFamily = attr(f, 'draw:style-name') === undefined && attr(f, 'presentation:style-name') !== undefined ? 'presentation' : 'graphic';
   if (sFamily === 'presentation') f = { ...f, attrs: new Map(f.attrs).set('draw:style-name', attr(f, 'presentation:style-name')!) };
   const sStyle = attr(f, 'draw:style-name');
-  const pObj = ImportXMLShape({ graphicProp: (st, k) => styleProp(rCxt, sFamily, st, 'style:graphic-properties', k), picture: rCxt.picture, lost: rCxt.lost, bTextFrames: true }, f);
+  const pObj = ImportXMLShape({ graphicProp: (st, k) => styleProp(rCxt, sFamily, st, 'style:graphic-properties', k), picture: rCxt.picture, lost: rCxt.lost, named: rCxt.named, bTextFrames: true, bObjectAttributes: true }, f);
   if (!pObj || pObj.mpGraphic || pObj.GetObjIdentifier() === SdrObjKind.Line) return pObj;
   const box = child(f, 'draw:text-box');
   const { aParaItems, aCharItems } = rCxt.frameItems(sFamily, sStyle);
@@ -719,6 +754,9 @@ function ImportDrawShape(rCxt: ShapeImportContext, f: XmlElement): SdrObject | n
   if (aText.some((p) => p.aText)) pObj.SetOutlinerParaObject(new OutlinerParaObject(aText, OutlinerMode.TextObject));
   if (eAdjust !== undefined) pObj.SetMergedItemSet({ EE_PARA_JUST: eAdjust });
   pObj.SetMergedItemSet(ImportFramePadding(rCxt, sFamily, sStyle));
+  pObj.SetMergedItemSet(ImportTextFrameItems((k) => styleProp(rCxt, sFamily, sStyle, 'style:graphic-properties', k)));
+  // (a text frame does not wrap when it grows in width)
+  if (!pObj.mpShape) pObj.SetMergedItemSet({ SDRATTR_TEXT_WORDWRAP: styleProp(rCxt, sFamily, sStyle, 'style:graphic-properties', 'draw:auto-grow-width') === 'true' ? false : undefined });
   if (HasFontIndependentLineSpacing(rCxt, box ?? f, sFamily, sStyle)) pObj.SetMergedItemSet({ SDRATTR_TEXT_USEFIXEDCELLHEIGHT: true });
   const sVert = styleProp(rCxt, sFamily, sStyle, 'style:graphic-properties', 'draw:textarea-vertical-align');
   if (pObj.mpShape) {
@@ -739,8 +777,6 @@ function ImportHeaderFooterItems(rCxt: ShapeImportContext, f: XmlElement, box: X
   const pSpan = pPara && childElements(pPara).find((k) => k.name === 'text:span');
   const prop = (sProps: string, sKey: string): string | undefined => (sProps === 'style:text-properties' ? styleProp(rCxt, 'text', attr(pSpan, 'text:style-name'), sProps, sKey) : undefined)
     ?? styleProp(rCxt, 'paragraph', attr(pPara, 'text:style-name'), sProps, sKey) ?? styleProp(rCxt, sFamily, sStyle, sProps, sKey);
-  // (a presentation object keeps no fill and line of its own)
-  if (['draw:fill', 'draw:stroke'].some((k) => (styleProp(rCxt, sFamily, sStyle, 'style:graphic-properties', k) ?? 'none') !== 'none')) rCxt.lost.add('Fills and lines of placeholders');
   pObj.SetMergedItemSet({
     EE_CHAR_FONTHEIGHT: ptToMm100(prop('style:text-properties', 'fo:font-size')) ?? 635,
     EE_PARA_JUST: XML_TO_ADJUST[prop('style:paragraph-properties', 'fo:text-align') ?? 'start'] ?? SvxAdjust.Left,
@@ -795,7 +831,23 @@ function ImportShapes(rPage: SdPage, e: XmlElement, rCxt: ShapeImportContext): v
       const { EE_PARA_JUST: _j, ...aParaItems } = aFrameItems.aParaItems ?? {}, { EE_CHAR_FONTHEIGHT: _h, ...aCharItems } = aFrameItems.aCharItems ?? {};
       Object.assign(aFrameItems, { aParaItems, aCharItems });
     }
+    const { nRotate } = ApplyTransform(f, { x: 0, y: 0, w: 1, h: 1 });
+    if (nRotate) {
+      const r = { x: convertMeasureToMm100(attr(f, 'svg:x')) ?? 0, y: convertMeasureToMm100(attr(f, 'svg:y')) ?? 0, w: convertMeasureToMm100(attr(f, 'svg:width')) ?? 1, h: convertMeasureToMm100(attr(f, 'svg:height')) ?? 1 };
+      ApplyTransform(f, r);
+      pObj.SetLogicRect(new Rectangle(r.x, r.y, r.x + r.w - 1, r.y + r.h - 1));
+      pObj.SetRotateAngle(nRotate);
+    }
     pObj.SetMergedItemSet(ImportPadding((k) => aFrameItems.aGraphicProps.get(k)));
+    pObj.SetMergedItemSet(ImportTextFrameItems((k) => aFrameItems.aGraphicProps.get(k)));
+    if (!IsHeaderFooterKind(eKind) && !bMaster) {
+      const sVert = aFrameItems.aGraphicProps.get('draw:textarea-vertical-align'), sFit = aFrameItems.aGraphicProps.get('style:shrink-to-fit');
+      const pSheet = pObj.GetStyleSheetName() ? rPage.getSdrModelFromSdrPage().GetStyleSheetPool().Find(pObj.GetStyleSheetName()!, SfxStyleFamily.Page) : null;
+      const style = <K extends keyof SdStyleItems>(k: K) => rPage.getSdrModelFromSdrPage().GetStyleSheetPool().GetItem(pSheet, k);
+      if (sVert && XML_TO_VERTADJUST[sVert] !== undefined && XML_TO_VERTADJUST[sVert] !== (style('SDRATTR_TEXT_VERTADJUST') ?? SdrTextVertAdjust.SDRTEXTVERTADJUST_TOP)) pObj.SetMergedItemSet({ SDRATTR_TEXT_VERTADJUST: XML_TO_VERTADJUST[sVert] });
+      pObj.SetMergedItemSet({ SDRATTR_TEXT_FITTOSIZE_AUTOFIT: sFit !== undefined && (sFit === 'true') !== !!style('SDRATTR_TEXT_FITTOSIZE_AUTOFIT') ? sFit === 'true' : undefined });
+    }
+    ImportPresObjAttr(rCxt, attr(f, 'presentation:style-name'), aFrameItems, pObj);
     const aParas = ImportParagraphs(box, eKind === PresObjKind.Outline, lost, rCxt.paraIds, rCxt.style, { aRule: rCxt.rule(rPage, eKind), ...aFrameItems });
     if (!bPlaceholder && HasFontIndependentLineSpacing(rCxt, box, 'presentation', attr(f, 'presentation:style-name'))) pObj.SetMergedItemSet({ SDRATTR_TEXT_USEFIXEDCELLHEIGHT: true });
     aOrder.push(pObj);
@@ -969,7 +1021,7 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
       return undefined;
     };
     return {
-      style, picture: (sHref) => files.get(sHref) ?? null, lost,
+      style, picture: (sHref) => files.get(sHref) ?? null, lost, named: (sElement, sName) => fnNamed(sElement, sName),
       rule: (rPage, eKind) => {
         const sLayout = rPage.GetLayoutName();
         const sPrefix = sLayout.slice(0, sLayout.indexOf(S.SD_LT_SEPARATOR) + S.SD_LT_SEPARATOR.length);
@@ -978,8 +1030,8 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
       },
       frameItems: (sFamily, sName) => {
         // a presentation object's document styles are the pool's; of the graphic styles only the default one is
-        let aParaItems: EditParaItems = {}, aCharItems: EditCharItems = {}, aGraphicProps = new Map<string, string>();
-        for (let n = 0, s = sName; s && n < 20; n++) {
+        let aParaItems: EditParaItems = {}, aCharItems: EditCharItems = {}, aGraphicProps = new Map<string, string>(), s = sName;
+        for (let n = 0; s && n < 20; n++) {
           const sKey = `${sFamily}/${s}`;
           const st = sFamily === 'presentation' ? aMaps.slice(0, -1).map((m) => m.get(sKey)).find((e) => e) : s === 'standard' ? undefined : style(sFamily, s);
           if (!st) break;
@@ -988,7 +1040,7 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
           aGraphicProps = new Map([...child(st, 'style:graphic-properties')?.attrs ?? [], ...aGraphicProps]);
           s = attr(st, 'style:parent-style-name');
         }
-        return { aParaItems, aCharItems, aGraphicProps };
+        return { aParaItems, aCharItems, aGraphicProps, ...(s ? { sParent: s } : {}) };
       },
     };
   };
@@ -1013,6 +1065,8 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
       const sOwn = sStyle.replace(/[a-z]+\d*$/, '');
       for (let p = rMasterShapes.style('presentation', attr(s, 'style:parent-style-name')); p && !attr(p, 'style:name')!.startsWith(sOwn) && aChain.length < 20; p = rMasterShapes.style('presentation', attr(p, 'style:parent-style-name'))) aChain.unshift(p);
       for (const e of aChain) pSheet.PutItems(ImportStyleItems(e, lost));
+      const aAttr = PresentationAttr(rMasterShapes, sStyle);
+      if (aAttr) pSheet.PutItems({ XATTR_RECT: aAttr });
     }
   };
 
@@ -1177,21 +1231,22 @@ function ExportFrame(rCxt: ShapeExportContext, pPage: SdPage, pObj: SdrObject): 
   const eKind = pPage.GetPresObjKind(pObj);
   const sClass = KIND_CLASS[eKind];
   if (!sClass) return '';
-  const r = pObj.GetLogicRect();
+  const r = pObj.GetLogicRect(), aOwn = pObj.GetMergedItemSet();
+  const aAttr = aOwn.XATTR_RECT ? rCxt.attr(aOwn.XATTR_RECT) : [];
   let sStyle = encodeStyleName(fileStyleName(pObj.GetStyleSheetName()) ?? '');
   const bHeaderFooter = IsHeaderFooterKind(eKind);
   if (bHeaderFooter) {
     // its alignment, font size and anchor as an automatic style of the presentation family
     const it = pObj.GetMergedItemSet();
-    sStyle = rCxt.presentationStyle(sStyle, `<style:graphic-properties ${ExportPadding(it).map((x) => `${x} `).join('')}draw:stroke="none" draw:fill="none" draw:textarea-vertical-align="${vertAdjustXml(it.SDRATTR_TEXT_VERTADJUST ?? SdrTextVertAdjust.SDRTEXTVERTADJUST_TOP)}" draw:auto-grow-height="false"/><style:paragraph-properties fo:text-align="${ADJUST_TO_XML[it.EE_PARA_JUST ?? SvxAdjust.Left] ?? 'start'}"/>${it.EE_CHAR_FONTHEIGHT !== undefined ? `<style:text-properties fo:font-size="${mm100ToPt(it.EE_CHAR_FONTHEIGHT)}"/>` : ''}`);
+    sStyle = rCxt.presentationStyle(sStyle, `<style:graphic-properties ${ExportPadding(it).map((x) => `${x} `).join('')}${aAttr.length ? aAttr.join(' ') : 'draw:stroke="none" draw:fill="none"'} draw:textarea-vertical-align="${vertAdjustXml(it.SDRATTR_TEXT_VERTADJUST ?? SdrTextVertAdjust.SDRTEXTVERTADJUST_TOP)}" draw:auto-grow-height="false"/><style:paragraph-properties fo:text-align="${ADJUST_TO_XML[it.EE_PARA_JUST ?? SvxAdjust.Left] ?? 'start'}"/>${it.EE_CHAR_FONTHEIGHT !== undefined ? `<style:text-properties fo:font-size="${mm100ToPt(it.EE_CHAR_FONTHEIGHT)}"/>` : ''}`);
   } else {
     // its own graphic properties as an automatic style
-    const g = ExportPadding(pObj.GetMergedItemSet());
+    const g = [...aAttr, ...ExportPadding(aOwn), ...ExportTextFrameItems(aOwn), ...(aOwn.SDRATTR_TEXT_VERTADJUST !== undefined ? [`draw:textarea-vertical-align="${vertAdjustXml(aOwn.SDRATTR_TEXT_VERTADJUST)}"`] : [])];
     if (g.length) sStyle = rCxt.presentationStyle(sStyle, `<style:graphic-properties ${g.join(' ')}/>`);
   }
   const bEmpty = pObj.IsEmptyPresObj();
   const sText = bEmpty ? '' : ExportParagraphs(pObj.GetOutlinerParaObject(), eKind === PresObjKind.Outline, rCxt.textStyles, bHeaderFooter ? {} : pObj.GetMergedItemSet(), rCxt.rule(pPage, pObj));
-  return `<draw:frame${sStyle ? ` presentation:style-name="${sStyle}"` : ''} draw:layer="${pPage.IsMasterPage() ? 'backgroundobjects' : 'layout'}" svg:width="${mm100ToXml(r.GetWidth())}" svg:height="${mm100ToXml(r.GetHeight())}" svg:x="${mm100ToXml(r.Left())}" svg:y="${mm100ToXml(r.Top())}" presentation:class="${sClass}"${bEmpty && !bHeaderFooter ? ' presentation:placeholder="true"' : ''}>`
+  return `<draw:frame${sStyle ? ` presentation:style-name="${sStyle}"` : ''} draw:layer="${pPage.IsMasterPage() ? 'backgroundobjects' : 'layout'}"${pObj.GetRotateAngle() ? ExportTransformation(r, 0, pObj.GetRotateAngle()) : ` svg:width="${mm100ToXml(r.GetWidth())}" svg:height="${mm100ToXml(r.GetHeight())}" svg:x="${mm100ToXml(r.Left())}" svg:y="${mm100ToXml(r.Top())}"`} presentation:class="${sClass}"${bEmpty && !bHeaderFooter ? ' presentation:placeholder="true"' : ''}>`
     + (sText ? `<draw:text-box>${sText}</draw:text-box>` : '<draw:text-box/>') + '</draw:frame>';
 }
 
@@ -1207,6 +1262,10 @@ interface ShapeExportContext {
   picture: (pObj: SdrObject) => string;
   /** The numbering rule of a presentation object's style. */
   rule: (rPage: SdPage, pObj: SdrObject) => SvxNumRule | undefined;
+  /** The properties of a line, fill and shadow, their named styles written. */
+  attr: (sh: SdrShape) => string[];
+  named: NamedStyleExport;
+  fillImage: (g: SdrGraphic) => string;
 }
 
 /** A drawing object of a slide through xmloff's ExportShape: its text with its alignment and its text anchor. */
@@ -1225,7 +1284,8 @@ function ExportDrawShape(rCxt: ShapeExportContext, pObj: SdrObject, bMasterPage 
     graphicStyle: rCxt.graphicStyle,
     picture: rCxt.picture,
     text,
-    graphicProps: (o) => (o.mpGraphic && !o.mpShape ? ['draw:stroke="none" draw:fill="none"'] : [...ExportPadding(it), ...(o.GetObjIdentifier() === SdrObjKind.Text && !o.mpShape ? [`draw:textarea-vertical-align="${sV}"`] : [])]),
+    named: rCxt.named, fillImage: rCxt.fillImage,
+    graphicProps: (o) => (o.mpGraphic && !o.mpShape ? [] : [...ExportPadding(it), ...(o.mpShape ? ExportTextFrameItems(it) : ExportTextFrameItems({ ...it, SDRATTR_TEXT_WORDWRAP: undefined })), ...(!o.mpShape && it.SDRATTR_TEXT_WORDWRAP === false ? ['draw:auto-grow-width="true"'] : []), ...(o.GetObjIdentifier() === SdrObjKind.Text && !o.mpShape ? [`draw:textarea-vertical-align="${sV}"`] : [])]),
   }, pOut, r, ` draw:layer="${bMasterPage ? 'backgroundobjects' : 'layout'}"`);
 }
 
@@ -1298,6 +1358,9 @@ function ExportDocument(sh: DrawDocShell, bTemplate: boolean): { content: string
     if (!n) { n = `Bitmap_${aImageNames.size + 1}`; aImageNames.set(g, n); aFillStyles.push(`<draw:fill-image draw:name="${n}" xlink:href="${picturePath(g)}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>`); }
     return n;
   };
+  // the shapes' gradients, dashes … (office:styles too)
+  const aDrawStyles = NamedStyles();
+  const fnAttr = (sh: SdrShape): string[] => ExportGraphicProperties(sh, aDrawStyles.add, (g) => FillImageXml(picturePath(g), g));
   /** The automatic styles of the objects of content.xml's slides, or (named M…) of styles.xml's master pages. */
   const automaticStyles = (sPrefix: string): { rCxt: ShapeExportContext; Xml: () => string } => {
     const aGraphicStyles = new Map<string, string>(), aPresStyles = new Map<string, string>(), aParaStyles = new Map<string, string>(), aTextStyles = new Map<string, string>();
@@ -1312,7 +1375,7 @@ function ExportDocument(sh: DrawDocShell, bTemplate: boolean): { content: string
         presentationStyle: (sParent, sElements) => pres(`${sParent}\n${sElements}`),
         textStyles: { paragraph: add(aParaStyles, 'P'), text: add(aTextStyles, 'T'), data: (nFormat) => { aDataStyles.add(nFormat); return getDateStyleName(nFormat); },
           list: (aRule) => { let n = aListStyles.findIndex((l) => EqualItemValue(l, aRule)); if (n < 0) n = aListStyles.push(aRule) - 1; return `${sPrefix}L${n + 1}`; } },
-        rule: fnRule,
+        rule: fnRule, attr: fnAttr, named: aDrawStyles.add, fillImage: picturePath,
         picture: (pObj) => picturePath(pObj.mpGraphic!),
       },
       Xml: () => [...aDataStyles].map(exportDateStyle).join('')
@@ -1452,7 +1515,7 @@ function ExportDocument(sh: DrawDocShell, bTemplate: boolean): { content: string
     const sDisplay = fileStyleName(pSheet.GetName());
     if (!sDisplay) continue;
     const sName = encodeStyleName(sDisplay), sParent = fileStyleName(pSheet.GetParent());
-    const x = ExportStyle(sName, sParent ? encodeStyleName(sParent) : undefined, pSheet.GetItemSet());
+    const x = ExportStyle(sName, sParent ? encodeStyleName(sParent) : undefined, pSheet.GetItemSet(), true, fnAttr);
     aStyles.push(sName === sDisplay ? x : x.replace(' style:family=', ` style:display-name="${escapeXml(sDisplay)}" style:family=`));
   }
   const pHandout = pDoc.GetSdPage(0, PageKind.Handout);
@@ -1476,7 +1539,7 @@ function ExportDocument(sh: DrawDocShell, bTemplate: boolean): { content: string
     + aMasters.map((p, i) => `<style:style style:name="Mdp${i + 1}" style:family="drawing-page"><style:drawing-page-properties draw:background-size="border" ${p.getSdrPageProperties().HasFill() ? ExportPageFill(p.getSdrPageProperties().GetItemSet(), fnGradient, fnImage) : 'draw:fill="none" '}/></style:style>`).join('')
     + masterShapeStylesXml();
   const layers = '<draw:layer-set><draw:layer draw:name="layout"/><draw:layer draw:name="background"/><draw:layer draw:name="backgroundobjects"/><draw:layer draw:name="controls"/><draw:layer draw:name="measurelines"/></draw:layer-set>';
-  const styles = `${HEAD}<office:document-styles ${NS}><office:styles>${aFillStyles.join('')}${aStyles.join('')}${aLayoutXml.join('')}</office:styles><office:automatic-styles>${stylesAuto}</office:automatic-styles><office:master-styles>${layers}${handoutMaster}${masterPages}</office:master-styles></office:document-styles>`;
+  const styles = `${HEAD}<office:document-styles ${NS}><office:styles>${aFillStyles.join('')}${aDrawStyles.Xml()}${aStyles.join('')}${aLayoutXml.join('')}</office:styles><office:automatic-styles>${stylesAuto}</office:automatic-styles><office:master-styles>${layers}${handoutMaster}${masterPages}</office:master-styles></office:document-styles>`;
 
   sh.m_xDocProps.setGenerator(GetGeneratorString());
   const meta = `${HEAD}<office:document-meta ${NS}>${sh.m_xDocProps.Write()}</office:document-meta>`;

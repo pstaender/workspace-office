@@ -21,7 +21,7 @@ function DocumentGraphics(c: Controller): SdrGraphic[] {
   const rDoc = c.sh.GetDocument();
   const pLayer = rDoc.GetDrawLayer();
   const out = new Set<SdrGraphic>();
-  for (let nTab = 0; pLayer && nTab < rDoc.GetTableCount(); nTab++) for (const pObj of pLayer.GetPage(nTab) ?? []) if (pObj.mpGraphic) out.add(pObj.mpGraphic);
+  for (let nTab = 0; pLayer && nTab < rDoc.GetTableCount(); nTab++) for (const pObj of pLayer.GetPage(nTab) ?? []) for (const g of [pObj.mpGraphic, pObj.mpShape?.m_aFillBitmap?.aGraphic]) if (g) out.add(g);
   return [...out];
 }
 

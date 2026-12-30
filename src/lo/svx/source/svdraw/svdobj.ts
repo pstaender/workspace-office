@@ -12,14 +12,16 @@
 // attributes (SdrObjCustomShape with its item set, as Writer's SdrShape keeps them) with its text
 // as plain paragraphs, or an embedded chart (SdrOle2Obj: its persist name and the chart document
 // model, kept in the object rather than in an embedded object container). There is no SdrModel, no broadcasting and no item pool: an object is
-// changed by replacing its members, and undo keeps clones. Rotation lives in the shape's
-// attributes; a graphic is not rotated, so its snap rectangle is its logic rectangle.
+// changed by replacing its members, and undo keeps clones. Rotation and slant live in the shape's
+// attributes; an object without a shape keeps its rotation, its crop and the line, fill and shadow
+// around it (SdrRectAttrItems) with its items.
 // For Impress's text objects (SdrTextObj, SdrRectObj of kind TitleText, OutlineText or Text) the
 // object keeps its OutlinerParaObject, its style sheet by name, the attributes an application sets
 // on it as a plain record (SetMergedItemSet's text and paragraph items), whether it is an empty
 // presentation object showing its prompt (SetEmptyPresObj), whether a master page shows it
 // (SetNotVisibleAsMaster) and its user call (the page that arranges it, SetUserCall).
 import { Point, Rectangle } from '../../../tools/source/generic/gen.ts';
+import { TurnedCorners } from './svdtrans.ts';
 import type { SdrShape } from '../../../sw/inc/frmfmt.ts';
 import type { ChartModel } from '../../../chart2/source/model/main/ChartModel.ts';
 import type { EditParaItems, OutlinerParaObject } from '../../../editeng/source/outliner/outlobj.ts';
@@ -55,13 +57,39 @@ export interface SdrTextDistItems {
 }
 export const SDR_TEXT_DIST_ITEMS = ['SDRATTR_TEXT_LEFTDIST', 'SDRATTR_TEXT_UPPERDIST', 'SDRATTR_TEXT_RIGHTDIST', 'SDRATTR_TEXT_LOWERDIST'] as const;
 
+/** SdrTextHorzAdjust (include/svx/sdtaitm.hxx) */
+export type SdrTextHorzAdjust = 'left' | 'center' | 'right' | 'block';
+
+/** SdrGrafCropItem */
+export interface SdrGrafCrop { nLeft: number; nTop: number; nRight: number; nBottom: number }
+
+/**
+ * The line, fill and shadow items (XATTR_FILL… and XATTR_LINE…, SDRATTR_SHADOW…) of an object without
+ * a shape, a text frame, placeholder or graphic, or of its style: as a rectangle's.
+ */
+export interface SdrRectAttrItems { XATTR_RECT?: SdrShape }
+
 /**
  * The items an application sets on a text object (SetMergedItemSet), as far as kept: the font
  * height (EE_CHAR_FONTHEIGHT, 1/100 mm), the paragraph adjustment (EE_PARA_JUST), the vertical
  * text anchor (SDRTEXTVERTADJUST), the minimum frame height, the automatic height growth, and the
  * other paragraph items of its text.
  */
-export interface SdrTextItems extends EditParaItems, SdrTextDistItems {
+export interface SdrTextItems extends EditParaItems, SdrTextDistItems, SdrRectAttrItems {
+  /** SdrTextObj's GeoStat::m_nRotationAngle of an object without a shape: degrees, clockwise, about its centre. */
+  SDRATTR_ROTATEANGLE?: number;
+  /** SdrGrafCropItem: what is cut off (negative: added around) the image in its own size, 1/100 mm. */
+  SDRATTR_GRAFCROP?: SdrGrafCrop;
+  /** SdrGrafTransparenceItem, percent. */
+  SDRATTR_GRAFTRANSPARENCE?: number;
+  /** SdrGrafObj's mirroring (GraphicAttr::SetMirrorFlags). */
+  SDRATTR_GRAFMIRROR?: { bHori?: boolean; bVert?: boolean };
+  /** SdrTextWordWrapItem; on by default. */
+  SDRATTR_TEXT_WORDWRAP?: boolean;
+  /** SdrTextFitToSizeTypeItem as set on the object: AUTOFIT, or not. */
+  SDRATTR_TEXT_FITTOSIZE_AUTOFIT?: boolean;
+  /** SdrTextHorzAdjustItem: where a text that does not wrap sits (block by default: over the object's width). */
+  SDRATTR_TEXT_HORZADJUST?: SdrTextHorzAdjust;
   EE_CHAR_FONTHEIGHT?: number;
   EE_PARA_JUST?: SvxAdjust;
   SDRATTR_TEXT_VERTADJUST?: SdrTextVertAdjust;
@@ -135,14 +163,9 @@ export class SdrObject {
   GetLogicRect(): Rectangle { return this.maLogicRect.clone(); }
   /** The bounding rectangle of the object as shown: a rotated shape's turned corners. */
   GetSnapRect(): Rectangle {
-    const nRotate = this.mpShape?.m_nRotate ?? 0;
-    if (!nRotate) return this.GetLogicRect();
-    const r = this.maLogicRect, c = r.Center();
-    const a = (nRotate * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
-    const pts = [r.TopLeft(), r.TopRight(), r.BottomLeft(), r.BottomRight()].map((p) => {
-      const dx = p.X() - c.X(), dy = p.Y() - c.Y();
-      return new Point(Math.round(c.X() + dx * cos - dy * sin), Math.round(c.Y() + dx * sin + dy * cos));
-    });
+    const nRotate = this.GetRotateAngle(), nShear = this.GetShearAngle();
+    if (!nRotate && !nShear) return this.GetLogicRect();
+    const pts = TurnedCorners(this.maLogicRect, nShear, nRotate);
     return new Rectangle(Math.min(...pts.map((p) => p.X())), Math.min(...pts.map((p) => p.Y())), Math.max(...pts.map((p) => p.X())), Math.max(...pts.map((p) => p.Y())));
   }
   SetLogicRect(rRect: Rectangle): void { this.maLogicRect = rRect.clone(); }
@@ -156,6 +179,15 @@ export class SdrObject {
     const c = rRect.Center();
     this.maLogicRect = new Rectangle(c.X() - Math.trunc(w / 2), c.Y() - Math.trunc(h / 2), c.X() - Math.trunc(w / 2) + w - 1, c.Y() - Math.trunc(h / 2) + h - 1);
   }
+  /** SdrObject::GetRotateAngle: degrees, clockwise (upstream 1/100 degree, counterclockwise). */
+  GetRotateAngle(): number { return (this.mpShape ? this.mpShape.m_nRotate : this.maItems.SDRATTR_ROTATEANGLE) ?? 0; }
+  SetRotateAngle(nAngle: number): void {
+    if (this.mpShape) this.mpShape = { ...this.mpShape, m_nRotate: nAngle || undefined };
+    else if (nAngle !== this.GetRotateAngle()) this.SetMergedItemSet({ SDRATTR_ROTATEANGLE: nAngle || undefined });
+  }
+  /** SdrObject::GetShearAngle: degrees, positive leaning the top to the right; only shapes slant. */
+  GetShearAngle(): number { return this.mpShape?.m_nShear ?? 0; }
+  SetShearAngle(nAngle: number): void { if (this.mpShape) this.mpShape = { ...this.mpShape, m_nShear: nAngle || undefined }; }
   GetRelativePos(): Point { return this.GetSnapRect().TopLeft(); }
   /** Moves the object so that its snap rectangle starts at rPnt. */
   SetRelativePos(rPnt: Point): void {

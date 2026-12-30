@@ -91,10 +91,18 @@
     "src/lo/cui/source/tabpages/numpages.ts": {
       "cui/source/tabpages/numpages.cxx": "15c5c2ccf6ea5238dc15bde16d71377e748aaac5"
     },
+    "src/lo/drawinglayer/source/attribute/sdrfillgraphicattribute.ts": {
+      "drawinglayer/source/attribute/sdrfillgraphicattribute.cxx": "b78f3e322c3868f0aa90b300cef0d1daa152873c",
+      "drawinglayer/source/texture/texture.cxx": "48f60738677c627cb8faa75a0b82abf16f7e7d86"
+    },
     "src/lo/drawinglayer/source/primitive2d/graphicprimitivehelper2d.ts": {
       "drawinglayer/source/primitive2d/graphicprimitive2d.cxx": "4a07586a726277a4929c887cce08d99436d802f0",
       "drawinglayer/source/primitive2d/graphicprimitivehelper2d.cxx": "245ae950a1c06cfdcc982caf8aa75a8981293463",
       "include/vcl/GraphicAttributes.hxx": "c46c67df57406f9f47dfccd89f39e89f6d841781"
+    },
+    "src/lo/drawinglayer/source/texture/texture.ts": {
+      "drawinglayer/source/primitive2d/fillhatchprimitive2d.cxx": "3761c4ea261cbde2f7ef70336c9dda868481ffe7",
+      "drawinglayer/source/texture/texture.cxx": "48f60738677c627cb8faa75a0b82abf16f7e7d86"
     },
     "src/lo/editeng/source/editeng/ContentNode.ts": {
       "editeng/source/editeng/ContentNode.cxx": "56c2659c70256db5e6a733c1e6914f6776ff8e91",
@@ -291,6 +299,10 @@
       "offapi/com/sun/star/sheet/MemberResultFlags.idl": "9004f65a651aad6e38cd099d52b99af64844e4b0",
       "offapi/com/sun/star/sheet/TableFilterField.idl": "7e00efc2a73f3b53f2366aa7f26ee8ca6a1eb913"
     },
+    "src/lo/oox/inc/drawingml/hatchmap.ts": {
+      "oox/inc/drawingml/hatchmap.hxx": "12fb08224228c000f382acddf9a3d195d72681e8",
+      "oox/source/drawingml/drawingmltypes.cxx": "04668c6b9a72e970bf27e1232f8f131f20f4ef06"
+    },
     "src/lo/oox/source/core/relations.ts": {
       "oox/source/core/relations.cxx": "2fd3f4e5d103a862a13e4f7a03d6e19eef648ae6"
     },
@@ -345,6 +357,12 @@
       "oox/source/drawingml/graphicshapecontext.cxx": "da7b40603cdf4f591c0a1f6896c0437dc3633659",
       "oox/source/drawingml/shape.cxx": "9a5c729f91bb6ea8803816d9ddcd952f65dac7af",
       "oox/source/drawingml/shapecontext.cxx": "91983e9d5413bb466fceb5c5540df0d66bfc8bff"
+    },
+    "src/lo/oox/source/drawingml/shapepropertiescontext.ts": {
+      "oox/source/drawingml/effectproperties.cxx": "b1850b17c6d608e2e1296cad1841bc27574d59e8",
+      "oox/source/drawingml/fillproperties.cxx": "c2f24160f3054b23c3251ba800abae2bbf096e43",
+      "oox/source/drawingml/shapepropertiescontext.cxx": "619f19ed33875493bbeca988c604fc7b95820906",
+      "oox/source/export/drawingml.cxx": "67e73f0be67acfdd1fcefe34fd133b86ea261f87"
     },
     "src/lo/oox/source/drawingml/textcharacterproperties.ts": {
       "oox/source/drawingml/hyperlinkcontext.cxx": "692ad0f7d8dbd207b8feec743710683e3a09bd59",
@@ -1622,7 +1640,12 @@
       "svx/source/dialog/svxruler.cxx": "0da1b7246efff7bc6236c0f3913e904e5c6f3088"
     },
     "src/lo/svx/source/sdr/primitive2d/sdrcustomshapeprimitive2d.ts": {
-      "svx/source/sdr/primitive2d/sdrcustomshapeprimitive2d.cxx": "7c697103c0bbdbaf43ea4d5a22481f7fe25fd894"
+      "svx/source/sdr/primitive2d/sdrcustomshapeprimitive2d.cxx": "7c697103c0bbdbaf43ea4d5a22481f7fe25fd894",
+      "svx/source/sdr/primitive2d/sdrdecompositiontools.cxx": "9a5cd6782005d8b4a022e6f22482bde014b483d2"
+    },
+    "src/lo/svx/source/svdraw/svddrgmt.ts": {
+      "svx/source/svdraw/svddrgmt.cxx": "80b3b0bf6b3ba8f90808432f3baa306ec15946ac",
+      "svx/source/svdraw/svdotxdr.cxx": "ebf8c3e484ede5895013caf750a4f4c8fa44c30a"
     },
     "src/lo/svx/source/svdraw/svdedtv.ts": {
       "svx/source/svdraw/svdedtv.cxx": "15fff60a8490d51ebb803ddf333107561fdc839f",
@@ -1630,6 +1653,9 @@
       "svx/source/svdraw/svdedtv2.cxx": "5dc8998e9c87c9fcb04703992eedaeb833980add",
       "svx/source/svdraw/svdhdl.cxx": "432a12fa0b93b487ab071c51576a59e14a19f425",
       "svx/source/svdraw/svdmrkv.cxx": "4af1bb8dc7ee3c579e44eb0339d70f0b15bb854b"
+    },
+    "src/lo/svx/source/svdraw/svdedtv2.ts": {
+      "svx/source/svdraw/svdedtv2.cxx": "5dc8998e9c87c9fcb04703992eedaeb833980add"
     },
     "src/lo/svx/source/svdraw/svdobj.ts": {
       "include/svx/svdobj.hxx": "4c249b8a1048c4bcbbafe398c23292d9f210f1c4",
@@ -1639,9 +1665,27 @@
       "svx/source/svdraw/svdotext.cxx": "31fe9103a92d9b86b240169fc7be52964ddb9359",
       "svx/source/svdraw/svdpage.cxx": "7dae19930b48022e376f313fb4047a0017617352"
     },
+    "src/lo/svx/source/svdraw/svdtrans.ts": {
+      "svx/source/svdraw/svdoashp.cxx": "4c4b94abfe26207cb1364417d717b67961386b80",
+      "svx/source/svdraw/svdotxtr.cxx": "0380a691cbe03e412aecbff74f3cc9f3d1d6e01e",
+      "svx/source/svdraw/svdtrans.cxx": "eb2964dec823433affdfb51637b98c5c5edcac74"
+    },
+    "src/lo/svx/source/xoutdev/xattr.ts": {
+      "include/svx/sdshitm.hxx": "7dcbecc30ea0f299382358753810da0683cef193",
+      "include/svx/xdash.hxx": "6b6771a9fa35c83a2737c40d3a0e397bd9b5e678",
+      "include/svx/xhatch.hxx": "dc56f20a81079b8421c25dbfa3e3626723a7de04",
+      "svx/source/xoutdev/xattr.cxx": "39dc2e26370cecb2a3a0cbd0818f6a5289463bb8"
+    },
     "src/lo/svx/source/xoutdev/xtablend.ts": {
       "svx/source/svdraw/constructhelper.cxx": "dfa170a717c5b21a2444445b58ce72b98d07672f",
       "svx/source/xoutdev/xtablend.cxx": "58632f09b387b0e06e8035810967f5ce20f250a4"
+    },
+    "src/lo/svx/source/xoutdev/xtabpalettes.ts": {
+      "extras/source/palettes/standard.sod": "e664ff5651685ec5ce4f7c7a0f74b712a71b8d3f",
+      "extras/source/palettes/standard.soe": "ff20d2bee71e6dbae3556cd81168d66af2f683e4",
+      "extras/source/palettes/standard.sog": "32f9d37e941154a6cc25060e52e8c505acc6dab0",
+      "extras/source/palettes/standard.soh": "536063792f6ee07ecb16d9f68ee9b677a7fd6106",
+      "extras/source/palettes/standard.sop": "ad9534b19f57aa77d123c2baeb80dfa4b60622b0"
     },
     "src/lo/sw/inc/authfld.ts": {
       "sw/inc/authfld.hxx": "cdb70a5a5a1e3b9ec1f11ea2aba1fa56353d8e3f",
@@ -2145,6 +2189,9 @@
       "include/vcl/bitmap/BitmapSolarizeFilter.hxx": "21fd2a68b84421052bff18dadbb3ee333e35eb0c",
       "vcl/source/bitmap/BitmapSolarizeFilter.cxx": "a9bd3e709911f7194e553b36d01cbc84ae4a2f77"
     },
+    "src/lo/vcl/source/bitmap/BitmapTools.ts": {
+      "vcl/source/bitmap/BitmapTools.cxx": "2e72af41310ce8eae6bac4d2259293ea1d7ef6c5"
+    },
     "src/lo/vcl/source/bitmap/dibtools.ts": {
       "vcl/source/bitmap/BitmapTools.cxx": "2e72af41310ce8eae6bac4d2259293ea1d7ef6c5",
       "vcl/source/bitmap/dibtools.cxx": "53c4a180a00990afb70420e3001c14d4046955d8"
@@ -2175,6 +2222,11 @@
     "src/lo/vcl/source/outdev/text.ts": {
       "include/vcl/outdev.hxx": "25fdc2353807ff57f22fc91794173b5fc647fd8f",
       "vcl/source/outdev/text.cxx": "4b1afddcfc14af52eac15da0303e4baaf77f5df8"
+    },
+    "src/lo/vcl/source/outdev/transparent.ts": {
+      "drawinglayer/source/processor2d/vclpixelprocessor2d.cxx": "e9260abd6cde67d8f7c6782033473eeb6e6a4b23",
+      "drawinglayer/source/tools/converters.cxx": "fc6bef06fd216dc1290b5255ed0643c92306667b",
+      "vcl/source/outdev/transparent.cxx": "0c55cd7276468f7344ead49523b16e311085ec10"
     },
     "src/lo/vcl/source/pdf/pdfbuildin_fonts.ts": {
       "vcl/source/pdf/pdfbuildin_fonts.cxx": "823c429a5977624d3a14bfc13cd3bdfe2346cffd"
@@ -2209,6 +2261,12 @@
     "src/lo/xmloff/source/draw/animationimport.ts": {
       "xmloff/source/draw/animationimport.cxx": "738b8fab54c417d0f1316adec518686d7a68f4e9"
     },
+    "src/lo/xmloff/source/draw/sdpropls.ts": {
+      "xmloff/source/draw/sdpropls.cxx": "e8b84c3757d1c15d6a54fa9846a723ae1efb8494",
+      "xmloff/source/style/FillStyleContext.cxx": "d8f7ea9ea0f46a2780cc9803157433770e97c749",
+      "xmloff/source/style/XMLBitmapRepeatOffsetPropertyHandler.cxx": "c4a9384bfd1ec6afd80ae634cca7d077f95fa9f3",
+      "xmloff/source/style/XMLFillBitmapSizePropertyHandler.cxx": "4dded1859c351193b331ce0690e42756a362ab62"
+    },
     "src/lo/xmloff/source/draw/shapeexport.ts": {
       "xmloff/source/draw/shapeexport.cxx": "5a17e37b0d7522386edbb7a4c30be65eab15affb"
     },
@@ -2229,8 +2287,20 @@
       "xmloff/source/style/bordrhdl.cxx": "d04d3f2f85c98c8fbf8e91e9ce2bbb87c9882285",
       "xmloff/source/style/xmlbahdl.cxx": "2749cff5356b978910a8575f1322ea564694c2eb"
     },
+    "src/lo/xmloff/source/style/DashStyle.ts": {
+      "xmloff/source/style/DashStyle.cxx": "73aede0f557a7ca2de3324c23afd4f291702da04"
+    },
     "src/lo/xmloff/source/style/GradientStyle.ts": {
       "xmloff/source/style/GradientStyle.cxx": "3c6e8bec7dffc19c0d9e87ca28da7c6b19ad1f86"
+    },
+    "src/lo/xmloff/source/style/HatchStyle.ts": {
+      "xmloff/source/style/HatchStyle.cxx": "6f638b8f3a38d22b4d36b5cb840ede8597e35519"
+    },
+    "src/lo/xmloff/source/style/MarkerStyle.ts": {
+      "xmloff/source/style/MarkerStyle.cxx": "5e4107888a77c72772d92332d88e44bbd3057d9d"
+    },
+    "src/lo/xmloff/source/style/TransGradientStyle.ts": {
+      "xmloff/source/style/TransGradientStyle.cxx": "0cb88cb238eb388edb795892180b6db43ddc91a5"
     },
     "src/lo/xmloff/source/style/xmlnume.ts": {
       "xmloff/source/style/xmlnume.cxx": "74f7abc366f66283168dce5f4f543b3e0af381c9",

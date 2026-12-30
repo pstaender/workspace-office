@@ -14,7 +14,9 @@ import { SD_STANDARD_STYLESHEET_NAME, SdStyleSheetPool, SfxStyleFamily, type SdS
 import { FillStyle, SDR_TEXT_DIST_ITEMS, SdrObjKind, SdrTextVertAdjust, SvxAdjust, type SdrGraphic, type SdrObject } from '@lo/svx/source/svdraw/svdobj.ts';
 import { createGradientSteps } from '@lo/basegfx/source/tools/gradienttools.ts';
 import { Rectangle } from '@lo/tools/source/generic/gen.ts';
-import { PaintShape } from '@lo/svx/source/sdr/primitive2d/sdrcustomshapeprimitive2d.ts';
+import { PaintShape, PaintWithShadow, ShapeBounds } from '@lo/svx/source/sdr/primitive2d/sdrcustomshapeprimitive2d.ts';
+import { GraphicLogicSize } from '@lo/drawinglayer/source/attribute/sdrfillgraphicattribute.ts';
+import type { SdrShape } from '@lo/sw/inc/frmfmt.ts';
 import { EnhancedCustomShape2d } from '@lo/svx/source/customshapes/EnhancedCustomShape2d.ts';
 import { GetCustomShapeContent } from '@lo/svx/source/customshapes/EnhancedCustomShapeGeometry.ts';
 import { EDIT_PARA_ITEMS, type EditParaItems, type OutlinerParagraph } from '@lo/editeng/source/outliner/outlobj.ts';
@@ -128,7 +130,18 @@ export function layoutText(m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: S
   const st = paragraphStyle(rDoc, rPage, eKind, 0);
   // (the height of a frame growing with its text does not reduce the distances)
   const aDist = textDistances(rDoc, rPage, pObj, r.GetWidth(), autoGrows(pObj) ? 0 : r.GetHeight());
-  const nWidth = r.GetWidth() - aDist.left - aDist.right;
+  const own = pObj.GetMergedItemSet();
+  let nWidth = r.GetWidth() - aDist.left - aDist.right;
+  let nMoveX = 0;
+  if (own.SDRATTR_TEXT_WORDWRAP === false && list.length) {
+    // SdrTextWordWrapItem off: the text as wide as its longest line, at its horizontal place (the object's width by default)
+    const nText = Math.ceil(Math.max(1, ...layoutParagraphs(m, rDoc, rPage, pObj, 1e6, list.map((q) => ({ ...q, maParaAttribs: { ...q.maParaAttribs, EE_PARA_JUST: SvxAdjust.Left } })), eKind, 1, pVisualized).lines.map((l) => l.x + (l.portions.at(-1) ? l.portions.at(-1)!.x + l.portions.at(-1)!.width : 0)))) + 1;
+    const eH = own.SDRATTR_TEXT_HORZADJUST ?? 'block';
+    if (eH !== 'block' || nText > nWidth) {
+      nMoveX = eH === 'left' ? 0 : eH === 'right' ? nWidth - nText : (nWidth - nText) / 2;
+      nWidth = nText;
+    }
+  }
   let lay = layoutParagraphs(m, rDoc, rPage, pObj, nWidth, list, eKind, 1, pVisualized);
   if (autoGrows(pObj)) {
     const nMin = pObj.GetMergedItemSet().SDRATTR_TEXT_MINFRAMEHEIGHT ?? 0;
@@ -137,7 +150,7 @@ export function layoutText(m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: S
     r = new Rectangle(r.Left(), r.Top(), r.Right(), r.Top() + h - 1);
   }
   const nHeight = r.GetHeight() - aDist.upper - aDist.lower;
-  if (st.SDRATTR_TEXT_FITTOSIZE_AUTOFIT && lay.height > nHeight) {
+  if ((own.SDRATTR_TEXT_FITTOSIZE_AUTOFIT ?? st.SDRATTR_TEXT_FITTOSIZE_AUTOFIT) && lay.height > nHeight) {
     // the largest scale (in steps) at which the text fits
     let lo = 0.25, hi = 1;
     for (let k = 0; k < 8; k++) {
@@ -151,7 +164,7 @@ export function layoutText(m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: S
   const eV = pObj.GetMergedItemSet().SDRATTR_TEXT_VERTADJUST ?? eShapeV ?? st.SDRATTR_TEXT_VERTADJUST ?? SdrTextVertAdjust.SDRTEXTVERTADJUST_TOP;
   const free = nHeight - lay.height;
   const dy = aDist.upper + (eV === SdrTextVertAdjust.SDRTEXTVERTADJUST_CENTER ? free / 2 : eV === SdrTextVertAdjust.SDRTEXTVERTADJUST_BOTTOM ? free : 0);
-  return { frame: r, lines: lay.lines.map((l) => ({ ...l, x: l.x + aDist.left, y: l.y + dy, ...(l.bullet ? { bullet: { ...l.bullet, x: l.bullet.x + aDist.left } } : {}) })), height: lay.height };
+  return { frame: r, lines: lay.lines.map((l) => ({ ...l, x: l.x + aDist.left + nMoveX, y: l.y + dy, ...(l.bullet ? { bullet: { ...l.bullet, x: l.bullet.x + aDist.left + nMoveX } } : {}) })), height: lay.height };
 }
 
 /** The height a text frame growing with its text takes for its text (null for other objects). */
@@ -254,15 +267,15 @@ export function paintEdit(ctx: CanvasRenderingContext2D, m: CanvasTextMeasurer, 
 }
 
 /** A shape's or line's geometry, fill and line (SdrObjCustomShape's primitives, the line widths in twips). */
-function paintShape(ctx: CanvasRenderingContext2D, pObj: SdrObject): void {
-  const r = pObj.GetLogicRect(), sh = pObj.mpShape!;
+function paintShape(ctx: CanvasRenderingContext2D, pObj: SdrObject, sh: SdrShape, o: PaintOptions): void {
+  const r = pObj.GetLogicRect();
   // twips per 1/100 mm
   const f = 72 / 127;
   const w = Math.max(1, r.GetWidth() * f), h = Math.max(1, r.GetHeight() * f);
   ctx.save();
   ctx.translate(r.Left(), r.Top());
   ctx.scale(1 / f, 1 / f);
-  PaintShape(ctx, sh, 0, 0, w, h);
+  PaintShape(ctx, sh, 0, 0, w, h, { fnGraphic: o.fnGraphic, eDefaultJoint: 'round', bNoShadow: true });
   ctx.restore();
 }
 
@@ -270,8 +283,27 @@ function paintShape(ctx: CanvasRenderingContext2D, pObj: SdrObject): void {
 function paintGraphic(ctx: CanvasRenderingContext2D, pObj: SdrObject, o: PaintOptions): void {
   const r = pObj.GetLogicRect();
   const img = o.fnGraphic?.(pObj.mpGraphic!) ?? null;
-  if (img && typeof ctx.drawImage === 'function') ctx.drawImage(img, r.Left(), r.Top(), r.GetWidth(), r.GetHeight());
-  else {
+  const own = pObj.GetMergedItemSet();
+  if (img && typeof ctx.drawImage === 'function') {
+    const crop = own.SDRATTR_GRAFCROP, mir = own.SDRATTR_GRAFMIRROR, nTrans = own.SDRATTR_GRAFTRANSPARENCE ?? 0;
+    const nPixW = (img as HTMLImageElement).naturalWidth || (img as { width: number }).width, nPixH = (img as HTMLImageElement).naturalHeight || (img as { height: number }).height;
+    const size = GraphicLogicSize(pObj.mpGraphic!) ?? { width: (nPixW * 2540) / 96, height: (nPixH * 2540) / 96 };
+    ctx.save();
+    if (nTrans) ctx.globalAlpha *= Math.max(0, 1 - nTrans / 100);
+    if (mir) {
+      const c = r.Center();
+      ctx.translate(c.X(), c.Y());
+      ctx.scale(mir.bHori ? -1 : 1, mir.bVert ? -1 : 1);
+      ctx.translate(-c.X(), -c.Y());
+    }
+    const l = crop ? crop.nLeft / size.width : 0, t = crop ? crop.nTop / size.height : 0, w = crop ? 1 - l - crop.nRight / size.width : 1, h = crop ? 1 - t - crop.nBottom / size.height : 1;
+    if (crop && w > 0 && h > 0 && nPixW && nPixH) {
+      // GraphicCropPrimitive2D: the part of the image left; a negative crop leaves room around it
+      const x0 = Math.max(0, l), y0 = Math.max(0, t), x1 = Math.min(1, l + w), y1 = Math.min(1, t + h);
+      if (x1 > x0 && y1 > y0) ctx.drawImage(img, x0 * nPixW, y0 * nPixH, (x1 - x0) * nPixW, (y1 - y0) * nPixH, r.Left() + ((x0 - l) / w) * r.GetWidth(), r.Top() + ((y0 - t) / h) * r.GetHeight(), ((x1 - x0) / w) * r.GetWidth(), ((y1 - y0) / h) * r.GetHeight());
+    } else ctx.drawImage(img, r.Left(), r.Top(), r.GetWidth(), r.GetHeight());
+    ctx.restore();
+  } else {
     ctx.save();
     ctx.fillStyle = '#e9ecef';
     ctx.fillRect(r.Left(), r.Top(), r.GetWidth(), r.GetHeight());
@@ -299,8 +331,8 @@ function paintText(ctx: CanvasRenderingContext2D, m: CanvasTextMeasurer, rDoc: S
   if (!e && !pObj.HasText()) return;
   const lay = layoutText(m, rDoc, rPage, pObj, e?.paras, o.pVisualizedPage);
   const r = lay.frame;
-  // a rotated shape's text turns with it (around the shape's centre)
-  const nRotate = !e ? pObj.mpShape?.m_nRotate ?? 0 : 0;
+  // a rotated object's text turns with it (around its centre), except while it is edited
+  const nRotate = !e ? pObj.GetRotateAngle() : 0;
   ctx.save();
   if (nRotate) {
     const c = r0.Center();
@@ -377,9 +409,47 @@ function paintPageObject(ctx: CanvasRenderingContext2D, m: CanvasTextMeasurer, r
 /** One object of a slide. */
 export function paintObject(ctx: CanvasRenderingContext2D, m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: SdPage, pObj: SdrObject, o: PaintOptions): void {
   if (pObj.GetObjIdentifier() === SdrObjKind.Page) { paintPageObject(ctx, m, rDoc, rPage, pObj, o); return; }
-  if (pObj.mpGraphic) paintGraphic(ctx, pObj, o);
-  else if (pObj.mpShape) paintShape(ctx, pObj);
-  if (pObj.IsTextObj()) paintText(ctx, m, rDoc, rPage, pObj, o);
+  const sh = pObj.mpShape ?? rectAttr(rDoc, rPage, pObj);
+  // (an empty placeholder shows in the edit view only)
+  const bShown = !!pObj.mpShape || !pObj.IsEmptyPresObj() || o.bEditView || rPage.IsMasterPage();
+  const paintBody = (c: CanvasRenderingContext2D): void => turned(c, pObj, () => {
+    if (sh && bShown && !pObj.mpShape) paintShape(c, pObj, sh, o);
+    if (pObj.mpGraphic) paintGraphic(c, pObj, o);
+  });
+  const paint = (c: CanvasRenderingContext2D): void => { if (pObj.mpShape) paintShape(c, pObj, pObj.mpShape, o); else paintBody(c); };
+  const bText = pObj.IsTextObj();
+  const pShadow = bShown ? sh?.m_aShadow : undefined;
+  if (pShadow) {
+    // the shadow of the object with its text, which shows where the object has no fill
+    const r = pObj.GetLogicRect(), f = 72 / 127, b = ShapeBounds({ ...sh!, ...(pObj.mpShape ? {} : { m_nRotate: pObj.GetRotateAngle() }) }, r.Left() * f, r.Top() * f, r.GetWidth() * f, r.GetHeight() * f);
+    const bWithText = bText && !sh!.m_aFill && pObj !== o.pEdited && !pObj.IsEmptyPresObj();
+    PaintWithShadow(ctx, pShadow, sh!.m_nFillTransparence ?? 0, [b[0] / f, b[1] / f, b[2] / f, b[3] / f], r.Left(), r.Top(), 1, (c, bShadow) => {
+      paint(c);
+      if (bWithText && bShadow) paintText(c, m, rDoc, rPage, pObj, { ...o, bEditView: false, fnParagraph: undefined });
+    });
+  } else paint(ctx);
+  if (bText) paintText(ctx, m, rDoc, rPage, pObj, o);
+}
+
+/** The line, fill and shadow of an object without a shape: its own, else its presentation style's. */
+export function rectAttr(rDoc: SdDrawDocument, rPage: SdPage, pObj: SdrObject): SdrShape | undefined {
+  const own = pObj.GetMergedItemSet().XATTR_RECT;
+  if (own || pObj.mpShape) return own;
+  const eKind = rPage.GetPresObjKind(pObj);
+  return eKind === PresObjKind.NONE ? undefined : paragraphStyle(rDoc, rPage, eKind, 0).XATTR_RECT;
+}
+
+/** Paints turned about the centre of an object without a shape (a shape turns its own points). */
+function turned(ctx: CanvasRenderingContext2D, pObj: SdrObject, fnPaint: () => void): void {
+  const n = pObj.GetRotateAngle();
+  if (!n) { fnPaint(); return; }
+  const c = pObj.GetLogicRect().Center();
+  ctx.save();
+  ctx.translate(c.X(), c.Y());
+  ctx.rotate((n * Math.PI) / 180);
+  ctx.translate(-c.X(), -c.Y());
+  fnPaint();
+  ctx.restore();
 }
 
 /**

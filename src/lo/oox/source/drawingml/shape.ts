@@ -4,32 +4,28 @@
 // @upstream oox/source/drawingml/shape.cxx reduced
 // The DrawingML shape contexts (ShapeContext, GraphicShapeContext, ConnectorShapeContext) shared by
 // the spreadsheet drawing part (xdr:) and the presentation slides (p:): pictures (pic with their
-// a:blip), shapes (sp with a preset or custom geometry, solid fill or the style's fill reference,
-// outline, flips, rotation and the text as plain paragraphs) and connectors (cxnSp, as lines),
+// a:blip), shapes (sp with a preset or custom geometry, the fill, line and shadow of
+// shapepropertiescontext.ts, flips, rotation and the text as plain paragraphs) and connectors (cxnSp, as lines),
 // with their name, description and hidden state, made into the port's SdrObject directly
 // (Shape::createAndInsert without the oox shape model). A graphic frame is the application's
-// (charts in Calc). Groups, linked pictures, cropping, picture effects, gradient and pattern
-// fills, line ends and text formatting are left out and reported.
+// (charts in Calc). Groups, linked pictures, picture effects and text formatting are left out and
+// reported; a picture's crop, rotation and frame too, for an application that does not show them.
 import { childElements, type XmlElement } from '../../../xmloff/source/core/xmlparse.ts';
-import { GetColor, type ThemeColors } from './color.ts';
+import { BlipTransparency, HasShapeAttr, ImportBlip, ImportShapeProperties, RectOf, type ShapePropertiesImport } from './shapepropertiescontext.ts';
+import { GraphicLogicSize } from '../../../drawinglayer/source/attribute/sdrfillgraphicattribute.ts';
 import { ImportCustGeom } from './customshapegeometry.ts';
 import { GetCustomShapeContent } from '../../../svx/source/customshapes/EnhancedCustomShapeGeometry.ts';
 import { Rectangle } from '../../../tools/source/generic/gen.ts';
-import { SdrObject, SdrObjKind } from '../../../svx/source/svdraw/svdobj.ts';
+import { SdrObject, SdrObjKind, type SdrTextItems } from '../../../svx/source/svdraw/svdobj.ts';
 import type { SdrShape } from '../../../sw/inc/frmfmt.ts';
-import { MIME_BY_EXT } from '../../../xmloff/source/core/xmluconv.ts';
 
 /** EMU (English Metric Units, 360 per 1/100 mm). */
 export const lclEmuToHmm = (n: number): number => Math.round(n / 360);
 
-/** What reading a shape needs from the import. */
-export interface ShapeImportContext {
-  theme: ThemeColors;
-  /** The bytes of a package part. */
-  bytes(path: string): Uint8Array | undefined;
-  /** The relations of the part the shape is in. */
-  rels: Map<string, { type: string; target: string; external: boolean }>;
-  lost: Set<string>;
+/** What reading a shape needs from the import (the theme's format scheme gives its styles' fills, lines and effects). */
+export interface ShapeImportContext extends ShapePropertiesImport {
+  /** Whether the application shows the rotation, crop, transparency and the line, fill and shadow of pictures; otherwise they are lost. */
+  bObjectAttributes?: boolean;
   /** A graphic frame (graphicFrame) made into an object, or null when it is not supported (then lost). */
   graphicFrame?: (e: XmlElement, aRect: Rectangle) => SdrObject | null;
 }
@@ -47,6 +43,15 @@ export function findDeep(e: XmlElement | undefined, name: string): XmlElement | 
     if (f) return f;
   }
   return undefined;
+}
+
+/** a:avLst: each guide sets the adjustment value of its name. */
+function readAdjustments(shape: SdrShape, spPr: XmlElement | undefined): void {
+  const names = GetCustomShapeContent(shape.m_sType)?.adjustNames ?? [];
+  for (const gd of childElements(kid(kid(spPr, 'prstGeom'), 'avLst') ?? { name: '', attrs: new Map(), children: [] })) {
+    const k = names.indexOf(gd.attrs.get('name') ?? ''), v = /^val\s+(-?\d+)/.exec(gd.attrs.get('fmla') ?? '');
+    if (k >= 0 && v) (shape.m_aAdjust ??= [])[k] = parseInt(v[1]!, 10);
+  }
 }
 
 /** The shape's rectangle from its a:xfrm (the unrotated rectangle), 1/100 mm; null without one. */
@@ -72,7 +77,7 @@ export function TextBodyParagraphs(txBody: XmlElement | undefined): { aText: str
  * at a rectangle (the anchor's; its a:xfrm without one); null when it is not read.
  */
 export function ImportShape(rCxt: ShapeImportContext, el: XmlElement, aAnchorRect?: Rectangle): SdrObject | null {
-  const { lost, theme } = rCxt;
+  const { lost } = rCxt;
   let e = el;
   if (ln(e) === 'AlternateContent') {
     // mc:AlternateContent: the choice (shapes of newer versions), else the fallback
@@ -107,15 +112,42 @@ export function ImportShape(rCxt: ShapeImportContext, el: XmlElement, aAnchorRec
   let pObj: SdrObject;
   if (kind === 'pic') {
     const blip = findDeep(kid(e, 'blipFill'), 'blip');
-    const rid = blip?.attrs.get('r:embed');
-    const rel = rid ? rCxt.rels.get(rid) : undefined;
-    const data = rel && !rel.external ? rCxt.bytes(rel.target) : undefined;
-    if (!data) { lost.add(blip?.attrs.get('r:link') || rel?.external ? 'Linked images' : 'Images'); return null; }
-    if (kid(kid(e, 'blipFill'), 'srcRect') && Object.values(Object.fromEntries(kid(kid(e, 'blipFill'), 'srcRect')!.attrs)).some((v) => v !== '0')) lost.add('Image cropping');
-    if (nRot || bFlipH || bFlipV) lost.add('Rotated and flipped images (shown unrotated)');
-    const ext = /\.([a-z0-9]+)$/i.exec(rel!.target)?.[1]?.toLowerCase() ?? '';
+    const g = ImportBlip(rCxt, blip);
+    if (!g) { lost.add(blip?.attrs.get('r:link') || rCxt.rels.get(blip?.attrs.get('r:embed') ?? '')?.external ? 'Linked images' : 'Images'); return null; }
+    const src = kid(kid(e, 'blipFill'), 'srcRect');
+    const cut = (k: string) => { const v = src?.attrs.get(k) ?? '0'; return parseFloat(v) / (v.endsWith('%') ? 100 : 100000) || 0; };
+    const [l, t, r, b] = [cut('l'), cut('t'), cut('r'), cut('b')], bCrop = !!(l || t || r || b);
+    const prst = kid(spPr, 'prstGeom')?.attrs.get('prst') ?? 'rect';
+    if (blip && childElements(blip).some((c) => ['grayscl', 'lum', 'duotone', 'biLevel', 'clrChange', 'alphaBiLevel', 'clrRepl', 'hsl', 'tint', 'fillOverlay'].includes(ln(c)))) lost.add('Picture effects');
     pObj = new SdrObject(SdrObjKind.Graphic, aRect);
-    pObj.mpGraphic = { maData: data, maMimeType: MIME_BY_EXT[ext] ?? 'image/png' };
+    pObj.mpGraphic = g;
+    if (!rCxt.bObjectAttributes) {
+      if (bCrop) lost.add('Image cropping');
+      if (nRot || bFlipH || bFlipV) lost.add('Rotated and flipped images (shown unrotated)');
+    } else {
+      const aAttr = ImportShapeProperties(rCxt, [spPr], kid(e, 'style'));
+      if (!kid(spPr, 'ln')) aAttr.m_aLine = null;
+      if ((prst !== 'rect' || kid(spPr, 'custGeom')) && !bCrop && GetCustomShapeContent(`ooxml-${prst}`)) {
+        // GraphicShapeContext: a picture cut to a shape is that shape with a bitmap fill
+        const nTrans = BlipTransparency(blip);
+        const { m_nFillTransparence: _n, m_aGradient: _g, m_aHatch: _h, ...aLine } = aAttr;
+        const pShape = new SdrObject(SdrObjKind.CustomShape, aRect);
+        pShape.mpShape = { ...aLine, m_sType: `ooxml-${prst}`, m_aFill: '#ffffff', m_aFillBitmap: { aGraphic: g, eMode: 'stretch' }, ...(nTrans ? { m_nFillTransparence: nTrans } : {}), ...(bFlipH ? { m_bFlipH: true } : {}), ...(bFlipV ? { m_bFlipV: true } : {}), ...(nRot ? { m_nRotate: nRot } : {}) };
+        readAdjustments(pShape.mpShape, spPr);
+        pObj = pShape;
+      } else {
+        if (prst !== 'rect') lost.add('Pictures cut to a shape');
+        const size = GraphicLogicSize(g);
+        const aItems: SdrTextItems = {};
+        if (HasShapeAttr(aAttr)) aItems.XATTR_RECT = RectOf(aAttr);
+        if (nRot) aItems.SDRATTR_ROTATEANGLE = ((nRot % 360) + 360) % 360;
+        if (bFlipH || bFlipV) aItems.SDRATTR_GRAFMIRROR = { bHori: bFlipH, bVert: bFlipV };
+        if (BlipTransparency(blip)) aItems.SDRATTR_GRAFTRANSPARENCE = BlipTransparency(blip);
+        if (bCrop && size) aItems.SDRATTR_GRAFCROP = { nLeft: Math.round(l * size.width), nTop: Math.round(t * size.height), nRight: Math.round(r * size.width), nBottom: Math.round(b * size.height) };
+        else if (bCrop) lost.add('Image cropping');
+        pObj.SetMergedItemSet(aItems);
+      }
+    }
   } else if (kind === 'sp' || kind === 'cxnSp') {
     const style = kid(e, 'style');
     const prst = kid(spPr, 'prstGeom')?.attrs.get('prst') ?? (kind === 'cxnSp' ? 'line' : 'rect');
@@ -128,28 +160,8 @@ export function ImportShape(rCxt: ShapeImportContext, el: XmlElement, aAnchorRec
     else if (!GetCustomShapeContent(type)) { lost.add(`Shapes of the type "${prst}" (shown as rectangles)`); type = 'ooxml-rect'; }
     const shape: SdrShape = { m_sType: type, m_aFill: null, m_aLine: null };
     if (aGeometry) shape.m_aGeometry = aGeometry;
-    // a:avLst: each guide sets the adjustment value of its name
-    const names = GetCustomShapeContent(type)?.adjustNames ?? [];
-    for (const gd of childElements(kid(kid(spPr, 'prstGeom'), 'avLst') ?? { name: '', attrs: new Map(), children: [] })) {
-      const k = names.indexOf(gd.attrs.get('name') ?? ''), v = /^val\s+(-?\d+)/.exec(gd.attrs.get('fmla') ?? '');
-      if (k >= 0 && v) (shape.m_aAdjust ??= [])[k] = parseInt(v[1]!, 10);
-    }
-    // the fill: noFill, solidFill, else the style's fill reference
-    const ref = (name: string) => { const r = kid(style, name); return r && r.attrs.get('idx') !== '0' ? GetColor(r, theme) : null; };
-    if (type !== 'line') {
-      if (kid(spPr, 'noFill')) shape.m_aFill = null;
-      else if (kid(spPr, 'solidFill')) shape.m_aFill = GetColor(kid(spPr, 'solidFill'), theme);
-      else if (kid(spPr, 'gradFill') || kid(spPr, 'pattFill') || kid(spPr, 'blipFill')) {
-        lost.add('Gradient, pattern and picture fills (shown in the fill colour)');
-        shape.m_aFill = GetColor(findDeep(kid(spPr, 'gradFill') ?? kid(spPr, 'pattFill'), 'srgbClr') ?? findDeep(kid(spPr, 'gradFill') ?? kid(spPr, 'pattFill'), 'schemeClr'), theme) ?? ref('fillRef');
-      } else shape.m_aFill = ref('fillRef');
-    }
-    const lnEl = kid(spPr, 'ln');
-    const lineColor = lnEl && kid(lnEl, 'noFill') ? null : GetColor(kid(lnEl, 'solidFill'), theme) ?? ref('lnRef');
-    // EMU to twips: 635 EMU a twip
-    if (lineColor) shape.m_aLine = { color: lineColor, width: Math.round(num(lnEl?.attrs.get('w') ?? '9525') / 635) };
-    if (kid(lnEl, 'headEnd') && kid(lnEl, 'headEnd')!.attrs.get('type') !== 'none') lost.add('Line ends');
-    if (kid(lnEl, 'tailEnd') && kid(lnEl, 'tailEnd')!.attrs.get('type') !== 'none') lost.add('Line ends');
+    readAdjustments(shape, spPr);
+    Object.assign(shape, ImportShapeProperties(rCxt, [spPr], style, type === 'line'));
     if (bFlipH) shape.m_bFlipH = true;
     if (bFlipV) shape.m_bFlipV = true;
     if (nRot) shape.m_nRotate = nRot;
