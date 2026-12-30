@@ -241,7 +241,7 @@ test('a PowerPoint presentation opens as a copy kept as ODP', async ({ page }) =
   await page.getByRole('button', { name: /Open file from this computer/ }).click();
   await (await chooser).setFiles({ name: 'powerpoint.pptx', mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', buffer: bytes });
   await expect.poll(() => count(page)).toBe(3);
-  expect(await texts(page, 0)).toEqual(['Quarterly Review', 'Workspace Office|December 2026']);
+  expect(await texts(page, 0)).toEqual(['Quarterly Review', 'Workspace Office\vDecember 2026']);
   expect((await texts(page, 1))[1]).toBe('Where we are|\tSlides and layouts|\tText and outlines|What comes next|Questions');
   expect(await model<boolean>(page, 'c.slide(2).IsExcluded()')).toBe(true);
   // 16:9
@@ -264,7 +264,7 @@ test('a PowerPoint presentation opens as a copy kept as ODP', async ({ page }) =
   await (await chooser2).setFiles({ name: 'again.pptx', mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', buffer: written });
   await expect.poll(() => model<string>(page, 'globalThis.__presentation.name')).toBe('again');
   expect(await count(page)).toBe(3);
-  expect(await texts(page, 0)).toEqual(['Quarterly Review', 'Workspace Office|December 2026']);
+  expect(await texts(page, 0)).toEqual(['Quarterly Review', 'Workspace Office\vDecember 2026']);
   expect((await texts(page, 1))[1]).toBe('Where we are|\tSlides and layouts|\tText and outlines|What comes next|Questions');
   expect(await model<boolean>(page, 'c.slide(2).IsExcluded()')).toBe(true);
   // nothing was lost on the way: no notice

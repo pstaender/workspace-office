@@ -5,7 +5,7 @@
 // size and colour controls, the character and paragraph attributes); and the status bar (the
 // slide number, the layout, the zoom).
 import type { Controller } from '../controller.ts';
-import { dispatch, ToolboxTools } from '../commands.ts';
+import { dispatch, LINE_SPACINGS, ToolboxTools } from '../commands.ts';
 import { toolbars, tooltip } from './labels.ts';
 import { ToolButton, ToolPopup, isImplemented } from '@shell/ui/Bars.tsx';
 import { FontNameBox, FontSizeBox } from '@shell/ui/FontBoxes.tsx';
@@ -38,16 +38,21 @@ function textControl(c: Controller, cmd: string): ReactNode | undefined {
       return <FontSizeBox key={cmd} c={c} size={r.EE_CHAR_FONTHEIGHT !== undefined ? mm100ToPt(r.EE_CHAR_FONTHEIGHT) : NaN} onApply={(pt) => applyCharItems(c, { EE_CHAR_FONTHEIGHT: Math.round(pt * 2540 / 72) })} />;
     case '.uno:Color':
       return <ColorControl key={cmd} c={c} kind="font" value={r.EE_CHAR_COLOR ?? null} used={() => [...usedColors(c)]} />;
+    case '.uno:CharBackColor':
+      return <ColorControl key={cmd} c={c} kind="highlight" value={r.EE_CHAR_BKGCOLOR ?? null} used={() => [...usedColors(c)]} />;
+    case '.uno:LineSpacing':
+      return <ToolPopup key={cmd} c={c} cmd={cmd} options={LINE_SPACINGS.map((n): [number, string] => [n, `${n}%`])} />;
     default: return undefined;
   }
 }
-const TEXT_CONTROLS = new Set(['.uno:CharFontName', '.uno:FontHeight', '.uno:Color']);
+const TEXT_CONTROLS = new Set(['.uno:CharFontName', '.uno:FontHeight', '.uno:Color', '.uno:CharBackColor', '.uno:LineSpacing']);
 
 /** The colours the presentation's texts and styles use (for the colour window). */
 function usedColors(c: Controller): Set<string> {
   const out = new Set<string>();
   for (const s of c.doc.GetStyleSheetPool().GetStyles()) { const v = s.GetItemSet().EE_CHAR_COLOR; if (v) out.add(v.toLowerCase()); }
   for (const o of c.slide()) for (const p of o.GetOutlinerParaObject()?.GetParagraphs() ?? []) for (const a of p.maCharAttribs ?? []) if (a.aItems.EE_CHAR_COLOR) out.add(a.aItems.EE_CHAR_COLOR.toLowerCase());
+  for (const o of c.slide()) for (const p of o.GetOutlinerParaObject()?.GetParagraphs() ?? []) for (const a of p.maCharAttribs ?? []) if (a.aItems.EE_CHAR_BKGCOLOR) out.add(a.aItems.EE_CHAR_BKGCOLOR.toLowerCase());
   return new Set([...out].slice(0, 16));
 }
 

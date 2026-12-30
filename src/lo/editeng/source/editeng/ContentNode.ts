@@ -7,10 +7,18 @@
 // (InsertAttrib, ImpEditEngine::SetAttribs) do to them.
 // Reduced: an attribute list holds one item set per run instead of one EditCharAttrib per item,
 // the runs not overlapping and joined where they are equal; an empty attribute at the cursor (the
-// attributes typed text gets) is the edit view's own. A field is the item EE_FEATURE_FIELD of its
+// attributes typed text gets) is the edit view's own. A field (EE_FEATURE_FIELD) is the item of its
 // placeholder character (CH_FEATURE), always a run of its own: it is no character attribute
-// (EDIT_CHAR_ITEMS), so typing next to it does not get it and clearing attributes keeps it.
+// (EDIT_CHAR_ITEMS), so typing next to it does not get it and clearing attributes keeps it. A URL
+// field alone is different: it is an item (EE_FEATURE_URLFIELD, upstream an EE_FEATURE_FIELD with
+// an SvxURLField) of the run of characters that show it (its representation), so that it can be
+// edited, found and wrapped as text; upstream it is one character. Unlike the other items it does
+// not expand to text typed before or after it. A tab is the character itself.
 import { CH_FEATURE, EqualField, type SvxFieldData } from '../items/flditem.ts';
+import type { SvxCaseMap } from '../items/svxfont.ts';
+
+/** FontLineStyle: true is LINESTYLE_SINGLE, false LINESTYLE_NONE. */
+export type EditLineStyle = boolean | 'double' | 'dotted' | 'dash' | 'wave' | 'bold';
 
 /**
  * The character items a portion of text carries (the EE_CHAR_* items of the edit engine's pool);
@@ -25,17 +33,38 @@ export interface EditCharItems {
   EE_CHAR_WEIGHT?: boolean;
   /** SvxPostureItem: ITALIC_NORMAL or ITALIC_NONE */
   EE_CHAR_ITALIC?: boolean;
-  /** SvxUnderlineItem: LINESTYLE_SINGLE or LINESTYLE_NONE */
-  EE_CHAR_UNDERLINE?: boolean;
+  /** SvxUnderlineItem's line style */
+  EE_CHAR_UNDERLINE?: EditLineStyle;
   /** SvxCrossedOutItem: STRIKEOUT_SINGLE or STRIKEOUT_NONE */
   EE_CHAR_STRIKEOUT?: boolean;
   /** SvxColorItem (#rrggbb); null is COL_AUTO */
   EE_CHAR_COLOR?: string | null;
+  /** SvxColorItem of the background; null is COL_TRANSPARENT */
+  EE_CHAR_BKGCOLOR?: string | null;
+  /** SvxOverlineItem's line style */
+  EE_CHAR_OVERLINE?: EditLineStyle;
+  /** SvxContourItem */
+  EE_CHAR_OUTLINE?: boolean;
+  /** SvxShadowedItem */
+  EE_CHAR_SHADOW?: boolean;
+  /** SvxCaseMapItem */
+  EE_CHAR_CASEMAP?: SvxCaseMap;
+  /** SvxEscapementItem: the escapement in percent (DFLT_ESC_AUTO_SUPER and _SUB are automatic; 0 is none)... */
+  EE_CHAR_ESCAPEMENT?: number;
+  /** ... and its proportional font height in percent */
+  EE_CHAR_ESCAPEMENT_PROP?: number;
+  /** SvxKerningItem, 1/100 mm */
+  EE_CHAR_KERNING?: number;
+  /** SvxFieldItem with an SvxURLField: its URL (the run's text is its representation) */
+  EE_FEATURE_URLFIELD?: string;
   /** SvxFieldItem: the field a CH_FEATURE character stands for */
   EE_FEATURE_FIELD?: SvxFieldData;
 }
 export type EditCharItemId = Exclude<keyof EditCharItems, 'EE_FEATURE_FIELD'>;
-export const EDIT_CHAR_ITEMS: readonly EditCharItemId[] = ['EE_CHAR_FONTINFO', 'EE_CHAR_FONTHEIGHT', 'EE_CHAR_WEIGHT', 'EE_CHAR_ITALIC', 'EE_CHAR_UNDERLINE', 'EE_CHAR_STRIKEOUT', 'EE_CHAR_COLOR'];
+export const EDIT_CHAR_ITEMS: readonly EditCharItemId[] = ['EE_CHAR_FONTINFO', 'EE_CHAR_FONTHEIGHT', 'EE_CHAR_WEIGHT', 'EE_CHAR_ITALIC', 'EE_CHAR_UNDERLINE', 'EE_CHAR_STRIKEOUT', 'EE_CHAR_COLOR',
+  'EE_CHAR_BKGCOLOR', 'EE_CHAR_OVERLINE', 'EE_CHAR_OUTLINE', 'EE_CHAR_SHADOW', 'EE_CHAR_CASEMAP', 'EE_CHAR_ESCAPEMENT', 'EE_CHAR_ESCAPEMENT_PROP', 'EE_CHAR_KERNING', 'EE_FEATURE_URLFIELD'];
+/** The items that are attributes (EE_CHAR_START to EE_CHAR_END), not features. */
+const EE_CHAR_ITEMS = EDIT_CHAR_ITEMS.filter((k) => k !== 'EE_FEATURE_URLFIELD');
 
 /** A run of characters [nStart, nEnd) with its items. */
 export interface EditCharAttrib { readonly nStart: number; readonly nEnd: number; readonly aItems: Readonly<EditCharItems> }
@@ -92,10 +121,13 @@ export function GetCharItems(rList: CharAttribList | undefined, nIndex: number):
 
 /**
  * The items text inserted at an index gets (ExpandAttribs): an attribute ending at the index, or
- * going past it, expands; one starting there moves on, unless it starts the paragraph.
+ * going past it, expands; one starting there moves on, unless it starts the paragraph. A URL
+ * field only goes on inside it.
  */
 export function GetInsertItems(rList: CharAttribList | undefined, nIndex: number): Readonly<EditCharItems> {
-  return WithoutField(nIndex > 0 ? GetCharItems(rList, nIndex - 1) : GetCharItems(rList, 0));
+  const r = WithoutField(nIndex > 0 ? GetCharItems(rList, nIndex - 1) : GetCharItems(rList, 0));
+  if (r.EE_FEATURE_URLFIELD === undefined || (nIndex > 0 && GetCharItems(rList, nIndex).EE_FEATURE_URLFIELD === r.EE_FEATURE_URLFIELD)) return r;
+  return cleanItems({ ...r, EE_FEATURE_URLFIELD: undefined });
 }
 
 /** ContentNode::ExpandAttribs: nNew characters inserted at nIndex, with the items they get (by default those of GetInsertItems). */
@@ -136,8 +168,8 @@ export function SetAttribs(rList: CharAttribList | undefined, nLen: number, nSta
   return fromChars(aChars);
 }
 
-/** ImpEditEngine::RemoveCharAttribs: the items (all by default) removed from the range. */
-export function RemoveCharAttribs(rList: CharAttribList | undefined, nLen: number, nStart: number, nEnd: number, aWhich: readonly EditCharItemId[] = EDIT_CHAR_ITEMS): CharAttribList {
+/** ImpEditEngine::RemoveCharAttribs: the items (by default all attributes, not the features) removed from the range. */
+export function RemoveCharAttribs(rList: CharAttribList | undefined, nLen: number, nStart: number, nEnd: number, aWhich: readonly EditCharItemId[] = EE_CHAR_ITEMS): CharAttribList {
   const r: EditCharItems = {};
   for (const k of aWhich) (r as Record<string, undefined>)[k] = undefined;
   return SetAttribs(rList, nLen, nStart, nEnd, r);
@@ -146,6 +178,19 @@ export function RemoveCharAttribs(rList: CharAttribList | undefined, nLen: numbe
 /** The runs of a part of a paragraph [nStart, nEnd), starting at 0 (a copy of the part's text). */
 export function CopyAttribs(rList: CharAttribList | undefined, nLen: number, nStart: number, nEnd: number): CharAttribList {
   return fromChars(toChars(rList, nLen).slice(nStart, nEnd));
+}
+
+/** The whole run around an index carrying the same URL field (EditEngine's GetFieldAtSelection), or null. */
+export function FindField(rList: CharAttribList | undefined, nIndex: number): { nStart: number; nEnd: number; aURL: string } | null {
+  const l = rList ?? [];
+  let i = l.findIndex((a) => a.nStart <= nIndex && nIndex < a.nEnd && a.aItems.EE_FEATURE_URLFIELD !== undefined);
+  if (i < 0) i = l.findIndex((a) => a.nEnd === nIndex && a.aItems.EE_FEATURE_URLFIELD !== undefined);
+  if (i < 0) return null;
+  const aURL = l[i]!.aItems.EE_FEATURE_URLFIELD!;
+  let s = i, e = i;
+  while (s > 0 && l[s - 1]!.nEnd === l[s]!.nStart && l[s - 1]!.aItems.EE_FEATURE_URLFIELD === aURL) s--;
+  while (e < l.length - 1 && l[e + 1]!.nStart === l[e]!.nEnd && l[e + 1]!.aItems.EE_FEATURE_URLFIELD === aURL) e++;
+  return { nStart: l[s]!.nStart, nEnd: l[e]!.nEnd, aURL };
 }
 
 /**

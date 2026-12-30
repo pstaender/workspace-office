@@ -2,7 +2,7 @@
 // @upstream cui/source/tabpages/numpages.cxx reduced
 // The Bullets and Numbering dialog's tab pages as functions of the rule being edited: each handler
 // changes the levels in the level mask (nActNumLvl) of a copy of the rule (pActNum). The value sets'
-// previews, the Image page, character styles of labels and the bullet's relative size are not
+// previews, the Image page and character styles of labels are not
 // ported; Customize offers the numbering types the numbering provider has.
 import { NumberingType } from '../../../i18npool/source/defaultnumberingprovider/defaultnumberingprovider.ts';
 import { getContinuousNumberingLevels, getOutlineNumberingLevels } from '../../../i18npool/source/localedata/data/en_US.ts';
@@ -179,6 +179,16 @@ export function StandardPositions(pActNum: SwNumRule, nActNumLvl: number): SwNum
 export function FirstLevel(nActNumLvl: number): number {
   for (let i = 0; i < MAXLEVEL; i++) if (nActNumLvl & (1 << i)) return i;
   return 0;
+}
+
+/** SvxNumOptionsTabPage::BulRelSizeHdl_Impl */
+export function SetBulletRelSize(pActNum: SwNumRule, nActNumLvl: number, nRelSize: number): SwNumRule {
+  return forLevels(pActNum, nActNumLvl, (aNumFmt) => aNumFmt.SetBulletRelSize(nRelSize));
+}
+
+/** SvxNumOptionsTabPage::BulColorHdl_Impl */
+export function SetBulletColor(pActNum: SwNumRule, nActNumLvl: number, aColor: string | null): SwNumRule {
+  return forLevels(pActNum, nActNumLvl, (aNumFmt) => aNumFmt.SetBulletColor(aColor));
 }
 
 /** Whether all levels in the mask have the same value (InitControls' bSame… flags). */

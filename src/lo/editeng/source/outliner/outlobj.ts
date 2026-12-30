@@ -4,13 +4,15 @@
 // OutlinerParaObject, reduced: the paragraphs of a text object's text and each paragraph's outline
 // depth (ParagraphDataVector), and the outliner mode it was made in. Of the EditTextObject's
 // attributes, each paragraph keeps its character attribute runs (the character items of
-// ContentNode.ts) and its adjustment (EE_PARA_JUST); its other paragraph attributes, fields and
-// the vertical writing flag are left out. An OutlinerParaObject is never changed once made; edits
-// make a new one.
+// ContentNode.ts) and the paragraph attributes of EditParaItems; the others (hyphenation, asian
+// typography, the writing direction), fields other than URLs and the vertical writing flag are left
+// out. An OutlinerParaObject is never changed once made; edits make a new one.
 // Outliner::SetText's reading of leading tabs as the depth in an outline object
 // (Outliner::ImpConvertEdtToOut) is FromText.
 import type { SvxAdjust } from '../../../svx/source/svdraw/svdobj.ts';
 import { EqualItems, type CharAttribList } from '../editeng/ContentNode.ts';
+import type { SvxNumRule } from '../items/numitem.ts';
+import type { SvxLineSpacing, SvxTabStop } from '../items/paraitem.ts';
 
 /** OutlinerMode (include/editeng/outliner.hxx) */
 export const OutlinerMode = {
@@ -22,16 +24,43 @@ export const OutlinerMode = {
 } as const;
 export type OutlinerMode = (typeof OutlinerMode)[keyof typeof OutlinerMode];
 
-/** The paragraph attributes a paragraph keeps (ContentAttribs' item set): its adjustment. */
-export interface EditParaItems { readonly EE_PARA_JUST?: SvxAdjust }
+/** The paragraph attributes a paragraph keeps (ContentAttribs' item set); lengths are in 1/100 mm. */
+export interface EditParaItems {
+  readonly EE_PARA_JUST?: SvxAdjust;
+  /** SvxLRSpaceItem: the text's left indent, the right one and the first line's offset */
+  readonly EE_PARA_LRSPACE_LEFT?: number;
+  readonly EE_PARA_LRSPACE_RIGHT?: number;
+  readonly EE_PARA_LRSPACE_FIRST?: number;
+  /** SvxULSpaceItem */
+  readonly EE_PARA_ULSPACE_UPPER?: number;
+  readonly EE_PARA_ULSPACE_LOWER?: number;
+  /** SvxLineSpacingItem */
+  readonly EE_PARA_SBL?: SvxLineSpacing;
+  /** SvxTabStopItem */
+  readonly EE_PARA_TABS?: readonly SvxTabStop[];
+  /** SvxNumBulletItem: the bullet or number of each level; null for none (a style's) */
+  readonly EE_PARA_NUMBULLET?: SvxNumRule | null;
+}
+export type EditParaItemId = keyof EditParaItems;
+export const EDIT_PARA_ITEMS: readonly EditParaItemId[] = ['EE_PARA_JUST', 'EE_PARA_LRSPACE_LEFT', 'EE_PARA_LRSPACE_RIGHT', 'EE_PARA_LRSPACE_FIRST', 'EE_PARA_ULSPACE_UPPER', 'EE_PARA_ULSPACE_LOWER', 'EE_PARA_SBL', 'EE_PARA_TABS', 'EE_PARA_NUMBULLET'];
+
+/** Whether two item values are equal (SfxPoolItem::operator==), members that are undefined counting as absent. */
+export function EqualItemValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || !a || !b) return false;
+  const x = a as Record<string, unknown>, y = b as Record<string, unknown>;
+  return [...new Set([...Object.keys(x), ...Object.keys(y)])].every((k) => EqualItemValue(x[k], y[k]));
+}
 
 /**
  * One paragraph: its text and outline depth (Paragraph::nDepth; -1 is no outline level),
- * EE_PARA_BULLETSTATE (false: an outline paragraph without its bullet; absent is on), its
- * character attribute runs and its paragraph attributes (absent: none).
+ * EE_PARA_BULLETSTATE (false: an outline paragraph without its bullet; absent is on), the number
+ * its numbering starts again with (Paragraph::nNumberingStartValue, absent is -1), its character
+ * attribute runs and its paragraph attributes (absent: none).
  */
 export interface OutlinerParagraph {
   readonly aText: string; readonly nDepth: number; readonly bBulletState?: boolean;
+  readonly nNumberingStartValue?: number;
   readonly maCharAttribs?: CharAttribList; readonly maParaAttribs?: EditParaItems;
 }
 
@@ -41,7 +70,12 @@ export function CleanParagraph(p: OutlinerParagraph): OutlinerParagraph {
   if (p.bBulletState === false) out.bBulletState = false;
   const aRuns = p.maCharAttribs?.filter((a) => a.nEnd > a.nStart && a.nStart < p.aText.length);
   if (aRuns?.length) out.maCharAttribs = aRuns;
-  if (p.maParaAttribs?.EE_PARA_JUST !== undefined) out.maParaAttribs = { EE_PARA_JUST: p.maParaAttribs.EE_PARA_JUST };
+  if (p.nNumberingStartValue !== undefined && p.nNumberingStartValue >= 0) out.nNumberingStartValue = p.nNumberingStartValue;
+  if (p.maParaAttribs) {
+    const r: Record<string, unknown> = {};
+    for (const k of EDIT_PARA_ITEMS) if (p.maParaAttribs[k] !== undefined) r[k] = p.maParaAttribs[k];
+    if (Object.keys(r).length) out.maParaAttribs = r as EditParaItems;
+  }
   return out;
 }
 
@@ -49,7 +83,8 @@ export function CleanParagraph(p: OutlinerParagraph): OutlinerParagraph {
 export function EqualParagraph(p: OutlinerParagraph, q: OutlinerParagraph): boolean {
   const a = p.maCharAttribs ?? [], b = q.maCharAttribs ?? [];
   return p.aText === q.aText && p.nDepth === q.nDepth && (p.bBulletState !== false) === (q.bBulletState !== false)
-    && p.maParaAttribs?.EE_PARA_JUST === q.maParaAttribs?.EE_PARA_JUST
+    && p.nNumberingStartValue === q.nNumberingStartValue
+    && EDIT_PARA_ITEMS.every((k) => EqualItemValue(p.maParaAttribs?.[k], q.maParaAttribs?.[k]))
     && a.length === b.length && a.every((r, i) => r.nStart === b[i]!.nStart && r.nEnd === b[i]!.nEnd && EqualItems(r.aItems, b[i]!.aItems));
 }
 

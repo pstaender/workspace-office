@@ -12,6 +12,7 @@ import { Actions, Field, Modal, ShellDialogs } from '@shell/ui/Dialogs.tsx';
 import { SdResId } from '@lo/sd/source/ui/app/sdmod.ts';
 import { STR_DESC_RENAMESLIDE, STR_GOTO_SLIDE_DLG_TITLE, STR_TITLE_RENAMESLIDE, STR_WARN_PAGE_EXISTS } from '@lo/sd/inc/strings.ts';
 import { t } from '@shell/i18n.ts';
+import { Character, Hyperlink, NumBullet, Paragraph } from './TextDialogs.tsx';
 
 /** A dialog with a form; submit returns whether to close. */
 function FormDialog({ c, title, children, onSubmit }: { c: Controller; title: string; children: ReactNode; onSubmit: (f: FormData) => boolean | void }) {
@@ -137,6 +138,11 @@ export function Dialogs({ c }: { c: Controller }) {
     case 'renameslide': return <RenameSlide c={c} />;
     case 'gotoslide': return <GotoSlide c={c} />;
     case 'headerfooter': case 'masterlayouts': case 'presentationlayout': case 'renamemaster': return <MasterDialog c={c} />;
+    case 'character': return <Character c={c} />;
+    case 'paragraph': return <Paragraph c={c} />;
+    case 'numbullet': return <NumBullet c={c} />;
+    case 'hyperlink': return <Hyperlink c={c} />;
+    case 'find': return null;
     default: return <ShellDialogs c={c} />;
   }
 }

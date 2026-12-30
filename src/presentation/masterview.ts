@@ -12,6 +12,7 @@ import { RenameMasterPage } from '@lo/sd/source/ui/view/drviewsb.ts';
 import type { SdrObject } from '@lo/svx/source/svdraw/svdobj.ts';
 import type { EditCharItems } from '@lo/editeng/source/editeng/ContentNode.ts';
 import type { EditParaItems } from '@lo/editeng/source/outliner/outlobj.ts';
+import type { SvxNumRule } from '@lo/editeng/source/items/numitem.ts';
 import type { SvxFieldData } from '@lo/editeng/source/items/flditem.ts';
 import * as S from '@lo/sd/inc/strings.ts';
 import { sdTranslate, type Controller } from './controller.ts';
@@ -48,6 +49,22 @@ export function setMasterStyles(c: Controller, r: StyleChange): void {
     }, typeof r === 'function');
   }
   c.doc.EndUndo();
+}
+
+/**
+ * The bullets and numbers of a master page's edited (or marked) outline: the rule's formats of the
+ * selected paragraphs' levels go into the outline style's rule (its first level's style has it for
+ * all levels).
+ */
+export function setMasterNumRule(c: Controller, aRule: SvxNumRule): void {
+  if (!c.isMasterView()) return;
+  const p = c.slide(), e = c.textEdit?.edit;
+  const objs = e ? [c.editedObject()] : c.view.GetMarkedObjectList();
+  const pObj = objs.find((o) => o && IsStylePlaceholder(p, o) && p.GetPresObjKind(o) === PresObjKind.Outline);
+  if (!pObj) return;
+  const [a, b] = e ? e.selection() : [null, null];
+  const aLevels = e ? new Set(e.paras.slice(a!.nPara, b!.nPara + 1).map((x) => Math.max(0, x.nDepth))) : null;
+  SetMasterAttributes(c.doc, p, pObj, [0], (r) => ({ EE_PARA_NUMBULLET: (r.EE_PARA_NUMBULLET ?? aRule).map((f, i) => (!aLevels || aLevels.has(i) ? aRule[i] ?? f : f)) }));
 }
 
 /** Slide > New Master (SlotManager::InsertSlide in the master view): after the current one, with its title and outline. */

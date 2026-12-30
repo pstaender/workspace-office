@@ -32,9 +32,9 @@ describe('PPTX', () => {
     expect([0, 1, 2].map((i) => page(sh, i).GetAutoLayout())).toEqual([AutoLayout.AUTOLAYOUT_TITLE, AutoLayout.AUTOLAYOUT_OBJ, AutoLayout.AUTOLAYOUT_TITLE_2CONTENT]);
     expect([0, 1, 2].map((i) => page(sh, i).IsExcluded())).toEqual([false, false, true]);
 
-    // the title slide: centred title and subtitle where the layout puts them, a:br a new paragraph
+    // the title slide: centred title and subtitle where the layout puts them, a:br a line break
     expect(paras(sh, 0, PresObjKind.Title)!.map((p) => p.aText)).toEqual(['Quarterly Review']);
-    expect(paras(sh, 0, PresObjKind.Text)!.map((p) => p.aText)).toEqual(['Workspace Office', 'December 2026']);
+    expect(paras(sh, 0, PresObjKind.Text)!.map((p) => p.aText)).toEqual(['Workspace Office\vDecember 2026']);
     const title = page(sh, 0).GetPresObj(PresObjKind.Title)!;
     expect(title.GetLogicRect().Left()).toBe(4233);
     expect(title.GetLogicRect().Top()).toBe(3118);
@@ -187,7 +187,7 @@ describe('PPTX export', () => {
     const bytes = await ExportPPTX(sh);
     const slide = await partOf(bytes, 'ppt/slides/slide2.xml');
     // OpenSymbol's bullets as Wingdings and Symbol characters (bestFitOpenSymbolToMSFont)
-    expect(slide).toContain('<a:pPr indent="0" algn="l"><a:spcBef><a:spcPts val="1417"/></a:spcBef><a:buNone/></a:pPr>');
+    expect(slide).toContain('<a:pPr marL="0" indent="0" algn="l"><a:spcBef><a:spcPts val="1417"/></a:spcBef><a:buNone/></a:pPr>');
     expect(slide).toContain('<a:buSzPct val="45000"/><a:buFont typeface="Wingdings" charset="2"/><a:buChar char="\uf06c"/>');
     expect(slide).toContain('<a:buFont typeface="Symbol" charset="2"/><a:buChar char="\uf02d"/>');
     expect(slide).toMatch(/<p:ph type="title"\/>.*<a:p><a:pPr indent="0" algn="ctr"><a:buNone\/><\/a:pPr><a:endParaRPr/);

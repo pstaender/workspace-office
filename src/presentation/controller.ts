@@ -27,8 +27,9 @@ import { SdrEndTextEdit } from '@lo/sd/source/ui/view/sdview.ts';
 import { SlideTextEdit } from './textedit.ts';
 import { isStylePlaceholder } from './masterview.ts';
 import { CalcFieldValue } from '@lo/sd/source/ui/app/sdmod2.ts';
+import type { NotesMatch } from './search.ts';
 import { SetSdResIdTranslator } from '@lo/sd/source/ui/app/sdmod.ts';
-import { OutlinerMode, OutlinerParaObject } from '@lo/editeng/source/outliner/outlobj.ts';
+import { OutlinerMode, OutlinerParaObject, type EditParaItems } from '@lo/editeng/source/outliner/outlobj.ts';
 import { SdrObjKind, type SdrObject } from '@lo/svx/source/svdraw/svdobj.ts';
 import { SdrEditView } from '@lo/svx/source/svdraw/svdedtv.ts';
 import { Rectangle } from '@lo/tools/source/generic/gen.ts';
@@ -40,7 +41,7 @@ import { SlideAnimations } from '@lo/slideshow/source/engine/slide/slideanimatio
 import { createSlideTransition, type SlideChange } from '@lo/slideshow/source/engine/transitions/slidetransitionfactory.ts';
 import { PresChange } from '@lo/sd/inc/diadef.ts';
 
-export type DialogId = ShellDialogId | 'renameslide' | 'gotoslide' | 'slidesetup' | 'headerfooter' | 'renamemaster' | 'masterlayouts' | 'presentationlayout';
+export type DialogId = ShellDialogId | 'renameslide' | 'gotoslide' | 'slidesetup' | 'headerfooter' | 'renamemaster' | 'masterlayouts' | 'presentationlayout' | 'character' | 'paragraph' | 'numbullet' | 'hyperlink' | 'find';
 
 /** Where a presentation was left: the current slide. */
 export interface ViewPosition { slide: number }
@@ -94,6 +95,8 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
   private nLeftSlide = 0;
   /** The text being edited. */
   textEdit: TextEdit | null = null;
+  /** Find and Replace's last match when it is in the notes, which have no view to show it in. */
+  notesMatch: NotesMatch | null = null;
   /** The slide show while it runs: the slide shown, and the end screen after the last. */
   slideShow: SlideShowState | null = null;
   /** The slide show's animations of the slide shown (made again for each show: the document does not change during one). */
@@ -259,10 +262,12 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
   /** The font names the presentation uses (its styles' and its texts'). */
   override documentFonts(): Set<string> {
     const out = new Set<string>();
-    for (const s of this.doc.GetStyleSheetPool().GetStyles()) { const f = s.GetItemSet().EE_CHAR_FONTINFO; if (f) out.add(f); }
+    const bullets = (r: EditParaItems | undefined) => { for (const f of r?.EE_PARA_NUMBULLET ?? []) if (f.sBulletFont) out.add(f.sBulletFont); };
+    for (const s of this.doc.GetStyleSheetPool().GetStyles()) { const f = s.GetItemSet().EE_CHAR_FONTINFO; if (f) out.add(f); bullets(s.GetItemSet()); }
     const pages = Array.from({ length: this.showSlideCount() }, (_, i) => this.showSlide(i));
     for (const pPage of [...pages, ...new Set(pages.map((p) => p.TRG_GetMasterPage()))]) {
       for (const o of pPage) {
+        for (const p of o.GetOutlinerParaObject()?.GetParagraphs() ?? []) bullets(p.maParaAttribs);
         for (const p of o.GetOutlinerParaObject()?.GetParagraphs() ?? []) for (const a of p.maCharAttribs ?? []) if (a.aItems.EE_CHAR_FONTINFO) out.add(a.aItems.EE_CHAR_FONTINFO);
       }
     }
@@ -489,6 +494,7 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
     this.endTextEdit();
     this.view.UnmarkAll();
     this.drawTool = null;
+    this.notesMatch = null;
     const opo = pObj.GetOutlinerParaObject();
     // an empty placeholder starts empty: its prompt goes (as Impress's does)
     // (a master page's title and outline keep theirs: it shows their styles, which formatting it changes)
@@ -635,6 +641,12 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
     if (!this.slideShow || !shown.length) return;
     const n = bLast ? shown[shown.length - 1]! : shown[0]!;
     this.slideShow = this.enterSlide(n, this.slideShow.bEnd ? -1 : this.slideShow.nPage);
+    this.notify();
+  }
+  /** The show goes to a slide (a link into the presentation, SlideShowImpl::jumpToBookmark). */
+  showGoTo(nPage: number): void {
+    if (!this.slideShow) return;
+    this.slideShow = this.enterSlide(nPage, this.slideShow.bEnd ? -1 : this.slideShow.nPage);
     this.notify();
   }
   /** The show ends on the slide it was at (as the edit view goes to it in Impress). */

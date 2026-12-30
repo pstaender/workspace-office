@@ -66,6 +66,9 @@ export class SdDrawDocument {
   private maUndoComment = '';
   /** What the fields of the texts show of the application: its language, the user's name and the document's file name. */
   maFieldInfo = { eLanguage: 'en-US', aAuthor: '', aFileName: '' };
+  /** m_nDefaultTabulator: officecfg's Impress/Layout/Other/TabStop/Metric */
+  private mnDefaultTabulator = 1250;
+  private mbSummationOfParagraphs = false;
   /** Broadcasts SdrModel::SetChanged (the document shell sets the modified flag). */
   private maChangeListeners: (() => void)[] = [];
 
@@ -78,6 +81,10 @@ export class SdDrawDocument {
 
   GetDocumentType(): DocumentType { return this.meDocType; }
   GetStyleSheetPool(): SdStyleSheetPool { return this.mxStyleSheetPool; }
+  GetDefaultTabulator(): number { return this.mnDefaultTabulator; }
+  SetDefaultTabulator(nTab: number): void { this.mnDefaultTabulator = nTab; }
+  IsSummationOfParagraphs(): boolean { return this.mbSummationOfParagraphs; }
+  SetSummationOfParagraphs(bOn = true): void { this.mbSummationOfParagraphs = bOn; }
   GetLayerIDBackgroundObjects(): number { return LAYER_BACKGROUNDOBJECTS; }
   GetLayerIDBackground(): number { return LAYER_BACKGROUND; }
   GetLayerIDLayout(): number { return LAYER_LAYOUT; }

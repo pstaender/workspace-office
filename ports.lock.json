@@ -108,9 +108,29 @@
       "editeng/source/editeng/editview.cxx": "7e0cfa2819c3287cb2e9d5708ed42fb49b3ca23e",
       "svtools/source/control/ctrltool.cxx": "f8a4e7249229b9671a3c8c37c298e1c42f5975cc"
     },
+    "src/lo/editeng/source/editeng/impedit3.ts": {
+      "editeng/source/editeng/ContentNode.cxx": "56c2659c70256db5e6a733c1e6914f6776ff8e91",
+      "editeng/source/editeng/impedit2.cxx": "21709b00dcb6936e6153652e928eea3de301a625",
+      "editeng/source/editeng/impedit3.cxx": "acbaec1b58e1e008b0bb8352df65d0922e3c6fb1"
+    },
+    "src/lo/editeng/source/editeng/impedit4.ts": {
+      "editeng/source/editeng/impedit4.cxx": "2b55d0ec54c2e4f96ddc68d8f5cf09852d0d40dc"
+    },
     "src/lo/editeng/source/items/flditem.ts": {
       "editeng/source/items/flditem.cxx": "f9189173e427d61f5162e2a1b9e24dc551247bff",
       "include/editeng/flditem.hxx": "85cdc2a5da378f070fdff8ce15c21298ae9b8eb5"
+    },
+    "src/lo/editeng/source/items/numitem.ts": {
+      "editeng/source/items/numitem.cxx": "08c7f1429c01cfed25c08763fba8edf9b9df1203",
+      "include/editeng/numitem.hxx": "b859c0e68150f3cd091d1fd2de4169ba0891d32c"
+    },
+    "src/lo/editeng/source/items/paraitem.ts": {
+      "include/editeng/lspcitem.hxx": "8c9af1d1abef5905f66f1dc1b4954e9572346bd1",
+      "include/editeng/tstpitem.hxx": "3c06537496e74901ce7702f3af1e643326ae4e44"
+    },
+    "src/lo/editeng/source/items/svxfont.ts": {
+      "editeng/source/items/svxfont.cxx": "a0145c94978f276c6ba9a16d6a20412813268656",
+      "include/editeng/escapementitem.hxx": "42bc5df2e7e9cba6e163f78f2da4a37be416a8eb"
     },
     "src/lo/editeng/source/misc/acorrcfg.ts": {
       "editeng/source/misc/acorrcfg.cxx": "049affe6fa6979b8e8ce9c3c8c990bbecc9ebd32",
@@ -124,9 +144,15 @@
       "editeng/source/misc/swafopt.cxx": "6100754592c605729c2f58a6b53b89aa4bfcc45d",
       "include/editeng/swafopt.hxx": "155d4036798b5c910a9c0d6875a83a2fea87189d"
     },
+    "src/lo/editeng/source/outliner/outliner.ts": {
+      "editeng/source/outliner/outliner.cxx": "760b7dca4eb097dca983b93d75002b6d9f481c56"
+    },
     "src/lo/editeng/source/outliner/outlobj.ts": {
       "editeng/source/outliner/outlobj.cxx": "d2da7beae858578dccfec80082a76a0d3fc71e62",
       "include/editeng/outlobj.hxx": "1703cf09cf34396682ff1bb001b4639b5815659f"
+    },
+    "src/lo/editeng/source/outliner/outlvw.ts": {
+      "editeng/source/outliner/outlvw.cxx": "c5d90d0713fd16ad90771bbd34ca6aaec0406785"
     },
     "src/lo/emfio/source/reader/emfreader.ts": {
       "emfio/source/reader/emfreader.cxx": "294bdf7b3bf3008b1b7cfb22274ee861b279f057"
@@ -320,8 +346,20 @@
       "oox/source/drawingml/shape.cxx": "9a5c729f91bb6ea8803816d9ddcd952f65dac7af",
       "oox/source/drawingml/shapecontext.cxx": "91983e9d5413bb466fceb5c5540df0d66bfc8bff"
     },
+    "src/lo/oox/source/drawingml/textcharacterproperties.ts": {
+      "oox/source/drawingml/hyperlinkcontext.cxx": "692ad0f7d8dbd207b8feec743710683e3a09bd59",
+      "oox/source/drawingml/textcharacterproperties.cxx": "e36c6056f6130e2be94a4f28bfd44160166084fe",
+      "oox/source/drawingml/textcharacterpropertiescontext.cxx": "e1a4beb9f041e4dcc3968e8fbe935105e20378c3"
+    },
     "src/lo/oox/source/drawingml/textfield.ts": {
       "oox/source/drawingml/textfield.cxx": "1c9641996cddc1fdb0b793b80bf91d238f1ff77a"
+    },
+    "src/lo/oox/source/drawingml/textparagraphproperties.ts": {
+      "oox/inc/drawingml/textspacing.hxx": "c40e53fcfa45bd7218920fe59c5a8e2acc35afb8",
+      "oox/source/drawingml/textparagraphproperties.cxx": "1ad2b5b71869052a033256e7b901ef0420e8b703",
+      "oox/source/drawingml/textparagraphpropertiescontext.cxx": "3f0a47488784c8fbc250bbcd0d1d4f15c24eb8e4",
+      "oox/source/drawingml/textspacingcontext.cxx": "ac30d40836fe742dbc1d3105ac4b9649a44abc5a",
+      "oox/source/drawingml/texttabstoplistcontext.cxx": "4977514222e614963893f9d0d44160b15ad9985b"
     },
     "src/lo/oox/source/export/chartexport.ts": {
       "oox/source/export/chartexport.cxx": "3947280295817269f6c5459fb243a7d77fa9ef0a"
@@ -1354,6 +1392,10 @@
       "sd/source/ui/inc/DrawDocShell.hxx": "2c3bb5eb3f797d20e4993b3322ae0c1b7e87f2b8",
       "sfx2/source/doc/objxtor.cxx": "cbc612284a44b2919f50e401cf01342bc1b74e77"
     },
+    "src/lo/sd/source/ui/func/fuolbull.ts": {
+      "sd/source/ui/func/fuolbull.cxx": "246176da700c16392add08191e640119e4094886",
+      "svx/source/sidebar/nbdtmg.cxx": "ca64c8f1ad6838560bd7d6bac6158cb004f217b7"
+    },
     "src/lo/sd/source/ui/sidebar/DocumentHelper.ts": {
       "sd/source/ui/sidebar/DocumentHelper.cxx": "334c1372c40778db9d26f92eab52ebe6446f3216"
     },
@@ -1366,12 +1408,19 @@
     "src/lo/sd/source/ui/view/drawview.ts": {
       "sd/source/ui/view/drawview.cxx": "f76a1f39cdd21ba0a015a765ff3fb3dd3fc8266f"
     },
+    "src/lo/sd/source/ui/view/drtxtob1.ts": {
+      "sd/source/ui/view/drtxtob1.cxx": "85abbc5c54e8fca72348ce7c820656681f6fe88e"
+    },
     "src/lo/sd/source/ui/view/drviews4.ts": {
       "sd/source/ui/unoidl/unomodel.cxx": "40fa46d51eac77f3895007b1406fbca2acaacbcc",
       "sd/source/ui/view/drviews4.cxx": "13dd065a0fa48350b4a96dbe2fbf4dc792901fbe"
     },
     "src/lo/sd/source/ui/view/drviewsb.ts": {
       "sd/source/ui/view/drviewsb.cxx": "fdb619733f7d6722683e7d9719f8e32bae042c00"
+    },
+    "src/lo/sd/source/ui/view/Outliner.ts": {
+      "sd/source/ui/view/Outliner.cxx": "d68097546da5a7a8514d99c33501fae3adb92fdb",
+      "sd/source/ui/view/OutlinerIterator.cxx": "937227f2727a9b9e313270b0b2d58715f90e59e1"
     },
     "src/lo/sd/source/ui/view/sdview.ts": {
       "sd/source/ui/view/sdview.cxx": "218e8c1ad8698b686dcc6d9048bc48be8f89dd50"
@@ -2165,6 +2214,10 @@
     "src/lo/xmloff/source/style/GradientStyle.ts": {
       "xmloff/source/style/GradientStyle.cxx": "3c6e8bec7dffc19c0d9e87ca28da7c6b19ad1f86"
     },
+    "src/lo/xmloff/source/style/xmlnume.ts": {
+      "xmloff/source/style/xmlnume.cxx": "74f7abc366f66283168dce5f4f543b3e0af381c9",
+      "xmloff/source/style/xmlnumi.cxx": "487af94ab5d821fe661337b2d35e3a04bda6b007"
+    },
     "src/lo/xmloff/source/style/xmlnumfe.ts": {
       "xmloff/source/style/xmlnumfe.cxx": "d5f653e0b0720827a5787dcdbf511ad559b1bb9f",
       "xmloff/source/style/xmlnumfi.cxx": "778547724d17e052d051648e52704e24fbd39219"
@@ -2174,6 +2227,13 @@
     },
     "src/lo/xmloff/source/text/txtfldi.ts": {
       "xmloff/source/text/txtfldi.cxx": "ed14e1edb1a809d3f3cc708c07ec31d91347dcc5"
+    },
+    "src/lo/xmloff/source/text/txtprmap.ts": {
+      "xmloff/source/style/escphdl.cxx": "8148fb69a0111ba2e964878ccdab5588a6940b66",
+      "xmloff/source/style/lspachdl.cxx": "21a3e7dac810fd093caa90b444ebfb8aa12ad1d8",
+      "xmloff/source/style/shdwdhdl.cxx": "41b1b4574c13def65507167180fb0b3c78e5d2f0",
+      "xmloff/source/style/tabsthdl.cxx": "2e497f3eabaf6c53ba4816e4319a9c1852106816",
+      "xmloff/source/text/txtprmap.cxx": "f239a75b32a16c53f356adcfb30d066395d4a172"
     }
   }
 }

@@ -10,39 +10,27 @@ import { cssFont } from '@lo/vcl/source/outdev/text.ts';
 import type { SdPage } from '@lo/sd/source/core/sdpage.ts';
 import type { SdDrawDocument } from '@lo/sd/source/core/drawdoc.ts';
 import { PresObjKind } from '@lo/sd/inc/pres.ts';
-import { SD_STANDARD_STYLESHEET_NAME, SfxStyleFamily, type SdStyleItems } from '@lo/sd/source/core/stlpool.ts';
+import { SD_STANDARD_STYLESHEET_NAME, SdStyleSheetPool, SfxStyleFamily, type SdStyleItems } from '@lo/sd/source/core/stlpool.ts';
 import { FillStyle, SdrObjKind, SdrTextVertAdjust, SvxAdjust, type SdrGraphic, type SdrObject } from '@lo/svx/source/svdraw/svdobj.ts';
 import { createGradientSteps } from '@lo/basegfx/source/tools/gradienttools.ts';
 import { Rectangle } from '@lo/tools/source/generic/gen.ts';
 import { PaintShape } from '@lo/svx/source/sdr/primitive2d/sdrcustomshapeprimitive2d.ts';
 import { EnhancedCustomShape2d } from '@lo/svx/source/customshapes/EnhancedCustomShape2d.ts';
 import { GetCustomShapeContent } from '@lo/svx/source/customshapes/EnhancedCustomShapeGeometry.ts';
-import type { OutlinerParagraph } from '@lo/editeng/source/outliner/outlobj.ts';
-import { GetCharItems, GetField, type EditCharItems } from '@lo/editeng/source/editeng/ContentNode.ts';
+import { EDIT_PARA_ITEMS, type EditParaItems, type OutlinerParagraph } from '@lo/editeng/source/outliner/outlobj.ts';
+import { GetField } from '@lo/editeng/source/editeng/ContentNode.ts';
+import { GetNumberFormat, ImplCalcBulletText } from '@lo/editeng/source/outliner/outliner.ts';
+import { CH_LINEBR, FormatDoc, GetPortionWidth, type LayoutParagraph, type TextLayout, type TextLine } from '@lo/editeng/source/editeng/impedit3.ts';
+import type { SvxNumRule } from '@lo/editeng/source/items/numitem.ts';
 import { CalcFieldValue } from '@lo/sd/source/ui/app/sdmod2.ts';
+import { paintPortion } from './textpaint.ts';
 import * as S from '@lo/sd/inc/strings.ts';
 import type { TextPos } from './textedit.ts';
 
 /** SdrTextObj's default text distances (SDRATTR_TEXT_LEFTDIST and so on), 1/100 mm. */
 export const TEXT_LEFT_DIST = 250, TEXT_RIGHT_DIST = 250, TEXT_UPPER_DIST = 125, TEXT_LOWER_DIST = 125;
 
-/**
- * A part of a line in one font (editeng's TextPortion): its characters [nStart, nEnd) of the
- * paragraph, its x from the line's start, its width, font, colour and lines.
- */
-export interface TextPortion { nStart: number; nEnd: number; x: number; width: number; font: FontDesc; color: string; bUnderline: boolean; bStrikeout: boolean; /** The text a field shows (the portion is its one character). */ sField?: string }
-
-/**
- * A laid out line: where it starts, its baseline, its text and the paragraph's font; its portions
- * in their fonts; the bullet on a paragraph's first line. nPara, nStart and nEnd say which
- * characters of which paragraph it shows (a tab shows as four spaces), ascent and descent its
- * height around the baseline (its highest portion's).
- */
-export interface TextLine {
-  x: number; y: number; text: string; font: FontDesc; color: string; bullet?: { x: number; char: string; font: FontDesc };
-  nPara: number; nStart: number; nEnd: number; ascent: number; descent: number; portions: TextPortion[];
-}
-export interface TextLayout { lines: TextLine[]; height: number }
+export type { TextLayout, TextLine, TextPortion } from '@lo/editeng/source/editeng/impedit3.ts';
 
 /** The style of a presentation object's paragraph (SdPage::GetStyleSheetForPresObj, by outline level). */
 export function paragraphStyle(rDoc: SdDrawDocument, rPage: SdPage, eKind: PresObjKind, nDepth: number): SdStyleItems {
@@ -62,127 +50,34 @@ export function paragraphStyle(rDoc: SdDrawDocument, rPage: SdPage, eKind: PresO
   return pPool.GetResolvedItems(pPool.Find(sName, SfxStyleFamily.Page) ?? pPool.Find('standard', SfxStyleFamily.Frame));
 }
 
-/** The outline's bullet of a level (the first outline style's SvxNumBulletItem). */
-function bulletOf(rDoc: SdDrawDocument, rPage: SdPage, nDepth: number) {
-  return paragraphStyle(rDoc, rPage, PresObjKind.Outline, 0).EE_PARA_NUMBULLET?.[Math.min(nDepth, 8)] ?? null;
+/** The rule of a paragraph without its own: its style's, else the default drawing style's bullets. */
+export function styleNumRule(rDoc: SdDrawDocument, rPage: SdPage, eKind: PresObjKind, own?: EditParaItems): (p: OutlinerParagraph) => SvxNumRule {
+  const rule = own?.EE_PARA_NUMBULLET ?? paragraphStyle(rDoc, rPage, eKind, 0).EE_PARA_NUMBULLET ?? SdStyleSheetPool.GetStandardNumRule();
+  return () => rule;
 }
 
-/** A paragraph's text as shown: a tab as four spaces. */
-export const shownText = (s: string): string => s.split('\t').join('    ');
-
-/**
- * Breaks a paragraph into lines of a width (at spaces; a word longer than the width is broken where
- * it must), measuring a part [s, e) with fnWidth: each line's [nStart, nEnd).
- */
-function wrap(text: string, width: number, fnWidth: (s: number, e: number) => number): [number, number][] {
-  if (!text) return [[0, 0]];
-  const trimmed = (s: number, e: number) => { while (e > s && text[e - 1] === ' ') e--; return e; };
-  const fits = (s: number, e: number) => fnWidth(s, trimmed(s, e)) <= width;
-  // the words with the spaces after them
-  const ends: number[] = [];
-  for (let i = 0; i < text.length; i++) if (text[i] === ' ' || i === text.length - 1) ends.push(i + 1);
-  const out: [number, number][] = [];
-  let s = 0, e = 0;
-  for (const w of ends) {
-    if (fits(s, w) || e === s) {
-      e = w;
-      // a single word wider than the line is broken by characters
-      while (!fits(s, e) && e - s > 1) {
-        let n = e - 1;
-        while (n > s + 1 && !fits(s, n)) n--;
-        out.push([s, n]);
-        s = n;
-      }
-    } else {
-      out.push([s, e]);
-      s = e;
-      e = w;
-    }
-  }
-  out.push([s, e]);
-  return out;
-}
-
-/** The character items of a paragraph's run over its style's (the run's own win). */
-function runFont(st: SdStyleItems, r: Readonly<EditCharItems>, nSize: number, fScale: number): { font: FontDesc; color: string; bUnderline: boolean; bStrikeout: boolean } {
-  const size = (r.EE_CHAR_FONTHEIGHT !== undefined ? r.EE_CHAR_FONTHEIGHT * fScale : nSize);
-  const font: FontDesc = { family: r.EE_CHAR_FONTINFO ?? st.EE_CHAR_FONTINFO ?? 'Liberation Sans', size, bold: !!(r.EE_CHAR_WEIGHT ?? st.EE_CHAR_WEIGHT), italic: !!(r.EE_CHAR_ITALIC ?? st.EE_CHAR_ITALIC) };
-  const color = (r.EE_CHAR_COLOR !== undefined ? r.EE_CHAR_COLOR : st.EE_CHAR_COLOR) ?? '#000000';
-  return { font, color, bUnderline: !!(r.EE_CHAR_UNDERLINE ?? st.EE_CHAR_UNDERLINE), bStrikeout: !!r.EE_CHAR_STRIKEOUT };
+/** The paragraph items as they apply: the paragraph's own, else the object's, else its style's. */
+export function resolvedParaItems(st: SdStyleItems, own: EditParaItems, p: OutlinerParagraph | undefined): EditParaItems {
+  const out: Record<string, unknown> = {};
+  for (const k of EDIT_PARA_ITEMS) out[k] = p?.maParaAttribs?.[k] ?? own[k] ?? st[k];
+  return out as EditParaItems;
 }
 
 /** Lays out paragraphs in an object's text area, the fonts scaled by fScale (autofit). */
 function layoutParagraphs(m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: SdPage, pObj: SdrObject, r: Rectangle, paras: readonly OutlinerParagraph[], eKind: PresObjKind, fScale: number, pVisualized: SdPage): TextLayout {
   const own = pObj.GetMergedItemSet();
-  const nWidth = r.GetWidth() - TEXT_LEFT_DIST - TEXT_RIGHT_DIST;
-  const lines: TextLine[] = [];
-  let y = 0;
-  paras.forEach((p, i) => {
+  const fnRule = styleNumRule(rDoc, rPage, eKind, own);
+  return FormatDoc(m, paras.map((p, i): LayoutParagraph => {
     const st = paragraphStyle(rDoc, rPage, eKind, p.nDepth);
-    const size = (own.EE_CHAR_FONTHEIGHT ?? st.EE_CHAR_FONTHEIGHT ?? 635) * fScale;
-    const base = runFont(st, {}, size, fScale);
-    const font = base.font, color = base.color;
-    const adjust = p.maParaAttribs?.EE_PARA_JUST ?? own.EE_PARA_JUST ?? st.EE_PARA_JUST ?? SvxAdjust.Left;
-    if (i > 0 || eKind === PresObjKind.Outline) y += (st.EE_PARA_ULSPACE_UPPER ?? 0) * fScale;
-    // the paragraph's parts in one font: the runs' boundaries
-    const cuts = new Set([0, p.aText.length]);
-    for (const a of p.maCharAttribs ?? []) { cuts.add(Math.min(a.nStart, p.aText.length)); cuts.add(Math.min(a.nEnd, p.aText.length)); }
-    const bounds = [...cuts].sort((a, b) => a - b);
-    const fieldAt = (n: number): string | undefined => { const f = GetField(p.maCharAttribs, p.aText, n); return f && CalcFieldValue(rDoc, f, pVisualized); };
-    const parts = bounds.slice(0, -1).map((s, k) => ({ s, e: bounds[k + 1]!, sField: fieldAt(s), ...runFont(st, GetCharItems(p.maCharAttribs, s), size, fScale) })).filter((q) => q.e > q.s);
-    const width = (s: number, e: number): number => {
-      let w = 0;
-      for (const q of parts) if (q.e > s && q.s < e) w += m.GetTextWidth(q.font, q.sField ?? shownText(p.aText.slice(Math.max(s, q.s), Math.min(e, q.e))));
-      return w;
+    // a paragraph of an outline without a level or its bullet has no indent
+    const pFmt = p.bBulletState === false && p.nDepth <= 0 ? null : GetNumberFormat(p, fnRule);
+    return {
+      aText: p.aText, ...(p.maCharAttribs ? { maCharAttribs: p.maCharAttribs } : {}),
+      fnField: (n) => { const f = GetField(p.maCharAttribs, p.aText, n); return f && CalcFieldValue(rDoc, f, pVisualized); },
+      aStyle: own.EE_CHAR_FONTHEIGHT !== undefined ? { ...st, EE_CHAR_FONTHEIGHT: own.EE_CHAR_FONTHEIGHT } : st,
+      aItems: resolvedParaItems(st, own, p), pFmt, aBulletText: pFmt && p.bBulletState !== false ? ImplCalcBulletText(paras, i, pFmt, fnRule) : '',
     };
-    // the outline's bullet and indent (SvxNumberFormat's absolute indent and first line offset), in the first character's size
-    let indent = 0;
-    let bullet: TextLine['bullet'];
-    const fmt = eKind === PresObjKind.Outline ? bulletOf(rDoc, rPage, p.nDepth) : null;
-    if (fmt && !(p.bBulletState === false && p.nDepth <= 0)) {
-      indent = fmt.nAbsLSpace;
-      const first = parts[0]?.font ?? font;
-      if (p.bBulletState !== false) bullet = { x: fmt.nAbsLSpace + fmt.nFirstLineOffset, char: fmt.cBullet, font: { ...first, family: 'OpenSymbol', bold: false, italic: false, size: first.size * fmt.nBulletRelSize / 100 } };
-    }
-    const aLines = wrap(p.aText, Math.max(1, nWidth - indent), width);
-    aLines.forEach(([nStart, nEnd], j) => {
-      let nTrim = nEnd;
-      while (nTrim > nStart && p.aText[nTrim - 1] === ' ') nTrim--;
-      // a justified line but a paragraph's last spreads its free space over its spaces (ImpEditEngine::ImpAdjustBlocks)
-      let nSpaces = 0;
-      if (adjust === SvxAdjust.Block && j < aLines.length - 1) for (let k = nStart; k < nTrim; k++) if (p.aText[k] === ' ') nSpaces++;
-      const extra = nSpaces ? Math.max(0, nWidth - indent - width(nStart, nTrim)) / nSpaces : 0;
-      const portions: TextPortion[] = [];
-      let x = 0;
-      for (const q of parts) {
-        if (q.e <= nStart || q.s >= nEnd) continue;
-        // a justified line's portions end after each space, which takes the extra width
-        const cut = [Math.max(nStart, q.s)];
-        if (extra) for (let k = cut[0]!; k < Math.min(nEnd, q.e) - 1; k++) if (p.aText[k] === ' ' && k < nTrim) cut.push(k + 1);
-        cut.push(Math.min(nEnd, q.e));
-        for (let k = 0; k < cut.length - 1; k++) {
-          const s = cut[k]!, e = cut[k + 1]!;
-          let w = m.GetTextWidth(q.font, q.sField ?? shownText(p.aText.slice(s, e)));
-          if (extra && p.aText[e - 1] === ' ' && e - 1 < nTrim) w += extra;
-          portions.push({ nStart: s, nEnd: e, x, width: w, font: q.font, color: q.color, bUnderline: q.bUnderline, bStrikeout: q.bStrikeout, ...(q.sField !== undefined ? { sField: q.sField } : {}) });
-          x += w;
-        }
-      }
-      // the line is as high as its highest portion (an empty one as the paragraph's font)
-      let ascent = 0, descent = 0;
-      for (const q of portions.length ? portions : [{ font: parts.find((q) => q.s >= nStart)?.font ?? (nStart > 0 ? parts.at(-1)?.font : undefined) ?? font }]) {
-        const mt = m.GetFontMetric(q.font);
-        ascent = Math.max(ascent, mt.ascent);
-        descent = Math.max(descent, mt.descent);
-      }
-      const free = nWidth - indent - width(nStart, nTrim);
-      const dx = adjust === SvxAdjust.Center ? free / 2 : adjust === SvxAdjust.Right ? free : 0;
-      lines.push({ x: indent + dx, y: y + ascent, text: shownText(p.aText.slice(nStart, nTrim)), font, color, ...(j === 0 && bullet ? { bullet } : {}),
-        nPara: i, nStart, nEnd, ascent, descent, portions });
-      y += ascent + descent;
-    });
-  });
-  return { lines, height: y };
+  }), { nWidth: r.GetWidth() - TEXT_LEFT_DIST - TEXT_RIGHT_DIST, fScale, bULSpaceSummation: rDoc.IsSummationOfParagraphs(), nDefTab: rDoc.GetDefaultTabulator(), bFixedCellHeight: !!pObj.GetMergedItemSet().SDRATTR_TEXT_USEFIXEDCELLHEIGHT });
 }
 
 /** The text area of a shape (its geometry's text frame, EnhancedCustomShape2d::GetTextRect), else its rectangle. */
@@ -217,7 +112,7 @@ export function layoutText(m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: S
   let lay = layoutParagraphs(m, rDoc, rPage, pObj, r, list, eKind, 1, pVisualized);
   if (autoGrows(pObj)) {
     const nMin = pObj.GetMergedItemSet().SDRATTR_TEXT_MINFRAMEHEIGHT ?? 0;
-    const lh = list.length ? lay.height : layoutParagraphs(m, rDoc, rPage, pObj, r, [{ aText: '', nDepth: 0 }], eKind, 1, pVisualized).height;
+    const lh = list.length ? lay.height : layoutParagraphs(m, rDoc, rPage, pObj, r, [{ aText: '', nDepth: eKind === PresObjKind.Outline ? 0 : -1 }], eKind, 1, pVisualized).height;
     const h = Math.max(nMin, Math.round(lh) + TEXT_UPPER_DIST + TEXT_LOWER_DIST);
     r = new Rectangle(r.Left(), r.Top(), r.Right(), r.Top() + h - 1);
   }
@@ -274,7 +169,7 @@ export function caretX(m: CanvasTextMeasurer, l: TextLine, nIndex: number, paraT
   let x = l.x;
   for (const q of l.portions) {
     if (nIndex <= q.nStart) break;
-    x = l.x + q.x + (nIndex >= q.nEnd ? q.width : m.GetTextWidth(q.font, shownText(paraText.slice(q.nStart, nIndex))));
+    x = l.x + q.x + (nIndex >= q.nEnd ? q.width : GetPortionWidth(m, paraText, q, q.nStart, nIndex));
   }
   return x;
 }
@@ -282,7 +177,7 @@ export function caretX(m: CanvasTextMeasurer, l: TextLine, nIndex: number, paraT
 /** The position nearest to a point of a line (x relative to the frame). */
 export function indexAtX(m: CanvasTextMeasurer, l: TextLine, x: number, paraText: string): number {
   // the end of a wrapped line is the start of the next: its last position is before its last character
-  const bWrapped = l.nEnd < paraText.length;
+  const bWrapped = l.nEnd < paraText.length || paraText[l.nEnd - 1] === CH_LINEBR;
   const nLast = bWrapped ? Math.max(l.nStart, l.nEnd - 1) : l.nEnd;
   let prev = l.x;
   for (let i = l.nStart; i < nLast; i++) {
@@ -397,32 +292,17 @@ function paintText(ctx: CanvasRenderingContext2D, m: CanvasTextMeasurer, rDoc: S
   ctx.textBaseline = 'alphabetic';
   for (const l of lay.lines) {
     const paintLine = (): void => {
-      ctx.fillStyle = l.color;
       if (l.bullet) {
+        ctx.fillStyle = l.bullet.color;
         ctx.font = cssFont(l.bullet.font);
-        // the bullet is centred on the line's middle height (as editeng places a relative-size bullet)
-        const bm = m.GetFontMetric(l.bullet.font);
-        const lm = m.GetFontMetric(l.font);
-        ctx.fillText(l.bullet.char, r.Left() + l.bullet.x, r.Top() + l.y - (lm.ascent - lm.descent) / 2 + (bm.ascent - bm.descent) / 2);
+        ctx.fillText(l.bullet.char, r.Left() + l.bullet.x, r.Top() + l.y + l.bullet.dy);
       }
       const text = (e?.paras ?? pObj.GetOutlinerParaObject()?.GetParagraphs() ?? [])[l.nPara]?.aText ?? '';
       for (const q of l.portions) {
         // the line's trailing spaces are not shown
         let nEnd = q.nEnd;
         if (q === l.portions.at(-1)) while (nEnd > q.nStart && text[nEnd - 1] === ' ') nEnd--;
-        const s = q.sField ?? shownText(text.slice(q.nStart, nEnd));
-        if (!s) continue;
-        const x = r.Left() + l.x + q.x, y = r.Top() + l.y;
-        ctx.font = cssFont(q.font);
-        ctx.fillStyle = q.color;
-        ctx.fillText(s, x, y);
-        if (q.bUnderline || q.bStrikeout) {
-          // the lines' places and thickness as a fraction of the font's size (vcl's ImplFontMetric defaults)
-          const w = m.GetTextWidth(q.font, s);
-          const th = Math.max(q.font.size / 18, 1);
-          if (q.bUnderline) ctx.fillRect(x, y + q.font.size * 0.1, w, th);
-          if (q.bStrikeout) ctx.fillRect(x, y - q.font.size * 0.26, w, th);
-        }
+        paintPortion(ctx, m, l, q, text, nEnd, r.Left() + l.x + q.x, r.Top() + l.y);
       }
     };
     if (!e && o.fnParagraph) o.fnParagraph(pObj, l.nPara, ctx, paintLine);
