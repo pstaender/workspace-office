@@ -6,7 +6,7 @@
 // flips (SID_FLIP_HORIZONTAL, SID_FLIP_VERTICAL), fit to cell (SID_FITCELLSIZE), and the line and
 // fill of shapes (the drawing object bar's SvxLineStyle/Width/Color and FillStyle/Color controls).
 import type { CommandTable, Command } from '@shell/commands.ts';
-import { shapeAttributeCommands } from '@shell/drawcommands.ts';
+import { shapeAttributeCommands, type ShapeAttributeHost } from '@shell/drawcommands.ts';
 import { GetCustomShapeContent } from '@lo/svx/source/customshapes/EnhancedCustomShapeGeometry.ts';
 import type { SdrShape } from '@lo/sw/inc/frmfmt.ts';
 import { SdrObjKind } from '@lo/svx/source/svdraw/svdobj.ts';
@@ -65,6 +65,14 @@ const flip = (bHorizontal: boolean): C => ({
   enabled: (c) => shapeMarked(c) && editable(c),
 });
 
+/** The marked shapes for the shared line and fill commands and dialogs. */
+export const SHAPE_HOST: ShapeAttributeHost<Controller> = {
+  marked: (c) => (c.edit ? [] : dv(c).GetMarkedObjectList()),
+  change: (c, f) => { dv(c).SetMarkedAttributes('', f); done(c); },
+  dialog: (c, id) => c.setDialog(id),
+  editable,
+};
+
 export const DRAW_COMMANDS: CommandTable<Controller> = {
   '.uno:InsertGraphic': { exec: (c) => insertImageFromDisk(c), enabled: (c) => editable(c) },
   // SID_INSERT_DIAGRAM: FuInsertChart
@@ -102,11 +110,10 @@ export const DRAW_COMMANDS: CommandTable<Controller> = {
   },
   // LineEndStyle: 0 … 3 the start, 10 … 13 the end, as LINE_END_NAMES
   // the drawing object bar's line and fill controls
-  ...shapeAttributeCommands<Controller>({
-    marked: (c) => (c.edit ? [] : dv(c).GetMarkedObjectList()),
-    change: (c, f) => { dv(c).SetMarkedAttributes('', f); done(c); },
-    editable,
-  }),
+  ...shapeAttributeCommands<Controller>(SHAPE_HOST),
+  // SID_RENAME_OBJECT and SID_TITLE_DESCRIPTION_OBJECT
+  '.uno:RenameObject': { exec: (c) => c.setDialog('objname'), enabled: (c) => marked(c) && editable(c) && !!dv(c).GetMarkedObj() },
+  '.uno:ObjectTitleDescription': { exec: (c) => c.setDialog('alttext'), enabled: (c) => marked(c) && editable(c) && !!dv(c).GetMarkedObj() },
 };
 
 // Insert > Shape: every shape command of the shape submenus whose type has a preset geometry.

@@ -9,10 +9,10 @@
 // with draw:image, SdXMLObjectShapeContext for draw:frame with a chart's draw:object, SdXMLCustomShapeContext, SdXMLRectShapeContext, SdXMLEllipseShapeContext,
 // SdXMLLineShapeContext), and their export (ScXMLExport::WriteShapes, WriteTableShapes and
 // ScXMLShapeExport::onExport). The position of a cell anchored shape is relative to its cell.
-// Reduced: shapes are read with their geometry, fill colour, line colour and width, flips,
+// Reduced: shapes are read with their geometry, fill, line and shadow (xmloff's sdpropls), flips,
 // rotation, text (as plain paragraphs), name, title and description, layer and protection;
 // left out are groups, connectors, polygons and paths, OLE objects other than charts, form controls,
-// line ends, gradients, hatches and bitmap fills, shadows, text formatting, the RTL sheet's
+// text formatting, the RTL sheet's
 // mirroring and the legacy absolute positions of old files (before LibreOffice 4.2).
 import { child, childElements, escapeXml, parseXml, type XmlElement } from '../../../../xmloff/source/core/xmlparse.ts';
 import { ImportChart } from '../../../../xmloff/source/chart/SchXMLImport.ts';

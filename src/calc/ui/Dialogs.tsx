@@ -2,6 +2,9 @@
 // Column Width (and their optimal variants), the sheet dialogs (Insert, Rename, Move/Copy, Tab
 // Color), Sort, Paste Special, Format Cells (Numbers, Font, Font Effects, Alignment, Borders,
 // Background), and Find & Replace as a bar over the grid; the shared ones come from the shell.
+import { shapeDialogHost } from '@shell/drawcommands.ts';
+import { AreaDialog, LineDialog, ObjectNameDialog, ObjectTitleDescDialog } from '@shell/ui/ShapeDialogs.tsx';
+import { SHAPE_HOST } from '../drawcommands.ts';
 import { TextImportDialog } from './TextImportDialog.tsx';
 import { PivotLayoutDialog, PivotSourceDialog } from './PivotDialogs.tsx';
 import { useState, type FormEvent, type ReactNode } from 'react';
@@ -557,6 +560,16 @@ function Find({ c }: { c: Controller }) {
 
 export function FindBar({ c }: { c: Controller }) { return c.dialog === 'find' ? <Find c={c} /> : null; }
 
+/** Name and Alt Text of the marked drawing object. */
+function DrawObjectDialog({ c }: { c: Controller }) {
+  const o = c.view.GetScDrawView().GetMarkedObj();
+  if (!o) return null;
+  const doc = c.sh.GetDocument();
+  const taken = (n: string) => Array.from({ length: doc.GetTableCount() }, (_, i) => [...(doc.GetDrawLayer()?.GetPage(i) ?? [])]).flat().some((x) => x.GetName() === n);
+  if (c.dialog === 'objname') return <ObjectNameDialog c={c} name={o.GetName()} isTaken={taken} onApply={(n) => SHAPE_HOST.change(c, (x) => x.SetName(n))} />;
+  return <ObjectTitleDescDialog c={c} title={o.GetTitle()} description={o.GetDescription()} onApply={(a, b) => { if (a !== o.GetTitle() || b !== o.GetDescription()) SHAPE_HOST.change(c, (x) => { x.SetTitle(a); x.SetDescription(b); }); }} />;
+}
+
 export function Dialogs({ c }: { c: Controller }) {
   switch (c.dialog) {
     case 'insertcells': return <InsertCells c={c} />;
@@ -574,6 +587,8 @@ export function Dialogs({ c }: { c: Controller }) {
     case 'pastespecial': return <PasteSpecial c={c} />;
     case 'formatcells': return <FormatCells c={c} />;
     case 'find': return null;
+    case 'objname': case 'alttext': return <DrawObjectDialog c={c} />;
+    case 'shapeline': case 'shapearea': { const h = shapeDialogHost(SHAPE_HOST, c); return h && (c.dialog === 'shapeline' ? <LineDialog c={c} host={h} /> : <AreaDialog c={c} host={h} />); }
     case 'print': return <PrintDialog c={c} />;
     case 'exportpdf': return <ExportPDFDialog c={c} />;
     case 'pagestyle': return <PageStyleDialog c={c} />;

@@ -887,7 +887,7 @@ export function PaintSdrObject(ctx: ScRenderContext, pObj: SdrObject, x: number,
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(w / nTwW || nPPTX, h / nTwH || nPPTX);
-  PaintShape(c2d, pShape, 0, 0, nTwW, nTwH);
+  PaintShape(c2d, pShape, 0, 0, nTwW, nTwH, { fnGraphic });
   if (pObj.maText && pMeasurer) PaintShapeText(ctx, pObj.maText, pShape.m_eTextVertAdjust ?? 'center', nTwW, nTwH, pMeasurer);
   ctx.restore();
 }

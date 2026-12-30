@@ -54,3 +54,16 @@ describe('gradients', () => {
     expect(fly((await ImportDOCX(await ExportDOCX(odt.doc))).doc).m_aGradient).toMatchObject(want);
   });
 });
+
+describe('the areas of a gradient\'s steps', () => {
+  const g = (eStyle: BGradient['eStyle']): BGradient => ({ eStyle, aColorStops: [{ fStopOffset: 0, aStopColor: '#000000' }, { fStopOffset: 1, aStopColor: '#ffffff' }], nAngle: 0, nBorder: 0, nOffsetX: 50, nOffsetY: 50, nIntensStart: 100, nIntensEnd: 100, nStepCount: 4 });
+  const sizes = (e: BGradient['eStyle'], w: number, h: number) => createGradientSteps(g(e), w, h).slice(1).map((s) => { const x = s.poly.pts.map((p) => p.x), y = s.poly.pts.map((p) => p.y); return [Math.max(...x) - Math.min(...x), Math.max(...y) - Math.min(...y)].map(Math.round); });
+  it('keep equal distances in rectangular and ellipsoid gradients, by the aspect ratio', () => {
+    // GeoTexSvxGradientRect: the longer side shrinks by as much as the shorter one
+    expect(sizes('rectangular', 4000, 1000)).toEqual([[3750, 750], [3500, 500], [3250, 250]]);
+    expect(sizes('rectangular', 1000, 4000)).toEqual([[750, 3750], [500, 3500], [250, 3250]]);
+    expect(sizes('square', 4000, 1000)).toEqual([[3000, 3000], [2000, 2000], [1000, 1000]]);
+    const e = sizes('ellipsoid', 4000, 1000);
+    expect(e[0]![0]! - e[1]![0]!).toBeCloseTo(e[0]![1]! - e[1]![1]!, -1);
+  });
+});

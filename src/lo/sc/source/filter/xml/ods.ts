@@ -70,6 +70,7 @@ import { Base64Encode } from '../../../../package/source/manifest/ManifestExport
 import { ExportChartStreams, CHART_MEDIA_TYPE } from '../../../../xmloff/source/chart/SchXMLExport.ts';
 import { ScChart2DataProvider } from '../../ui/unoobj/chart2uno.ts';
 import { ExportTableShapes, ImportTableShapes, InsertTableShapes, EXT_BY_MIME, type ScXMLShapeImportContext } from './XMLTableShapeImportHelper.ts';
+import { NamedStyles } from '../../../../xmloff/source/draw/sdpropls.ts';
 import type { SdrGraphic, SdrObject } from '../../../../svx/source/svdraw/svdobj.ts';
 import { ExportCellProperties, ExportHeaderFooter, ExportPageLayout, ExportTextProperties, ImportCellProperties, ImportFontDecls, ImportHeaderFooter, ImportPageLayout, ImportParagraphs, ImportTextProperties, ExportParagraphs, ScXMLFontCollector } from './xmlstyle.ts';
 
@@ -591,6 +592,7 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
   // XMLTableShapeImportHelper: the shapes of each sheet, put on its page when the sheet is read
   const shapeCxt: ScXMLShapeImportContext = {
     doc, lost, picture,
+    named: (sElement, sName) => (sName ? childElements(officeStyles ?? EMPTY_EL).find((e) => e.name === sElement && e.attrs.get('draw:name') === sName) : undefined),
     graphicProp: (sStyle, sKey) => {
       for (let e = sStyle ? graphicStyles.get(sStyle) : undefined, n = 0; e && n < 20; e = graphicStyles.get(e.attrs.get('style:parent-style-name') ?? ''), n++) {
         const v = child(e, 'style:graphic-properties')?.attrs.get(sKey);
@@ -1079,7 +1081,19 @@ function ExportDocument(sh: ScDocShell, bTemplate: boolean, viewSettings: ScView
   const picturePaths = new Map<SdrGraphic, string>();
   // the embedded charts' directories ("Object 1/": content.xml and styles.xml among the pictures)
   const objects: string[] = [];
+  // the gradients, dashes … of the shapes (office:styles)
+  const drawStyles = NamedStyles();
   const objectNames = new Set<string>();
+  const fillImage = (g: SdrGraphic): string | null => {
+    if (bFlat) return null;
+    let path = picturePaths.get(g);
+    if (!path) {
+      path = `Pictures/${pictures.length + 1}.${EXT_BY_MIME[g.maMimeType] ?? 'bin'}`;
+      picturePaths.set(g, path);
+      pictures.push({ name: path, data: g.maData });
+    }
+    return path;
+  };
   const shapeCxt = {
     doc,
     graphicStyle: (sProps: string): string => {
@@ -1087,17 +1101,9 @@ function ExportDocument(sh: ScDocShell, bTemplate: boolean, viewSettings: ScView
       if (!n) { n = `gr${graphicStyles.size + 1}`; graphicStyles.set(sProps, n); contentAuto += `<style:style style:name="${n}" style:family="graphic"><style:graphic-properties ${sProps}/></style:style>`; }
       return n;
     },
-    picture: (pObj: SdrObject): string | null => {
-      const g = pObj.mpGraphic;
-      if (!g || bFlat) return null;
-      let path = picturePaths.get(g);
-      if (!path) {
-        path = `Pictures/${pictures.length + 1}.${EXT_BY_MIME[g.maMimeType] ?? 'bin'}`;
-        picturePaths.set(g, path);
-        pictures.push({ name: path, data: g.maData });
-      }
-      return path;
-    },
+    named: drawStyles.add,
+    fillImage: (g: SdrGraphic): string | null => fillImage(g),
+    picture: (pObj: SdrObject): string | null => (pObj.mpGraphic ? fillImage(pObj.mpGraphic) : null),
     object: (pObj: SdrObject): string | null => {
       const m = pObj.mpChart;
       if (!m || bFlat) return null;
@@ -1164,7 +1170,7 @@ function ExportDocument(sh: ScDocShell, bTemplate: boolean, viewSettings: ScView
   // Data styles written after the styles that name them are known.
   const numberStylesOf = (m: Map<string, string>) => [...m].map(([code, name]) => (code === 'General' ? `<number:number-style style:name="${name}"><number:number number:min-integer-digits="1"/></number:number-style>` : ExportNumberStyle(name, code, 'en-US'))).join('');
   const contentAutoAll = numberStylesOf(autoData) + contentAuto;
-  const stylesBody = defaultStyle + numberStylesOf(namedData) + namedStyles;
+  const stylesBody = drawStyles.Xml() + defaultStyle + numberStylesOf(namedData) + namedStyles;
   const fontDecls = fonts.Export();
   const head = '<?xml version="1.0" encoding="UTF-8"?>';
   const mime = bTemplate ? MIME_TEMPLATE : MIME;

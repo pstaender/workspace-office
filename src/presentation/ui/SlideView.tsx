@@ -5,7 +5,8 @@
 // marks, dragging moves the marked objects and their handles resize them; dragging on the empty
 // slide marks the objects inside; a double click (or typing, Enter, F2) edits a shape's text. With
 // a drawing tool chosen, dragging draws the object (FuConstruct). Delete removes the marked
-// objects, the arrow keys move them (Alt by a pixel), Tab marks the next one. The edited
+// objects, the arrow keys move them (Alt by a pixel), Tab marks the next one. A click on marked objects
+// shows their rotation handles (turnhandles.ts), a second one the size handles again. The edited
 // text, its selection and caret are painted on the canvas as well (src/presentation/textedit.ts
 // holds them); the keyboard's target is a hidden text input at the caret, as in Writer, which
 // also shows what an input method composes. In an outline Tab and Shift+Tab (and Promote and
@@ -21,6 +22,10 @@ import { PresObjKind } from '@lo/sd/inc/pres.ts';
 import { SdrObjKind, type SdrObject } from '@lo/svx/source/svdraw/svdobj.ts';
 import type { SdrHdl, SdrHdlKind } from '@lo/svx/source/svdraw/svdedtv.ts';
 import { Point, Rectangle } from '@lo/tools/source/generic/gen.ts';
+import { TurnedCorners, UnturnPoint } from '@lo/svx/source/svdraw/svdtrans.ts';
+import { SetMarkedLogicRect, TurnedDragRect } from '@lo/svx/source/svdraw/svddrgmt.ts';
+import { croppable, croppedTo, putCrop } from '../objectcommands.ts';
+import { beginTurn, isTurnHandle, paintTurnHandles, turnCursor, turnedCursor, type TurnDrag } from './turnhandles.ts';
 import { copyObjects, createObject, insertImageFile, pasteClipboard } from '../drawing.ts';
 import type { SlideTextEdit, TextPos } from '../textedit.ts';
 import { linkAt, linkAtCursor, openURL } from '../hyperlinks.ts';
@@ -44,8 +49,9 @@ const DRAG_START = 3;
 
 /** What the mouse drags: the marked objects, a handle, a new object, or a rubber band marking objects. */
 type Drag =
+  | TurnDrag
   | { kind: 'move'; start: Point; dx: number; dy: number; bStarted: boolean }
-  | { kind: 'resize'; hdl: SdrHdl; rect: Rectangle; cur: Rectangle | null; line?: [Point, Point] }
+  | { kind: 'resize'; hdl: SdrHdl; rect: Rectangle; cur: Rectangle | null; line?: [Point, Point]; turned?: SdrObject }
   | { kind: 'create'; tool: string; start: Point; end: Point }
   | { kind: 'band'; start: Point; end: Point; bAdd: boolean };
 
@@ -165,26 +171,44 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
       ctx.strokeRect(r.Left(), r.Top(), r.GetWidth(), r.GetHeight());
       ctx.lineDashOffset = 0;
     };
+    /** An object's outline, turned and slanted as it is, moved by (dx, dy). */
+    const outline = (o: SdrObject, dx = 0, dy = 0, r = o.GetLogicRect()) => {
+      const [a, b, d2, c2] = TurnedCorners(r, o.GetShearAngle(), o.GetRotateAngle());
+      for (const [color, off] of [['#000000', 0], ['#ffffff', 3 * px]] as const) {
+        ctx.setLineDash([3 * px, 3 * px]);
+        ctx.lineDashOffset = off;
+        ctx.strokeStyle = color;
+        ctx.beginPath();
+        for (const [i, q] of [a, b, c2, d2].entries()) (i ? ctx.lineTo : ctx.moveTo).call(ctx, q.X() + dx, q.Y() + dy);
+        ctx.closePath();
+        ctx.stroke();
+      }
+      ctx.lineDashOffset = 0;
+    };
     const dashedLine = (a: Point, b: Point) => {
       ctx.setLineDash([3 * px, 3 * px]);
       ctx.strokeStyle = '#000000';
       ctx.beginPath(); ctx.moveTo(a.X(), a.Y()); ctx.lineTo(b.X(), b.Y()); ctx.stroke();
     };
     if (d?.kind === 'move' && d.bStarted) {
-      for (const o of c.view.GetMarkedObjectList()) { const r = o.GetSnapRect(); dashed(new Rectangle(r.Left() + d.dx, r.Top() + d.dy, r.Right() + d.dx, r.Bottom() + d.dy)); }
+      for (const o of c.view.GetMarkedObjectList()) outline(o, d.dx, d.dy);
+    } else if (d?.kind === 'turn') {
+      for (const o of d.preview) outline(o);
     } else if (d?.kind === 'resize' && d.cur) {
-      if (d.line) dashedLine(d.line[0], d.line[1]); else dashed(d.cur);
+      if (d.line) dashedLine(d.line[0], d.line[1]); else if (d.turned) outline(d.turned, 0, 0, d.cur); else dashed(d.cur);
     } else if (d?.kind === 'band' || (d?.kind === 'create' && d.tool !== 'line')) {
       dashed(Rectangle.Normalize(d.start, d.end));
     } else if (d?.kind === 'create') dashedLine(d.start, d.end);
     if (!c.textEdit) {
       ctx.setLineDash([]);
-      for (const h of c.view.GetHdlList()) {
+      if (c.handleMode() === 'rotate') paintTurnHandles(ctx, c, HDL * px, px, d?.kind === 'turn' ? d : null);
+      else for (const h of c.view.GetHdlList()) {
         const x = h.aPos.X(), y = h.aPos.Y(), s2 = HDL * px;
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(x - s2, y - s2, 2 * s2, 2 * s2);
         ctx.strokeStyle = '#1e6fd9';
         ctx.lineWidth = 1.5 * px;
+        if (c.handleMode() === 'crop') { ctx.fillStyle = '#1e6fd9'; ctx.fillRect(x - s2, y - s2, 2 * s2, 2 * s2); }
         ctx.strokeRect(x - s2, y - s2, 2 * s2, 2 * s2);
       }
     }
@@ -225,8 +249,11 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
   };
 
   /** The text position at a point of the window, in the edited object. */
-  const positionAtPoint = (o: SdrObject, e: SlideTextEdit, pt: { clientX: number; clientY: number }): TextPos => {
-    const { x, y } = toSlide(pt);
+  const positionAtPoint = (o: SdrObject, e: SlideTextEdit, pt: { clientX: number; clientY: number }, bTurned = false): TextPos => {
+    const q = toSlide(pt);
+    // (while it is edited, the text of a turned object is shown upright, as in Impress; the click that starts it is on the turned text)
+    const u = bTurned ? UnturnPoint(new Point(Math.round(q.x), Math.round(q.y)), o) : null;
+    const [x, y] = u ? [u.X(), u.Y()] : [q.x, q.y];
     const lay = layout(o, e);
     return positionAt(c.measurer, lay, e.paras, x - lay.frame.Left(), y - lay.frame.Top());
   };
@@ -241,7 +268,7 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
     const te = c.textEdit?.edit;
     if (!te) return;
     input.current?.focus({ preventScroll: true });
-    const pos = positionAtPoint(o, te, e);
+    const pos = positionAtPoint(o, te, e, !bSame);
     if (n === 2 && bSame) te.selectWord(pos);
     else if (n >= 3) te.selectParagraph(pos.nPara);
     else te.setCaret(pos, e.shiftKey && bSame);
@@ -275,13 +302,20 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
   };
 
   /** Whether a point is on the border of an object's frame (where a placeholder is taken, not its text). */
-  const onBorder = (o: SdrObject, p: Point, tol: number) => {
-    const r = o.GetSnapRect();
+  const onBorder = (o: SdrObject, pt: Point, tol: number) => {
+    const r = o.GetLogicRect(), p = UnturnPoint(pt, o);
     return p.X() - r.Left() <= tol || r.Right() - p.X() <= tol || p.Y() - r.Top() <= tol || r.Bottom() - p.Y() <= tol;
   };
 
+  /** The object at a point; the edited one also where its text is shown upright. */
+  const pick = (pt: Point, tol: number): SdrObject | null => {
+    const pEd = c.editedObject(), r = pEd?.GetRotateAngle() || pEd?.GetShearAngle() ? pEd!.GetLogicRect() : null;
+    return r && pt.X() >= r.Left() && pt.X() <= r.Right() && pt.Y() >= r.Top() && pt.Y() <= r.Bottom() ? pEd : c.view.PickObj(pt, tol);
+  };
+
   const onMouseDown = (e: ReactMouseEvent) => {
-    if (e.button !== 0) return;
+    // (the context menu is inside the view too: a click on it is not one on the slide)
+    if (e.button !== 0 || (e.target as Element).closest('.context-menu')) return;
     // the scroll bars are inside the view's box but outside its client area
     const w = wrap.current!, wr = w.getBoundingClientRect();
     if (e.clientX - wr.left >= w.clientWidth || e.clientY - wr.top >= w.clientHeight) return;
@@ -301,22 +335,40 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
       track((p) => { d.end = p; }, () => createObject(c, d.tool, d.start, d.end));
       return;
     }
-    // a handle of the marked objects: resizing them
-    const hdl = !c.textEdit && c.view.IsResizeAllowed() ? c.view.PickHandle(pt, (HDL + 1) / fit.scale) : null;
+    // a handle of the rotation mode: turning or slanting the marked objects, or moving the pivot
+    const turn = c.handleMode() === 'rotate' ? beginTurn(c, pt, (HDL + 2) / fit.scale) : null;
+    if (turn) {
+      drag.current = turn.drag;
+      track(turn.move, () => turn.end());
+      return;
+    }
+    // a handle of the marked objects: resizing them (or cropping the image)
+    const hdl = !c.textEdit && c.handleMode() !== 'rotate' && c.view.IsResizeAllowed() ? c.view.PickHandle(pt, (HDL + 1) / fit.scale) : null;
     if (hdl) {
-      const rect = c.view.GetMarkedObjRect()!;
       const pObj = c.view.GetMarkedObj();
-      const d: Drag = { kind: 'resize', hdl, rect, cur: null };
+      const crop = c.handleMode() === 'crop' ? croppable(c) : null;
+      // a turned object (and a cropped image) is resized along its own axes
+      const turned = pObj && (crop || pObj.GetRotateAngle() || pObj.GetShearAngle()) && hdl.eKind !== 'Poly0' && hdl.eKind !== 'Poly1' ? pObj : undefined;
+      const rect = turned ? turned.GetLogicRect() : c.view.GetMarkedObjRect()!;
+      let aNew: Rectangle | null = null;
+      const d: Drag = { kind: 'resize', hdl, rect, cur: null, turned };
       drag.current = d;
       track((p, ev) => {
         if (hdl.eKind === 'Poly0' || hdl.eKind === 'Poly1') {
           const [a, b] = c.view.GetHdlList().map((h) => h.aPos) as [Point, Point];
           d.line = hdl.eKind === 'Poly0' ? [p, b] : [a, p];
           d.cur = Rectangle.Normalize(d.line[0], d.line[1]);
+        } else if (turned) {
+          aNew = resizedRect(rect, hdl.eKind, UnturnPoint(p, turned), !crop && turned.shouldKeepAspectRatio() !== ev.shiftKey);
+          d.cur = TurnedDragRect(turned, aNew);
         } else d.cur = resizedRect(rect, hdl.eKind, p, !!pObj?.shouldKeepAspectRatio() !== ev.shiftKey);
       }, () => {
         if (!d.cur) return;
-        if (d.line) c.view.SetMarkedLinePoint(hdl.eKind === 'Poly0' ? 0 : 1, hdl.eKind === 'Poly0' ? d.line[0] : d.line[1]);
+        if (crop && aNew) {
+          const aCrop = croppedTo(crop.pObj, crop.aSize, crop.aCrop, aNew), r = d.cur;
+          c.view.SetAttrToMarked((o) => { putCrop(o, aCrop); o.SetLogicRect(r); });
+        } else if (turned) SetMarkedLogicRect(c.view, d.cur);
+        else if (d.line) c.view.SetMarkedLinePoint(hdl.eKind === 'Poly0' ? 0 : 1, hdl.eKind === 'Poly0' ? d.line[0] : d.line[1]);
         else c.view.SetMarkedObjRect(d.cur);
       });
       return;
@@ -327,7 +379,7 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
       if (url) { openURL(c, url); return; }
     }
     const pPage = c.slide();
-    const o = c.view.PickObj(pt, tol);
+    const o = pick(pt, tol);
     if (!o) {
       // the empty slide: the marks go, dragging marks the objects inside the band
       c.endTextEdit();
@@ -351,14 +403,18 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
     c.endTextEdit();
     wrap.current?.focus({ preventScroll: true });
     if (e.shiftKey) c.markObject(o, true);
-    else if (!c.view.IsObjMarked(o)) c.markObject(o);
-    if (!c.view.IsObjMarked(o) || !c.view.IsMoveAllowed()) return;
+    // a click on objects already marked switches between their size and rotation handles (FuSelection's bTempRotation)
+    const bWasMarked = !e.shiftKey && c.view.IsObjMarked(o);
+    if (!e.shiftKey && !bWasMarked) c.markObject(o);
+    const toggleTurn = () => { if (bWasMarked && k.n === 1) { if (c.handleMode()) c.setHandleMode(null); else dispatch(c, '.uno:ToggleObjectRotateMode'); } };
+    if (!c.view.IsObjMarked(o)) return;
+    if (!c.view.IsMoveAllowed()) return;
     const d: Drag = { kind: 'move', start: pt, dx: 0, dy: 0, bStarted: false };
     drag.current = d;
     track((p) => {
       d.dx = p.X() - d.start.X(); d.dy = p.Y() - d.start.Y();
       if (Math.hypot(d.dx, d.dy) * fit.scale > DRAG_START) d.bStarted = true;
-    }, () => { if (d.bStarted) c.view.MoveMarkedObj(d.dx, d.dy); });
+    }, () => { if (d.bStarted) { c.view.MoveMarkedObj(d.dx, d.dy); if (c.pivot) c.pivot = new Point(c.pivot.X() + d.dx, c.pivot.Y() + d.dy); } else toggleTurn(); });
   };
 
   /** The cursor over the slide: a cross to draw, a resize arrow over a handle, a move cross over a marked object. */
@@ -369,15 +425,17 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
     let cursor = '';
     if (c.drawTool) cursor = 'crosshair';
     else if (!c.textEdit) {
-      const h = c.view.IsResizeAllowed() ? c.view.PickHandle(pt, (HDL + 1) / fit.scale) : null;
-      if (h) cursor = HANDLE_CURSOR[h.eKind];
+      const bTurn = c.handleMode() === 'rotate' && isTurnHandle(c, pt, (HDL + 2) / fit.scale);
+      const h = c.handleMode() !== 'rotate' && c.view.IsResizeAllowed() ? c.view.PickHandle(pt, (HDL + 1) / fit.scale) : null;
+      if (bTurn) cursor = turnCursor(c, pt, (HDL + 2) / fit.scale);
+      else if (h) cursor = turnedCursor(HANDLE_CURSOR[h.eKind], c.view.GetMarkedObj()?.GetRotateAngle() ?? 0);
       else {
         const o = c.view.PickObj(pt, HIT_TOL / fit.scale);
         if (o && (c.view.IsObjMarked(o) || !editsOnClick(c.slide(), o) || onBorder(o, pt, HIT_TOL / fit.scale))) cursor = 'move';
         else if (o) cursor = 'text';
       }
     } else {
-      const o = c.view.PickObj(pt, HIT_TOL / fit.scale);
+      const o = pick(pt, HIT_TOL / fit.scale);
       if (o && (o === c.editedObject() || editsOnClick(c.slide(), o))) cursor = 'text';
     }
     const url = c.drawTool ? null : linkAt(c, c.slide(), q.x, q.y);
@@ -480,7 +538,7 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
     // Escape: the drawing tool, then the marks go
     if (e.key === 'Escape' && (c.drawTool || marked.length)) {
       e.preventDefault();
-      if (c.drawTool) c.setDrawTool(null); else c.markObject(null);
+      if (c.handleMode()) c.setHandleMode(null); else if (c.drawTool) c.setDrawTool(null); else c.markObject(null);
       return;
     }
     // the marked objects: Delete removes them, the arrow keys move them (Alt: by a pixel)

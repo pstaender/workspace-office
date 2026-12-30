@@ -13,6 +13,7 @@ import { ScAnchorType, ScDrawLayer, SC_LAYER_BACK } from '../../src/lo/sc/source
 import { ExportFODS, ExportODS, ImportFODS, ImportODS } from '../../src/lo/sc/source/filter/xml/ods.ts';
 import { ScDocShell } from '../../src/lo/sc/source/ui/docshell/docsh.ts';
 import { newDoc } from './calchelper.ts';
+import { ExportXLSX, ImportXLSX } from '../../src/lo/sc/source/filter/oox/xlsx.ts';
 
 const DATA = new URL('../../upstream/core/sc/qa/unit/data/', import.meta.url);
 const load = async (name: string) => ImportODS(new Uint8Array(readFileSync(new URL(name, DATA))));
@@ -159,5 +160,25 @@ describe('the drawing layer in XLSX', () => {
     expect(ScDrawLayer.GetAnchorType(pRect)).toBe(ScAnchorType.SCA_PAGE);
     expect(pRect.mpShape).toMatchObject({ m_aFill: '#00ff00', m_aLine: { color: '#ff0000', width: 30 }, m_bFlipH: true });
     expect(pRect.maText).toBe('Hello\nWorld');
+  });
+});
+
+describe('the line, fill and shadow of a shape', () => {
+  const attrs = {
+    m_aFill: '#00ff00', m_nFillTransparence: 40, m_nLineTransparence: 20, m_aLine: { color: '#ff0000', width: 60 },
+    m_aLineDash: { eDash: 'rectrelative' as const, nDots: 1, nDotLen: 400, nDashes: 1, nDashLen: 100, nDistance: 300 },
+    m_aShadow: { aColor: '#808080', nXDist: 200, nYDist: 0, nTransparence: 50, nBlur: 0 },
+  };
+  const formats: [string, (sh: ScDocShell) => Promise<{ doc: ScDocShell; lost: string[] }>][] = [
+    ['ODS', async (sh) => ImportODS(await ExportODS(sh))], ['FODS', async (sh) => ImportFODS(ExportFODS(sh))], ['XLSX', async (sh) => ImportXLSX(await ExportXLSX(sh))],
+  ];
+  it.each(formats)('are kept in %s files', async (_n, f) => {
+    const sh = sample();
+    const pRect = sh.GetDocument().GetDrawLayer()!.GetPage(0)!.GetObj(1)!;
+    pRect.mpShape = { ...pRect.mpShape!, ...attrs };
+    const { doc, lost } = await f(sh);
+    expect(lost).toEqual([]);
+    const s = doc.GetDocument().GetDrawLayer()!.GetPage(0)!.GetObj(1)!.mpShape!;
+    expect(s).toMatchObject({ m_aFill: '#00ff00', m_nFillTransparence: 40, m_nLineTransparence: 20, m_aLineDash: attrs.m_aLineDash, m_aShadow: attrs.m_aShadow });
   });
 });

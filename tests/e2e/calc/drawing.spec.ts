@@ -157,3 +157,34 @@ test('Shapes: draw a rectangle with the mouse, arrange, flip, fill colour, layer
   await expect(page.getByRole('menuitem', { name: 'Flip' }).first()).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test('Shapes: the Line and Area dialogs, the shadow, the name and the alternative text', async ({ page }) => {
+  const errors = await fresh(page);
+  await run(page, '.uno:BasicShapes.rectangle');
+  const box = (await page.getByTestId('grid-scroller').boundingBox())!;
+  await page.mouse.click(box.x + 200, box.y + 120);
+  const ok = () => page.getByRole('dialog').getByRole('button', { name: 'OK' }).click();
+  await run(page, '.uno:FormatArea');
+  await page.getByTestId('fill-gradient').check();
+  await page.getByRole('dialog').getByRole('tab', { name: 'Shadow' }).click();
+  await page.getByTestId('shadow').check();
+  await ok();
+  expect(await model(page, '!!dv.GetMarkedObj().mpShape.m_aGradient && dv.GetMarkedObj().mpShape.m_aShadow.nXDist')).toBe(200);
+  await run(page, '.uno:FormatLine');
+  await page.getByTestId('line-style').selectOption('Dash');
+  await page.getByTestId('line-width').fill('3');
+  await ok();
+  expect(await model(page, 'dv.GetMarkedObj().mpShape')).toMatchObject({ m_aLine: { width: 60 }, m_aLineDash: { sName: 'Dash' } });
+  await run(page, '.uno:RenameObject');
+  await page.getByTestId('object-name').fill('Box');
+  await ok();
+  await run(page, '.uno:ObjectTitleDescription');
+  await page.getByTestId('object-description').fill('A box');
+  await ok();
+  expect(await model(page, '[dv.GetMarkedObj().GetName(), dv.GetMarkedObj().GetDescription()]')).toEqual(['Box', 'A box']);
+  await run(page, '.uno:Undo');
+  await run(page, '.uno:Undo');
+  await run(page, '.uno:Undo');
+  expect(await model(page, 'dv.GetPage().GetObj(0).mpShape.m_aLineDash')).toBeUndefined();
+  expect(errors).toEqual([]);
+});

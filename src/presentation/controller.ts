@@ -37,13 +37,17 @@ import { Rectangle } from '@lo/tools/source/generic/gen.ts';
 import { graphicImage } from '@shell/graphics.ts';
 import type { SdrGraphic } from '@lo/svx/source/svdraw/svdobj.ts';
 import { grownHeight } from './render.ts';
+import type { ShapeDialogId } from '@shell/drawcommands.ts';
+import type { SdrObject as MarkedObject } from '@lo/svx/source/svdraw/svdobj.ts';
+import type { Point } from '@lo/tools/source/generic/gen.ts';
 import * as S from '@lo/sd/inc/strings.ts';
 import { SlideAnimations } from '@lo/slideshow/source/engine/slide/slideanimations.ts';
 import { createSlideTransition, type SlideChange } from '@lo/slideshow/source/engine/transitions/slidetransitionfactory.ts';
 import { PresChange } from '@lo/sd/inc/diadef.ts';
 import { appKey, readSetting } from '@shell/settings.ts';
 
-export type DialogId = ShellDialogId | 'renameslide' | 'gotoslide' | 'slidesetup' | 'headerfooter' | 'renamemaster' | 'masterlayouts' | 'presentationlayout' | 'character' | 'paragraph' | 'numbullet' | 'hyperlink' | 'find';
+export type DialogId = ShellDialogId | 'renameslide' | 'gotoslide' | 'slidesetup' | 'headerfooter' | 'renamemaster' | 'masterlayouts' | 'presentationlayout' | 'character' | 'paragraph' | 'numbullet' | 'hyperlink' | 'find'
+  | 'transform' | 'textattributes' | 'cropimage' | 'objname' | 'alttext' | ShapeDialogId;
 
 /** The main view (ViewTabBar's tabs): the slides, their titles and outlines as one text, the notes pages, the slide sorter. */
 export type MainView = 'normal' | 'outline' | 'notes' | 'sorter';
@@ -590,6 +594,20 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
     this.notify();
   }
 
+  /** The handles' mode (SdrDragMode): turning (SID_OBJECT_ROTATE, about the pivot) or cropping, of the objects marked when it was chosen. */
+  private maHandleMode: { eMode: 'rotate' | 'crop'; aMarked: readonly MarkedObject[]; pivot: Point | null } | null = null;
+  handleMode(): 'rotate' | 'crop' | null {
+    const m = this.maHandleMode, l = this.view.GetMarkedObjectList();
+    return m && !this.textEdit && !this.drawTool && l.length === m.aMarked.length && l.every((o, i) => o === m.aMarked[i]) ? m.eMode : null;
+  }
+  setHandleMode(eMode: 'rotate' | 'crop' | null): void {
+    this.maHandleMode = eMode && { eMode, aMarked: [...this.view.GetMarkedObjectList()], pivot: null };
+    this.notify();
+  }
+  /** The point the objects turn about (SdrHdlKind::Ref1): where it was dragged to, else their centre. */
+  get pivot(): Point | null { return this.maHandleMode?.pivot ?? null; }
+  set pivot(p: Point | null) { if (this.maHandleMode) this.maHandleMode = { ...this.maHandleMode, pivot: p }; }
+
   /** Marks an object of the current slide (alone, or toggled in the marks with bToggle). */
   markObject(pObj: SdrObject | null, bToggle = false): void {
     if (!pObj) this.view.UnmarkAll();
@@ -621,6 +639,7 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
     if (!pObj.IsTextObj()) return;
     this.endTextEdit();
     this.view.UnmarkAll();
+    this.maHandleMode = null;
     this.drawTool = null;
     const opo = pObj.GetOutlinerParaObject();
     // an empty placeholder starts empty: its prompt goes (as Impress's does)

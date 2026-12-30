@@ -10,17 +10,18 @@
 // SdXMLCustomShapeContext, SdXMLRectShapeContext, SdXMLEllipseShapeContext, SdXMLLineShapeContext
 // and the polygon and path contexts, with SdXMLShapeContext's transformation, name, title,
 // description, protection and visibility. Reduced: the shape is read into the port's SdrObject
-// (geometry, fill colour, line colour and width, flips, rotation, the text as plain paragraphs);
-// groups, connectors, line ends, gradients, hatches and bitmap fills, shadows and text formatting
-// are left out and reported.
+// (geometry, the line, fill and shadow of sdpropls.ts, flips, rotation and slant, a graphic's crop,
+// the text as plain paragraphs); groups, connectors and text formatting are left out and reported.
 import { child, childElements, type XmlElement } from '../core/xmlparse.ts';
 import { convertMeasureToMm100, MIME_BY_EXT, Base64ToBytes } from '../core/xmluconv.ts';
 import { ImportEnhancedGeometry } from './ximpcustomshape.ts';
 import { GetCustomShapeContent } from '../../../svx/source/customshapes/EnhancedCustomShapeGeometry.ts';
 import { Rectangle } from '../../../tools/source/generic/gen.ts';
 import { SdrObject, SdrObjKind } from '../../../svx/source/svdraw/svdobj.ts';
-import { COL_DEFAULT_SHAPE_FILLING, COL_DEFAULT_SHAPE_STROKE, type SdrShape } from '../../../sw/inc/frmfmt.ts';
+import type { SdrShape } from '../../../sw/inc/frmfmt.ts';
 import { EnhancedCustomShapeSegmentCommand as C, type B2DPolygon, type CustomShapeGeometry, type EnhancedCustomShapeParameterPair } from '../../../svx/source/customshapes/EnhancedCustomShape2d.ts';
+import { Decompose, Multiply, type HomMatrix } from '../../../svx/source/svdraw/svdtrans.ts';
+import { ImportGraphicProperties } from './sdpropls.ts';
 import { importFromSvgD, importFromSvgPoints } from '../../../basegfx/source/polygon/b2dsvgpolypolygon.ts';
 
 /** SdXMLImExViewBox: "x y w h". */
@@ -97,6 +98,18 @@ export interface XMLShapeImportContext {
   object?: (pObject: XmlElement, aRect: Rectangle) => SdrObject | null;
   /** Whether draw:frame with draw:text-box is read as a text frame (SdrObjKind.Text); otherwise it is lost. */
   bTextFrames?: boolean;
+  /** Whether the application shows the rotation, crop, transparency and the line, fill and shadow of graphics and text frames; otherwise they are lost. */
+  bObjectAttributes?: boolean;
+  /** A named style of office:styles ("draw:gradient" …) by its draw:name. */
+  named: (sElement: string, sName: string | undefined) => XmlElement | undefined;
+}
+
+/** Rotation, line, fill and shadow of a text frame or graphic (a style without them has none). */
+function SetFrameAttr(rCxt: XMLShapeImportContext, gp: (sKey: string) => string | undefined, pObj: SdrObject, tr: { nRotate: number; nShear: number }): void {
+  if (tr.nRotate) pObj.SetRotateAngle(tr.nRotate);
+  if (Math.abs(tr.nShear) >= 0.5) rCxt.lost.add('Slanted images and text boxes (shown straight)');
+  const r = ImportGraphicProperties({ gp, named: rCxt.named, picture: rCxt.picture, lost: rCxt.lost }, 'none');
+  if (r.m_aFill || r.m_aLine || r.m_aShadow) pObj.SetMergedItemSet({ XATTR_RECT: { m_sType: 'rectangle', ...r } });
 }
 
 /** The text of an element's paragraphs (text:p, text:h), one per line. */
@@ -105,20 +118,28 @@ export const textOf = (e: XmlElement): string => e.children.map((c) => (typeof c
 const paragraphs = (el: XmlElement): string[] => childElements(el).flatMap((p) => (p.name === 'text:p' || p.name === 'text:h' ? [textOf(p)] : p.name === 'text:list' || p.name === 'text:list-item' || p.name === 'text:list-header' ? paragraphs(p) : []));
 const paragraphsText = (el: XmlElement): string => paragraphs(el).join('\n');
 
-/** SdXMLShapeContext::SetTransformation: draw:transform's rotation and position (rotated around the top left corner, then moved); the rotation in degrees. */
-export function ApplyTransform(el: XmlElement, r: { x: number; y: number; w: number; h: number }): number {
+/**
+ * SdXMLShapeContext::SetTransformation: draw:transform (SdXMLImExTransform2D), its functions applied
+ * in their order after the size and position, as the unturned rectangle with rotation and slant in degrees.
+ */
+export function ApplyTransform(el: XmlElement, r: { x: number; y: number; w: number; h: number }): { nRotate: number; nShear: number; bMirrorY: boolean } {
   const tr = el.attrs.get('draw:transform');
-  if (!tr) return 0;
-  const rot = /rotate\s*\(\s*([-\d.e]+)\s*\)/.exec(tr), mv = /translate\s*\(\s*([^\s,)]+)[\s,]+([^\s,)]+)\s*\)/.exec(tr);
-  const a = rot ? -parseFloat(rot[1]!) : 0;
-  if (mv) {
-    const tx = convertMeasureToMm100(mv[1]) ?? 0, ty = convertMeasureToMm100(mv[2]) ?? 0;
-    // the centre, where the rotation takes it: the unrotated rectangle is around it
-    const cx = tx + (r.w / 2) * Math.cos(a) - (r.h / 2) * Math.sin(a), cy = ty + (r.w / 2) * Math.sin(a) + (r.h / 2) * Math.cos(a);
-    r.x = Math.round(cx - r.w / 2);
-    r.y = Math.round(cy - r.h / 2);
+  if (!tr) return { nRotate: 0, nShear: 0, bMirrorY: false };
+  let m: HomMatrix = { a: Math.max(1, r.w), b: 0, c: 0, d: Math.max(1, r.h), e: r.x, f: r.y };
+  for (const [, sName, sArgs] of tr.matchAll(/([a-zA-Z]+)\s*\(([^)]*)\)/g)) {
+    const args = sArgs!.trim().split(/[\s,]+/), n = (i: number) => { const v = parseFloat(args[i] ?? ''); return Number.isFinite(v) ? v : 0; }, len = (i: number) => convertMeasureToMm100(args[i]) ?? 0;
+    switch (sName) {
+      case 'rotate': { const a = -n(0); m = Multiply(m, { a: Math.cos(a), b: Math.sin(a), c: -Math.sin(a), d: Math.cos(a), e: 0, f: 0 }); break; }
+      case 'scale': m = Multiply(m, { a: n(0), b: 0, c: 0, d: args.length > 1 ? n(1) : n(0), e: 0, f: 0 }); break;
+      case 'translate': m = Multiply(m, { a: 1, b: 0, c: 0, d: 1, e: len(0), f: len(1) }); break;
+      case 'skewX': m = Multiply(m, { a: 1, b: 0, c: -Math.tan(n(0)), d: 1, e: 0, f: 0 }); break;
+      case 'skewY': m = Multiply(m, { a: 1, b: -Math.tan(n(0)), c: 0, d: 1, e: 0, f: 0 }); break;
+      case 'matrix': m = Multiply(m, { a: n(0), b: n(1), c: n(2), d: n(3), e: len(4), f: len(5) }); break;
+    }
   }
-  return (a * 180) / Math.PI;
+  const g = Decompose(m);
+  Object.assign(r, { x: g.aRect.Left(), y: g.aRect.Top(), w: r.w && g.aRect.GetWidth(), h: r.h && g.aRect.GetHeight() });
+  return g;
 }
 
 const rectOf = (r: { x: number; y: number; w: number; h: number }) => new Rectangle(r.x, r.y, r.x + Math.max(1, r.w) - 1, r.y + Math.max(1, r.h) - 1);
@@ -149,12 +170,12 @@ export function ImportShape(rCxt: XMLShapeImportContext, el: XmlElement): SdrObj
       const box = kids.find((k) => k.name === 'draw:text-box');
       if (box && !kids.some((k) => k.name === 'draw:image')) {
         if (!rCxt.bTextFrames) { lost.add('Text boxes'); return null; }
-        const rot = ApplyTransform(el, r);
-        if (rot) lost.add('Rotated text boxes (shown unrotated)');
         // SdXMLTextFrameShapeContext: a text frame, its height growing with its text (fo:min-height)
-        const nMinH = convertMeasureToMm100(a('fo:min-height'));
+        const nMinH = convertMeasureToMm100(a('fo:min-height') ?? box.attrs.get('fo:min-height'));
         if (!r.h && nMinH) r.h = nMinH;
+        const tr = ApplyTransform(el, r);
         pObj = new SdrObject(SdrObjKind.Text, rectOf(r));
+        SetFrameAttr(rCxt, gp, pObj, tr);
         pObj.maText = paragraphsText(box);
         break;
       }
@@ -171,11 +192,23 @@ export function ImportShape(rCxt: XMLShapeImportContext, el: XmlElement): SdrObj
         if (mime !== 'image/svg+xml' || kids.filter((k) => k.name === 'draw:image').length === 1) break;
       }
       if (!data) { lost.add(kids.some((k) => k.name === 'draw:image') ? 'Linked images' : 'Drawing objects'); return null; }
-      const rot = ApplyTransform(el, r);
-      if (rot) lost.add('Rotated images (shown unrotated)');
-      if (gp('fo:clip') && !/^rect\(\s*0(cm|mm|in)?[\s,]+0(cm|mm|in)?[\s,]+0(cm|mm|in)?[\s,]+0(cm|mm|in)?\s*\)$/.test(gp('fo:clip')!)) lost.add('Image cropping');
+      const tr = ApplyTransform(el, r);
       pObj = new SdrObject(SdrObjKind.Graphic, rectOf(r));
       pObj.mpGraphic = { maData: data, maMimeType: mime };
+      const aClip = /^rect\(([^)]*)\)$/.exec(gp('fo:clip')?.trim() ?? '')?.[1]?.trim().split(/[\s,]+/).map((v) => convertMeasureToMm100(v) ?? 0);
+      const bCrop = aClip?.length === 4 && aClip.some((n) => n);
+      if (!rCxt.bObjectAttributes) {
+        if (tr.nRotate) lost.add('Rotated images (shown unrotated)');
+        if (bCrop) lost.add('Image cropping');
+        break;
+      }
+      SetFrameAttr(rCxt, gp, pObj, tr);
+      // XMLClipPropertyHandler: top, right, bottom, left
+      if (bCrop) pObj.SetMergedItemSet({ SDRATTR_GRAFCROP: { nTop: aClip[0]!, nRight: aClip[1]!, nBottom: aClip[2]!, nLeft: aClip[3]! } });
+      const nOpacity = parseFloat(gp('draw:image-opacity') ?? '100');
+      if (nOpacity < 100) pObj.SetMergedItemSet({ SDRATTR_GRAFTRANSPARENCE: Math.round(100 - nOpacity) });
+      const sMirror = gp('style:mirror') ?? '', bHori = /horizontal/.test(sMirror), bVert = /vertical/.test(sMirror);
+      if (bHori || bVert) pObj.SetMergedItemSet({ SDRATTR_GRAFMIRROR: { bHori, bVert } });
       break;
     }
     case 'draw:custom-shape': case 'draw:rect': case 'draw:ellipse': case 'draw:circle': case 'draw:line':
@@ -220,25 +253,14 @@ export function ImportShape(rCxt: XMLShapeImportContext, el: XmlElement): SdrObj
       }
       // an "ooxml-line" custom shape is a line
       if (shape.m_sType === 'ooxml-line' && !shape.m_aGeometry) shape.m_sType = 'line';
-      const fill = shape.m_sType === 'ooxml-arc' || bOpen ? 'none' : gp('draw:fill') ?? 'solid';
-      if (shape.m_sType !== 'line' && fill !== 'none') {
-        shape.m_aFill = gp('draw:fill-color') ?? COL_DEFAULT_SHAPE_FILLING;
-        if (fill !== 'solid') lost.add('Gradient, hatch and bitmap fills (shown in the fill colour)');
-      }
-      if ((gp('draw:stroke') ?? 'solid') !== 'none') {
-        const w = convertMeasureToMm100(gp('svg:stroke-width'));
-        // XLineWidthItem in twips (the port's SdrShape)
-        shape.m_aLine = { color: gp('svg:stroke-color') ?? COL_DEFAULT_SHAPE_STROKE, width: w ? Math.round((w * 72 * 20) / 2540) : 0 };
-        if (gp('draw:stroke') === 'dash') lost.add('Dashed lines (shown continuous)');
-      }
-      if (gp('draw:marker-start') || gp('draw:marker-end')) lost.add('Line ends');
-      if (gp('draw:shadow') === 'visible') lost.add('Shadows');
-      const opacity = gp('draw:opacity');
-      if (opacity && parseFloat(opacity) < 100) shape.m_nFillTransparence = Math.round(100 - parseFloat(opacity));
+      const bNoFill = shape.m_sType === 'ooxml-arc' || bOpen || shape.m_sType === 'line';
+      Object.assign(shape, ImportGraphicProperties({ gp, named: rCxt.named, picture: rCxt.picture, lost }, 'solid', bNoFill));
       const va = gp('draw:textarea-vertical-align');
       if (va === 'top' || va === 'bottom') shape.m_eTextVertAdjust = va;
-      const rot = ApplyTransform(el, r);
-      if (rot) shape.m_nRotate = rot;
+      const tr = ApplyTransform(el, r);
+      if (tr.nRotate) shape.m_nRotate = tr.nRotate;
+      if (tr.nShear) shape.m_nShear = tr.nShear;
+      if (tr.bMirrorY) flipV = !flipV;
       if (flipH) shape.m_bFlipH = true;
       if (flipV) shape.m_bFlipV = true;
       pObj = new SdrObject(shape.m_sType === 'line' ? SdrObjKind.Line : SdrObjKind.CustomShape, rectOf(r));

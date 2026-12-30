@@ -9,12 +9,20 @@ import { PageKind } from '@lo/sd/inc/pres.ts';
 import type { SdPage } from '@lo/sd/source/core/sdpage.ts';
 import { t } from '@shell/i18n.ts';
 import type { Controller } from './controller.ts';
-import { paintSlide } from './render.ts';
+import { paintSlide, rectAttr } from './render.ts';
 import { BrowserBlob } from '@lo/vcl/source/graphic/Manager.ts';
 import type { SdrGraphic } from '@lo/svx/source/svdraw/svdobj.ts';
 
-/** The pixel sizes of the background images, which tiling needs (an SVG image reference has none). */
+/** The pixel sizes of the images, which tiling and cropping need (an SVG image reference has none). */
 const aSizes = new WeakMap<SdrGraphic, { width: number; height: number }>();
+
+/** The size of an image in pixels (an SVG image's too, which createImageBitmap refuses). */
+async function imageSize(url: string): Promise<{ width: number; height: number } | null> {
+  const img = new Image();
+  img.src = url;
+  try { await img.decode(); } catch { return null; }
+  return img.naturalWidth && img.naturalHeight ? { width: img.naturalWidth, height: img.naturalHeight } : null;
+}
 
 /** The presentation's graphics as blob: URLs for the SVG pages' images (revoke them after printing). */
 async function GraphicURLs(c: Controller): Promise<Map<SdrGraphic, string>> {
@@ -24,12 +32,13 @@ async function GraphicURLs(c: Controller): Promise<Map<SdrGraphic, string>> {
   const pages: SdPage[] = [];
   for (const eKind of new Set([PageKind.Standard, c.pageKind()])) for (let i = 0; i < rDoc.GetSdPageCount(eKind); i++) pages.push(rDoc.GetSdPage(i, eKind)!);
   for (const p of [...pages, ...new Set(pages.map((x) => x.TRG_GetMasterPage()))]) {
-    for (const g of [p.getSdrPageProperties().GetItemSet().XATTR_FILLBITMAP, ...[...p].map((o) => o.mpGraphic)]) {
+    for (const g of [p.getSdrPageProperties().GetItemSet().XATTR_FILLBITMAP, ...[...p].flatMap((o) => [o.mpGraphic, o.mpShape?.m_aFillBitmap?.aGraphic, rectAttr(rDoc, p, o)?.m_aFillBitmap?.aGraphic])]) {
       if (!g || urls.has(g)) continue;
       try {
         const blob = await BrowserBlob(g.maData, g.maMimeType);
         urls.set(g, URL.createObjectURL(blob));
-        if (g === p.getSdrPageProperties().GetItemSet().XATTR_FILLBITMAP) { const b = await createImageBitmap(blob); aSizes.set(g, { width: b.width, height: b.height }); b.close(); }
+        const size = await imageSize(urls.get(g)!);
+        if (size) aSizes.set(g, size);
       } catch { /* an image the browser cannot read is left out */ }
     }
   }

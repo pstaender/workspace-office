@@ -6,6 +6,7 @@
 // slide number, the layout, the zoom).
 import { MAX_SLIDES_PER_ROW, type Controller } from '../controller.ts';
 import { dispatch, LINE_SPACINGS, ToolboxTools } from '../commands.ts';
+import { ALIGN_COMMANDS, objectShape } from '../objectcommands.ts';
 import { toolbars, tooltip } from './labels.ts';
 import { ToolButton, ToolPopup, isImplemented } from '@shell/ui/Bars.tsx';
 import { FontNameBox, FontSizeBox } from '@shell/ui/FontBoxes.tsx';
@@ -58,20 +59,23 @@ function usedColors(c: Controller): Set<string> {
 
 export function ToolBar({ c }: { c: Controller }) {
   const marked = !c.textEdit && !c.outline && !c.slideShow ? c.view.GetMarkedObjectList() : [];
-  const bShapes = marked.length > 0 && marked.every((o) => !!o.mpShape);
+  const bShapes = marked.length > 0;
   // Only commands that work are shown: unlike the menus, the toolbar stays minimal.
   const shown = (cmd: string) => isImplemented(cmd) || ToolboxTools(cmd).length > 0 || (bShapes && DRAW_CONTROLS.has(cmd));
   const items = (name: string) => toolbars[name]!.filter((tb) => tb.sep || (tb.visible && tb.cmd && shown(tb.cmd)));
   const tidy = (list: typeof toolbars[string]) => list.filter((tb, i) => !tb.sep || (i > 0 && !list[i - 1]!.sep && i < list.length - 1));
   const render = (list: typeof toolbars[string]) => tidy(list).map((tb, i) => (tb.sep ? <span key={i} className="tool-sep" />
+    : tb.cmd === '.uno:ObjectAlign' ? <ToolPopup key={tb.cmd} c={c} cmd={tb.cmd} options={ALIGN_COMMANDS.map((x, k): [number, string] => [k, tooltip(x)])} />
     : ToolboxTools(tb.cmd!).length ? <ToolboxPopup key={tb.cmd} c={c} cmd={tb.cmd!} />
-    : (bShapes ? drawControl(c, tb.cmd!, marked.length === 1 ? marked[0]!.mpShape : null) : undefined) ?? <ToolButton key={tb.cmd} c={c} cmd={tb.cmd!} />));
+    : (bShapes ? drawControl(c, tb.cmd!, marked.length === 1 ? objectShape(c, marked[0]!) : null) : undefined) ?? <ToolButton key={tb.cmd} c={c} cmd={tb.cmd!} />));
   // the Text Formatting bar while a text is edited (its commands that work)
   const bText = !!c.activeEdit && canFormatText(c);
   const textItems = bText ? toolbars['textobjectbar']!.filter((tb) => tb.sep || (tb.visible && tb.cmd && (isImplemented(tb.cmd) || TEXT_CONTROLS.has(tb.cmd)))) : [];
   const renderText = (list: typeof toolbars[string]) => tidy(list).map((tb, i) => (tb.sep ? <span key={i} className="tool-sep" /> : textControl(c, tb.cmd!) ?? <ToolButton key={tb.cmd} c={c} cmd={tb.cmd!} />));
   // the drawing toolbar's colour controls only for shapes (they set the marked shapes' line and fill)
-  const drawing = items('toolbar').filter((tb) => tb.sep || !DRAW_CONTROLS.has(tb.cmd!) || bShapes);
+  // (what the object bar beside it has as well, while objects are marked, only there)
+  const objectBar = marked.length > 0 && !bText ? items('drawingobjectbar') : [];
+  const drawing = items('toolbar').filter((tb) => tb.sep || (!DRAW_CONTROLS.has(tb.cmd!) && !objectBar.some((x) => x.cmd === tb.cmd)));
   return (
     <div className="toolbar" role="toolbar" aria-label={t('presentation.toolbar')}>
       {render(items('standardbar'))}
@@ -81,8 +85,8 @@ export function ToolBar({ c }: { c: Controller }) {
       {/* the outline has its own toolbar in place of the drawing one (OutlineViewShell), the slide sorter none */}
       {c.outline && <div className="tool-break" role="group" aria-label={SdResId(STR_OUTLINE_MODE)} data-testid="outline-toolbar">{render(items('outlinetoolbar'))}</div>}
       {!c.outline && c.mainView !== 'sorter' && <div className="tool-break" role="group" aria-label={tooltip('.uno:InsertDraw')}>
-        {render(drawing.filter((tb) => tb.sep || !DRAW_CONTROLS.has(tb.cmd!)))}
-        {marked.length > 0 && !bText && <><span className="tool-sep" />{render(items('drawingobjectbar'))}</>}
+        {render(drawing)}
+        {objectBar.length > 0 && <><span className="tool-sep" />{render(objectBar)}{drawControl(c, '.uno:FillColor', marked.length === 1 ? objectShape(c, marked[0]!) : null)}</>}
       </div>}
       {bText && <div className="tool-break" role="group" aria-label={tooltip('.uno:FontDialog')} data-testid="text-formatting-bar">{renderText(textItems)}</div>}
     </div>

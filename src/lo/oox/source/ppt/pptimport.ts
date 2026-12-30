@@ -20,15 +20,15 @@
 // (PPTShape::addShape), as does a fixed date (which upstream leaves a shape); others are text boxes.
 // The slides' other shapes (pictures, shapes, connectors as lines, text boxes) are read by the
 // DrawingML shape contexts (oox/source/drawingml/shape.ts), with their text's paragraphs, alignment
-// and anchor; a text box (txBox) without fill and line becomes a text frame growing with its text
+// and anchor; a rectangular text box (txBox) becomes a text frame growing with its text
 // when its body says spAutoFit. The slides' custom animations (p:timing) are read by the time
 // node contexts (timenodelistcontext.ts), their targets the shapes of the ids; their transitions
 // (p:transition) by slidetransition.ts. The layout's background, else the master's, is the master
 // page's.
 // Reduced: the import runs on parsed XML trees instead of SAX contexts, onto the ported sd model; the
 // notes master is LibreOffice's own. Not imported, and reported through `lost`:
-// tables, charts, diagrams, OLE and media objects, groups, fills and lines of a master's
-// placeholders, pattern backgrounds, transition sounds, sounds and media in animations,
+// tables, charts, diagrams, OLE and media objects, groups, a placeholder's shape other than a
+// rectangle (its fill and line are kept, shapepropertiescontext.ts), pattern backgrounds, transition sounds, sounds and media in animations,
 // comments, custom shows, macros, links on objects, graphic bullets, fields of unknown types (their
 // text is kept) and the text's gradient fills. The character and paragraph properties
 // (textcharacterproperties.ts, textparagraphproperties.ts) where they differ from the presentation
@@ -61,7 +61,9 @@ import { CreateTextFields, getLODateFormat, getLOTimeFormat } from '../drawingml
 import { SdMasterPagesAccess_insertNew } from '../../../sd/source/ui/unoidl/unomodel.ts';
 import { GetBaseLayoutName, KeepMasterObjects } from '../../../sd/source/core/drawdoc3.ts';
 import { RenameLayoutTemplate } from '../../../sd/source/core/drawdoc4.ts';
-import { FillStyle, SdrObject, SdrObjKind, SdrTextVertAdjust, SvxAdjust, type SdrPageFillItems, type SdrTextItems } from '../../../svx/source/svdraw/svdobj.ts';
+import { FillStyle, SDR_TEXT_DIST_ITEMS, SdrObject, SdrObjKind, SdrTextVertAdjust, SvxAdjust, type SdrPageFillItems, type SdrTextDistItems, type SdrTextItems } from '../../../svx/source/svdraw/svdobj.ts';
+import { HasShapeAttr, ImportShapeProperties, ReadFormatScheme, RectOf, type FormatScheme } from '../drawingml/shapepropertiescontext.ts';
+import type { SdrShape } from '../../../sw/inc/frmfmt.ts';
 import { findDeep, ImportShape as ImportDrawingMLShape, type ShapeImportContext } from '../drawingml/shape.ts';
 import { ImportGradFill } from '../drawingml/fillproperties.ts';
 import { MIME_BY_EXT } from '../../../xmloff/source/core/xmluconv.ts';
@@ -215,6 +217,21 @@ const resolveTypeface = (s: string | undefined, fonts: ThemeFonts): string | und
 const ADJUST: Record<string, SvxAdjust> = { l: SvxAdjust.Left, ctr: SvxAdjust.Center, r: SvxAdjust.Right, just: SvxAdjust.Block, dist: SvxAdjust.Block };
 const ANCHOR: Record<string, SdrTextVertAdjust> = { t: SdrTextVertAdjust.SDRTEXTVERTADJUST_TOP, ctr: SdrTextVertAdjust.SDRTEXTVERTADJUST_CENTER, b: SdrTextVertAdjust.SDRTEXTVERTADJUST_BOTTOM };
 
+/**
+ * TextBodyProperties::moInsets of the bodies a text takes its properties from (the first that
+ * gives an inset wins), PowerPoint's 0.1 and 0.05 inches where none does (91440 and 45720 EMU).
+ */
+function insetsOf(...aBodyPrs: (XmlElement | undefined)[]): Required<SdrTextDistItems> {
+  const ins = (k: string, d: number): number => convertEmuToHmm(aBodyPrs.map((b) => num(b, k)).find((v) => v !== undefined) ?? d);
+  return { SDRATTR_TEXT_LEFTDIST: ins('lIns', 91440), SDRATTR_TEXT_UPPERDIST: ins('tIns', 45720), SDRATTR_TEXT_RIGHTDIST: ins('rIns', 91440), SDRATTR_TEXT_LOWERDIST: ins('bIns', 45720) };
+}
+/** The insets of a text where they are not its style's. */
+function differingInsets(r: Required<SdrTextDistItems>, st: SdStyleItems): SdrTextDistItems {
+  const out: SdrTextDistItems = {};
+  for (const k of SDR_TEXT_DIST_ITEMS) if (r[k] !== (st[k] ?? 0)) out[k] = r[k];
+  return out;
+}
+
 /** A level of a list style (a:lvlNpPr), or a paragraph's a:pPr: its alignment, its paragraph and its character properties. */
 interface LevelProps { algn?: SvxAdjust; para?: TextParagraphProperties; chars?: EditCharItems }
 
@@ -285,13 +302,14 @@ function applyMasterStyles(rDoc: SdDrawDocument, sLayout: string, master: XmlEle
   const titleItems = styleItems(title[0]!);
   const titleAnchor = anchorOf(titleLayoutPh, titlePh);
   if (titleAnchor && ANCHOR[titleAnchor] !== undefined) titleItems.SDRATTR_TEXT_VERTADJUST = ANCHOR[titleAnchor];
-  put(S.STR_LAYOUT_TITLE, titleItems);
+  const bodyPrOf = (p: Placeholder | undefined) => path(p?.sp, 'txBody', 'bodyPr');
+  put(S.STR_LAYOUT_TITLE, { ...titleItems, ...insetsOf(bodyPrOf(titleLayoutPh), bodyPrOf(titlePh)) });
   // the subtitle takes the body's first level, centred as PowerPoint's title layouts place it
   const subtitle = styleItems(sub[0]!);
   delete subtitle.EE_PARA_ULSPACE_UPPER;
   const subtitleAnchor = anchorOf(subtitleLayoutPh, bodyPh);
   if (subtitleLayoutPh) subtitle.SDRATTR_TEXT_VERTADJUST = ANCHOR[subtitleAnchor ?? 't'] ?? SdrTextVertAdjust.SDRTEXTVERTADJUST_TOP;
-  put(S.STR_LAYOUT_SUBTITLE, subtitle);
+  put(S.STR_LAYOUT_SUBTITLE, { ...subtitle, ...insetsOf(bodyPrOf(subtitleLayoutPh), bodyPrOf(bodyPh)) });
 
   // the outline's levels, and their bullets on the first level's style (the SvxNumBulletItem)
   const bodyPr = path(bodyPh?.sp, 'txBody', 'bodyPr');
@@ -301,6 +319,7 @@ function applyMasterStyles(rDoc: SdDrawDocument, sLayout: string, master: XmlEle
   body.forEach((l, i) => {
     const items = styleItems(l);
     if (i === 0) {
+      Object.assign(items, insetsOf(bodyPrOf(bodyLayoutPh), bodyPr));
       const anchor = anchorOf(bodyLayoutPh, bodyPh);
       if (anchor && ANCHOR[anchor] !== undefined) items.SDRATTR_TEXT_VERTADJUST = ANCHOR[anchor];
       if (kid(path(bodyLayoutPh?.sp, 'txBody', 'bodyPr'), 'normAutofit') ?? kid(bodyPr, 'normAutofit')) items.SDRATTR_TEXT_FITTOSIZE_AUTOFIT = true;
@@ -342,6 +361,29 @@ function presentationStyle(pDoc: SdDrawDocument, rPage: SdPage, eKind: PresObjKi
   const sName = eKind === PresObjKind.Title ? S.STR_LAYOUT_TITLE : eKind === PresObjKind.Text ? S.STR_LAYOUT_SUBTITLE
     : eKind === PresObjKind.Outline ? `${S.STR_LAYOUT_OUTLINE} ${nDepth + 1}` : eKind === PresObjKind.Notes ? S.STR_LAYOUT_NOTES : eKind === PresObjKind.NONE ? null : S.STR_LAYOUT_BACKGROUNDOBJECTS;
   return pPool.GetResolvedItems((sName ? pPool.Find(sPrefix + sName, SfxStyleFamily.Page) : null) ?? pPool.Find(SD_STANDARD_STYLESHEET_NAME, SfxStyleFamily.Frame));
+}
+
+/**
+ * PPTShape::addShape's fill, line, effects and rotation of a placeholder: its own shape properties
+ * over its layout's and its master's; undefined for none.
+ */
+function placeholderAttr(rCxt: ShapeImportContext, aSps: readonly (XmlElement | undefined)[]): SdrShape | undefined {
+  const aSpPrs = aSps.map((sp) => kid(sp, 'spPr'));
+  const r = ImportShapeProperties(rCxt, aSpPrs, aSps.map((sp) => kid(sp, 'style')).find((e) => e));
+  if (!HasShapeAttr(r)) return undefined;
+  const geom = aSpPrs.find((p) => kid(p, 'prstGeom') || kid(p, 'custGeom'));
+  if (geom && (attr(kid(geom, 'prstGeom'), 'prst') ?? '') !== 'rect') rCxt.lost.add('Shapes of placeholders (shown as rectangles)');
+  return RectOf(r);
+}
+const placeholderRotation = (aSps: readonly (XmlElement | undefined)[]): number => ((((num(aSps.map((sp) => path(sp, 'spPr', 'xfrm')).find((x) => x), 'rot') ?? 0) / 60000) % 360) + 360) % 360;
+/** The attributes and rotation as items, where they are not the style's. */
+function placeholderItems(rCxt: ShapeImportContext, aSps: readonly (XmlElement | undefined)[], st: SdStyleItems): SdrTextItems {
+  const aAttr = placeholderAttr(rCxt, aSps), nRotate = placeholderRotation(aSps);
+  return { ...(EqualItemValue(aAttr, st.XATTR_RECT) ? {} : { XATTR_RECT: aAttr ?? { m_sType: 'rectangle', m_aFill: null, m_aLine: null } }), ...(nRotate ? { SDRATTR_ROTATEANGLE: nRotate } : {}) };
+}
+/** TextBodyProperties' wrap and horizontal centre, and its autofit. */
+function textFrameItems(bodyPr: XmlElement | undefined): SdrTextItems {
+  return { ...(attr(bodyPr, 'wrap') === 'none' ? { SDRATTR_TEXT_WORDWRAP: false } : {}), ...(attr(bodyPr, 'anchorCtr') === '1' || attr(bodyPr, 'anchorCtr') === 'true' ? { SDRATTR_TEXT_HORZADJUST: 'center' } : {}), ...(kid(bodyPr, 'normAutofit') ? { SDRATTR_TEXT_FITTOSIZE_AUTOFIT: true } : {}) };
 }
 
 /** The items of a set that differ from a style's (an item the style does not give is its default). */
@@ -615,6 +657,8 @@ function createShapes(rPage: SdPage, root: XmlElement | undefined, cx: SlideCont
       pObj.SetOutlinerParaObject(new OutlinerParaObject(aParas, eMode));
       pObj.SetEmptyPresObj(false);
     }
+    if (eKind !== PresObjKind.Notes) pObj.SetMergedItemSet(placeholderItems(cx.shapes, [e, layoutPh?.sp, masterPh?.sp], presentationStyle(cx.pDoc, rPage, eKind, 0)));
+    pObj.SetMergedItemSet(differingInsets(insetsOf(bodyPr, path(layoutPh?.sp, 'txBody', 'bodyPr'), path(masterPh?.sp, 'txBody', 'bodyPr')), presentationStyle(cx.pDoc, rPage, eKind, 0)));
     if (eKind === PresObjKind.Notes) continue;
 
     // the object's own items: the title's and subtitle's size and alignment (of the first
@@ -692,8 +736,9 @@ function headerFooterParagraphs(sp: XmlElement, rPage: SdPage | null, l: LevelPr
 }
 /** The object's own size, alignment and anchor of such a placeholder. */
 function headerFooterItems(ph: Placeholder, l: LevelProps, cx: SlideContext): SdrTextItems {
-  const anchor = [ph, cx.layoutPhs.find((p) => p.type === ph.type), cx.masterPhs.find((p) => p.type === ph.type)].map((p) => attr(path(p?.sp, 'txBody', 'bodyPr'), 'anchor')).find((v) => v !== undefined);
-  return { EE_CHAR_FONTHEIGHT: levelSize(l), EE_PARA_JUST: l.algn ?? SvxAdjust.Left, SDRATTR_TEXT_VERTADJUST: ANCHOR[anchor ?? 't'] ?? SdrTextVertAdjust.SDRTEXTVERTADJUST_TOP };
+  const aBodyPrs = [ph, cx.layoutPhs.find((p) => p.type === ph.type), cx.masterPhs.find((p) => p.type === ph.type)].map((p) => path(p?.sp, 'txBody', 'bodyPr'));
+  const anchor = aBodyPrs.map((b) => attr(b, 'anchor')).find((v) => v !== undefined);
+  return { ...insetsOf(...aBodyPrs), EE_CHAR_FONTHEIGHT: levelSize(l), EE_PARA_JUST: l.algn ?? SvxAdjust.Left, SDRATTR_TEXT_VERTADJUST: ANCHOR[anchor ?? 't'] ?? SdrTextVertAdjust.SDRTEXTVERTADJUST_TOP };
 }
 
 /** A slide's date, footer or slide number that is no setting of the page: a text frame where the slide, its layout or master has it. */
@@ -706,6 +751,7 @@ function createHeaderFooterShape(e: XmlElement, ph: Placeholder, cx: SlideContex
   const spPr = kid(e, 'spPr');
   const bShape = !!xfrmRect(e) && (!!kid(spPr, 'custGeom') || !!kid(spPr, 'solidFill') || !!kid(kid(spPr, 'ln'), 'solidFill') || !['rect', undefined].includes(attr(kid(spPr, 'prstGeom'), 'prst')));
   const pObj = (bShape ? ImportDrawingMLShape(cx.shapes, e) : null) ?? new SdrObject(SdrObjKind.Text, aRect);
+  if (!pObj.mpShape) pObj.SetMergedItemSet(placeholderItems(cx.shapes, [e, cx.layoutPhs.find((p) => p.type === ph.type)?.sp, cx.masterPhs.find((p) => p.type === ph.type)?.sp], {}));
   pObj.maText = '';
   pObj.SetOutlinerParaObject(new OutlinerParaObject(aParas, OutlinerMode.TextObject));
   pObj.SetMergedItemSet({ ...headerFooterItems(ph, l, cx), SDRATTR_TEXT_AUTOGROWHEIGHT: false });
@@ -732,7 +778,7 @@ function mapColors(theme: ThemeColors, rMap: XmlElement | undefined): ThemeColor
 }
 
 /** PresentationFragmentHandler::importMasterSlide for one layout: the master page, its styles, background, shapes and placeholders. */
-function importMasterSlide(pDoc: SdDrawDocument, nIndex: number, m: MasterParts, shapeContext: (sPart: string, theme: ThemeColors) => ShapeImportContext, fnSlide: SlideContext['fnSlide'], lost: Set<string>): SdPage {
+function importMasterSlide(pDoc: SdDrawDocument, nIndex: number, m: MasterParts, shapeContext: (sPart: string, theme: ThemeColors, themeRoot?: XmlElement) => ShapeImportContext, fnSlide: SlideContext['fnSlide'], lost: Set<string>): SdPage {
   const { masterRoot, layoutRoot, fonts } = m;
   // (the layout's own colour map is the whole master page's)
   const theme = mapColors(m.theme, path(layoutRoot, 'clrMapOvr', 'overrideClrMapping'));
@@ -754,7 +800,7 @@ function importMasterSlide(pDoc: SdDrawDocument, nIndex: number, m: MasterParts,
   const layoutPhs = placeholdersOf(layoutRoot ?? masterRoot);
   applyMasterStyles(pDoc, sName, masterRoot, layoutRoot ? layoutPhs : [], fonts, theme);
   // createBackground: the layout's, else the master's
-  const aLayoutCxt = shapeContext(m.aLayoutPath, theme), aMasterCxt = shapeContext(m.aMasterPath, theme);
+  const aLayoutCxt = shapeContext(m.aLayoutPath, theme, m.themeRoot), aMasterCxt = shapeContext(m.aMasterPath, theme, m.themeRoot);
   const aFill = (layoutRoot ? readBackground(layoutRoot, theme, m.themeRoot, aLayoutCxt, lost) : null) ?? readBackground(masterRoot, theme, m.themeRoot, aMasterCxt, lost);
   if (aFill) pPage.getSdrPageProperties().PutItemSet(aFill);
 
@@ -784,8 +830,15 @@ function importMasterSlide(pDoc: SdDrawDocument, nIndex: number, m: MasterParts,
       const pObj = pPage.CreatePresObj(eKind, vert === 'vert' || vert === 'eaVert' || vert === 'vert270', aRect ?? (eKind === PresObjKind.Title ? pPage.GetTitleRect() : pPage.GetLayoutRect()));
       if (!pObj) continue;
       if (aRect) pObj.SetLogicRect(aRect);
-      const spPr = kid(e, 'spPr') ?? undefined, masterSpPr = kid(masterPh?.sp, 'spPr');
-      if ([spPr, masterSpPr].some((x) => ['solidFill', 'gradFill', 'blipFill', 'pattFill'].some((k) => kid(x, k)) || kid(kid(x, 'ln'), 'solidFill'))) lost.add('Fills and lines of placeholders');
+      const aSps = [e, masterPh?.sp];
+      if ((eKind === PresObjKind.Title || eKind === PresObjKind.Text || eKind === PresObjKind.Outline) && pPage.GetPresObj(eKind) === pObj) {
+        // the presentation style has the first placeholder's
+        const aAttr = placeholderAttr(shapes, aSps);
+        const pSheet = pObj.GetStyleSheetName() ? pDoc.GetStyleSheetPool().Find(pObj.GetStyleSheetName()!, SfxStyleFamily.Page) : null;
+        if (aAttr && pSheet) pSheet.PutItems({ XATTR_RECT: aAttr });
+      }
+      pObj.SetMergedItemSet(placeholderItems(shapes, aSps, presentationStyle(pDoc, pPage, eKind, 0)));
+      pObj.SetMergedItemSet(differingInsets(insetsOf(path(e, 'txBody', 'bodyPr'), path(masterPh?.sp, 'txBody', 'bodyPr')), presentationStyle(pDoc, pPage, eKind, 0)));
       if (eKind !== PresObjKind.DateTime && eKind !== PresObjKind.Footer && eKind !== PresObjKind.SlideNumber) continue;
       const l = headerFooterLevel(ph, cx);
       pObj.SetMergedItemSet(headerFooterItems(ph, l, cx));
@@ -804,7 +857,7 @@ function importMasterSlide(pDoc: SdDrawDocument, nIndex: number, m: MasterParts,
 /**
  * A slide's shape other than a placeholder (Shape::createAndInsert): the DrawingML shape contexts'
  * object, its text as paragraphs with the first paragraph's alignment and the body's anchor. A
- * text box without fill and line is a text frame (TextShape), growing with its text when the body
+ * rectangular text box is a text frame (TextShape), growing with its text when the body
  * says spAutoFit.
  */
 function createDrawShape(e: XmlElement, cx: SlideContext): SdrObject | null {
@@ -825,9 +878,10 @@ function createDrawShape(e: XmlElement, cx: SlideContext): SdrObject | null {
   const items: SdrTextItems = pObj.GetOutlinerParaObject() ? { SDRATTR_TEXT_USEFIXEDCELLHEIGHT: true } : {};
   if (algn !== undefined) items.EE_PARA_JUST = algn;
   items.SDRATTR_TEXT_VERTADJUST = ANCHOR[attr(bodyPr, 'anchor') ?? 't'] ?? SdrTextVertAdjust.SDRTEXTVERTADJUST_TOP;
+  Object.assign(items, insetsOf(bodyPr), textFrameItems(bodyPr));
   const bTxBox = attr(path(e, 'nvSpPr', 'cNvSpPr'), 'txBox') === '1' || attr(path(e, 'nvSpPr', 'cNvSpPr'), 'txBox') === 'true';
   const sh = pObj.mpShape;
-  if (bTxBox && sh && !sh.m_aFill && !sh.m_aLine && !sh.m_nRotate && (sh.m_sType === 'ooxml-rect' || sh.m_sType === 'rectangle')) {
+  if (bTxBox && sh && (sh.m_sType === 'ooxml-rect' || sh.m_sType === 'rectangle')) {
     // a text frame of its own
     const pText = new SdrObject(SdrObjKind.Text, pObj.GetLogicRect());
     pText.SetName(pObj.GetName());
@@ -837,6 +891,9 @@ function createDrawShape(e: XmlElement, cx: SlideContext): SdrObject | null {
     const pOPO = pObj.GetOutlinerParaObject();
     if (pOPO) pText.SetOutlinerParaObject(pOPO);
     const bGrow = !!kid(bodyPr, 'spAutoFit');
+    const { m_sType: _t, m_nRotate, m_bFlipH: _h, m_bFlipV: _v, m_eTextVertAdjust: _a, m_aAdjust: _d, ...aAttr } = sh;
+    if (m_nRotate) items.SDRATTR_ROTATEANGLE = ((m_nRotate % 360) + 360) % 360;
+    if (HasShapeAttr(aAttr)) items.XATTR_RECT = RectOf(aAttr);
     pText.SetMergedItemSet({ ...items, SDRATTR_TEXT_AUTOGROWHEIGHT: bGrow, ...(bGrow ? { SDRATTR_TEXT_MINFRAMEHEIGHT: 0 } : {}) });
     return pText;
   }
@@ -947,7 +1004,9 @@ export async function ImportPPTX(bytes: Uint8Array, bRepairPackage = false): Pro
 
   // the masters: a master page for every layout of every slide master (PresentationFragmentHandler::importMasterSlides)
   const bytesOf = (p: string): Uint8Array | undefined => files.get(p.replace(/^\//, ''));
-  const shapeContext = (sPart: string, theme: ThemeColors): ShapeImportContext => ({ theme, bytes: bytesOf, rels: pkg.getRelations(sPart), lost });
+  const aSchemes = new Map<XmlElement | undefined, FormatScheme>();
+  const formatScheme = (themeRoot: XmlElement | undefined): FormatScheme => { let f = aSchemes.get(themeRoot); if (!f) aSchemes.set(themeRoot, f = ReadFormatScheme(themeRoot)); return f; };
+  const shapeContext = (sPart: string, theme: ThemeColors, themeRoot?: XmlElement): ShapeImportContext => ({ theme, bytes: bytesOf, rels: pkg.getRelations(sPart), lost, bObjectAttributes: true, bUprightFill: true, fmtScheme: formatScheme(themeRoot) });
   const slideIds = kids(kid(presentation, 'sldIdLst'), 'sldId');
   const aSlidePaths = slideIds.map((sld) => pkg.getFragmentPathFromRelId(aMainPath, attr(sld, 'r:id') ?? '')).filter((p) => p && pkg.getRoot(p));
   const fnSlide = (sPart: string): number => aSlidePaths.indexOf(sPart) + 1;
@@ -1025,7 +1084,7 @@ export async function ImportPPTX(bytes: Uint8Array, bRepairPackage = false): Pro
     if (aFill) pPage.getSdrPageProperties().PutItemSet(aFill);
     if (pkg.hasRelationOfType(aSlidePath, 'comments')) lost.add('Comments');
 
-    const cxt: SlideContext = { shapes: shapeContext(aSlidePath, theme), otherLevels, layoutPhs: placeholdersOf(layoutRoot), masterPhs, layoutRoot, masterRoot, bodyLevels, titleLevels, fonts, theme, ids: new Map(), pDoc, fnSlide };
+    const cxt: SlideContext = { shapes: shapeContext(aSlidePath, theme, themeRoot), otherLevels, layoutPhs: placeholdersOf(layoutRoot), masterPhs, layoutRoot, masterRoot, bodyLevels, titleLevels, fonts, theme, ids: new Map(), pDoc, fnSlide };
     createShapes(pPage, slide, cxt, false, lost);
     // SlideTimingContext: the slide's custom animation, its targets the shapes read
     const timing = kid(slide, 'timing');

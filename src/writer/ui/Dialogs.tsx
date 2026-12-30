@@ -1,3 +1,4 @@
+import { ObjectNameDialog, ObjectTitleDescDialog } from '@shell/ui/ShapeDialogs.tsx';
 import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { GetLineEnd } from '@lo/svx/source/xoutdev/xtablend.ts';
 import { LINE_END_NAMES } from '../commands.ts';
@@ -1044,48 +1045,16 @@ function ImageFilter({ c }: { c: Controller }) {
   );
 }
 
-/** cui's SvxObjectNameDialog (FN_NAME_SHAPE): the selected object's name, unique among objects. */
+/** The selected object's name (FN_NAME_SHAPE), unique among objects. */
 function ObjectName({ c }: { c: Controller }) {
   const fmt = c.sh.GetFlyFrameFormat()!;
-  const [name, setName] = useState(fmt.m_aName);
-  const taken = name.trim() !== fmt.m_aName && !!c.sh.m_pDoc.FindFlyByName(name.trim());
-  const submit = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const n = name.trim();
-    if (!n || taken) return;
-    if (n !== fmt.m_aName) { c.sh.SetFlyFrameAttr({ m_aName: n }); c.sh.SelectFly(n); }
-    c.setDialog(null);
-  };
-  return (
-    <Modal c={c} title="Name">
-      <form onSubmit={submit}>
-        <Field label="Name"><input value={name} onChange={(e) => setName(e.target.value)} autoFocus aria-invalid={taken} /></Field>
-        {taken && <p role="alert">The name “{name.trim()}” is already in use.</p>}
-        <Actions c={c} />
-      </form>
-    </Modal>
-  );
+  return <ObjectNameDialog c={c} name={fmt.m_aName} isTaken={(n) => !!c.sh.m_pDoc.FindFlyByName(n)} onApply={(n) => { c.sh.SetFlyFrameAttr({ m_aName: n }); c.sh.SelectFly(n); }} />;
 }
 
-/** cui's SvxObjectTitleDescDialog (FN_TITLE_DESCRIPTION_SHAPE): the object's title and description. */
+/** The object's title and description (FN_TITLE_DESCRIPTION_SHAPE). */
 function ObjectTitleDesc({ c }: { c: Controller }) {
   const fmt = c.sh.GetFlyFrameFormat()!;
-  const submit = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const f = new FormData(e.currentTarget);
-    c.sh.SetFlyFrameAttr({ m_sTitle: String(f.get('title') ?? '') || undefined, alt: String(f.get('desc') ?? '') || undefined });
-    c.setDialog(null);
-  };
-  return (
-    <Modal c={c} title="Alt Text">
-      <form onSubmit={submit}>
-        <p>Give a short description of non-text content for users who do not see this object.</p>
-        <Field label="Text"><input name="title" defaultValue={fmt.m_sTitle ?? ''} autoFocus /></Field>
-        <Field label="Alt Text"><textarea name="desc" rows={5} defaultValue={fmt.alt ?? ''} /></Field>
-        <Actions c={c} />
-      </form>
-    </Modal>
-  );
+  return <ObjectTitleDescDialog c={c} title={fmt.m_sTitle ?? ''} description={fmt.alt ?? ''} onApply={(a, b) => c.sh.SetFlyFrameAttr({ m_sTitle: a || undefined, alt: b || undefined })} />;
 }
 
 /**

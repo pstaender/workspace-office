@@ -107,7 +107,7 @@ exported as PDF, in ODS and XLSX.
 | Sheet | Define Label Range (and labels in formulas), Insert External Data, Sheet Events (macros); Insert Sheet from File cannot link the sheets to the file; Fill Sheets without its operations and Skip empty cells |
 | View | Split windows that are not frozen, dragging page breaks in the page break view, page break lines in the normal view, print preview, the Navigator and the sidebar; the Function Wizard's similarity search, its Help button and selecting references in the sheet while it is open |
 | Charts | The chart edit mode with its element dialogs (fonts, colours, axis scales, number formats, positions), 3D, net, stock and bubble charts, combined chart types and secondary axes (a file's are shown as one type on one axis and reported), trend lines, error bars, data tables, the chart types new in Excel 2016; charts in Writer |
-| Drawing objects | Text editing in shapes (their text is shown, kept and saved), groups, text boxes, form controls, OLE objects other than charts, line ends and gradient, hatch or bitmap fills (reported as lost when a file has them), rotating with the mouse, the Position and Size, Line and Area dialogs, the sidebar's properties; in XLSX, rich text in shapes |
+| Drawing objects | Text editing in shapes (their text is shown, kept and saved), groups, text boxes, form controls, OLE objects other than charts, cropped or turned images (reported as lost when a file has them), rotating with the mouse, the Position and Size dialog, the sidebar's properties; in XLSX, rich text in shapes |
 | Formula options | Other separators than Calc's own (the formula syntax can be chosen) |
 | Spelling | Spell checking while a cell is edited (the browser's own applies there), Tools > Thesaurus, Hangul/Hanja and Chinese conversion, the cell language in the status bar |
 
@@ -125,8 +125,14 @@ outline; drawing objects (`src/presentation/drawing.ts` on svx's `SdrEditView`):
 file, pasted or dropped, shapes of every Impress shape menu and toolbox, lines and text boxes drawn with
 the mouse, selected (by clicking, Tab, a rectangle dragged around them, Select All), moved with the
 mouse or the arrow keys, resized at their handles, deleted, copied and pasted, arranged (Bring to
-Front, Forward, Backward, Send to Back), flipped, protected, an image set to its original size,
-their line and fill set from the drawing object bar, and the text of shapes and text boxes edited
+Front, Forward, Backward, Send to Back), aligned and distributed, flipped, protected, an image set to
+its original size, turned and slanted with the mouse (a click on a selected object shows the rotation
+handles and the pivot; Shift turns in steps of 15 degrees), images cropped with the mouse or in
+the Crop dialog, their line and fill set from the drawing object bar and in the Line and Area dialogs
+(dashes, widths, transparency, arrows and their widths, corners and caps; colour, gradient, image,
+pattern and hatch fills, shadows with blur, transparency and transparency gradients), the Position
+and Size (position, size, rotation, slant, corner radius, protection) and Text dialogs, Name and Alt Text,
+the same attributes on the placeholders, and the text of shapes and text boxes edited
 as the placeholders' is; custom animations (View > Animation, the Animation pane: effects of
 Impress's Entrance, Emphasis, Exit, Motion Paths and Misc categories added to the marked objects,
 their effect, direction, start, duration and delay changed, removed and reordered, previewed in the
@@ -169,8 +175,8 @@ and Download As writes PowerPoint (.pptx) with the same content (`src/lo/sd/sour
 | Presentation: not ported yet | |
 | --- | --- |
 | Views | The Handout view and its master, collapsing slides in the Outline view and showing it without formatting, dragging text in it, slides copied to another window or application (their text is), the Navigator, the sidebar (Layouts, Master Slides; the Animation and Slide Transition panes are there, see below) |
-| Content | Tables, charts, media, groups and connectors on slides (an ODP with them opens as a copy listing what was left out); fills and lines of placeholders, loading masters from other files (Load... in Change Slide Master), headers and footers of notes and handouts, hatch and pattern backgrounds, the Slide tab of Slide Properties (slide size and orientation) |
-| Drawing objects | Rotating with the mouse, point editing, the Position and Size, Line, Area and Text dialogs, dashes, line ends' widths, gradient, hatch and bitmap fills, shadows, cropping images, the Image filters, alt text (Format > Name/Description) |
+| Content | Tables, charts, media, groups and connectors on slides (an ODP with them opens as a copy listing what was left out); loading masters from other files (Load... in Change Slide Master), headers and footers of notes and handouts, hatch and pattern backgrounds, the Slide tab of Slide Properties (slide size and orientation) |
+| Drawing objects | Point editing, adjusting shapes at their yellow handles, own entries in the lists of gradients, hatches, patterns, dashes and arrow styles (Add and Modify in the dialogs), glow, soft edges and 3D effects, gradient lines, the Image filters |
 | Text | The Styles dialogs of the presentation styles, links on objects and buttons (Interaction), graphic bullets, rotated and scaled characters, emphasis marks and relief, gradient-filled text, the Asian Typography page, spelling while editing in the edit view, Rotate Case; in Find and Replace regular expressions, formats and similarity search |
 | Slide show | The OpenGL transitions (3D, Fall, Vortex …: not offered, shown as a cut when a file has them), transition sounds, custom slide shows, rehearse timings, the presenter console, the slide show settings |
 | Animations | Effects on events (a shape's click: interactive sequences are kept but not played), sounds and media in effects, physics effects, text animated by word or letter (it is animated as a whole), changes of character attributes (colour, size, weight, posture, underline are kept but not shown), formulas of values, the effect options dialog (sound, after-effect dimming, text grouping, repeat), motion path editing, automatic preview |

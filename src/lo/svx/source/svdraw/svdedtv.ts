@@ -12,10 +12,12 @@
 // (ResizeMarkedObj), the order (PutMarkedToTop, MovMarkedToTop, MovMarkedToBtm, PutMarkedToBtm),
 // the mirroring of shapes (MirrorMarkedObjHorizontal and Vertical) and attributes
 // (SetAttrToMarked), and inserting (InsertObjectAtView). Reduced: there are no page views, mark
-// views per page, groups, glue points, point editing, snapping, drag objects or rotation by mouse;
-// the hit test uses the objects' snap rectangles (a line its distance to the line).
+// views per page, groups, glue points, point editing, snapping or drag objects (the rotation, slant and
+// the drag of a turned object's handles are in svddrgmt.ts, alignment in svdedtv2.ts);
+// the hit test uses the objects' turned rectangles (a line its distance to the line).
 import { Point, Rectangle } from '../../../tools/source/generic/gen.ts';
 import { SdrObjKind, type SdrObject, type SdrPage } from './svdobj.ts';
+import { TurnedCorners, UnturnPoint } from './svdtrans.ts';
 import * as S from '../../../include/svx/strings.ts';
 
 /** What the view needs from the model: undo brackets and change notification (SdrModel). */
@@ -133,8 +135,9 @@ export class SdrEditView {
         if (DistanceToSegment(rPnt, a, b) <= nTol) return o;
         continue;
       }
-      const r = o.GetSnapRect();
-      if (rPnt.X() >= r.Left() - nTol && rPnt.X() <= r.Right() + nTol && rPnt.Y() >= r.Top() - nTol && rPnt.Y() <= r.Bottom() + nTol) return o;
+      const bTurned = !!(o.GetRotateAngle() || o.GetShearAngle());
+      const r = bTurned ? o.GetLogicRect() : o.GetSnapRect(), p = bTurned ? UnturnPoint(rPnt, o) : rPnt;
+      if (p.X() >= r.Left() - nTol && p.X() <= r.Right() + nTol && p.Y() >= r.Top() - nTol && p.Y() <= r.Bottom() + nTol) return o;
     }
     return null;
   }
@@ -145,6 +148,16 @@ export class SdrEditView {
     if (pObj && pObj.GetObjIdentifier() === SdrObjKind.Line && !pObj.mpShape?.m_nRotate) {
       const [a, b] = LinePoints(pObj);
       return [{ eKind: 'Poly0', aPos: a }, { eKind: 'Poly1', aPos: b }];
+    }
+    if (pObj && (pObj.GetRotateAngle() || pObj.GetShearAngle())) {
+      // SdrTextObj::AddToHdlList: a turned object's own corners and the middles between them
+      const [ul, ur, ll, lr] = TurnedCorners(pObj.GetLogicRect(), pObj.GetShearAngle(), pObj.GetRotateAngle());
+      const mid = (a: Point, b: Point) => new Point(Math.round((a.X() + b.X()) / 2), Math.round((a.Y() + b.Y()) / 2));
+      return [
+        { eKind: 'UpperLeft', aPos: ul }, { eKind: 'Upper', aPos: mid(ul, ur) }, { eKind: 'UpperRight', aPos: ur },
+        { eKind: 'Left', aPos: mid(ul, ll) }, { eKind: 'Right', aPos: mid(ur, lr) },
+        { eKind: 'LowerLeft', aPos: ll }, { eKind: 'Lower', aPos: mid(ll, lr) }, { eKind: 'LowerRight', aPos: lr },
+      ];
     }
     const r = this.GetMarkedObjRect();
     if (!r) return [];
@@ -250,7 +263,7 @@ export class SdrEditView {
     const aAll = this.GetMarkedObjRect()!;
     for (const o of aShapes) {
       const s = o.mpShape!;
-      o.mpShape = bHorizontal ? { ...s, m_bFlipH: !s.m_bFlipH, ...(s.m_nRotate ? { m_nRotate: (360 - s.m_nRotate) % 360 } : {}) } : { ...s, m_bFlipV: !s.m_bFlipV, ...(s.m_nRotate ? { m_nRotate: (360 - s.m_nRotate) % 360 } : {}) };
+      o.mpShape = bHorizontal ? { ...s, m_bFlipH: !s.m_bFlipH, ...(s.m_nRotate ? { m_nRotate: (360 - s.m_nRotate) % 360 } : {}), ...(s.m_nShear ? { m_nShear: -s.m_nShear } : {}) } : { ...s, m_bFlipV: !s.m_bFlipV, ...(s.m_nRotate ? { m_nRotate: (360 - s.m_nRotate) % 360 } : {}), ...(s.m_nShear ? { m_nShear: -s.m_nShear } : {}) };
       // several objects are mirrored around the centre of their union
       if (this.maMarkList.length > 1) {
         const r = o.GetSnapRect();
@@ -264,9 +277,9 @@ export class SdrEditView {
   IsMirrorAllowed(): boolean { return this.maMarkList.length > 0 && this.maMarkList.every((o) => !!o.mpShape); }
 
   /** SetAttrToMarked: a change of the marked objects (fnChange replaces what it changes), one undo action. */
-  SetAttrToMarked(fnChange: (pObj: SdrObject) => void): void {
+  SetAttrToMarked(fnChange: (pObj: SdrObject) => void, rStr = S.STR_EditSetAttributes): void {
     if (!this.maMarkList.length) return;
-    this.mrModel.BegUndo(this.ImpGetDescriptionString(S.STR_EditSetAttributes));
+    this.mrModel.BegUndo(this.ImpGetDescriptionString(rStr));
     for (const o of this.maMarkList) fnChange(o);
     this.mrModel.SetChanged();
     this.mrModel.EndUndo();
