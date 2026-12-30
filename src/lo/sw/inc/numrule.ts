@@ -31,6 +31,9 @@ export class SwNumFormat {
   m_nListtabPos = 0;
   m_nFirstLineIndent = 0;
   m_nIndentAt = 0;
+  /** The bullet's size in percent of the text's, and its colour (null: automatic): Impress's; Writer's labels do not use them. */
+  m_nBulletRelSize = 100;
+  m_aBulletColor: string | null = null;
 
   Clone(): SwNumFormat { return Object.assign(new SwNumFormat(), this); }
 
@@ -42,6 +45,10 @@ export class SwNumFormat {
   m_sBulletFont: string | null = null;
   GetBulletFont(): string | null { return this.m_sBulletFont; }
   SetBulletFont(f: string | null): void { this.m_sBulletFont = f; }
+  GetBulletRelSize(): number { return this.m_nBulletRelSize; }
+  SetBulletRelSize(n: number): void { this.m_nBulletRelSize = n; }
+  GetBulletColor(): string | null { return this.m_aBulletColor; }
+  SetBulletColor(c: string | null): void { this.m_aBulletColor = c; }
   GetStart(): number { return this.m_nStart; }
   SetStart(n: number): void { this.m_nStart = n; }
   GetIncludeUpperLevels(): number { return this.m_nInclUpperLevels; }

@@ -7,10 +7,12 @@ import type { BGradient, GradientStyle } from '@lo/basegfx/source/tools/gradient
 import { IMAGE_ACCEPT } from '@shell/graphics.ts';
 import { readGraphic, setSlideBackground, slideBackground } from '../background.ts';
 import type { Controller } from '../controller.ts';
+import { MasterDialog } from './MasterDialogs.tsx';
 import { Actions, Field, Modal, ShellDialogs } from '@shell/ui/Dialogs.tsx';
 import { SdResId } from '@lo/sd/source/ui/app/sdmod.ts';
 import { STR_DESC_RENAMESLIDE, STR_GOTO_SLIDE_DLG_TITLE, STR_TITLE_RENAMESLIDE, STR_WARN_PAGE_EXISTS } from '@lo/sd/inc/strings.ts';
 import { t } from '@shell/i18n.ts';
+import { Character, Hyperlink, NumBullet, Paragraph } from './TextDialogs.tsx';
 
 /** A dialog with a form; submit returns whether to close. */
 function FormDialog({ c, title, children, onSubmit }: { c: Controller; title: string; children: ReactNode; onSubmit: (f: FormData) => boolean | void }) {
@@ -37,7 +39,7 @@ function RenameSlide({ c }: { c: Controller }) {
       const name = String(f.get('name') ?? '').trim();
       if (!c.renameSlide(name)) { c.setMessage(SdResId(STR_WARN_PAGE_EXISTS)); return false; }
     }}>
-      <Field label={SdResId(STR_DESC_RENAMESLIDE)}><input name="name" data-testid="rename-slide" defaultValue={c.slide().GetName()} autoFocus onFocus={(e) => e.currentTarget.select()} /></Field>
+      <Field label={SdResId(STR_DESC_RENAMESLIDE)}><input name="name" data-testid="rename-slide" defaultValue={c.slide(c.curPage).GetName()} autoFocus onFocus={(e) => e.currentTarget.select()} /></Field>
     </FormDialog>
   );
 }
@@ -135,6 +137,12 @@ export function Dialogs({ c }: { c: Controller }) {
     case 'slidesetup': return <SlideSetup c={c} />;
     case 'renameslide': return <RenameSlide c={c} />;
     case 'gotoslide': return <GotoSlide c={c} />;
+    case 'headerfooter': case 'masterlayouts': case 'presentationlayout': case 'renamemaster': return <MasterDialog c={c} />;
+    case 'character': return <Character c={c} />;
+    case 'paragraph': return <Paragraph c={c} />;
+    case 'numbullet': return <NumBullet c={c} />;
+    case 'hyperlink': return <Hyperlink c={c} />;
+    case 'find': return null;
     default: return <ShellDialogs c={c} />;
   }
 }

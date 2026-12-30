@@ -26,6 +26,24 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
   slides with their placeholders' text, outline levels and bullets, a slide layout per layout used,
   the slide master with the presentation styles, the theme, the notes, hidden slides, the slide size
   and the document properties
+- Presentation: text features. The Format > Character and Paragraph dialogs; superscript, subscript,
+  shadow, outline font, small capitals, highlighting, underline styles, overline, character spacing
+  and Change Case; line spacing, paragraph spacing, indents and tab stops; numbered lists besides the
+  bullets, in every text, with the Bullets and Numbering dialog; hyperlinks, opened in the edit view
+  and the slide show; Find and Replace through the slides and notes. A text is laid out by a reduced
+  port of editeng (`src/lo/editeng/source/editeng/impedit3.ts`, `outliner/outliner.ts`), alike in the
+  slide view, the slide pane, the slide show and in print, and all of it is read from and written to
+  ODP and PPTX; a PowerPoint text's lines have PowerPoint's height, and its line breaks stay line
+  breaks. Writer's and Presentation's dialogs share their fields, the Bullets and Numbering dialog and
+  the Find and Replace bar (`src/shell/ui/`)
+- Presentation: the Outline, Notes, Slide Sorter and Master Notes views (View menu, the tabs above the
+  edit view, View > Views Tab Bar; the view is kept when the presentation is opened again). The
+  outline is all titles and outlines as one text (reduced port of `outlview.cxx`), whose title
+  paragraphs make, move and remove slides; the notes page shows its slide and its notes text, edited
+  and formatted as on a slide, found by Find and Replace and printed from the Notes view; the Slide Sorter
+  (reduced ports of the slide sorter's `SlsLayouter`, `SlsPageObjectLayouter` and `SlsClipboard`,
+  shared with the slide pane) selects, moves, copies, pastes, duplicates and deletes slides. Move Up
+  and Move Down of outline paragraphs
 - The suite layout: the repository is the monorepo of Workspace Office's apps. The shared web shell
   is in `src/shell/`, Writer in `src/writer/` (formerly `src/app/`); the build makes one page per app
   (Writer at `writer/`) and a Start Center at the root listing them; one service worker caches the
@@ -44,6 +62,13 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
   styles, undo), ODP and OTP import and export, the slide pane, slide commands (new, duplicate,
   delete, rename, hide, show, move, layout, navigate), editing the placeholders' text with outline
   levels, the slide show, printing, and its keyboard templates (PowerPoint for Windows and Mac)
+- Presentation: slide masters. Several master pages with their own presentation styles, backgrounds and
+  objects (`src/lo/sd/source/core/drawdoc3.ts`, `drawdoc4.ts`), painted behind the slides in the slide view, the
+  slide pane, the slide show and printing; the master view (View > Master Slide) with New, Rename and
+  Delete Master and Master Elements; Change Slide Master; date, footer and slide number placeholders with Insert > Header and
+  Footer, and Insert > Field; all of it kept in ODP and PPTX files. In a PowerPoint presentation every layout of
+  every slide master is a master. Theme colours and the masters' colour maps are now applied when a
+  PowerPoint presentation is opened, and tiled background images are printed
 - Document model: node array, paragraphs, character attributes, paragraph styles, page style
 - Editing: insert, delete, split and join paragraphs, undo and redo
 - Layout: line breaking, alignment, justification, tabs, line spacing, pagination with widow, orphan

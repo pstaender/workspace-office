@@ -19,7 +19,7 @@ const PREVIEW_W = 220;
 
 export function TransitionPane({ c, version }: { c: Controller; version: number }) {
   const sets = transitionSets();
-  const p = c.slide();
+  const p = c.slide(c.curPage);
   const preset = presetOfPage(p);
   const set = preset ? sets.find((s) => s.id === preset.getSetId()) ?? null : null;
   // a transition no preset is (from a file) shows as its own entry

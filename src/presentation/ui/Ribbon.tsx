@@ -10,8 +10,11 @@ import { PresObjKind } from '@lo/sd/inc/pres.ts';
  * edited, OutlineText while it is an outline.
  */
 const shellContext = (c: Controller): string => {
+  // (ViewShellBase's contexts of the views)
+  if (c.mainView === 'outline') return 'OutlineText';
+  if (c.mainView === 'sorter') return 'SlidesorterPage';
   const o = c.editedObject();
-  if (!o) return 'DrawPage';
+  if (!o) return c.mainView === 'notes' ? 'NotesPage' : c.isMasterView() ? 'MasterPage' : 'DrawPage';
   return c.slide().GetPresObjKind(o) === PresObjKind.Outline ? 'OutlineText' : 'DrawText';
 };
 

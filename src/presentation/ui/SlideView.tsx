@@ -23,6 +23,7 @@ import type { SdrHdl, SdrHdlKind } from '@lo/svx/source/svdraw/svdedtv.ts';
 import { Point, Rectangle } from '@lo/tools/source/generic/gen.ts';
 import { copyObjects, createObject, insertImageFile, pasteClipboard } from '../drawing.ts';
 import type { SlideTextEdit, TextPos } from '../textedit.ts';
+import { linkAt, linkAtCursor, openURL } from '../hyperlinks.ts';
 import { t } from '@shell/i18n.ts';
 
 /** The slide's scale (CSS pixels per 1/100 mm) and its position in the window. */
@@ -205,7 +206,8 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
   // the input takes the focus when an edit starts
   const editedKey = c.textEdit ? `${c.textEdit.nPage}/${c.textEdit.nObj}` : '';
   useLayoutEffect(() => {
-    if (editedKey) input.current?.focus({ preventScroll: true });
+    // not from the Find and Replace bar, whose matches are edited texts
+    if (editedKey && !document.activeElement?.closest('.findbar')) input.current?.focus({ preventScroll: true });
   }, [editedKey]);
 
   // what the caret is in, for a screen reader: the paragraph, or the selection
@@ -232,7 +234,10 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
   /** Starts or goes on editing an object's text at the clicked point (a double click selects a word, a triple click the paragraph). */
   const editAt = (o: SdrObject, e: ReactMouseEvent, n: number) => {
     const bSame = o === c.editedObject();
-    if (!bSame) c.beginTextEdit(o);
+    if (!bSame) {
+      (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('.findbar')?.querySelector<HTMLElement>(':focus')?.blur();
+      c.beginTextEdit(o);
+    }
     const te = c.textEdit?.edit;
     if (!te) return;
     input.current?.focus({ preventScroll: true });
@@ -316,6 +321,11 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
       });
       return;
     }
+    // a link opens with Ctrl+click (or a click, as Tools > Options > Security says)
+    if ((c.ctrlClickHyperlink ? (isMac ? e.metaKey : e.ctrlKey) : !(isMac ? e.metaKey : e.ctrlKey)) && !e.shiftKey && k.n === 1) {
+      const url = linkAt(c, c.slide(), q.x, q.y);
+      if (url) { openURL(c, url); return; }
+    }
     const pPage = c.slide();
     const o = c.view.PickObj(pt, tol);
     if (!o) {
@@ -370,6 +380,10 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
       const o = c.view.PickObj(pt, HIT_TOL / fit.scale);
       if (o && (o === c.editedObject() || editsOnClick(c.slide(), o))) cursor = 'text';
     }
+    const url = c.drawTool ? null : linkAt(c, c.slide(), q.x, q.y);
+    if (url && (!c.ctrlClickHyperlink || (isMac ? e.metaKey : e.ctrlKey))) cursor = 'pointer';
+    const tip = !url ? '' : c.ctrlClickHyperlink ? t('link.ctrlClick', { key: isMac ? '⌘' : 'Ctrl', link: url }) : t('link.click', { link: url });
+    if (el.title !== tip) el.title = tip;
     if (el.style.cursor !== cursor) el.style.cursor = cursor;
   };
 
@@ -426,10 +440,11 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
       case 'End': if (mod) go(te.end()); else go(lineEdge(true)); break;
       case 'Backspace': if (e.altKey && !isMac) { handled = false; break; } te.deleteBackward(wordMod); break;
       case 'Delete': te.deleteForward(wordMod); break;
-      case 'Enter': if (mod || e.altKey) { handled = false; break; } te.insertParagraph(); break;
+      case 'Enter': if (mod || e.altKey) { handled = false; break; } if (e.shiftKey) te.insertLineBreak(); else te.insertParagraph(); break;
       case 'Tab':
         if (mod || e.altKey) { handled = false; break; }
-        if (te.bOutline) te.changeLevel(e.shiftKey ? -1 : 1);
+        // in a list Tab at a paragraph's start (or on whole paragraphs) changes the level, as in an outline
+        if (te.bOutline || (te.paras[te.caret.nPara]!.nDepth >= 0 && (te.hasSelection() || te.caret.nIndex === 0))) te.changeLevel(e.shiftKey ? -1 : 1);
         else if (!e.shiftKey) te.insertText('\t');
         break;
       default: handled = false;
@@ -532,16 +547,19 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
   const kind = pEdited ? c.slide().GetPresObjKind(pEdited) : null;
   return (
     <div ref={wrap} className="slide-view" tabIndex={0} role="application" aria-label={t('presentation.slideView', { n: c.curPage + 1 })}
-      data-testid="slide-view" onKeyDown={onKeyDown} onMouseDown={onMouseDown} onMouseMove={onHover}
+      data-testid="slide-view" onKeyDown={onKeyDown} onFocus={() => c.setSlidesFocused(false)} onMouseDown={onMouseDown} onMouseMove={onHover}
       onContextMenu={(e) => {
         e.preventDefault();
         // the object under the mouse is marked first; the menu is its kind's (draw, graphic, multiselect) or the page's
         const q = toSlide(e), pt = new Point(Math.round(q.x), Math.round(q.y));
+        // in the edited text the caret goes there, unless something is selected
+        const te = c.textEdit?.edit, pEd = c.editedObject();
+        if (te && pEd && !te.hasSelection()) { te.setCaret(positionAtPoint(pEd, te, e), false); moved(); }
         const o = c.textEdit ? null : c.view.PickObj(pt, HIT_TOL / fit.scale);
         if (o && !c.view.IsObjMarked(o)) c.markObject(o);
         if (!o && !c.textEdit && c.view.AreObjectsMarked()) c.markObject(null);
         const l = c.view.GetMarkedObjectList();
-        const name = c.textEdit ? (c.slide().IsPresObj(c.editedObject()) ? 'outline' : 'drawtext') : l.length > 1 ? 'multiselect' : l[0]?.mpGraphic ? 'graphic' : l[0] && (l[0].mpShape || l[0].GetObjIdentifier() === SdrObjKind.Text) ? 'draw' : l[0] ? 'textbox' : 'page';
+        const name = c.textEdit ? (!linkAtCursor(c) && c.slide().IsPresObj(c.editedObject()) ? 'outline' : 'drawtext') : l.length > 1 ? 'multiselect' : l[0]?.mpGraphic ? 'graphic' : l[0] && (l[0].mpShape || l[0].GetObjIdentifier() === SdrObjKind.Text) ? 'draw' : l[0] ? 'textbox' : 'page';
         setMenu({ x: e.clientX, y: e.clientY, name });
       }}
       onCopy={(e) => { if (c.textEdit) return; if (copyObjects(c, e.clipboardData, false)) e.preventDefault(); }}
@@ -566,12 +584,12 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
             onBlur={() => { focused.current = false; paint(); }}
             onCompositionStart={() => { composing.current = true; input.current!.classList.add('composing'); paint(); }}
             onCompositionEnd={() => { composing.current = false; input.current!.classList.remove('composing'); commitInput(); }}
-            onCopy={(e) => { e.preventDefault(); const te = c.textEdit?.edit; if (te?.hasSelection()) e.clipboardData.setData('text/plain', te.selectedText()); }}
+            onCopy={(e) => { e.preventDefault(); const te = c.textEdit?.edit; if (te?.hasSelection()) e.clipboardData.setData('text/plain', te.copiedText()); }}
             onCut={(e) => {
               e.preventDefault();
               const te = c.textEdit?.edit;
               if (!te?.hasSelection()) return;
-              e.clipboardData.setData('text/plain', te.selectedText());
+              e.clipboardData.setData('text/plain', te.copiedText());
               te.deleteBackward();
               moved();
             }}

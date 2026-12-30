@@ -11,31 +11,25 @@
 // each outline level, autofit); the CJK and CTL fonts, kerning, emphasis and relief are left out.
 // The default fonts are those of en-US (OutputDevice::GetDefaultFont: Liberation Sans).
 import { SdrTextVertAdjust, SvxAdjust } from '../../../svx/source/svdraw/svdobj.ts';
+import type { EditCharItems } from '../../../editeng/source/editeng/ContentNode.ts';
+import type { EditParaItems } from '../../../editeng/source/outliner/outlobj.ts';
+import type { SvxNumberFormat } from '../../../editeng/source/items/numitem.ts';
 import { SD_LT_SEPARATOR, STR_LAYOUT_BACKGROUND, STR_LAYOUT_BACKGROUNDOBJECTS, STR_LAYOUT_NOTES, STR_LAYOUT_OUTLINE, STR_LAYOUT_SUBTITLE, STR_LAYOUT_TITLE } from '../../inc/strings.ts';
 
 /** SfxStyleFamily, the families sd uses. */
 export const SfxStyleFamily = { Para: 2, Page: 8, Frame: 4 } as const;
 export type SfxStyleFamily = (typeof SfxStyleFamily)[keyof typeof SfxStyleFamily];
 
-/** SvxNumberFormat, as a bullet of an outline level (SVX_NUM_CHAR_SPECIAL). */
-export interface SvxNumberFormat {
-  /** The bullet character. */
-  cBullet: string;
-  /** Its size in percent of the text's. */
-  nBulletRelSize: number;
-  /** The paragraph's indent (AbsLSpace) and the first line's offset from it, in 1/100 mm. */
-  nAbsLSpace: number;
-  nFirstLineOffset: number;
-}
+export type { SvxNumberFormat };
 
 /** The items of a style (or set on text) that the ported code reads. */
-export interface SdStyleItems {
+export interface SdStyleItems extends EditCharItems, EditParaItems {
   EE_CHAR_FONTINFO?: string;
   /** 1/100 mm */
   EE_CHAR_FONTHEIGHT?: number;
   EE_CHAR_WEIGHT?: boolean;
   EE_CHAR_ITALIC?: boolean;
-  EE_CHAR_UNDERLINE?: boolean;
+  EE_CHAR_UNDERLINE?: EditCharItems['EE_CHAR_UNDERLINE'];
   /** null: COL_AUTO */
   EE_CHAR_COLOR?: string | null;
   EE_PARA_JUST?: SvxAdjust;
@@ -71,6 +65,12 @@ export class SdStyleSheet {
   GetItemSet(): Readonly<SdStyleItems> { return this.maItems; }
   /** Puts items into the style's own set. */
   PutItems(rSet: SdStyleItems): void { this.maItems = { ...this.maItems, ...rSet }; }
+  /** SfxItemSet::ClearItem for some items: they come from the parent again. */
+  ClearItems(aWhich: readonly (keyof SdStyleItems)[]): void {
+    const aItems = { ...this.maItems };
+    for (const k of aWhich) delete aItems[k];
+    this.maItems = aItems;
+  }
 }
 
 /** convertPointToMm100 */
@@ -140,6 +140,14 @@ export class SdStyleSheetPool {
         break;
     }
     return { cBullet, nBulletRelSize, nAbsLSpace: nLSpace, nFirstLineOffset };
+  }
+
+  /**
+   * SdStyleSheetPool::PutNumBulletItem's rule of the standard template (HID_STANDARD_STYLESHEET_NAME),
+   * which the title and subtitle take too: what a text object's bullets are when it has none of its own.
+   */
+  static GetStandardNumRule(): SvxNumberFormat[] {
+    return Array.from({ length: 10 }, (_, i) => ({ cBullet: '●', nBulletRelSize: 45, nAbsLSpace: (i + 1) * 600, nFirstLineOffset: -600 }));
   }
 
   /**
@@ -270,6 +278,27 @@ export class SdStyleSheetPool {
     const aPrefix = rLayoutName + SD_LT_SEPARATOR;
     return this.GetStyles().filter((s) => s.GetFamily() === SfxStyleFamily.Page && s.GetName().startsWith(aPrefix));
   }
+
+  /**
+   * SdStyleSheetPool::CopyLayoutSheets: the styles of a layout of another pool (or this one) copied,
+   * as those of the layout rNewName; styles that exist stay as they are.
+   */
+  CopyLayoutSheets(rLayoutName: string, rSourcePool: SdStyleSheetPool, rNewName = rLayoutName): SdStyleSheet[] {
+    const aCreated: SdStyleSheet[] = [];
+    const map = (s: string): string => (s.startsWith(rLayoutName + SD_LT_SEPARATOR) ? rNewName + s.slice(rLayoutName.length) : s);
+    for (const pSheet of rSourcePool.GetLayoutStyles(rLayoutName)) {
+      const aName = map(pSheet.GetName());
+      if (this.Find(aName, pSheet.GetFamily())) continue;
+      const pNew = this.Make(aName, pSheet.GetFamily());
+      pNew.PutItems(pSheet.GetItemSet());
+      pNew.SetParent(map(pSheet.GetParent()));
+      aCreated.push(pNew);
+    }
+    return aCreated;
+  }
+
+  /** SfxStyleSheetPool::Remove */
+  Remove(pSheet: SdStyleSheet): void { this.maStyles.delete(this.key(pSheet.GetName(), pSheet.GetFamily())); }
 
   /** A copy of the pool (the undo's snapshot): styles are copied, their items shared (replaced, not changed). */
   Clone(): SdStyleSheetPool {

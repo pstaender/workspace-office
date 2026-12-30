@@ -14,9 +14,22 @@
     background: var(--bg-raised); border-inline-end: 1px solid var(--line);
   }
   .slide-pane-extent { position: relative; }
+  /* the main view: the views' tabs and the view under them */
+  .main-view { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  .view-tabs {
+    flex: none; display: flex; gap: 2px; padding: 4px 8px 0; background: var(--bg-raised); border-block-end: 1px solid var(--line);
+    & button {
+      padding: 3px 12px; font-size: 13px; color: inherit; background: none; border: 1px solid transparent; border-block-end: 0; border-radius: 4px 4px 0 0;
+      &:hover { background: var(--accent-soft); }
+      &.on { background: var(--bg); border-color: var(--line); margin-block-end: -1px; padding-block-end: 4px; }
+    }
+  }
+  .slide-sorter { flex: 1 1 auto; min-height: 0; overflow: auto; position: relative; outline: none; user-select: none; background: var(--bg); }
+  .outline-view { flex: 1 1 auto; min-height: 0; overflow-y: auto; position: relative; outline: none; background: #fff; cursor: text; }
+  .outline-extent { position: relative; }
   .slide-pane-canvas { position: sticky; top: 0; display: block; }
 
-  .slide-view { flex: 1 1 auto; min-width: 0; position: relative; overflow: auto; outline: none; background: light-dark(oklch(93% 0.004 260), oklch(22% 0.006 260)); }
+  .slide-view { flex: 1 1 auto; min-width: 0; min-height: 0; position: relative; overflow: auto; outline: none; background: light-dark(oklch(93% 0.004 260), oklch(22% 0.006 260)); }
   .slide-scroll { position: relative; }
   .slide-canvas { position: absolute; display: block; box-shadow: 0 2px 10px oklch(0% 0 0 / 0.25); }
   /* the keyboard's target while a text is edited: invisible at the caret, showing what an input method composes */
@@ -24,6 +37,12 @@
     position: absolute; z-index: 2; width: 2px; padding: 0; border: 0; outline: 0; resize: none; overflow: hidden; line-height: 1;
     background: transparent; color: transparent; caret-color: transparent; opacity: 0; pointer-events: none;
     &.composing { opacity: 1; field-sizing: content; min-width: 2px; white-space: pre; color: #000; background: #fff; box-shadow: 0 0 0 1px var(--accent, #fe9604); }
+  }
+
+  /* the Paragraph dialog's tab stops */
+  .tab-stops {
+    & ul { list-style: none; margin: 0 0 6px; padding: 0; }
+    & li button { border: 0; background: none; color: inherit; }
   }
 
   /* the Animation pane (Impress's sidebar deck) */
@@ -85,3 +104,29 @@
   & .background-styles label { display: flex; align-items: center; gap: 6px; }
   & input[type="number"] { width: 6em; }
 }
+
+/* Insert > Header and Footer, Slide > Master Elements and Change Slide Master */
+.header-footer {
+  display: grid; gap: 10px; min-width: 24em;
+  & fieldset { margin: 0; padding: 4px 10px 10px; border: 1px solid var(--line); border-radius: 3px; display: grid; gap: 8px; }
+  & legend { padding: 0 4px; }
+  & label { display: flex; align-items: center; gap: 6px; }
+  & .indent { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 6px 10px; margin-left: 22px; }
+  & .indent > :only-child { grid-column: 1 / -1; }
+}
+.header-footer-preview {
+  width: 180px; justify-self: center;
+  & .page { fill: #ffffff; stroke: var(--line); stroke-width: 100; }
+  & .text { fill: none; stroke: #808080; stroke-width: 120; stroke-dasharray: 300 300; }
+  & .on { fill: none; stroke: #000000; stroke-width: 260; }
+  & .off { fill: none; stroke: #b0b0b0; stroke-width: 80; }
+}
+.master-list {
+  display: flex; flex-wrap: wrap; gap: 10px; max-width: 540px; max-height: 50vh; overflow: auto; padding: 4px;
+  & label { flex-direction: column; padding: 4px; border: 2px solid transparent; border-radius: 4px; max-width: 176px; }
+  & label.on { border-color: var(--accent); }
+  & input { position: absolute; opacity: 0; }
+  & label:focus-within { outline: 2px solid var(--accent); }
+  & canvas { border: 1px solid var(--line); background: #ffffff; }
+}
+.master-view-bar { display: contents; }

@@ -15,6 +15,7 @@ import { OutlinerMode, OutlinerParaObject } from '@lo/editeng/source/outliner/ou
 import { STR_ExchangePaste } from '@lo/include/svx/strings.ts';
 import type { Controller } from './controller.ts';
 import { grownHeight } from './render.ts';
+import { pasteSlides } from './slideclipboard.ts';
 
 /** twips to 1/100 mm */
 const twipsToMm100 = (n: number) => Math.round((n * 127) / 72);
@@ -137,6 +138,8 @@ export function copyObjects(c: Controller, d: DataTransfer, bCut: boolean): bool
  * an image file as Insert > Image does; plain text as a new text box in the middle of the slide.
  */
 export function pasteClipboard(c: Controller, d: DataTransfer): void {
+  // slides copied in the slide pane or the slide sorter
+  if (!c.isMasterView() && pasteSlides(c, d)) return;
   const html = d.getData('text/html');
   const id = new RegExp(`<meta name="${CLIP_META}" content="([^"]+)"`).exec(html)?.[1];
   if (id && lastClip?.id === id) {
@@ -160,7 +163,7 @@ export function pasteClipboard(c: Controller, d: DataTransfer): void {
   const w = Math.round(pPage.GetWidth() / 2), x = Math.round((pPage.GetWidth() - w) / 2), y = Math.round(pPage.GetHeight() / 3);
   const pObj = new SdrObject(SdrObjKind.Text, new Rectangle(x, y, x + w - 1, y + 999));
   pObj.SetMergedItemSet({ SDRATTR_TEXT_AUTOGROWHEIGHT: true });
-  pObj.SetOutlinerParaObject(new OutlinerParaObject(text.replace(/\r\n?/g, '\n').split('\n').map((aText) => ({ aText, nDepth: 0 })), OutlinerMode.TextObject));
+  pObj.SetOutlinerParaObject(new OutlinerParaObject(text.replace(/\r\n?/g, '\n').split('\n').map((aText) => ({ aText, nDepth: -1 })), OutlinerMode.TextObject));
   const h = grownHeight(c.measurer, c.doc, pPage, pObj);
   if (h) pObj.SetLogicRect(new Rectangle(x, y, x + w - 1, y + h - 1));
   c.endTextEdit();
@@ -176,21 +179,25 @@ class MapTransfer {
   getData(k: string): string { return this.m.get(k) ?? ''; }
 }
 
-/** Edit > Cut and Copy from a menu (the keys stay native). */
-export async function copyCommand(c: Controller, bCut: boolean): Promise<void> {
+/** The last writing to the clipboard, which a paste right after it waits for. */
+let pendingCopy: Promise<void> = Promise.resolve();
+
+/** Edit > Cut and Copy from a menu (the keys stay native): of objects, or with fnCopy of slides. */
+export async function copyCommand(c: Controller, bCut: boolean, fnCopy = copyObjects): Promise<void> {
   const d = new MapTransfer();
-  if (!copyObjects(c, d as unknown as DataTransfer, bCut)) return;
+  if (!fnCopy(c, d as unknown as DataTransfer, bCut)) return;
   try {
-    await navigator.clipboard.write([new ClipboardItem({
+    await (pendingCopy = navigator.clipboard.write([new ClipboardItem({
       'text/html': new Blob([d.getData('text/html')], { type: 'text/html' }),
       'text/plain': new Blob([d.getData('text/plain')], { type: 'text/plain' }),
-    })]);
+    })]));
   } catch { /* the browser refused: the objects are still in the tab's clipboard */ }
 }
 
 /** Edit > Paste from a menu. */
-export async function pasteCommand(c: Controller): Promise<void> {
+export async function pasteCommand(c: Controller, fnPaste: (c: Controller, d: DataTransfer) => unknown = pasteClipboard): Promise<void> {
   const d = new MapTransfer();
+  await pendingCopy.catch(() => {});
   try {
     for (const item of await navigator.clipboard.read()) {
       const img = item.types.find((k) => k.startsWith('image/'));
@@ -201,5 +208,5 @@ export async function pasteCommand(c: Controller): Promise<void> {
   } catch {
     try { d.setData('text/plain', await navigator.clipboard.readText()); } catch { return; }
   }
-  pasteClipboard(c, d as unknown as DataTransfer);
+  fnPaste(c, d as unknown as DataTransfer);
 }

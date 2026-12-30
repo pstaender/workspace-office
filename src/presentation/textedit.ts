@@ -8,9 +8,13 @@
 // engine's empty attributes at the cursor), until the caret moves.
 import { CleanParagraph, type EditParaItems, type OutlinerParagraph } from '@lo/editeng/source/outliner/outlobj.ts';
 import {
-  AppendAttribs, CollapseAttribs, ExpandAttribs, GetCharItems, GetInsertItems, GetRangeItems, RemoveCharAttribs, SetAttribs, SplitAttribs,
-  EDIT_CHAR_ITEMS, type CharAttribList, type EditCharItems,
+  AppendAttribs, CollapseAttribs, ExpandAttribs, GetCharItems, GetField, GetInsertItems, InsertField, GetRangeItems, RemoveCharAttribs, SetAttribs, SplitAttribs, WithoutField,
+  EDIT_CHAR_ITEMS, FindField, type CharAttribList, type EditCharItems,
 } from '@lo/editeng/source/editeng/ContentNode.ts';
+import { CH_FEATURE, type SvxFieldData } from '@lo/editeng/source/items/flditem.ts';
+import { TransliterateText } from '@lo/editeng/source/editeng/impedit4.ts';
+import { TransliterationFlags } from '@lo/i18npool/source/transliteration/transliteration_body.ts';
+import { CH_LINEBR } from '@lo/editeng/source/editeng/impedit3.ts';
 
 /** A position in the text: a paragraph and the index of a character in it. */
 export interface TextPos { nPara: number; nIndex: number }
@@ -38,6 +42,10 @@ function wordStarts(text: string): { starts: number[]; ends: number[] } {
 
 export class SlideTextEdit {
   paras: OutlinerParagraph[];
+  /** A master page's title or outline: its text does not change (maMasterViewFilter), only its formatting. */
+  bReadOnly = false;
+  /** What a field of the text shows (for copying it). */
+  fnField: (rField: SvxFieldData) => string = () => '';
   /** An outline object: paragraphs have levels and bullets. */
   readonly bOutline: boolean;
   caret: TextPos = { nPara: 0, nIndex: 0 };
@@ -48,19 +56,18 @@ export class SlideTextEdit {
   private undoStack: Snapshot[] = [];
   private redoStack: Snapshot[] = [];
   /** What the last change was: typing joins the change before it into one undo step. */
-  private lastChange: 'type' | 'other' | null = null;
+  protected lastChange: 'type' | 'other' | null = null;
   /** The attributes set at the caret without a selection: what typed text gets (null: those of the text before it). */
   typing: Readonly<EditCharItems> | null = null;
 
   constructor(paras: readonly OutlinerParagraph[], bOutline: boolean) {
     this.bOutline = bOutline;
-    this.paras = paras.length ? paras.map((p) => this.normalise(p)) : [this.normalise({ aText: '', nDepth: 0 })];
+    this.paras = paras.length ? paras.map((p) => this.normalise(p)) : [this.normalise({ aText: '', nDepth: bOutline ? 0 : -1 })];
     this.setCaret(this.end(), false);
   }
 
   private normalise(p: OutlinerParagraph): OutlinerParagraph {
-    if (!this.bOutline) return CleanParagraph({ ...p, nDepth: -1, bBulletState: undefined });
-    return CleanParagraph({ ...p, nDepth: Math.max(0, p.nDepth) });
+    return CleanParagraph({ ...p, nDepth: Math.max(-1, p.nDepth) });
   }
 
   /** The end of the text. */
@@ -76,12 +83,23 @@ export class SlideTextEdit {
   }
   selectedText(): string {
     const [a, b] = this.selection();
-    if (a.nPara === b.nPara) return this.paras[a.nPara]!.aText.slice(a.nIndex, b.nIndex);
-    const out = [this.paras[a.nPara]!.aText.slice(a.nIndex)];
-    for (let i = a.nPara + 1; i < b.nPara; i++) out.push(this.paras[i]!.aText);
-    out.push(this.paras[b.nPara]!.aText.slice(0, b.nIndex));
+    // a field is copied as the text it shows
+    const text = (n: number, s: number, e?: number): string => {
+      const p = this.paras[n]!, end = e ?? p.aText.length;
+      let r = '';
+      for (let i = s; i < end; i++) { const f = GetField(p.maCharAttribs, p.aText, i); r += f ? this.fnField(f) : p.aText[i]!; }
+      return r;
+    };
+    if (a.nPara === b.nPara) return text(a.nPara, a.nIndex, b.nIndex);
+    const out = [text(a.nPara, a.nIndex)];
+    for (let i = a.nPara + 1; i < b.nPara; i++) out.push(text(i, 0));
+    out.push(text(b.nPara, 0, b.nIndex));
     return out.join('\n');
   }
+  /** The selected text for the clipboard: a line break is a line break there. */
+  copiedText(): string { return this.selectedText().replaceAll(CH_LINEBR, '\n'); }
+  /** Selects a part of the text (what a search found). */
+  setSelection(a: TextPos, b: TextPos): void { this.setCaret(a, false); this.setCaret(b, true); }
 
   /** A position kept inside the text. */
   clamp(p: TextPos): TextPos {
@@ -143,7 +161,7 @@ export class SlideTextEdit {
 
   // --- changes ---
 
-  private snapshot(kind: 'type' | 'other'): void {
+  protected snapshot(kind: 'type' | 'other'): void {
     if (!(kind === 'type' && this.lastChange === 'type')) {
       this.undoStack.push({ paras: this.paras, caret: this.caret, anchor: this.anchor });
       if (this.undoStack.length > 200) this.undoStack.shift();
@@ -194,13 +212,14 @@ export class SlideTextEdit {
     const joined = withText(first, first.aText.slice(0, a.nIndex) + last.aText.slice(b.nIndex), runs);
     this.paras = [...this.paras.slice(0, a.nPara), joined, ...this.paras.slice(b.nPara + 1)];
     this.caret = this.anchor = a;
-    this.typing = typing;
+    // a link goes with its characters: what is typed is in it only inside the rest of it
+    this.typing = { ...WithoutField(typing), EE_FEATURE_URLFIELD: GetInsertItems(joined.maCharAttribs, a.nIndex).EE_FEATURE_URLFIELD };
   }
 
   /** Types a text at the caret, replacing the selection; a line break in it starts a new paragraph (a paste). */
   insertText(text: string): void {
-    text = text.replace(/\r\n?/g, '\n');
-    if (!text) return;
+    text = text.replace(/\r\n?/g, '\n').replaceAll(CH_FEATURE, '');
+    if (!text || this.bReadOnly) return;
     const bLines = text.includes('\n');
     this.snapshot(bLines || this.hasSelection() ? 'other' : 'type');
     this.removeSelection();
@@ -221,6 +240,7 @@ export class SlideTextEdit {
       // a new paragraph keeps the level and paragraph attributes of the one it was split from, and has its bullet again
       return i === 0 ? withText(p, aText, own) : this.normalise({ aText, nDepth: p.nDepth, maCharAttribs: own, ...(p.maParaAttribs ? { maParaAttribs: p.maParaAttribs } : {}) });
     });
+    this.paragraphsMade(p, made);
     // an empty paragraph made keeps the attributes for typing
     if (parts.length > 1 && !after && !parts[parts.length - 1]) this.typing = typing;
     this.paras = [...this.paras.slice(0, c.nPara), ...made, ...this.paras.slice(c.nPara + 1)];
@@ -231,11 +251,30 @@ export class SlideTextEdit {
     if (!(parts.length > 1 && !after && !last)) this.typing = null;
   }
 
+  /** Called with the paragraphs a paragraph was split into (the outline's: a title split makes a slide). */
+  protected paragraphsMade(_rOld: OutlinerParagraph, _rMade: OutlinerParagraph[]): void { /* nothing here */ }
+
+  /** Inserts a field at the caret, replacing the selection (OutlinerView::InsertField). */
+  insertField(rField: SvxFieldData): void {
+    if (this.bReadOnly) return;
+    this.snapshot('other');
+    this.removeSelection();
+    const c = this.caret, p = this.paras[c.nPara]!;
+    const runs = InsertField(p.maCharAttribs, p.aText.length, c.nIndex, rField, this.typing ?? undefined);
+    this.paras = this.paras.map((x, i) => (i === c.nPara ? withText(p, p.aText.slice(0, c.nIndex) + CH_FEATURE + p.aText.slice(c.nIndex), runs) : x));
+    this.caret = this.anchor = { nPara: c.nPara, nIndex: c.nIndex + 1 };
+    this.preferredX = null;
+    this.typing = null;
+  }
+
   /** Enter: a new paragraph at the caret, of the same level. */
   insertParagraph(): void { this.insertText('\n'); }
+  /** Shift+Enter: a line break in the paragraph (EE_FEATURE_LINEBR). */
+  insertLineBreak(): void { this.insertText(CH_LINEBR); }
 
   /** Backspace (or with bWord, the word before the caret). */
   deleteBackward(bWord = false): void {
+    if (this.bReadOnly) return;
     if (!this.hasSelection()) {
       const to = bWord ? this.prevWord() : this.left();
       if (cmp(to, this.caret) === 0) return;
@@ -247,6 +286,7 @@ export class SlideTextEdit {
   }
   /** Delete (or with bWord, to the start of the next word). */
   deleteForward(bWord = false): void {
+    if (this.bReadOnly) return;
     if (!this.hasSelection()) {
       const to = bWord ? this.nextWord() : this.right();
       if (cmp(to, this.caret) === 0) return;
@@ -259,14 +299,32 @@ export class SlideTextEdit {
 
   /** Promote (-1) or demote (+1) the selected paragraphs, between the first and the ninth level. */
   changeLevel(nDelta: number): void {
-    if (!this.bOutline) return;
-    this.snapshot('other');
+    if (this.bReadOnly) return;
     const [a, b] = this.selection();
+    // do not indent if there is no numeration enabled (OutlinerView::Indent)
+    if (!this.bOutline && !this.paras.slice(a.nPara, b.nPara + 1).some((p) => p.nDepth >= 0)) return;
+    this.snapshot('other');
     this.paras = this.paras.map((p, i) => {
-      if (i < a.nPara || i > b.nPara) return p;
+      if (i < a.nPara || i > b.nPara || (p.nDepth === -1 && (!this.bOutline || nDelta < 0))) return p;
       // a level changed gets its bullet (OutlineView switches the bullet on with the level)
       return CleanParagraph({ ...p, nDepth: Math.min(8, Math.max(0, p.nDepth + nDelta)), bBulletState: undefined });
     });
+    this.lastChange = null;
+  }
+
+  /** Moves the selected paragraphs one up (-1) or down (+1), the selection with them (OutlinerView::AdjustHeight, EditView::MoveParagraphs). */
+  moveParagraphs(nDiff: number): void {
+    if (this.bReadOnly) return;
+    const [a, b] = this.selection();
+    if (nDiff < 0 ? a.nPara === 0 : b.nPara >= this.paras.length - 1) return;
+    this.snapshot('other');
+    const l = [...this.paras];
+    if (nDiff < 0) l.splice(b.nPara, 0, ...l.splice(a.nPara - 1, 1));
+    else l.splice(a.nPara, 0, ...l.splice(b.nPara + 1, 1));
+    this.paras = l;
+    const n = nDiff < 0 ? -1 : 1;
+    this.caret = { ...this.caret, nPara: this.caret.nPara + n };
+    this.anchor = { ...this.anchor, nPara: this.anchor.nPara + n };
     this.lastChange = null;
   }
 
@@ -304,6 +362,8 @@ export class SlideTextEdit {
     const map = typeof fn === 'function' ? fn : (r: Readonly<EditCharItems>) => ({ ...r, ...fn });
     if (!this.hasSelection()) { this.typing = map(this.charItems(), this.caret.nPara); return; }
     this.snapshot('other');
+    // the snapshot keeps the old array
+    this.paras = [...this.paras];
     const caret = this.caret, anchor = this.anchor;
     for (const [i, s, e] of this.selectedRanges()) {
       const p = this.paras[i]!;
@@ -318,7 +378,6 @@ export class SlideTextEdit {
       }
       this.paras[i] = withText(p, p.aText, runs);
     }
-    this.paras = [...this.paras];
     this.caret = caret; this.anchor = anchor;
     this.lastChange = null;
   }
@@ -328,6 +387,7 @@ export class SlideTextEdit {
 
   /** Paragraph attributes set on the selected paragraphs (or the caret's). */
   setParaItems(r: EditParaItems): void {
+    if (this.bReadOnly) return;
     this.snapshot('other');
     const [a, b] = this.selection();
     this.paras = this.paras.map((p, i) => (i < a.nPara || i > b.nPara ? p : CleanParagraph({ ...p, maParaAttribs: { ...p.maParaAttribs, ...r } })));
@@ -339,14 +399,109 @@ export class SlideTextEdit {
    * character attributes of the selection and the paragraph attributes of its paragraphs removed.
    */
   clearAttribs(): void {
+    if (this.bReadOnly) return;
     this.typing = null;
     this.snapshot('other');
     const ranges = this.selectedRanges();
+    this.paras = [...this.paras];
     for (const [i, s, e] of ranges) {
       const p = this.paras[i]!;
       this.paras[i] = CleanParagraph({ ...p, maCharAttribs: RemoveCharAttribs(p.maCharAttribs, p.aText.length, s, e), maParaAttribs: undefined });
     }
-    this.paras = [...this.paras];
     this.lastChange = null;
+  }
+
+  /** The selected paragraphs changed by a function (the bullets and numbering of outlvw.cxx), as one step. */
+  changeParagraphs(fn: (rParas: readonly OutlinerParagraph[], nStart: number, nEnd: number) => OutlinerParagraph[]): void {
+    if (this.bReadOnly) return;
+    const [a, b] = this.selection();
+    this.snapshot('other');
+    this.paras = fn(this.paras, a.nPara, b.nPara);
+    this.lastChange = null;
+  }
+
+  /** Changes the case of the selection, or of the word (or the sentence) at the caret, as one step (ImpEditEngine::TransliterateText). */
+  transliterate(eMode: TransliterationFlags): void {
+    if (this.bReadOnly) return;
+    const caret = this.caret, anchor = this.anchor;
+    let [a, b] = this.selection();
+    if (!this.hasSelection()) {
+      const text = this.paras[a.nPara]!.aText;
+      const seg = [...new Intl.Segmenter(undefined, { granularity: eMode === TransliterationFlags.SENTENCE_CASE ? 'sentence' : 'word' }).segment(text)];
+      const s = seg.find((x) => x.index <= a.nIndex && a.nIndex < x.index + x.segment.length && x.segment.trim()) ?? seg.find((x) => x.index + x.segment.length === a.nIndex);
+      if (!s) return;
+      a = { nPara: a.nPara, nIndex: s.index };
+      b = { nPara: a.nPara, nIndex: s.index + s.segment.length };
+    }
+    const bWasForward = cmp(caret, anchor) >= 0;
+    this.lastChange = null;
+    this.snapshot('other');
+    const n = this.undoStack.length;
+    let nEnd = b.nIndex;
+    for (let i = b.nPara; i >= a.nPara; i--) {
+      const text = this.paras[i]!.aText;
+      for (const x of TransliterateText(text, i === a.nPara ? a.nIndex : 0, i === b.nPara ? b.nIndex : text.length, eMode)) {
+        const p = this.paras[i]!;
+        // the attributes stay with their characters; where the length changes the new text gets those of the first
+        if (x.aNewText.length === x.nLen) {
+          this.paras = [...this.paras];
+          this.paras[i] = withText(p, p.aText.slice(0, x.nStart) + x.aNewText + p.aText.slice(x.nStart + x.nLen), p.maCharAttribs ?? []);
+        } else {
+          this.setSelection({ nPara: i, nIndex: x.nStart }, { nPara: i, nIndex: x.nStart + x.nLen });
+          this.insertText(x.aNewText);
+          if (i === b.nPara) nEnd += x.aNewText.length - x.nLen;
+        }
+      }
+    }
+    this.undoStack.length = n;
+    this.lastChange = null;
+    if (cmp(caret, anchor) === 0) { this.caret = this.anchor = { nPara: caret.nPara, nIndex: Math.min(caret.nIndex, this.paras[caret.nPara]!.aText.length) }; return; }
+    const e = { nPara: b.nPara, nIndex: nEnd };
+    [this.anchor, this.caret] = bWasForward ? [a, e] : [e, a];
+  }
+
+  // --- URL fields (OutlinerView::GetFieldAtSelection, InsertField) ---
+
+  /** The URL field at the caret, or the one a selection is in. */
+  fieldAtCaret(): { nPara: number; nStart: number; nEnd: number; aURL: string; aText: string } | null {
+    const [a, b] = this.selection();
+    if (a.nPara !== b.nPara) return null;
+    const p = this.paras[a.nPara]!;
+    const f = FindField(p.maCharAttribs, a.nIndex);
+    return f && b.nIndex <= f.nEnd && (this.hasSelection() ? b.nIndex > f.nStart : true) ? { nPara: a.nPara, ...f, aText: p.aText.slice(f.nStart, f.nEnd) } : null;
+  }
+  /** Selects the URL field at the caret (SelectFieldAtCursor). */
+  selectField(): boolean {
+    const f = this.fieldAtCaret();
+    if (!f) return false;
+    this.setSelection({ nPara: f.nPara, nIndex: f.nStart }, { nPara: f.nPara, nIndex: f.nEnd });
+    return true;
+  }
+  /** Inserts a URL field with its text, in place of the selection or of the field at the caret; the caret goes behind it. */
+  insertURLField(aURL: string, aText: string): void {
+    if (this.bReadOnly) return;
+    this.selectField();
+    this.lastChange = null;
+    const [a] = this.selection();
+    const n = this.undoStack.length;
+    const r = { ...this.charItems() };
+    const text = aText.replace(/[\r\n\v]+/g, ' ');
+    if (text !== this.selectedText() || !this.hasSelection()) {
+      this.insertText(text);
+      // the text and its field are one step
+      this.setSelection(a, { nPara: a.nPara, nIndex: a.nIndex + text.length });
+      this.setCharItems({ ...r, EE_FEATURE_URLFIELD: aURL });
+      this.undoStack.length = Math.min(this.undoStack.length, n + 1);
+    } else this.setCharItems({ EE_FEATURE_URLFIELD: aURL });
+    this.setCaret({ nPara: a.nPara, nIndex: a.nIndex + text.length }, false);
+  }
+  /** Removes the URL field at the caret, its text stays (SID_REMOVE_HYPERLINK). */
+  removeField(): boolean {
+    if (this.bReadOnly) return false;
+    const caret = this.caret, anchor = this.anchor;
+    if (!this.selectField()) return false;
+    this.setCharItems({ EE_FEATURE_URLFIELD: undefined });
+    this.caret = caret; this.anchor = anchor;
+    return true;
   }
 }

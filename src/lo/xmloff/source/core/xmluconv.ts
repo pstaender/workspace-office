@@ -37,3 +37,17 @@ export function BytesToBase64(d: Uint8Array): string {
   for (let i = 0; i < d.length; i += 0x8000) s += String.fromCharCode(...d.subarray(i, i + 0x8000));
   return btoa(s);
 }
+
+/** SvXMLUnitConverter::encodeStyleName: a style's name as an XML name, other characters as _hex_. */
+export function encodeStyleName(rName: string): string {
+  let aBuffer = '';
+  for (let i = 0; i < rName.length; i++) {
+    const c = rName[i]!, n = rName.charCodeAt(i);
+    let bValidChar: boolean;
+    if (n < 0xff) bValidChar = /[A-Za-z\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u00ff]/.test(c) || (i > 0 && /[0-9\u00b7.-]/.test(c));
+    else if ((n >= 0xf900 && n <= 0xfffe) || (n >= 0x20dd && n <= 0x20e0)) bValidChar = false;
+    else bValidChar = /[\p{L}\p{Nl}]/u.test(c) || (i > 0 && /[\p{M}\p{Nd}]/u.test(c));
+    aBuffer += bValidChar ? c : `_${n.toString(16)}_`;
+  }
+  return aBuffer;
+}

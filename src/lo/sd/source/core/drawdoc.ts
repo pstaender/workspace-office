@@ -8,7 +8,8 @@
 // (the handout page, then each slide followed by its notes page) and master pages, the style
 // sheet pool, and the page functions of drawdoc2.cxx (GetSdPage and its counts, CreateFirstPages,
 // CreatePage, DuplicatePage, InsertPageSet, SetupNewPage, MovePages, the page selection) and
-// GetPageByName of drawdoc3.cxx.
+// GetPageByName of drawdoc3.cxx. The master page functions of drawdoc3.cxx and drawdoc4.cxx are in
+// drawdoc3.ts and drawdoc4.ts.
 // Reduced: there is no item pool, layer admin (the master page's objects are on the background
 // objects layer by its id), links, custom shows or UNO model; the default page sizes are
 // PAPER_SCREEN_16_9 for slides and A4 for notes and handouts (SvxPaperInfo::GetDefaultPaperSize
@@ -40,14 +41,22 @@ interface SdModelState { aPages: SdPage[]; aMasterPages: SdPage[]; xPool: SdStyl
 export class SdUndoModelState extends SfxUndoAction {
   private readonly mrDoc: SdDrawDocument;
   private readonly maBefore: SdModelState;
-  private readonly maAfter: SdModelState;
+  private maAfter: SdModelState;
+  private readonly mnMergeId: number;
   private readonly maComment: string;
-  constructor(rDoc: SdDrawDocument, aBefore: SdModelState, aAfter: SdModelState, rComment: string) {
+  constructor(rDoc: SdDrawDocument, aBefore: SdModelState, aAfter: SdModelState, rComment: string, nMergeId = 0) {
     super();
     this.mrDoc = rDoc;
     this.maBefore = aBefore;
     this.maAfter = aAfter;
     this.maComment = rComment;
+    this.mnMergeId = nMergeId;
+  }
+  /** Changes with the same merge id become one (typing in the outline view, OutlineView::TryToMergeUndoActions). */
+  override Merge(pNextAction: SfxUndoAction): boolean {
+    if (!this.mnMergeId || !(pNextAction instanceof SdUndoModelState) || pNextAction.mnMergeId !== this.mnMergeId) return false;
+    this.maAfter = pNextAction.maAfter;
+    return true;
   }
   override Undo(): void { this.mrDoc.RestoreState(this.maBefore); }
   override Redo(): void { this.mrDoc.RestoreState(this.maAfter); }
@@ -63,6 +72,11 @@ export class SdDrawDocument {
   private mnUndoLevel = 0;
   private maUndoBefore: SdModelState | null = null;
   private maUndoComment = '';
+  /** What the fields of the texts show of the application: its language, the user's name and the document's file name. */
+  maFieldInfo = { eLanguage: 'en-US', aAuthor: '', aFileName: '' };
+  /** m_nDefaultTabulator: officecfg's Impress/Layout/Other/TabStop/Metric */
+  private mnDefaultTabulator = 1250;
+  private mbSummationOfParagraphs = false;
   /** Broadcasts SdrModel::SetChanged (the document shell sets the modified flag). */
   private maChangeListeners: (() => void)[] = [];
 
@@ -75,6 +89,10 @@ export class SdDrawDocument {
 
   GetDocumentType(): DocumentType { return this.meDocType; }
   GetStyleSheetPool(): SdStyleSheetPool { return this.mxStyleSheetPool; }
+  GetDefaultTabulator(): number { return this.mnDefaultTabulator; }
+  SetDefaultTabulator(nTab: number): void { this.mnDefaultTabulator = nTab; }
+  IsSummationOfParagraphs(): boolean { return this.mbSummationOfParagraphs; }
+  SetSummationOfParagraphs(bOn = true): void { this.mbSummationOfParagraphs = bOn; }
   GetLayerIDBackgroundObjects(): number { return LAYER_BACKGROUNDOBJECTS; }
   GetLayerIDBackground(): number { return LAYER_BACKGROUND; }
   GetLayerIDLayout(): number { return LAYER_LAYOUT; }
@@ -120,6 +138,11 @@ export class SdDrawDocument {
     const [pPage] = this.maMasterPages.splice(nPgNum, 1);
     this.SetChanged();
     return pPage ?? null;
+  }
+
+  /** Number of pages that reference a master page (drawdoc4.cxx) */
+  GetMasterPageUserCount(pMaster: SdPage): number {
+    return this.maPages.filter((pPage) => pPage.TRG_HasMasterPage() && pPage.TRG_GetMasterPage() === pMaster).length;
   }
 
   // --- DrawPageListWatcher: the pages of a kind ---
@@ -403,6 +426,7 @@ export class SdDrawDocument {
     // User layout of current standard page
     pStandardPage.SetLayoutName(pPreviousStandardPage.GetLayoutName());
     pStandardPage.SetAutoLayout(eStandardLayout, true);
+    pStandardPage.setHeaderFooterSettings(pPreviousStandardPage.getHeaderFooterSettings());
 
     // Create new notes page and set it up
     const pNotesPage = this.AllocSdPage(false);
@@ -412,6 +436,7 @@ export class SdDrawDocument {
     // Use layout of current notes page
     pNotesPage.SetLayoutName(pPreviousNotesPage.GetLayoutName());
     pNotesPage.SetAutoLayout(eNotesLayout, true);
+    pNotesPage.setHeaderFooterSettings(pPreviousNotesPage.getHeaderFooterSettings());
 
     return this.InsertPageSet(pActualPage, ePageKind, sStandardPageName, sNotesPageName, bIsPageBack, bIsPageObj, pStandardPage, pNotesPage, nInsertPosition);
   }
@@ -423,7 +448,7 @@ export class SdDrawDocument {
     const pActualPage = this.GetSdPage(nPageNum, ePageKind)!;
     return this.DuplicatePageOf(pActualPage, ePageKind,
       // No names for the new slides
-      '', '', true, true, -1);
+      '', '', pActualPage.IsMasterBackgroundVisible(), pActualPage.IsMasterObjectsVisible(), -1);
   }
 
   /** DuplicatePage(SdPage*, PageKind, ...) */
@@ -482,14 +507,18 @@ export class SdDrawDocument {
     return Math.trunc(pStandardPage.GetPageNum() / 2);
   }
 
-  SetupNewPage(pPreviousPage: SdPage | null, pPage: SdPage, sPageName: string, nInsertionPoint: number, _bIsPageBack: boolean, _bIsPageObj: boolean): void {
+  SetupNewPage(pPreviousPage: SdPage | null, pPage: SdPage, sPageName: string, nInsertionPoint: number, bIsPageBack: boolean, bIsPageObj: boolean): void {
     if (pPreviousPage) {
       pPage.SetSize(pPreviousPage.GetSize());
       pPage.SetBorder(pPreviousPage.GetLeftBorder(), pPreviousPage.GetUpperBorder(), pPreviousPage.GetRightBorder(), pPreviousPage.GetLowerBorder());
     }
     pPage.SetName(sPageName);
     this.InsertPage(pPage, nInsertionPoint);
-    // (the master page's visible layers, background and background objects, are always shown)
+    if (pPreviousPage) {
+      // (TRG_SetMasterPageVisibleLayers: the master page's background and background objects)
+      pPage.SetMasterBackgroundVisible(bIsPageBack);
+      pPage.SetMasterObjectsVisible(bIsPageObj);
+    }
   }
 
   // --- changes and undo (SdrModel) ---
@@ -514,15 +543,15 @@ export class SdDrawDocument {
     }
   }
 
-  /** SdrModel::EndUndo: the action is added if anything changed; the change is broadcast. */
-  EndUndo(): void {
+  /** SdrModel::EndUndo: the action is added if anything changed (merged into the one before it with the same nMergeId); the change is broadcast. */
+  EndUndo(nMergeId = 0): void {
     if (this.mnUndoLevel === 0) return;
     if (--this.mnUndoLevel > 0) return;
     const aBefore = this.maUndoBefore!;
     this.maUndoBefore = null;
     if (this.IsUndoEnabled()) {
       const aAfter = this.CaptureState();
-      this.mpUndoManager!.AddUndoAction(new SdUndoModelState(this, aBefore, aAfter, this.maUndoComment));
+      this.mpUndoManager!.AddUndoAction(new SdUndoModelState(this, aBefore, aAfter, this.maUndoComment, nMergeId), nMergeId !== 0);
     }
     this.Broadcast();
   }

@@ -318,6 +318,12 @@
     &.connecting .collab-dot { background: #e8a33d; }
     &.offline .collab-dot { background: #c92a2a; }
   }
+  /* the Find and Replace bar (FindReplaceBar.tsx); Calc's own adds to it */
+  .findbar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; background: var(--bg-raised); border-bottom: 1px solid var(--line);
+    & input:not([type]) { width: 200px; height: 26px; padding-inline: 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); }
+    & button { height: 26px; padding-inline: 10px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); &:hover { background: var(--hover); } }
+  }
   .share-dialog {
     & p { margin: 0 0 10px; }
     & .share-link { display: flex; gap: 6px; & input { flex: 1; } & button { flex: none; } }
@@ -479,3 +485,13 @@ dialog.command-popup {
 /* Tools > Bibliography Database: the selected record's fields, two columns that scroll. */
 .bib-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; max-height: 40vh; overflow: auto; margin-top: 8px; }
 .bib-fields .field { margin: 2px 0; }
+/* Format > Bullets and Numbering: the pick pages' examples (SvxNumValueSet). */
+.numbullet section { min-height: 300px; }
+.num-examples {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px;
+  & button { display: flex; flex-direction: column; gap: 6px; align-items: stretch; height: 112px; padding: 12px 10px; background: #fff; color: #000; border: 1px solid var(--line); border-radius: 6px; font-family: 'Liberation Serif', 'Times New Roman', serif; font-size: 14px; text-align: start; overflow: hidden; }
+  & button span { display: flex; gap: 6px; align-items: center; white-space: nowrap; }
+  & button i { flex: 1; height: 2px; background: #b8b8b8; }
+  & button[aria-pressed='true'] { outline: 2px solid var(--accent); outline-offset: 1px; }
+}
+@media (max-width: 560px) { .num-examples { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
