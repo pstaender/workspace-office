@@ -101,7 +101,7 @@ function DeleteCells({ c }: { c: Controller }) {
   );
 }
 
-/** sc/uiconfig/scalc/ui/deletecontents.ui: what Backspace deletes. */
+/** sc/uiconfig/scalc/ui/deletecontents.ui: what to delete from the selected cells. */
 function DeleteContents({ c }: { c: Controller }) {
   const [all, setAll] = useState(false);
   return (

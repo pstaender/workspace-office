@@ -1006,6 +1006,7 @@ const de: Catalogue = {
   "calc.entireColumnLeft": "Ganze Spalte links",
   "calc.entireColumnRight": "Ganze Spalte rechts",
   "calc.richInputLine": "Zellformatierung in der Formelleiste anzeigen",
+  "menu.DeleteAll": "Alles löschen",
   "menu.DeleteCellsUp": "Zellen nach oben löschen",
   "menu.DeleteCellsLeft": "Zellen nach links löschen",
   "calc.image.unreadable": "Dieses Bild konnte nicht gelesen werden. Calc kann PNG-, JPEG-, GIF-, WebP-, AVIF-, SVG-, BMP-, TIFF-, WMF- und EMF-Bilder einfügen.",

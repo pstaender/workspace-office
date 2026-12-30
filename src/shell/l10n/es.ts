@@ -215,6 +215,7 @@ const es: Catalogue = {
   "calc.entireColumnLeft": "Columna entera a la izquierda",
   "calc.entireColumnRight": "Columna entera a la derecha",
   "calc.richInputLine": "Mostrar el formato de las celdas en la barra de fórmulas",
+  "menu.DeleteAll": "Eliminar todo",
   "menu.DeleteCellsUp": "Eliminar celdas hacia arriba",
   "menu.DeleteCellsLeft": "Eliminar celdas hacia la izquierda",
   "calc.image.unreadable": "No se pudo leer esta imagen. Calc puede insertar imágenes PNG, JPEG, GIF, WebP, AVIF, SVG, BMP, TIFF, WMF y EMF.",

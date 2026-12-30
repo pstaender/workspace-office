@@ -20,14 +20,19 @@ export const LIBREOFFICE_KEYMAP: Keymap = { ...(ui.shortcuts as Keymap) };
  * opens Find & Replace, Shift+Ctrl+R (Repaint) is left to the browser. So are Ctrl+Plus and
  * Ctrl+Minus, its zoom: Insert Cells and Delete Cells have Ctrl+Alt (Cmd+Option) with these keys.
  * Not Ctrl+Shift, which "+" itself takes on a US keyboard ("=" is that key without Shift).
+ * Delete and Backspace delete everything in the selected cells, formats and comments too;
+ * Ctrl+Backspace (Cmd+Backspace) opens Delete Contents, to choose what goes.
  */
 export const DEFAULT_KEYMAP: Keymap = overlayKeymap(LIBREOFFICE_KEYMAP, {
   ...SHELL_KEYMAP_EDITS,
   ADD_MOD1: null, ADD_SHIFT_MOD1: null, SUBTRACT_MOD1: null,
   ADD_MOD1_MOD2: '.uno:InsertCell', EQUAL_MOD1_MOD2: '.uno:InsertCell', SUBTRACT_MOD1_MOD2: '.uno:DeleteCell',
+  DELETE: 'app:DeleteAll', BACKSPACE: 'app:DeleteAll', BACKSPACE_MOD1: '.uno:Delete',
 });
 
-const overlay = (o: Record<string, string | null>): Keymap => overlayKeymap(DEFAULT_KEYMAP, o);
+// Excel's Delete keeps the formats, and its Ctrl+Backspace scrolls to the active cell: LibreOffice's keys
+const EXCEL_DELETE_KEYS = { DELETE: '.uno:ClearContents', BACKSPACE: '.uno:Delete', BACKSPACE_MOD1: '.uno:GoToCurrentCell' };
+const overlay = (o: Record<string, string | null>): Keymap => overlayKeymap(DEFAULT_KEYMAP, { ...EXCEL_DELETE_KEYS, ...o });
 
 /**
  * Microsoft Excel for Windows ("Keyboard shortcuts in Excel", support.microsoft.com, Windows tab),

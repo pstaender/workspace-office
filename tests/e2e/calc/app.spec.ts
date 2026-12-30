@@ -230,14 +230,26 @@ test('the menus, context menus and the ribbon render without errors', async ({ p
   expect(errors).toEqual([]);
 });
 
-test('Delete clears the selection and Backspace opens Delete Contents', async ({ page }) => {
+test('Delete and Backspace delete everything in the selection, Mod+Backspace opens Delete Contents', async ({ page }) => {
   await fresh(page);
   await typeDown(page, ['x', 'y']);
   await page.keyboard.press(`${mod}+Home`);
   await page.keyboard.press('Shift+ArrowDown');
-  await page.keyboard.press('Delete');
-  expect([await cell(page, 0, 0), await cell(page, 0, 1)]).toEqual(['', '']);
-  await page.keyboard.press('Backspace');
+  const weight = () => model(page, "d.GetAttr(0, 0, 0, 'ATTR_FONT_WEIGHT')");
+  const normal = await weight();
+  await run(page, '.uno:Bold');
+  const bold = await weight();
+  expect(bold).not.toEqual(normal);
+  for (const key of ['Delete', 'Backspace']) {
+    await page.keyboard.press(key);
+    expect([await cell(page, 0, 0), await cell(page, 0, 1)]).toEqual(['', '']);
+    expect(await weight()).toEqual(normal);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await run(page, '.uno:Undo');
+    expect([await cell(page, 0, 0), await cell(page, 0, 1)]).toEqual(['x', 'y']);
+    expect(await weight()).toEqual(bold);
+  }
+  await page.keyboard.press(`${mod}+Backspace`);
   await expect(page.getByRole('dialog', { name: 'Delete Contents' })).toBeVisible();
   await page.keyboard.press('Escape');
 });

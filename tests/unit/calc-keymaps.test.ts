@@ -30,6 +30,13 @@ describe("Calc's keymap templates", () => {
     }
   });
 
+  it('delete everything with Delete and Backspace by default, and ask with Ctrl+Backspace', () => {
+    expect([DEFAULT_KEYMAP.DELETE, DEFAULT_KEYMAP.BACKSPACE, DEFAULT_KEYMAP.BACKSPACE_MOD1]).toEqual(['app:DeleteAll', 'app:DeleteAll', '.uno:Delete']);
+    for (const m of [KEYMAPS.libreoffice, EXCEL_WINDOWS_KEYMAP, EXCEL_MAC_KEYMAP]) {
+      expect([m.DELETE, m.BACKSPACE, m.BACKSPACE_MOD1]).toEqual(['.uno:ClearContents', '.uno:Delete', '.uno:GoToCurrentCell']);
+    }
+  });
+
   it("have Calc's navigation keys and Excel's own", () => {
     expect(DEFAULT_KEYMAP.DOWN_MOD1).toBe('.uno:GoDownToEndOfData');
     expect(DEFAULT_KEYMAP.DIVIDE_MOD1).toBe('.uno:CommandPopup');

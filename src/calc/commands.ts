@@ -370,6 +370,8 @@ export const COMMANDS: CommandTable<Controller> = {
   },
   // Edit
   '.uno:ClearContents': { exec: (c) => c.view.DeleteContents(InsertDeleteFlags.CONTENTS & ~InsertDeleteFlags.NOTE), enabled: notEditing },
+  // Delete Contents with "Delete all" checked
+  'app:DeleteAll': { exec: (c) => c.view.DeleteContents(InsertDeleteFlags.ALL), enabled: notEditing },
   '.uno:FillDown': { exec: (c) => c.view.FillSimple(FillDir.FILL_TO_BOTTOM), enabled: notEditing },
   '.uno:FillRight': { exec: (c) => c.view.FillSimple(FillDir.FILL_TO_RIGHT), enabled: notEditing },
   '.uno:FillUp': { exec: (c) => c.view.FillSimple(FillDir.FILL_TO_TOP), enabled: notEditing },
