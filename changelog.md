@@ -180,6 +180,9 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
 
 ### Fixed
 
+- Calc: text typed right after Home (or another caret key) goes where the caret is; it sometimes went to
+  the old place
+- A dialog that closes no longer takes the focus from a field the user is already in
 - Calc: a cell edited in the formula bar shows what is typed there, with its formatting; it was empty
   until Enter
 - Presentation: text typed in Firefox no longer splits into one paragraph per character. The edit

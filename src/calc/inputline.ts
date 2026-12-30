@@ -73,3 +73,19 @@ export function TextParts(rText: string, aRuns: readonly TextRun[], aCell: EditC
   }
   return out;
 }
+
+/** The input's selection a text field was last given. */
+export interface SyncedSelection { edit: object; nStart: number; nEnd: number }
+
+/**
+ * Gives a text field the input's text and selection. The selection only when the input's changed: the
+ * field's own is newer when the user has just moved the caret (Home), which the browser reports later.
+ */
+export function SyncField(el: HTMLTextAreaElement, rText: string, aSel: SyncedSelection, pLast: SyncedSelection | null): SyncedSelection | null {
+  const bText = el.value !== rText;
+  if (bText) el.value = rText;
+  if (el.ownerDocument.activeElement !== el) return null;
+  const bNew = bText || pLast?.edit !== aSel.edit || pLast.nStart !== aSel.nStart || pLast.nEnd !== aSel.nEnd;
+  if (bNew && (el.selectionStart !== aSel.nStart || el.selectionEnd !== aSel.nEnd)) el.setSelectionRange(aSel.nStart, aSel.nEnd);
+  return aSel;
+}

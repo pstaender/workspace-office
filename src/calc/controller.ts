@@ -736,7 +736,7 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
   answerTextImport(bOk: boolean): void {
     const q = this.textImportQuery;
     this.textImportQuery = null;
-    if (this.dialog === 'textimport') { this.dialog = null; setTimeout(() => this.focusEditor(), 0); }
+    if (this.dialog === 'textimport') { this.dialog = null; this.focusAfterDialog(); }
     this.notify();
     q?.resolve(bOk);
   }
@@ -756,7 +756,7 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
   answerProtectPassword(password: string | null): void {
     const q = this.protectPasswordQuery;
     this.protectPasswordQuery = null;
-    if (this.dialog === 'protectpassword') { this.dialog = null; setTimeout(() => this.focusEditor(), 0); }
+    if (this.dialog === 'protectpassword') { this.dialog = null; this.focusAfterDialog(); }
     this.notify();
     q?.resolve(password);
   }
