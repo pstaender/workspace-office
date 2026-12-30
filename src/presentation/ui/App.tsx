@@ -8,6 +8,7 @@ import { SlideShow } from './SlideShow.tsx';
 import { AnimationPane } from './AnimationPane.tsx';
 import { TransitionPane } from './TransitionPane.tsx';
 import { Dialogs } from './Dialogs.tsx';
+import { FindPanel } from './TextDialogs.tsx';
 import { FullScreenBar, MessageBar, OpeningIndicator, useAppWindow } from '@shell/ui/AppFrame.tsx';
 
 export function App({ c }: { c: Controller }) {
@@ -23,6 +24,7 @@ export function App({ c }: { c: Controller }) {
         <ToolBar c={c} />
       </>}
       <MessageBar c={c} />
+      <FindPanel c={c} />
       <div className="workspace">
         {c.slidePane && !c.fullScreen && <SlidePane c={c} version={version} />}
         <SlideView c={c} version={version} />

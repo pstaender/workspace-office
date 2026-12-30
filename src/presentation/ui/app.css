@@ -26,6 +26,12 @@
     &.composing { opacity: 1; field-sizing: content; min-width: 2px; white-space: pre; color: #000; background: #fff; box-shadow: 0 0 0 1px var(--accent, #fe9604); }
   }
 
+  /* the Paragraph dialog's tab stops */
+  .tab-stops {
+    & ul { list-style: none; margin: 0 0 6px; padding: 0; }
+    & li button { border: 0; background: none; color: inherit; }
+  }
+
   /* the Animation pane (Impress's sidebar deck) */
   .animation-pane {
     flex: none; width: 260px; display: flex; flex-direction: column; gap: 8px; padding: 8px; overflow-y: auto;

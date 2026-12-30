@@ -1,6 +1,7 @@
 // Renders every page of a document as the app prints it (PDF, and PNG pages with poppler), for
 // comparing against a reference PDF. Spreadsheets (.ods, .ots, .fods, .csv) print in Calc (all
-// sheets, empty pages suppressed, as LibreOffice's PDF export does), other documents in Writer.
+// sheets, empty pages suppressed, as LibreOffice's PDF export does), presentations (.odp, .pptx ...) in Presentation, other
+// documents in Writer.
 // Usage: node tools/build/render-pages.ts <file> <outdir>   (needs `npm run build` and the preview server)
 import { chromium } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
@@ -10,13 +11,13 @@ import { basename } from 'node:path';
 const [file, out] = process.argv.slice(2);
 if (!file || !out) throw new Error('usage: render-pages.ts <file> <outdir>');
 mkdirSync(out, { recursive: true });
-const app = /\.(ods|ots|fods|csv)$/i.test(file) ? 'calc' : 'writer';
+const app = /\.(ods|ots|fods|csv)$/i.test(file) ? 'calc' : /\.(odp|otp|pptx|pptm|ppsx|potx|potm)$/i.test(file) ? 'presentation' : 'writer';
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 page.on('pageerror', (e) => console.error('page error:', e.message));
 await page.addInitScript(() => { window.print = () => {}; delete (window as { showSaveFilePicker?: unknown }).showSaveFilePicker; });
 const base = process.env.BASE ?? 'http://localhost:4173/';
-await page.goto(`${base.replace(/\/(writer|calc)\/?$/, '/')}${app}/`);
+await page.goto(`${base.replace(/\/(writer|calc|presentation)\/?$/, '/')}${app}/`);
 await page.waitForFunction((app) => !!(globalThis as Record<string, unknown>)[`__${app}`], app);
 const data = readFileSync(file).toString('base64');
 const name = basename(file);

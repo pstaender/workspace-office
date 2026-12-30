@@ -11,31 +11,25 @@
 // each outline level, autofit); the CJK and CTL fonts, kerning, emphasis and relief are left out.
 // The default fonts are those of en-US (OutputDevice::GetDefaultFont: Liberation Sans).
 import { SdrTextVertAdjust, SvxAdjust } from '../../../svx/source/svdraw/svdobj.ts';
+import type { EditCharItems } from '../../../editeng/source/editeng/ContentNode.ts';
+import type { EditParaItems } from '../../../editeng/source/outliner/outlobj.ts';
+import type { SvxNumberFormat } from '../../../editeng/source/items/numitem.ts';
 import { SD_LT_SEPARATOR, STR_LAYOUT_BACKGROUND, STR_LAYOUT_BACKGROUNDOBJECTS, STR_LAYOUT_NOTES, STR_LAYOUT_OUTLINE, STR_LAYOUT_SUBTITLE, STR_LAYOUT_TITLE } from '../../inc/strings.ts';
 
 /** SfxStyleFamily, the families sd uses. */
 export const SfxStyleFamily = { Para: 2, Page: 8, Frame: 4 } as const;
 export type SfxStyleFamily = (typeof SfxStyleFamily)[keyof typeof SfxStyleFamily];
 
-/** SvxNumberFormat, as a bullet of an outline level (SVX_NUM_CHAR_SPECIAL). */
-export interface SvxNumberFormat {
-  /** The bullet character. */
-  cBullet: string;
-  /** Its size in percent of the text's. */
-  nBulletRelSize: number;
-  /** The paragraph's indent (AbsLSpace) and the first line's offset from it, in 1/100 mm. */
-  nAbsLSpace: number;
-  nFirstLineOffset: number;
-}
+export type { SvxNumberFormat };
 
 /** The items of a style (or set on text) that the ported code reads. */
-export interface SdStyleItems {
+export interface SdStyleItems extends EditCharItems, EditParaItems {
   EE_CHAR_FONTINFO?: string;
   /** 1/100 mm */
   EE_CHAR_FONTHEIGHT?: number;
   EE_CHAR_WEIGHT?: boolean;
   EE_CHAR_ITALIC?: boolean;
-  EE_CHAR_UNDERLINE?: boolean;
+  EE_CHAR_UNDERLINE?: EditCharItems['EE_CHAR_UNDERLINE'];
   /** null: COL_AUTO */
   EE_CHAR_COLOR?: string | null;
   EE_PARA_JUST?: SvxAdjust;
@@ -140,6 +134,14 @@ export class SdStyleSheetPool {
         break;
     }
     return { cBullet, nBulletRelSize, nAbsLSpace: nLSpace, nFirstLineOffset };
+  }
+
+  /**
+   * SdStyleSheetPool::PutNumBulletItem's rule of the standard template (HID_STANDARD_STYLESHEET_NAME),
+   * which the title and subtitle take too: what a text object's bullets are when it has none of its own.
+   */
+  static GetStandardNumRule(): SvxNumberFormat[] {
+    return Array.from({ length: 10 }, (_, i) => ({ cBullet: '●', nBulletRelSize: 45, nAbsLSpace: (i + 1) * 600, nFirstLineOffset: -600 }));
   }
 
   /**

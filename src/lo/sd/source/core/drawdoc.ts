@@ -63,6 +63,9 @@ export class SdDrawDocument {
   private mnUndoLevel = 0;
   private maUndoBefore: SdModelState | null = null;
   private maUndoComment = '';
+  /** m_nDefaultTabulator: officecfg's Impress/Layout/Other/TabStop/Metric */
+  private mnDefaultTabulator = 1250;
+  private mbSummationOfParagraphs = false;
   /** Broadcasts SdrModel::SetChanged (the document shell sets the modified flag). */
   private maChangeListeners: (() => void)[] = [];
 
@@ -75,6 +78,10 @@ export class SdDrawDocument {
 
   GetDocumentType(): DocumentType { return this.meDocType; }
   GetStyleSheetPool(): SdStyleSheetPool { return this.mxStyleSheetPool; }
+  GetDefaultTabulator(): number { return this.mnDefaultTabulator; }
+  SetDefaultTabulator(nTab: number): void { this.mnDefaultTabulator = nTab; }
+  IsSummationOfParagraphs(): boolean { return this.mbSummationOfParagraphs; }
+  SetSummationOfParagraphs(bOn = true): void { this.mbSummationOfParagraphs = bOn; }
   GetLayerIDBackgroundObjects(): number { return LAYER_BACKGROUNDOBJECTS; }
   GetLayerIDBackground(): number { return LAYER_BACKGROUND; }
   GetLayerIDLayout(): number { return LAYER_LAYOUT; }

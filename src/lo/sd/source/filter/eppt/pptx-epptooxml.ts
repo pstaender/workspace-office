@@ -12,7 +12,7 @@
 // the text, its outline levels and bullets and the presentation styles' formatting written on
 // every paragraph and run) and the notes slides (ImplWriteNotes), and presProps.xml.
 // The slides' drawing objects (pictures with their media in ppt/media, shapes, lines and text
-// boxes with their paragraphs' alignment and anchor) go through oox's ShapeExport (shapes.ts), their
+// boxes with their paragraphs' items, lists and links, and their anchor) go through oox's ShapeExport (shapes.ts), their
 // custom animations through PPTXAnimationExport (pptx-animations.ts), their transitions through
 // WriteTransition (with PPTWriterBase::GetTransition and EffectMigration's FadeEffects), the master's
 // and slides' backgrounds through ImplWriteBackground (solid, gradient and picture fills).
@@ -27,19 +27,21 @@ import { ExportGradFill } from '../../../../oox/source/drawingml/fillproperties.
 import { writeZip, type ZipEntry } from '../../../../package/source/zipapi/zip.ts';
 import { writeAppProperties, writeCoreProperties, writeCustomProperties } from '../../../../oox/source/core/xmlfilterbase.ts';
 import {
-  WritePresetShape, WriteRunProperties, WriteShapeTransformation, WriteText,
-  type DrawingMLNumbering, type DrawingMLParagraph, type DrawingMLRunProps, type DrawingMLTextBody,
+  WriteParagraph, WritePresetShape, WriteShapeTransformation, WriteText,
+  type DrawingMLParagraph, type DrawingMLRunProps, type DrawingMLTextBody,
 } from '../../../../oox/source/export/drawingml.ts';
 import { LIBREOFFICE_COLOR_SET, THEME_CONTENT_TYPE, ThemeExport_write } from '../../../../oox/source/export/ThemeExport.ts';
 import { GetGeneratorString } from '../../../../unotools/source/config/docinfohelper.ts';
 import { FillStyle, SdrTextVertAdjust, SvxAdjust, type SdrObject, type SdrPageFillItems } from '../../../../svx/source/svdraw/svdobj.ts';
 import { WriteShape as WriteDrawingShape, type ShapeExportMedia } from '../../../../oox/source/export/shapes.ts';
-import type { OutlinerParagraph } from '../../../../editeng/source/outliner/outlobj.ts';
+import { EDIT_PARA_ITEMS, type EditParaItems, type OutlinerParagraph } from '../../../../editeng/source/outliner/outlobj.ts';
+import { GetNumberFormat } from '../../../../editeng/source/outliner/outliner.ts';
+import { IsItemize, type SvxNumberFormat, type SvxNumRule } from '../../../../editeng/source/items/numitem.ts';
 import type { EditCharItems } from '../../../../editeng/source/editeng/ContentNode.ts';
 import { AutoLayout } from '../../../../include/xmloff/autolayout.ts';
 import { PageKind, PresObjKind } from '../../../inc/pres.ts';
 import type { SdPage } from '../../core/sdpage.ts';
-import { SfxStyleFamily, type SdStyleItems } from '../../core/stlpool.ts';
+import { SdStyleSheetPool, SfxStyleFamily, type SdStyleItems } from '../../core/stlpool.ts';
 import type { DrawDocShell } from '../../ui/docshell/docshell.ts';
 import * as S from '../../../inc/strings.ts';
 import { PPTXAnimationExport } from './pptx-animations.ts';
@@ -129,7 +131,7 @@ const aLayoutInfo: readonly PPTXLayoutInfo[] = [
 
 /** A part of the package being written, with its relations (openFragmentStreamWithSerializer, addRelation). */
 class Fragment {
-  readonly maRels: { id: string; type: string; target: string }[] = [];
+  readonly maRels: { id: string; type: string; target: string; external?: boolean }[] = [];
   data = '';
   readonly maPath: string;
   readonly maContentType: string;
@@ -138,18 +140,21 @@ class Fragment {
     this.maContentType = sContentType;
   }
   /** addRelation: the new relation's id. */
-  addRelation(sType: string, sTarget: string): string {
+  addRelation(sType: string, sTarget: string, bExternal = false): string {
     const id = `rId${this.maRels.length + 1}`;
-    this.maRels.push({ id, type: sType, target: sTarget });
+    this.maRels.push({ id, type: sType, target: sTarget, ...(bExternal ? { external: true } : {}) });
     return id;
   }
 }
 
-function relsXml(rels: readonly { id: string; type: string; target: string }[]): string {
+function relsXml(rels: readonly { id: string; type: string; target: string; external?: boolean }[]): string {
   return `${HEAD}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">`
-    + rels.map((r) => `<Relationship Id="${r.id}" Type="${r.type}" Target="${escapeXml(r.target)}"/>`).join('')
+    + rels.map((r) => `<Relationship Id="${r.id}" Type="${r.type}" Target="${escapeXml(r.target)}"${r.external ? ' TargetMode="External"' : ''}/>`).join('')
     + '</Relationships>';
 }
+
+/** defTabSz's default (914400 EMU) in 1/100 mm */
+const DEFAULT_TAB_SIZE: number = 2540;
 
 /** comphelper::xml::generateGUIDString */
 function generateGUIDString(): string {
@@ -237,34 +242,94 @@ class PowerPointExport {
     return this.mpPool.GetResolvedItems(this.mpPool.Find(sName, SfxStyleFamily.Page));
   }
 
+  /**
+   * The a:hlinkClick of a URL field (the end of DrawingML::WriteRunProperties): a slide of the
+   * presentation, a jump in the slide show or an external address, related to the part written.
+   */
+  private HlinkClick(aURL: string | undefined): DrawingMLRunProps['aHlinkClick'] {
+    const pFS = this.mpCurFS;
+    if (!aURL || !pFS) return undefined;
+    if (aURL.startsWith('#action?jump=')) return { sRelId: '', sAction: `ppaction://hlinkshowjump?jump=${aURL.slice('#action?jump='.length)}` };
+    if (aURL.startsWith('#')) {
+      const nSlide = this.SlideOfBookmark(aURL.slice(1));
+      if (nSlide !== null) return { sRelId: pFS.addRelation(`${NS_REL}/slide`, `../slides/slide${nSlide + 1}.xml`), sAction: 'ppaction://hlinksldjump' };
+    }
+    return { sRelId: pFS.addRelation(`${NS_REL}/hyperlink`, aURL, true) };
+  }
+
+  /** PowerPointExport::GetRelationIdFromSlideName's slide: by its name, else "Slide n". */
+  private SlideOfBookmark(sName: string): number | null {
+    let sDecoded = sName;
+    try { sDecoded = decodeURIComponent(sName); } catch { /* kept as it is */ }
+    const nCount = this.mpDoc.GetSdPageCount(PageKind.Standard);
+    for (let i = 0; i < nCount; i++) if (this.mpDoc.GetSdPage(i, PageKind.Standard)!.GetName() === sDecoded) return i;
+    const m = /^(.+?) ?(\d+)$/.exec(sDecoded);
+    if (!m || !['slide', 'page', S.STR_PAGE.toLowerCase()].includes(m[1]!.toLowerCase())) return null;
+    const n = Number(m[2]) - 1;
+    return n >= 0 && n < nCount ? n : null;
+  }
+
+  /** A text portion's character properties, over its paragraph's style's. */
+  private runOf(st: Readonly<EditCharItems>, r: Readonly<EditCharItems>): DrawingMLRunProps {
+    const get = <K extends keyof EditCharItems>(k: K): EditCharItems[K] => (r[k] !== undefined ? r[k] : st[k]);
+    const aHlinkClick = this.HlinkClick(r.EE_FEATURE_FIELD);
+    return {
+      sFontName: get('EE_CHAR_FONTINFO'), nHeight: get('EE_CHAR_FONTHEIGHT'), bBold: get('EE_CHAR_WEIGHT'), bItalic: get('EE_CHAR_ITALIC'),
+      eUnderline: get('EE_CHAR_UNDERLINE'), bStrikeout: get('EE_CHAR_STRIKEOUT'), sColor: get('EE_CHAR_COLOR'), sHighlight: get('EE_CHAR_BKGCOLOR'),
+      nCharKerning: get('EE_CHAR_KERNING'), nCharEscapement: get('EE_CHAR_ESCAPEMENT'), nCharEscapementHeight: get('EE_CHAR_ESCAPEMENT_PROP'),
+      eCaseMap: get('EE_CHAR_CASEMAP'), bContoured: get('EE_CHAR_OUTLINE'), ...(aHlinkClick ? { aHlinkClick } : {}),
+    };
+  }
+
+  /** The paragraph items of DrawingMLParagraph, from the items as they apply and those the paragraph sets itself. */
+  private paraItemsOf(it: EditParaItems, own: EditParaItems | undefined, sText: string) {
+    const ls = it.EE_PARA_SBL;
+    return {
+      eAdjust: it.EE_PARA_JUST ?? SvxAdjust.Left,
+      nParaLeftMargin: it.EE_PARA_LRSPACE_LEFT ?? 0, nParaRightMargin: it.EE_PARA_LRSPACE_RIGHT ?? 0, nParaFirstLineIndent: it.EE_PARA_LRSPACE_FIRST ?? 0,
+      nParaTopMargin: it.EE_PARA_ULSPACE_UPPER ?? 0, nParaBottomMargin: it.EE_PARA_ULSPACE_LOWER ?? 0,
+      ...(ls && (own?.EE_PARA_SBL || ls.rule !== 'proportional' || ls.value !== 100) ? { aLineSpacing: ls } : {}),
+      ...(it.EE_PARA_TABS?.length ? { aTabStops: it.EE_PARA_TABS } : {}),
+      ...(sText.includes('	') && this.mpDoc.GetDefaultTabulator() !== DEFAULT_TAB_SIZE ? { nParaDefaultTabSize: this.mpDoc.GetDefaultTabulator() } : {}),
+      ...(own?.EE_PARA_LRSPACE_LEFT !== undefined || own?.EE_PARA_LRSPACE_FIRST !== undefined ? { bOwnMargin: true } : {}),
+    };
+  }
+
+  /** The number format of a paragraph as DrawingML starts it: a number restarted before it at its level is its start. */
+  private numberingOf(aParas: readonly OutlinerParagraph[], nPara: number, aRule: SvxNumRule | null | undefined): SvxNumberFormat | null {
+    const p = aParas[nPara]!;
+    const fmt = GetNumberFormat(p, () => aRule);
+    if (!fmt || (IsItemize(fmt) && !fmt.cBullet)) return null;
+    if (IsItemize(fmt)) return fmt;
+    for (let i = nPara; i >= 0; i--) {
+      const q = aParas[i]!;
+      if (q.nDepth === -1 || q.nDepth > p.nDepth) continue;
+      if (q.nDepth < p.nDepth) break;
+      if (q.nNumberingStartValue !== undefined && q.nNumberingStartValue >= 0) return { ...fmt, nStart: (fmt.nStart ?? 1) + q.nNumberingStartValue - 1 };
+    }
+    return fmt;
+  }
+
   /** A paragraph's properties: the presentation style of its level, with the object's own items. */
-  private paragraphOf(rPage: SdPage, pObj: SdrObject | null, eKind: PresObjKind, p: OutlinerParagraph): DrawingMLParagraph {
+  private paragraphOf(rPage: SdPage, pObj: SdrObject | null, eKind: PresObjKind, p: OutlinerParagraph, aParas: readonly OutlinerParagraph[] = [p]): DrawingMLParagraph {
     const bOutline = eKind === PresObjKind.Outline;
     const nDepth = Math.min(8, Math.max(0, p.nDepth));
     // a first level paragraph without its bullet is outside the outline's list: it has no numbering level
-    const nLevel = bOutline && !(p.bBulletState === false && p.nDepth <= 0) ? nDepth : -1;
+    const nLevel = p.nDepth >= 0 && !(p.bBulletState === false && p.nDepth <= 0) ? nDepth : -1;
     const st = this.styleItems(rPage, eKind, nDepth);
     const own = pObj?.GetMergedItemSet() ?? {};
-    let aNumbering: DrawingMLNumbering | null = null;
-    if (bOutline) {
-      const fmt = this.styleItems(rPage, PresObjKind.Outline, 0).EE_PARA_NUMBULLET?.[nDepth];
-      if (fmt && fmt.cBullet) aNumbering = { cBulletChar: fmt.cBullet, nBulletRelSize: fmt.nBulletRelSize, nLeftMargin: fmt.nAbsLSpace, nFirstLineOffset: fmt.nFirstLineOffset };
-    }
-    const aRun: DrawingMLRunProps = {
-      sFontName: st.EE_CHAR_FONTINFO, nHeight: own.EE_CHAR_FONTHEIGHT ?? st.EE_CHAR_FONTHEIGHT,
-      bBold: !!st.EE_CHAR_WEIGHT, bItalic: !!st.EE_CHAR_ITALIC, bUnderline: !!st.EE_CHAR_UNDERLINE, sColor: st.EE_CHAR_COLOR ?? null,
-    };
+    const aRule = own.EE_PARA_NUMBULLET ?? this.styleItems(rPage, eKind, 0).EE_PARA_NUMBULLET ?? (bOutline ? null : SdStyleSheetPool.GetStandardNumRule());
+    const aNumbering = this.numberingOf(aParas, Math.max(0, aParas.indexOf(p)), aRule);
+    const aStyle: EditCharItems = own.EE_CHAR_FONTHEIGHT !== undefined ? { ...st, EE_CHAR_FONTHEIGHT: own.EE_CHAR_FONTHEIGHT } : st;
     // the text portions with their character attributes over the style's (the edit engine's portions)
-    const aPortions = p.maCharAttribs?.length ? TextPortions(p).map(([s, e, r]) => ({ sText: p.aText.slice(s, e), aRun: {
-      sFontName: r.EE_CHAR_FONTINFO ?? aRun.sFontName, nHeight: r.EE_CHAR_FONTHEIGHT ?? aRun.nHeight,
-      bBold: r.EE_CHAR_WEIGHT ?? aRun.bBold, bItalic: r.EE_CHAR_ITALIC ?? aRun.bItalic, bUnderline: r.EE_CHAR_UNDERLINE ?? aRun.bUnderline,
-      bStrikeout: !!r.EE_CHAR_STRIKEOUT, sColor: r.EE_CHAR_COLOR !== undefined ? r.EE_CHAR_COLOR : aRun.sColor,
-    } })) : undefined;
+    const aPortions = p.maCharAttribs?.length ? TextPortions(p).map(([s, e, r]) => ({ sText: p.aText.slice(s, e), aRun: this.runOf(aStyle, r) })) : undefined;
+    const items: Record<string, unknown> = {};
+    for (const k of EDIT_PARA_ITEMS) items[k] = p.maParaAttribs?.[k] ?? own[k] ?? st[k];
     return {
-      aText: p.aText, nLevel, bNumberingIsNumber: bOutline && p.bBulletState !== false, aNumbering, ...(aPortions ? { aPortions } : {}),
-      eAdjust: p.maParaAttribs?.EE_PARA_JUST ?? own.EE_PARA_JUST ?? st.EE_PARA_JUST ?? SvxAdjust.Left,
-      nParaLeftMargin: st.EE_PARA_LRSPACE_LEFT ?? 0, nParaFirstLineIndent: 0,
-      nParaTopMargin: st.EE_PARA_ULSPACE_UPPER ?? 0, nParaBottomMargin: 0, aRun,
+      aText: p.aText, nLevel, bNumberingIsNumber: p.nDepth >= 0 && p.bBulletState !== false, aNumbering, ...(aPortions ? { aPortions } : {}),
+      ...this.paraItemsOf(items as EditParaItems, p.maParaAttribs, p.aText), aRun: this.runOf(aStyle, {}),
+      // outside the list it does not have its level's indent, which the master's list style gives
+      ...(bOutline && nLevel === -1 ? { bOwnMargin: true } : {}),
     };
   }
 
@@ -313,7 +378,7 @@ class PowerPointExport {
     const aLevels = !bLstStyle ? [] : eKind === PresObjKind.Outline
       ? Array.from({ length: 9 }, (_, i) => this.paragraphOf(rPage, pObj, eKind, { aText: 'x', nDepth: i }))
       : [this.paragraphOf(rPage, pObj, eKind, { aText: 'x', nDepth: -1 })];
-    let aParagraphs = aParas.map((p) => this.paragraphOf(rPage, pObj, eKind, p));
+    let aParagraphs = aParas.map((p) => this.paragraphOf(rPage, pObj, eKind, p, aParas));
     if (ePlaceholder === PlaceholderType.SlideNumber) {
       // the slide number field
       aParagraphs = aParagraphs.slice(0, 1).map((p) => ({ ...p, aText: '<number>', aField: { sType: 'slidenum', sId: generateGUIDString() } }));
@@ -368,7 +433,6 @@ class PowerPointExport {
       pOut = pObj.CloneSdrObject();
       pOut.mpShape = { ...pObj.mpShape, m_eTextVertAdjust: sV === SdrTextVertAdjust.SDRTEXTVERTADJUST_CENTER ? 'center' : sV === SdrTextVertAdjust.SDRTEXTVERTADJUST_BOTTOM ? 'bottom' : 'top' };
     }
-    const algn = (e: SvxAdjust | undefined) => (e === SvxAdjust.Center ? 'ctr' : e === SvxAdjust.Right ? 'r' : e === SvxAdjust.Block ? 'just' : e === SvxAdjust.Left ? 'l' : undefined);
     return WriteDrawingShape({
       ns: 'p',
       media: (m: ShapeExportMedia) => {
@@ -377,12 +441,19 @@ class PowerPointExport {
         return pFS.addRelation(`${NS_REL}/image`, `../${r.sPath}`);
       },
       text: (o) => {
-        const aObj = o.GetMergedItemSet().EE_PARA_JUST;
-        return (o.GetOutlinerParaObject()?.GetParagraphs() ?? []).map((p) => {
-          const a = algn(p.maParaAttribs?.EE_PARA_JUST ?? aObj);
-          const pPr = a ? `<a:pPr algn="${a}"/>` : '';
-          const runs = TextPortions(p).map(([s, e, r]) => `<a:r>${DrawingRunProperties(r)}<a:t>${escapeXml(p.aText.slice(s, e))}</a:t></a:r>`).join('');
-          return `<a:p>${pPr}${p.aText ? runs : '<a:endParaRPr lang="en-US" dirty="0"/>'}</a:p>`;
+        const own = o.GetMergedItemSet();
+        const aParas = o.GetOutlinerParaObject()?.GetParagraphs() ?? [];
+        // the attributes the text has of its own; its style's are what the reader takes for a shape
+        return aParas.map((p, i) => {
+          const items: Record<string, unknown> = {};
+          for (const k of EDIT_PARA_ITEMS) items[k] = p.maParaAttribs?.[k] ?? own[k];
+          const bNumber = p.nDepth >= 0 && p.bBulletState !== false;
+          return WriteParagraph({
+            aText: p.aText, nLevel: p.nDepth, bNumberingIsNumber: bNumber,
+            aNumbering: bNumber ? this.numberingOf(aParas, i, own.EE_PARA_NUMBULLET ?? SdStyleSheetPool.GetStandardNumRule()) : null,
+            ...this.paraItemsOf(items as EditParaItems, p.maParaAttribs, p.aText), bOwnAdjust: items.EE_PARA_JUST !== undefined,
+            aPortions: TextPortions(p).map(([s, e, r]) => ({ sText: p.aText.slice(s, e), aRun: this.runOf({}, r) })), aRun: {},
+          }, false, true);
         }).join('');
       },
     }, pOut, nId, nId - 1);
@@ -666,20 +737,6 @@ function TextPortions(p: OutlinerParagraph): [number, number, Readonly<EditCharI
   }
   if (n < p.aText.length || !out.length) out.push([n, p.aText.length, {}]);
   return out;
-}
-
-/** A drawing object's run properties (DrawingML::WriteRunProperties of the attributes the run has of its own). */
-function DrawingRunProperties(r: Readonly<EditCharItems>): string {
-  let a = ' lang="en-US"';
-  if (r.EE_CHAR_FONTHEIGHT !== undefined) a += ` sz="${Math.round((r.EE_CHAR_FONTHEIGHT * 72) / 254) * 10}"`;
-  if (r.EE_CHAR_WEIGHT !== undefined) a += ` b="${r.EE_CHAR_WEIGHT ? '1' : '0'}"`;
-  if (r.EE_CHAR_ITALIC !== undefined) a += ` i="${r.EE_CHAR_ITALIC ? '1' : '0'}"`;
-  if (r.EE_CHAR_UNDERLINE !== undefined) a += ` u="${r.EE_CHAR_UNDERLINE ? 'sng' : 'none'}"`;
-  if (r.EE_CHAR_STRIKEOUT !== undefined) a += ` strike="${r.EE_CHAR_STRIKEOUT ? 'sngStrike' : 'noStrike'}"`;
-  a += ' dirty="0"';
-  const fill = r.EE_CHAR_COLOR ? `<a:solidFill><a:srgbClr val="${r.EE_CHAR_COLOR.replace(/^#/, '').toUpperCase()}"/></a:solidFill>` : '';
-  const font = r.EE_CHAR_FONTINFO ? `<a:latin typeface="${escapeXml(r.EE_CHAR_FONTINFO)}"/>` : '';
-  return fill || font ? `<a:rPr${a}>${fill}${font}</a:rPr>` : `<a:rPr${a}/>`;
 }
 
 // --- slide transitions (PPTWriterBase::GetTransition, PowerPointExport::WriteTransition) ---

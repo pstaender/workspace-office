@@ -11,6 +11,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Controller } from '../controller.ts';
 import { paintSlide } from '../render.ts';
+import { linkAt, openURL } from '../hyperlinks.ts';
 import { animatedPaintOptions, paintSlideChange } from '../showpaint.ts';
 import { SdResId } from '@lo/sd/source/ui/app/sdmod.ts';
 import { STR_PRES_SOFTEND } from '@lo/sd/inc/strings.ts';
@@ -147,9 +148,21 @@ export function SlideShow({ c, version }: { c: Controller; version: number }) {
     e.preventDefault();
   };
 
+  /** The link under the mouse (not while the transition runs). */
+  const linkUnder = (e: React.MouseEvent): string | null => {
+    const r = canvas.current?.getBoundingClientRect();
+    if (!r || s.bEnd || c.showTransitionRunning()) return null;
+    const p = c.slide(s.nPage), f = p.GetWidth() / r.width;
+    return linkAt(c, p, (e.clientX - r.left) * f, (e.clientY - r.top) * f);
+  };
+  const onClick = (e: React.MouseEvent) => {
+    const url = linkUnder(e);
+    if (url) openURL(c, url); else c.showNext();
+  };
+
   return (
     <div ref={wrap} className="slide-show" data-testid="slide-show" tabIndex={0} role="dialog" aria-label={t('presentation.slideShow')}
-      onKeyDown={onKeyDown} onClick={() => c.showNext()} onContextMenu={(e) => { e.preventDefault(); c.showPrevious(); }}>
+      onKeyDown={onKeyDown} onClick={onClick} onMouseMove={(e) => { const cur = linkUnder(e) ? 'pointer' : ''; if (e.currentTarget.style.cursor !== cur) e.currentTarget.style.cursor = cur; }} onContextMenu={(e) => { e.preventDefault(); c.showPrevious(); }}>
       <canvas ref={canvas} data-testid="show-canvas" data-end={s.bEnd || undefined} />
       {/* what the canvas shows, for a screen reader */}
       <div className="sr-only" role="status" aria-live="polite">{s.bEnd ? SdResId(STR_PRES_SOFTEND) : t('presentation.slideOf', { n: s.nPage + 1, count: c.slideCount() })}</div>

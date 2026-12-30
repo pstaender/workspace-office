@@ -9,8 +9,11 @@
 import { CleanParagraph, type EditParaItems, type OutlinerParagraph } from '@lo/editeng/source/outliner/outlobj.ts';
 import {
   AppendAttribs, CollapseAttribs, ExpandAttribs, GetCharItems, GetInsertItems, GetRangeItems, RemoveCharAttribs, SetAttribs, SplitAttribs,
-  EDIT_CHAR_ITEMS, type CharAttribList, type EditCharItems,
+  EDIT_CHAR_ITEMS, FindField, type CharAttribList, type EditCharItems,
 } from '@lo/editeng/source/editeng/ContentNode.ts';
+import { TransliterateText } from '@lo/editeng/source/editeng/impedit4.ts';
+import { TransliterationFlags } from '@lo/i18npool/source/transliteration/transliteration_body.ts';
+import { CH_LINEBR } from '@lo/editeng/source/editeng/impedit3.ts';
 
 /** A position in the text: a paragraph and the index of a character in it. */
 export interface TextPos { nPara: number; nIndex: number }
@@ -54,13 +57,12 @@ export class SlideTextEdit {
 
   constructor(paras: readonly OutlinerParagraph[], bOutline: boolean) {
     this.bOutline = bOutline;
-    this.paras = paras.length ? paras.map((p) => this.normalise(p)) : [this.normalise({ aText: '', nDepth: 0 })];
+    this.paras = paras.length ? paras.map((p) => this.normalise(p)) : [this.normalise({ aText: '', nDepth: bOutline ? 0 : -1 })];
     this.setCaret(this.end(), false);
   }
 
   private normalise(p: OutlinerParagraph): OutlinerParagraph {
-    if (!this.bOutline) return CleanParagraph({ ...p, nDepth: -1, bBulletState: undefined });
-    return CleanParagraph({ ...p, nDepth: Math.max(0, p.nDepth) });
+    return CleanParagraph({ ...p, nDepth: Math.max(-1, p.nDepth) });
   }
 
   /** The end of the text. */
@@ -82,6 +84,10 @@ export class SlideTextEdit {
     out.push(this.paras[b.nPara]!.aText.slice(0, b.nIndex));
     return out.join('\n');
   }
+  /** The selected text for the clipboard: a line break is a line break there. */
+  copiedText(): string { return this.selectedText().replaceAll(CH_LINEBR, '\n'); }
+  /** Selects a part of the text (what a search found). */
+  setSelection(a: TextPos, b: TextPos): void { this.setCaret(a, false); this.setCaret(b, true); }
 
   /** A position kept inside the text. */
   clamp(p: TextPos): TextPos {
@@ -194,7 +200,8 @@ export class SlideTextEdit {
     const joined = withText(first, first.aText.slice(0, a.nIndex) + last.aText.slice(b.nIndex), runs);
     this.paras = [...this.paras.slice(0, a.nPara), joined, ...this.paras.slice(b.nPara + 1)];
     this.caret = this.anchor = a;
-    this.typing = typing;
+    // a field goes with its characters: what is typed is in it only inside the rest of it
+    this.typing = { ...typing, EE_FEATURE_FIELD: GetInsertItems(joined.maCharAttribs, a.nIndex).EE_FEATURE_FIELD };
   }
 
   /** Types a text at the caret, replacing the selection; a line break in it starts a new paragraph (a paste). */
@@ -233,6 +240,8 @@ export class SlideTextEdit {
 
   /** Enter: a new paragraph at the caret, of the same level. */
   insertParagraph(): void { this.insertText('\n'); }
+  /** Shift+Enter: a line break in the paragraph (EE_FEATURE_LINEBR). */
+  insertLineBreak(): void { this.insertText(CH_LINEBR); }
 
   /** Backspace (or with bWord, the word before the caret). */
   deleteBackward(bWord = false): void {
@@ -259,11 +268,12 @@ export class SlideTextEdit {
 
   /** Promote (-1) or demote (+1) the selected paragraphs, between the first and the ninth level. */
   changeLevel(nDelta: number): void {
-    if (!this.bOutline) return;
-    this.snapshot('other');
     const [a, b] = this.selection();
+    // do not indent if there is no numeration enabled (OutlinerView::Indent)
+    if (!this.bOutline && !this.paras.slice(a.nPara, b.nPara + 1).some((p) => p.nDepth >= 0)) return;
+    this.snapshot('other');
     this.paras = this.paras.map((p, i) => {
-      if (i < a.nPara || i > b.nPara) return p;
+      if (i < a.nPara || i > b.nPara || (p.nDepth === -1 && (!this.bOutline || nDelta < 0))) return p;
       // a level changed gets its bullet (OutlineView switches the bullet on with the level)
       return CleanParagraph({ ...p, nDepth: Math.min(8, Math.max(0, p.nDepth + nDelta)), bBulletState: undefined });
     });
@@ -304,6 +314,8 @@ export class SlideTextEdit {
     const map = typeof fn === 'function' ? fn : (r: Readonly<EditCharItems>) => ({ ...r, ...fn });
     if (!this.hasSelection()) { this.typing = map(this.charItems(), this.caret.nPara); return; }
     this.snapshot('other');
+    // the snapshot keeps the old array
+    this.paras = [...this.paras];
     const caret = this.caret, anchor = this.anchor;
     for (const [i, s, e] of this.selectedRanges()) {
       const p = this.paras[i]!;
@@ -318,7 +330,6 @@ export class SlideTextEdit {
       }
       this.paras[i] = withText(p, p.aText, runs);
     }
-    this.paras = [...this.paras];
     this.caret = caret; this.anchor = anchor;
     this.lastChange = null;
   }
@@ -342,11 +353,101 @@ export class SlideTextEdit {
     this.typing = null;
     this.snapshot('other');
     const ranges = this.selectedRanges();
+    this.paras = [...this.paras];
     for (const [i, s, e] of ranges) {
       const p = this.paras[i]!;
       this.paras[i] = CleanParagraph({ ...p, maCharAttribs: RemoveCharAttribs(p.maCharAttribs, p.aText.length, s, e), maParaAttribs: undefined });
     }
-    this.paras = [...this.paras];
     this.lastChange = null;
+  }
+
+  /** The selected paragraphs changed by a function (the bullets and numbering of outlvw.cxx), as one step. */
+  changeParagraphs(fn: (rParas: readonly OutlinerParagraph[], nStart: number, nEnd: number) => OutlinerParagraph[]): void {
+    const [a, b] = this.selection();
+    this.snapshot('other');
+    this.paras = fn(this.paras, a.nPara, b.nPara);
+    this.lastChange = null;
+  }
+
+  /** Changes the case of the selection, or of the word (or the sentence) at the caret, as one step (ImpEditEngine::TransliterateText). */
+  transliterate(eMode: TransliterationFlags): void {
+    const caret = this.caret, anchor = this.anchor;
+    let [a, b] = this.selection();
+    if (!this.hasSelection()) {
+      const text = this.paras[a.nPara]!.aText;
+      const seg = [...new Intl.Segmenter(undefined, { granularity: eMode === TransliterationFlags.SENTENCE_CASE ? 'sentence' : 'word' }).segment(text)];
+      const s = seg.find((x) => x.index <= a.nIndex && a.nIndex < x.index + x.segment.length && x.segment.trim()) ?? seg.find((x) => x.index + x.segment.length === a.nIndex);
+      if (!s) return;
+      a = { nPara: a.nPara, nIndex: s.index };
+      b = { nPara: a.nPara, nIndex: s.index + s.segment.length };
+    }
+    const bWasForward = cmp(caret, anchor) >= 0;
+    this.lastChange = null;
+    this.snapshot('other');
+    const n = this.undoStack.length;
+    let nEnd = b.nIndex;
+    for (let i = b.nPara; i >= a.nPara; i--) {
+      const text = this.paras[i]!.aText;
+      for (const x of TransliterateText(text, i === a.nPara ? a.nIndex : 0, i === b.nPara ? b.nIndex : text.length, eMode)) {
+        const p = this.paras[i]!;
+        // the attributes stay with their characters; where the length changes the new text gets those of the first
+        if (x.aNewText.length === x.nLen) {
+          this.paras = [...this.paras];
+          this.paras[i] = withText(p, p.aText.slice(0, x.nStart) + x.aNewText + p.aText.slice(x.nStart + x.nLen), p.maCharAttribs ?? []);
+        } else {
+          this.setSelection({ nPara: i, nIndex: x.nStart }, { nPara: i, nIndex: x.nStart + x.nLen });
+          this.insertText(x.aNewText);
+          if (i === b.nPara) nEnd += x.aNewText.length - x.nLen;
+        }
+      }
+    }
+    this.undoStack.length = n;
+    this.lastChange = null;
+    if (cmp(caret, anchor) === 0) { this.caret = this.anchor = { nPara: caret.nPara, nIndex: Math.min(caret.nIndex, this.paras[caret.nPara]!.aText.length) }; return; }
+    const e = { nPara: b.nPara, nIndex: nEnd };
+    [this.anchor, this.caret] = bWasForward ? [a, e] : [e, a];
+  }
+
+  // --- URL fields (OutlinerView::GetFieldAtSelection, InsertField) ---
+
+  /** The URL field at the caret, or the one a selection is in. */
+  fieldAtCaret(): { nPara: number; nStart: number; nEnd: number; aURL: string; aText: string } | null {
+    const [a, b] = this.selection();
+    if (a.nPara !== b.nPara) return null;
+    const p = this.paras[a.nPara]!;
+    const f = FindField(p.maCharAttribs, a.nIndex);
+    return f && b.nIndex <= f.nEnd && (this.hasSelection() ? b.nIndex > f.nStart : true) ? { nPara: a.nPara, ...f, aText: p.aText.slice(f.nStart, f.nEnd) } : null;
+  }
+  /** Selects the URL field at the caret (SelectFieldAtCursor). */
+  selectField(): boolean {
+    const f = this.fieldAtCaret();
+    if (!f) return false;
+    this.setSelection({ nPara: f.nPara, nIndex: f.nStart }, { nPara: f.nPara, nIndex: f.nEnd });
+    return true;
+  }
+  /** Inserts a URL field with its text, in place of the selection or of the field at the caret; the caret goes behind it. */
+  insertField(aURL: string, aText: string): void {
+    this.selectField();
+    this.lastChange = null;
+    const [a] = this.selection();
+    const n = this.undoStack.length;
+    const r = { ...this.charItems() };
+    const text = aText.replace(/[\r\n\v]+/g, ' ');
+    if (text !== this.selectedText() || !this.hasSelection()) {
+      this.insertText(text);
+      // the text and its field are one step
+      this.setSelection(a, { nPara: a.nPara, nIndex: a.nIndex + text.length });
+      this.setCharItems({ ...r, EE_FEATURE_FIELD: aURL });
+      this.undoStack.length = Math.min(this.undoStack.length, n + 1);
+    } else this.setCharItems({ EE_FEATURE_FIELD: aURL });
+    this.setCaret({ nPara: a.nPara, nIndex: a.nIndex + text.length }, false);
+  }
+  /** Removes the URL field at the caret, its text stays (SID_REMOVE_HYPERLINK). */
+  removeField(): boolean {
+    const caret = this.caret, anchor = this.anchor;
+    if (!this.selectField()) return false;
+    this.setCharItems({ EE_FEATURE_FIELD: undefined });
+    this.caret = caret; this.anchor = anchor;
+    return true;
   }
 }

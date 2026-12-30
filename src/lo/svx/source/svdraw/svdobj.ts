@@ -22,7 +22,7 @@
 import { Point, Rectangle } from '../../../tools/source/generic/gen.ts';
 import type { SdrShape } from '../../../sw/inc/frmfmt.ts';
 import type { ChartModel } from '../../../chart2/source/model/main/ChartModel.ts';
-import type { OutlinerParaObject } from '../../../editeng/source/outliner/outlobj.ts';
+import type { EditParaItems, OutlinerParaObject } from '../../../editeng/source/outliner/outlobj.ts';
 import type { BGradient } from '../../../basegfx/source/tools/gradienttools.ts';
 
 /** SdrObjKind */
@@ -49,14 +49,17 @@ export type SvxAdjust = (typeof SvxAdjust)[keyof typeof SvxAdjust];
 /**
  * The items an application sets on a text object (SetMergedItemSet), as far as kept: the font
  * height (EE_CHAR_FONTHEIGHT, 1/100 mm), the paragraph adjustment (EE_PARA_JUST), the vertical
- * text anchor (SDRTEXTVERTADJUST), the minimum frame height and the automatic height growth.
+ * text anchor (SDRTEXTVERTADJUST), the minimum frame height, the automatic height growth, and the
+ * other paragraph items of its text.
  */
-export interface SdrTextItems {
+export interface SdrTextItems extends EditParaItems {
   EE_CHAR_FONTHEIGHT?: number;
   EE_PARA_JUST?: SvxAdjust;
   SDRATTR_TEXT_VERTADJUST?: SdrTextVertAdjust;
   SDRATTR_TEXT_MINFRAMEHEIGHT?: number;
   SDRATTR_TEXT_AUTOGROWHEIGHT?: boolean;
+  /** Font-independent line spacing (SdrTextFixedCellHeightItem): lines are 1.2 times the font height, as PowerPoint's. */
+  SDRATTR_TEXT_USEFIXEDCELLHEIGHT?: boolean;
 }
 
 /** SdrObjUserData: data an application attaches to an object, told apart by its id. */

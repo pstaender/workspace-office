@@ -6,11 +6,20 @@
 // paragraph's presentation style (or the default drawing style).
 import type { Controller } from './controller.ts';
 import { SdrObjKind, SvxAdjust, type SdrObject } from '@lo/svx/source/svdraw/svdobj.ts';
-import { OutlinerParaObject, CleanParagraph, type EditParaItems, type OutlinerParagraph } from '@lo/editeng/source/outliner/outlobj.ts';
+import { EDIT_PARA_ITEMS, EqualItemValue, OutlinerMode, OutlinerParaObject, CleanParagraph, type EditParaItems, type OutlinerParagraph } from '@lo/editeng/source/outliner/outlobj.ts';
+import { DFLT_ESC_AUTO_SUB, DFLT_ESC_AUTO_SUPER, DFLT_ESC_PROP } from '@lo/editeng/source/items/svxfont.ts';
+import type { SvxNumRule } from '@lo/editeng/source/items/numitem.ts';
+import { GetBulletsNumberingStatus, type StyleNumRule } from '@lo/editeng/source/outliner/outliner.ts';
+import { ApplyBulletsNumbering, ShouldToggleOn, SwitchOffBulletsNumbering } from '@lo/editeng/source/outliner/outlvw.ts';
+import { GetBulletToggleRule, GetNumberingToggleRule } from '@lo/sd/source/ui/func/fuolbull.ts';
+import { SetIndent, SetParaSpace } from '@lo/sd/source/ui/view/drtxtob1.ts';
+import type { EditLineStyle } from '@lo/editeng/source/editeng/ContentNode.ts';
+import type { TransliterationFlags } from '@lo/i18npool/source/transliteration/transliteration_body.ts';
+import { SlideTextEdit } from './textedit.ts';
 import { GetCharItems, GetRangeItems, RemoveCharAttribs, SetAttribs, EDIT_CHAR_ITEMS, type EditCharItems } from '@lo/editeng/source/editeng/ContentNode.ts';
 import { ChangeFontSize } from '@lo/editeng/source/editeng/editview.ts';
 import { Rectangle } from '@lo/tools/source/generic/gen.ts';
-import { grownHeight, paragraphStyle } from './render.ts';
+import { grownHeight, paragraphStyle, resolvedParaItems, styleNumRule } from './render.ts';
 
 /** An item the characters differ in. */
 const MIXED = Symbol('mixed');
@@ -50,13 +59,16 @@ function mapRuns(p: OutlinerParagraph, nStart: number, nEnd: number, fn: (r: Rea
 
 /** A change of the marked text objects' paragraphs, as one undo action; a frame growing with its text takes its new height. */
 function changeMarked(c: Controller, fn: (p: OutlinerParagraph, i: number, pObj: SdrObject) => OutlinerParagraph): void {
+  changeMarkedTexts(c, (paras, pObj) => paras.map((p, i) => fn(p, i, pObj)));
+}
+function changeMarkedTexts(c: Controller, fn: (rParas: readonly OutlinerParagraph[], pObj: SdrObject) => OutlinerParagraph[]): void {
   const objs = markedTextObjects(c);
   if (!objs.length) return;
   const pPage = c.slide();
   c.view.SetAttrToMarked((o) => {
     if (!objs.includes(o)) return;
     const opo = o.GetOutlinerParaObject()!;
-    o.SetOutlinerParaObject(new OutlinerParaObject(opo.GetParagraphs().map((p, i) => fn(p, i, o)), opo.GetOutlinerMode()));
+    o.SetOutlinerParaObject(new OutlinerParaObject(fn(opo.GetParagraphs(), o), opo.GetOutlinerMode()));
     if (o.GetObjIdentifier() === SdrObjKind.Text) {
       const h = grownHeight(c.measurer, c.doc, pPage, o);
       if (h !== null && h !== o.GetLogicRect().GetHeight()) { const r = o.GetLogicRect(); o.SetLogicRect(new Rectangle(r.Left(), r.Top(), r.Right(), r.Top() + h - 1)); }
@@ -150,18 +162,128 @@ function selectionValue(c: Controller, pObj: SdrObject, k: keyof EditCharItems):
   return own !== undefined ? own : styleItems(c, pObj, e.paras[e.caret.nPara]?.nDepth ?? 0)[k];
 }
 
-/** The adjustment of the selection's first paragraph (or the marked objects' first). */
-export function paraAdjust(c: Controller): SvxAdjust | undefined {
+/** The paragraphs the paragraph attributes apply to: the edit's selected ones, or all of the marked objects. */
+function formattedParagraphs(c: Controller): { p: OutlinerParagraph; pObj: SdrObject }[] {
   const e = c.textEdit;
-  const pObj = e ? c.editedObject() : markedTextObjects(c)[0];
-  if (!pObj) return undefined;
-  const p = e ? e.edit.paras[e.edit.selection()[0].nPara] : pObj.GetOutlinerParaObject()?.GetParagraph(0);
-  return p?.maParaAttribs?.EE_PARA_JUST ?? styleItems(c, pObj, p?.nDepth ?? 0).EE_PARA_JUST ?? SvxAdjust.Left;
+  if (e) {
+    const pObj = c.editedObject();
+    const [a, b] = e.edit.selection();
+    return pObj ? e.edit.paras.slice(a.nPara, b.nPara + 1).map((p) => ({ p, pObj })) : [];
+  }
+  return markedTextObjects(c).flatMap((pObj) => pObj.GetOutlinerParaObject()!.GetParagraphs().map((p) => ({ p, pObj })));
 }
 
-/** Bold, Italic, Underline and Strikeout: on where the selection does not have it throughout (TextObjectBar's toggles). */
-export function toggleChar(c: Controller, k: 'EE_CHAR_WEIGHT' | 'EE_CHAR_ITALIC' | 'EE_CHAR_UNDERLINE' | 'EE_CHAR_STRIKEOUT'): void {
-  applyCharItems(c, { [k]: !charAttribs(c)[k] });
+/** A paragraph's attributes over its style's. */
+function paraItemsOf(c: Controller, pObj: SdrObject, p: OutlinerParagraph): EditParaItems {
+  const pPage = c.slide();
+  return resolvedParaItems(paragraphStyle(c.doc, pPage, pPage.GetPresObjKind(pObj), p.nDepth), pObj.GetMergedItemSet(), p);
+}
+
+/** The paragraph attributes of the selection over the styles': an item the paragraphs differ in is undefined. */
+export function paraAttribs(c: Controller): EditParaItems {
+  let out: Record<string, unknown> | null = null;
+  for (const { p, pObj } of formattedParagraphs(c)) {
+    const r = paraItemsOf(c, pObj, p) as Record<string, unknown>;
+    if (!out) out = { ...r };
+    else for (const k of EDIT_PARA_ITEMS) if (!EqualItemValue(out[k], r[k])) out[k] = undefined;
+  }
+  return (out ?? {}) as EditParaItems;
+}
+
+/** The adjustment of the selection's first paragraph (or the marked objects' first). */
+export function paraAdjust(c: Controller): SvxAdjust | undefined {
+  const f = formattedParagraphs(c)[0];
+  return f && (paraItemsOf(c, f.pObj, f.p).EE_PARA_JUST ?? SvxAdjust.Left);
+}
+
+type CharToggle = 'EE_CHAR_WEIGHT' | 'EE_CHAR_ITALIC' | 'EE_CHAR_UNDERLINE' | 'EE_CHAR_STRIKEOUT' | 'EE_CHAR_OVERLINE' | 'EE_CHAR_SHADOW' | 'EE_CHAR_OUTLINE';
+/** Bold, Italic, Underline, Strikeout and so on: on where the selection does not have it throughout (TextObjectBar's toggles). */
+export function toggleChar(c: Controller, k: CharToggle): void {
+  applyCharItems(c, { [k]: charAttribs(c)[k] !== true });
+}
+/** The underline styles of the Underline button's list (SID_ULINE_VAL_SINGLE …): a style on, or off where it is on. */
+export function toggleUnderline(c: Controller, eNew: EditLineStyle): void {
+  applyCharItems(c, { EE_CHAR_UNDERLINE: charAttribs(c).EE_CHAR_UNDERLINE === eNew ? false : eNew });
+}
+
+/** Format > Text > UPPERCASE and so on (OutlinerView::TransliterateText): the selection, the word at the caret or the marked objects' text. */
+export function changeCase(c: Controller, eMode: TransliterationFlags): void {
+  if (c.textEdit) c.textEdit.edit.transliterate(eMode);
+  else changeMarkedTexts(c, (l, o) => { const e = new SlideTextEdit(l, o.GetOutlinerParaObject()!.GetOutlinerMode() === OutlinerMode.OutlineObject); e.selectAll(); e.transliterate(eMode); return e.paras; });
+  c.notify();
+}
+
+/** Superscript and subscript (SvxEscapementItem::GetEscapement). */
+export const escapementOf = (r: Readonly<EditCharItems>): 'super' | 'sub' | 'off' => ((r.EE_CHAR_ESCAPEMENT ?? 0) > 0 ? 'super' : (r.EE_CHAR_ESCAPEMENT ?? 0) < 0 ? 'sub' : 'off');
+/** SID_SET_SUPER_SCRIPT and SID_SET_SUB_SCRIPT (SvxEscapementItem::SetEscapement) */
+export function toggleEscapement(c: Controller, e: 'super' | 'sub'): void {
+  const bOff = escapementOf(charAttribs(c)) === e;
+  applyCharItems(c, bOff ? { EE_CHAR_ESCAPEMENT: 0, EE_CHAR_ESCAPEMENT_PROP: 100 }
+    : { EE_CHAR_ESCAPEMENT: e === 'super' ? DFLT_ESC_AUTO_SUPER : DFLT_ESC_AUTO_SUB, EE_CHAR_ESCAPEMENT_PROP: DFLT_ESC_PROP });
+}
+
+/** Increase and Decrease Indent (SID_INC_INDENT): without a selection all paragraphs of the edited text. */
+export function changeIndent(c: Controller, bInc: boolean): void {
+  changeEach(c, (p, pObj) => SetIndent(p, paraItemsOf(c, pObj, p), bInc));
+}
+/** Increase and Decrease Paragraph Spacing (SID_PARASPACE_INCREASE) */
+export function changeParaSpace(c: Controller, bInc: boolean): void {
+  changeEach(c, (p, pObj) => SetParaSpace(p, paraItemsOf(c, pObj, p), bInc));
+}
+function changeEach(c: Controller, fn: (p: OutlinerParagraph, pObj: SdrObject) => OutlinerParagraph): void {
+  const e = c.textEdit?.edit, pObj = c.editedObject();
+  if (e && pObj) {
+    const bAll = !e.hasSelection();
+    e.changeParagraphs((l, a, b) => l.map((p, i) => (bAll || (i >= a && i <= b) ? fn(p, pObj) : p)));
+  } else changeMarked(c, (p, _i, o) => fn(p, o));
+  c.notify();
+}
+
+// --- bullets and numbering (FuBulletAndPosition::SetCurrentBulletsNumbering, View::ChangeMarkedObjectsBulletsNumbering) ---
+
+const ruleOf = (c: Controller, pObj: SdrObject): StyleNumRule => { const p = c.slide(); return styleNumRule(c.doc, p, p.GetPresObjKind(pObj), pObj.GetMergedItemSet()); };
+
+/** Whether the selection's paragraphs all have bullets (0) or numbers (1), or not (2). */
+export function bulletsNumberingStatus(c: Controller): 0 | 1 | 2 {
+  const e = c.textEdit?.edit, pObj = c.editedObject();
+  if (e && pObj) { const [a, b] = e.selection(); return GetBulletsNumberingStatus(e.paras, a.nPara, b.nPara, ruleOf(c, pObj)); }
+  const st = markedTextObjects(c).map((o) => { const l = o.GetOutlinerParaObject()!.GetParagraphs(); return GetBulletsNumberingStatus(l, 0, l.length - 1, ruleOf(c, o)); });
+  return st.length && st.every((x) => x === st[0]) ? st[0]! : 2;
+}
+
+/** The rule in use at the selection's first paragraph, and its level (-1: no list there). */
+export function currentNumRule(c: Controller): { aRule: SvxNumRule; nDepth: number; bHas: boolean } | null {
+  const f = formattedParagraphs(c)[0];
+  if (!f) return null;
+  const own = f.p.maParaAttribs?.EE_PARA_NUMBULLET;
+  return { aRule: own ?? ruleOf(c, f.pObj)(f.p) ?? [], nDepth: f.p.nDepth, bHas: f.p.nDepth >= 0 && f.p.bBulletState !== false };
+}
+
+/** Unordered List and Ordered List: bullets (or numbers) on, or off where all paragraphs have them. */
+export function toggleBullets(c: Controller, bHandleBullets: boolean): void {
+  const cur = currentNumRule(c);
+  if (!cur) return;
+  const aRule = bHandleBullets ? GetBulletToggleRule(cur.aRule) : GetNumberingToggleRule(cur.aRule);
+  const e = c.textEdit?.edit, pObj = c.editedObject();
+  if (e && pObj) {
+    const fn = ruleOf(c, pObj);
+    e.changeParagraphs((l, a, b) => (ShouldToggleOn(l, a, b, bHandleBullets, fn) ? ApplyBulletsNumbering(l, a, b, bHandleBullets, aRule, true, fn)
+      : SwitchOffBulletsNumbering(l, a, b, e.bOutline ? OutlinerMode.OutlineObject : OutlinerMode.TextObject)));
+  } else {
+    const bOn = bulletsNumberingStatus(c) !== (bHandleBullets ? 0 : 1);
+    changeMarkedTexts(c, (l, o) => (bOn ? ApplyBulletsNumbering(l, 0, l.length - 1, bHandleBullets, aRule, true, ruleOf(c, o))
+      : SwitchOffBulletsNumbering(l, 0, l.length - 1, o.GetOutlinerParaObject()!.GetOutlinerMode())));
+  }
+  c.notify();
+}
+
+/** The Bullets and Numbering dialog's rule on the selection (EnsureNumberingIsOn, then SetAttributes); null removes the list. */
+export function applyNumRule(c: Controller, aRule: SvxNumRule | null): void {
+  const f = (l: readonly OutlinerParagraph[], a: number, b: number, eMode: OutlinerMode): OutlinerParagraph[] => (aRule ? ApplyBulletsNumbering(l, a, b, false, null, false, () => null)
+    .map((p, i) => (i < a || i > b ? p : CleanParagraph({ ...p, maParaAttribs: { ...p.maParaAttribs, EE_PARA_NUMBULLET: aRule } }))) : SwitchOffBulletsNumbering(l, a, b, eMode));
+  if (c.textEdit) { const e = c.textEdit.edit; e.changeParagraphs((l, a, b) => f(l, a, b, e.bOutline ? OutlinerMode.OutlineObject : OutlinerMode.TextObject)); }
+  else changeMarkedTexts(c, (l, o) => f(l, 0, l.length - 1, o.GetOutlinerParaObject()!.GetOutlinerMode()));
+  c.notify();
 }
 
 /** Grow and Shrink (FuText::ChangeFontSize): each run's height one standard size up or down. */

@@ -11,7 +11,13 @@ import { shapeAttributeCommands } from '@shell/drawcommands.ts';
 import { GetCustomShapeContent } from '@lo/svx/source/customshapes/EnhancedCustomShapeGeometry.ts';
 import { copyCommand, insertImageFromDisk, originalSize, pasteCommand } from './drawing.ts';
 import { hasBackgroundImage, saveBackground, selectBackground, toggleMasterBackground } from './background.ts';
-import { applyCharItems, applyParaItems, canFormatText, changeFontSize, charAttribs, clearDirectFormatting, paraAdjust, toggleChar } from './textformat.ts';
+import {
+  applyCharItems, applyParaItems, bulletsNumberingStatus, canFormatText, changeCase, changeFontSize, changeIndent, changeParaSpace, charAttribs, clearDirectFormatting,
+  escapementOf, paraAdjust, paraAttribs, toggleBullets, toggleChar, toggleEscapement, toggleUnderline,
+} from './textformat.ts';
+import { HYPERLINK_COMMANDS } from './hyperlinks.ts';
+import { TransliterationFlags } from '@lo/i18npool/source/transliteration/transliteration_body.ts';
+import type { EditLineStyle } from '@lo/editeng/source/editeng/ContentNode.ts';
 import { SvxAdjust } from '@lo/svx/source/svdraw/svdobj.ts';
 import { fromColorInt, lastColor, rememberColor } from '@shell/colors.ts';
 import upstreamUi from './generated/upstream-ui.json';
@@ -21,7 +27,13 @@ export type Command = ShellCommand<Controller>;
 const notShowing = (c: Controller) => !c.slideShow;
 const hasUndo = (c: Controller) => !!c.textEdit || c.sh.GetUndoManager().GetUndoActionCount() > 0;
 const hasRedo = (c: Controller) => (c.textEdit ? c.textEdit.edit.canRedo() : c.sh.GetUndoManager().GetRedoActionCount() > 0);
-const editingOutline = (c: Controller) => { const o = c.editedObject(); return !!o && c.slide().GetPresObjKind(o) === PresObjKind.Outline; };
+/** A list is edited: an outline, or paragraphs with bullets or numbers in another text. */
+const editingOutline = (c: Controller) => {
+  const o = c.editedObject(), e = c.textEdit?.edit;
+  if (!o || !e) return false;
+  const [a, b] = e.selection();
+  return c.slide().GetPresObjKind(o) === PresObjKind.Outline || e.paras.slice(a.nPara, b.nPara + 1).some((p) => p.nDepth >= 0);
+};
 
 /** Set by the slide view: changes the outline level of the edited paragraphs (+1 demotes). */
 /** Promote or demote the paragraphs of the edited outline's selection. */
@@ -72,6 +84,33 @@ const adjust = (e: SvxAdjust): Command => ({
   checked: (c) => canFormatText(c) && paraAdjust(c) === e,
   enabled: canFormatText,
 });
+
+/** An underline style (SID_ULINE_VAL_SINGLE …). */
+const underline = (e: EditLineStyle): Command => ({
+  exec: (c) => toggleUnderline(c, e),
+  checked: (c) => canFormatText(c) && charAttribs(c).EE_CHAR_UNDERLINE === e,
+  enabled: canFormatText,
+});
+const escapement = (e: 'super' | 'sub'): Command => ({
+  exec: (c) => toggleEscapement(c, e),
+  checked: (c) => canFormatText(c) && escapementOf(charAttribs(c)) === e,
+  enabled: canFormatText,
+});
+const transliterate = (e: TransliterationFlags): Command => ({ exec: (c) => changeCase(c, e), enabled: canFormatText });
+/** A proportional line spacing (SID_ATTR_PARA_LINESPACE_10 …). */
+const lineSpace = (nPercent: number): Command => ({
+  exec: (c) => applyParaItems(c, { EE_PARA_SBL: { rule: 'proportional', value: nPercent } }),
+  checked: (c) => { const l = canFormatText(c) ? paraAttribs(c).EE_PARA_SBL : undefined; return l?.rule === 'proportional' && l.value === nPercent; },
+  enabled: canFormatText,
+});
+const bullets = (bHandleBullets: boolean): Command => ({
+  exec: (c) => toggleBullets(c, bHandleBullets),
+  checked: (c) => canFormatText(c) && bulletsNumberingStatus(c) === (bHandleBullets ? 0 : 1),
+  enabled: canFormatText,
+});
+const textDialog = (d: 'character' | 'paragraph' | 'numbullet'): Command => ({ exec: (c) => c.setDialog(d), enabled: canFormatText });
+/** The line spacings of the Line Spacing button's list, in percent. */
+export const LINE_SPACINGS = [100, 115, 150, 200] as const;
 
 const PRESENTATION_COMMANDS: CommandTable<Controller> = {
   // File
@@ -164,6 +203,28 @@ const PRESENTATION_COMMANDS: CommandTable<Controller> = {
   '.uno:Italic': charToggle('EE_CHAR_ITALIC'),
   '.uno:Underline': charToggle('EE_CHAR_UNDERLINE'),
   '.uno:Strikeout': charToggle('EE_CHAR_STRIKEOUT'),
+  '.uno:UnderlineSingle': underline(true),
+  '.uno:UnderlineDouble': underline('double'),
+  '.uno:UnderlineDotted': underline('dotted'),
+  '.uno:Overline': charToggle('EE_CHAR_OVERLINE'),
+  '.uno:Shadowed': charToggle('EE_CHAR_SHADOW'),
+  '.uno:OutlineFont': charToggle('EE_CHAR_OUTLINE'),
+  '.uno:SuperScript': escapement('super'),
+  '.uno:SubScript': escapement('sub'),
+  '.uno:SmallCaps': {
+    exec: (c) => applyCharItems(c, { EE_CHAR_CASEMAP: charAttribs(c).EE_CHAR_CASEMAP === 'smallcaps' ? 'none' : 'smallcaps' }),
+    checked: (c) => canFormatText(c) && charAttribs(c).EE_CHAR_CASEMAP === 'smallcaps',
+    enabled: canFormatText,
+  },
+  '.uno:ChangeCaseToUpper': transliterate(TransliterationFlags.LOWERCASE_UPPERCASE),
+  '.uno:ChangeCaseToLower': transliterate(TransliterationFlags.UPPERCASE_LOWERCASE),
+  '.uno:ChangeCaseToSentenceCase': transliterate(TransliterationFlags.SENTENCE_CASE),
+  '.uno:ChangeCaseToTitleCase': transliterate(TransliterationFlags.TITLE_CASE),
+  '.uno:ChangeCaseToToggleCase': transliterate(TransliterationFlags.TOGGLE_CASE),
+  '.uno:ChangeCaseToHalfWidth': transliterate(TransliterationFlags.FULLWIDTH_HALFWIDTH),
+  '.uno:ChangeCaseToFullWidth': transliterate(TransliterationFlags.HALFWIDTH_FULLWIDTH),
+  '.uno:ChangeCaseToHiragana': transliterate(TransliterationFlags.KATAKANA_HIRAGANA),
+  '.uno:ChangeCaseToKatakana': transliterate(TransliterationFlags.HIRAGANA_KATAKANA),
   '.uno:Grow': { exec: (c) => changeFontSize(c, true), enabled: canFormatText },
   '.uno:Shrink': { exec: (c) => changeFontSize(c, false), enabled: canFormatText },
   // the font colour (its control's colours; without one the colour chosen last)
@@ -176,6 +237,34 @@ const PRESENTATION_COMMANDS: CommandTable<Controller> = {
     },
     enabled: canFormatText,
   },
+  '.uno:CharBackColor': {
+    exec: (c, a) => {
+      const v = a?.CharBackColor;
+      const color = v === undefined ? lastColor('highlight') : v < 0 ? null : fromColorInt(v);
+      if (color) rememberColor('highlight', color);
+      applyCharItems(c, { EE_CHAR_BKGCOLOR: color });
+    },
+    enabled: canFormatText,
+  },
+  '.uno:FontDialog': textDialog('character'),
+  '.uno:ParagraphDialog': textDialog('paragraph'),
+  '.uno:OutlineBullet': textDialog('numbullet'),
+  '.uno:DefaultBullet': bullets(true),
+  '.uno:DefaultNumbering': bullets(false),
+  '.uno:SpacePara1': lineSpace(100),
+  '.uno:SpacePara115': lineSpace(115),
+  '.uno:SpacePara15': lineSpace(150),
+  '.uno:SpacePara2': lineSpace(200),
+  '.uno:LineSpacing': { exec: (c, a) => applyParaItems(c, { EE_PARA_SBL: { rule: 'proportional', value: a?.LineSpacing ?? 100 } }), enabled: canFormatText },
+  '.uno:ParaspaceIncrease': { exec: (c) => changeParaSpace(c, true), enabled: canFormatText },
+  '.uno:ParaspaceDecrease': { exec: (c) => changeParaSpace(c, false), enabled: canFormatText },
+  '.uno:IncrementIndent': { exec: (c) => changeIndent(c, true), enabled: canFormatText },
+  '.uno:DecrementIndent': { exec: (c) => changeIndent(c, false), enabled: canFormatText },
+  // Insert > Hyperlink and the context menu's hyperlink commands
+  ...HYPERLINK_COMMANDS,
+  // Edit > Find and Find and Replace: the bar for both
+  '.uno:SearchDialog': { exec: (c) => c.setDialog('find'), enabled: notShowing },
+  'vnd.sun.star.findbar:FocusToFindbar': { exec: (c) => c.setDialog('find'), enabled: notShowing },
   '.uno:SetDefault': { exec: clearDirectFormatting, enabled: canFormatText },
   '.uno:LeftPara': adjust(SvxAdjust.Left),
   '.uno:CenterPara': adjust(SvxAdjust.Center),

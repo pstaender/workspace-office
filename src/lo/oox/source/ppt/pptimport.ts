@@ -25,29 +25,33 @@
 // (only one master page). Not imported, and reported through `lost`:
 // tables, charts, diagrams, OLE and media objects, groups, the
 // masters' and layouts' own objects and other masters, pattern backgrounds, transition sounds, sounds and media in animations,
-// comments, custom shows, macros, hyperlinks, fields (their text is kept), the character formatting
-// the edit engine's items do not keep (superscript, highlighting, gradient fills) and the line
-// spacing the presentation styles do not give. A run's font, size, weight, posture, underline,
-// strikeout and colour where they differ from its level's, and a paragraph's own alignment, are
-// kept as the paragraph's attributes (the title's and subtitle's font size, alignment and anchor on
-// the object).
+// comments, custom shows, macros, links on objects, graphic bullets, fields (their text is kept) and
+// the text's gradient fills. The character and paragraph properties (textcharacterproperties.ts,
+// textparagraphproperties.ts) where they differ from the presentation style's are kept as the
+// paragraph's attributes, its bullet or number as its numbering rule, a run's link as a URL field
+// (the title's and subtitle's font size, alignment and anchor on the object).
 import { BrokenPackageError, readZip } from '../../../package/source/zipapi/zip.ts';
 import { childElements, type XmlElement } from '../../../xmloff/source/core/xmlparse.ts';
 import { ReadAppProperties, ReadCoreProperties, ReadCustomProperties } from '../docprop/docprophandler.ts';
 import { GetColor, ReadThemeColors, type ThemeColors } from '../drawingml/color.ts';
 import { localName, OoxPackage } from '../core/relations.ts';
-import { RecodeBullet } from '../../../unotools/source/misc/fontcvt.ts';
+import { ApplyTextParagraphProperties, HasBullet, ReadTextParagraphProperties, ToNumberFormat, ToParaItems, type TextParagraphProperties } from '../drawingml/textparagraphproperties.ts';
+import { KeepsTextColor, ReadHyperlink, ReadTextCharacterProperties } from '../drawingml/textcharacterproperties.ts';
+import { CH_LINEBR } from '../../../editeng/source/editeng/impedit3.ts';
+import { EqualItemValue, EDIT_PARA_ITEMS, type EditParaItems } from '../../../editeng/source/outliner/outlobj.ts';
+import { IsItemize, type SvxNumRule } from '../../../editeng/source/items/numitem.ts';
+import { NumberingType } from '../../../i18npool/source/defaultnumberingprovider/defaultnumberingprovider.ts';
 import { SfxDocumentMetaData } from '../../../sfx2/source/doc/SfxDocumentMetaData.ts';
 import { Point, Rectangle, Size } from '../../../tools/source/generic/gen.ts';
 import { SdDrawDocument } from '../../../sd/source/core/drawdoc.ts';
 import type { SdPage } from '../../../sd/source/core/sdpage.ts';
-import { SfxStyleFamily, type SdStyleItems, type SvxNumberFormat } from '../../../sd/source/core/stlpool.ts';
+import { SD_STANDARD_STYLESHEET_NAME, SdStyleSheetPool, SfxStyleFamily, type SdStyleItems, type SvxNumberFormat } from '../../../sd/source/core/stlpool.ts';
 import { DrawDocShell } from '../../../sd/source/ui/docshell/docshell.ts';
 import { PageKind, PresObjKind } from '../../../sd/inc/pres.ts';
 import * as S from '../../../sd/inc/strings.ts';
 import { AutoLayout } from '../../../include/xmloff/autolayout.ts';
 import { CleanParagraph, OutlinerMode, OutlinerParaObject, type OutlinerParagraph } from '../../../editeng/source/outliner/outlobj.ts';
-import { ExpandAttribs, SetAttribs, type CharAttribList, type EditCharItems } from '../../../editeng/source/editeng/ContentNode.ts';
+import { EDIT_CHAR_ITEMS, ExpandAttribs, SetAttribs, type CharAttribList, type EditCharItems } from '../../../editeng/source/editeng/ContentNode.ts';
 import { FillStyle, SdrObject, SdrObjKind, SdrTextVertAdjust, SvxAdjust, type SdrPageFillItems, type SdrTextItems } from '../../../svx/source/svdraw/svdobj.ts';
 import { findDeep, ImportShape as ImportDrawingMLShape, type ShapeImportContext } from '../drawingml/shape.ts';
 import { ImportGradFill } from '../drawingml/fillproperties.ts';
@@ -202,39 +206,28 @@ const resolveTypeface = (s: string | undefined, fonts: ThemeFonts): string | und
 const ADJUST: Record<string, SvxAdjust> = { l: SvxAdjust.Left, ctr: SvxAdjust.Center, r: SvxAdjust.Right, just: SvxAdjust.Block, dist: SvxAdjust.Block };
 const ANCHOR: Record<string, SdrTextVertAdjust> = { t: SdrTextVertAdjust.SDRTEXTVERTADJUST_TOP, ctr: SdrTextVertAdjust.SDRTEXTVERTADJUST_CENTER, b: SdrTextVertAdjust.SDRTEXTVERTADJUST_BOTTOM };
 
-/** A level of a list style (a:lvlNpPr, or a paragraph's a:pPr): what the presentation styles keep. */
-interface LevelProps { sz?: number; font?: string; algn?: SvxAdjust; bold?: boolean; italic?: boolean; color?: string; spcBef?: number; marL?: number; indent?: number; bullet?: string | null; buSzPct?: number }
+/** A level of a list style (a:lvlNpPr), or a paragraph's a:pPr: its alignment, its paragraph and its character properties. */
+interface LevelProps { algn?: SvxAdjust; para?: TextParagraphProperties; chars?: EditCharItems }
 
-/** TextParagraphPropertiesContext, as far as kept: a level's (or a paragraph's) properties. */
+/** TextParagraphPropertiesContext: a level's (or a paragraph's) properties. */
 function readLevel(p: XmlElement | undefined, fonts: ThemeFonts, theme: ThemeColors): LevelProps {
   const out: LevelProps = {};
   if (!p) return out;
+  const fnTypeface = (s: string | undefined) => resolveTypeface(s, fonts);
   const algn = attr(p, 'algn');
   if (algn && ADJUST[algn] !== undefined) out.algn = ADJUST[algn];
-  const marL = num(p, 'marL'), indent = num(p, 'indent');
-  if (marL !== undefined) out.marL = convertEmuToHmm(marL);
-  if (indent !== undefined) out.indent = convertEmuToHmm(indent);
-  const pts = num(path(p, 'spcBef', 'spcPts'), 'val');
-  if (pts !== undefined) out.spcBef = convertPointToMm100(pts);
-  if (kid(p, 'buNone')) out.bullet = null;
-  const buChar = attr(kid(p, 'buChar'), 'char');
-  if (buChar !== undefined) out.bullet = RecodeBullet(buChar);
-  else if (kid(p, 'buAutoNum')) out.bullet = '•';
-  const pct = num(kid(p, 'buSzPct'), 'val');
-  if (pct !== undefined) out.buSzPct = Math.round(pct / 1000);
-  const r = kid(p, 'defRPr');
-  if (r) {
-    const sz = num(r, 'sz');
-    if (sz !== undefined) out.sz = convertPointToMm100(sz);
-    const font = resolveTypeface(attr(kid(r, 'latin'), 'typeface'), fonts);
-    if (font) out.font = font;
-    if (attr(r, 'b') !== undefined) out.bold = attr(r, 'b') === '1' || attr(r, 'b') === 'true';
-    if (attr(r, 'i') !== undefined) out.italic = attr(r, 'i') === '1' || attr(r, 'i') === 'true';
-    const color = GetColor(kid(r, 'solidFill'), theme);
-    if (color) out.color = color;
-  }
+  out.para = ReadTextParagraphProperties(p, theme, fnTypeface);
+  out.chars = ReadTextCharacterProperties(kid(p, 'defRPr'), theme, fnTypeface);
   return out;
 }
+
+/** TextParagraphProperties::apply: a level's properties under another's. */
+const mergeLevel = (a: LevelProps | undefined, b: LevelProps | undefined): LevelProps => {
+  const algn = b?.algn ?? a?.algn;
+  return { ...(algn !== undefined ? { algn } : {}), para: ApplyTextParagraphProperties(a?.para, b?.para), chars: { ...a?.chars, ...b?.chars } };
+};
+/** The font size of a level's text without its own (TextRun::insertAt's default, 18 pt). */
+const levelSize = (l: LevelProps): number => l.chars?.EE_CHAR_FONTHEIGHT ?? 635;
 
 /** TextListStyle::apply: a list style's levels (a:lstStyle, p:titleStyle, p:bodyStyle …), the later ones winning. */
 function readListStyle(e: XmlElement | undefined, fonts: ThemeFonts, theme: ThemeColors): LevelProps[] {
@@ -243,20 +236,17 @@ function readListStyle(e: XmlElement | undefined, fonts: ThemeFonts, theme: Them
   return out;
 }
 const mergeLevels = (...lists: (LevelProps[] | undefined)[]): LevelProps[] =>
-  Array.from({ length: 9 }, (_, i) => Object.assign({}, ...lists.map((l) => l?.[i] ?? {})) as LevelProps);
+  Array.from({ length: 9 }, (_, i) => lists.reduce<LevelProps>((a, l) => mergeLevel(a, l?.[i]), {}));
 
 /** The presentation style items of a level. */
 function styleItems(l: LevelProps): SdStyleItems {
-  const s: SdStyleItems = {};
-  if (l.font) s.EE_CHAR_FONTINFO = l.font;
-  if (l.sz !== undefined) s.EE_CHAR_FONTHEIGHT = l.sz;
-  if (l.bold !== undefined) s.EE_CHAR_WEIGHT = l.bold;
-  if (l.italic !== undefined) s.EE_CHAR_ITALIC = l.italic;
-  if (l.color) s.EE_CHAR_COLOR = l.color;
-  if (l.algn !== undefined) s.EE_PARA_JUST = l.algn;
-  if (l.spcBef !== undefined) s.EE_PARA_ULSPACE_UPPER = l.spcBef;
-  return s;
+  return { ...l.chars, ...(l.para ? ToParaItems(l.para, levelSize(l), l.algn) : {}) };
 }
+/** What the items a level does not give are, so that an outline level does not take them from the level above. */
+const LEVEL_DEFAULTS: SdStyleItems = {
+  EE_PARA_ULSPACE_LOWER: 0, EE_PARA_LRSPACE_RIGHT: 0, EE_PARA_LRSPACE_LEFT: 0, EE_PARA_LRSPACE_FIRST: 0, EE_PARA_SBL: { rule: 'proportional', value: 100 }, EE_PARA_TABS: [],
+  EE_CHAR_UNDERLINE: false, EE_CHAR_STRIKEOUT: false, EE_CHAR_BKGCOLOR: null, EE_CHAR_OUTLINE: false, EE_CHAR_CASEMAP: 'none', EE_CHAR_ESCAPEMENT: 0, EE_CHAR_ESCAPEMENT_PROP: 100, EE_CHAR_KERNING: 0,
+};
 
 /** SlideMasterTextStylesContext and setTextMasterStyles: the master's text styles as the layout's presentation styles. */
 function applyMasterStyles(rDoc: SdDrawDocument, master: XmlElement, fonts: ThemeFonts, theme: ThemeColors): void {
@@ -284,6 +274,7 @@ function applyMasterStyles(rDoc: SdDrawDocument, master: XmlElement, fonts: Them
   // the outline's levels, and their bullets on the first level's style (the SvxNumBulletItem)
   const bodyPr = path(bodyPh?.sp, 'txBody', 'bodyPr');
   const aBullets: SvxNumberFormat[] = [];
+  let aGiven: SdStyleItems = {};
   const prev = pPool.GetResolvedItems(pPool.Find(`${sPrefix}${S.STR_LAYOUT_OUTLINE} 1`, SfxStyleFamily.Page)).EE_PARA_NUMBULLET ?? [];
   body.forEach((l, i) => {
     const items = styleItems(l);
@@ -292,14 +283,10 @@ function applyMasterStyles(rDoc: SdDrawDocument, master: XmlElement, fonts: Them
       if (anchor && ANCHOR[anchor] !== undefined) items.SDRATTR_TEXT_VERTADJUST = ANCHOR[anchor];
       if (kid(bodyPr, 'normAutofit')) items.SDRATTR_TEXT_FITTOSIZE_AUTOFIT = true;
     }
+    for (const k of Object.keys(LEVEL_DEFAULTS) as (keyof SdStyleItems)[]) if (items[k] === undefined && aGiven[k] !== undefined) (items as Record<string, unknown>)[k] = LEVEL_DEFAULTS[k];
+    aGiven = { ...aGiven, ...items };
     put(`${S.STR_LAYOUT_OUTLINE} ${i + 1}`, items);
-    const d = prev[i];
-    aBullets.push({
-      cBullet: l.bullet === null ? '' : l.bullet ?? d?.cBullet ?? '•',
-      nBulletRelSize: l.buSzPct ?? 100,
-      nAbsLSpace: l.marL ?? d?.nAbsLSpace ?? 0,
-      nFirstLineOffset: l.indent ?? d?.nFirstLineOffset ?? 0,
-    });
+    aBullets.push(ToNumberFormat(l.para ?? { maBulletList: {} }, levelSize(l), prev[i]));
   });
   put(`${S.STR_LAYOUT_OUTLINE} 1`, { EE_PARA_NUMBULLET: aBullets });
   put(S.STR_LAYOUT_NOTES, styleItems(notes[0]!));
@@ -307,67 +294,137 @@ function applyMasterStyles(rDoc: SdDrawDocument, master: XmlElement, fonts: Them
 
 // --- text bodies ---
 
-/**
- * TextCharacterPropertiesContext, as far as kept: a run's character properties (a:rPr) as the
- * edit engine's items, those the presentation styles (the run's level) give left out.
- */
-function runItems(r: XmlElement | undefined, level: LevelProps, fonts: ThemeFonts, theme: ThemeColors): EditCharItems {
-  const out: EditCharItems = {};
-  if (!r) return out;
-  const on = (n: string) => { const v = attr(r, n); return v === '1' || v === 'true'; };
-  if (attr(r, 'b') !== undefined && on('b') !== !!level.bold) out.EE_CHAR_WEIGHT = on('b');
-  if (attr(r, 'i') !== undefined && on('i') !== !!level.italic) out.EE_CHAR_ITALIC = on('i');
-  if ((attr(r, 'u') ?? 'none') !== 'none') out.EE_CHAR_UNDERLINE = true;
-  if ((attr(r, 'strike') ?? 'noStrike') !== 'noStrike') out.EE_CHAR_STRIKEOUT = true;
-  const sz = num(r, 'sz');
-  if (sz !== undefined && (level.sz === undefined || Math.abs(convertPointToMm100(sz) - level.sz) > 2)) out.EE_CHAR_FONTHEIGHT = convertPointToMm100(sz);
-  const font = resolveTypeface(attr(kid(r, 'latin'), 'typeface'), fonts);
-  if (font && font !== level.font) out.EE_CHAR_FONTINFO = font;
-  const color = GetColor(kid(r, 'solidFill'), theme);
-  if (color && color.toLowerCase() !== (level.color ?? '#000000').toLowerCase()) out.EE_CHAR_COLOR = color.toLowerCase();
-  return out;
-}
-
 /** What a run's formatting has that neither the presentation styles nor the edit engine's items keep. */
-function runFormattingLost(r: XmlElement | undefined): boolean {
-  if (!r) return false;
-  return !!num(r, 'baseline') || !!kid(r, 'highlight') || !!kid(r, 'gradFill');
+const runFormattingLost = (r: XmlElement | undefined): boolean => !!kid(r, 'gradFill');
+
+/** What a text body's text is put on: its styles and what the object keeps itself. */
+interface TextTarget {
+  /** an outline object, whose paragraphs keep their level without a bullet too */
+  bOutline: boolean;
+  /** the style items of a level, with the object's own */
+  fnStyle: (nDepth: number) => SdStyleItems;
+  /** the numbering rule a paragraph without its own takes */
+  aRule: SvxNumRule;
+  rels: ShapeImportContext['rels'];
+  fnSlide: (sPart: string) => number;
+  pDoc: SdDrawDocument;
+}
+
+/** The presentation style of a placeholder's text by level (SdPage::GetStyleSheetForPresObj), or the default drawing style. */
+function presentationStyle(pDoc: SdDrawDocument, rPage: SdPage, eKind: PresObjKind, nDepth: number): SdStyleItems {
+  const pPool = pDoc.GetStyleSheetPool();
+  const sLayout = rPage.GetLayoutName();
+  const sPrefix = sLayout.slice(0, sLayout.indexOf(S.SD_LT_SEPARATOR) + S.SD_LT_SEPARATOR.length);
+  const sName = eKind === PresObjKind.Title ? S.STR_LAYOUT_TITLE : eKind === PresObjKind.Text ? S.STR_LAYOUT_SUBTITLE
+    : eKind === PresObjKind.Outline ? `${S.STR_LAYOUT_OUTLINE} ${nDepth + 1}` : eKind === PresObjKind.Notes ? S.STR_LAYOUT_NOTES : null;
+  return pPool.GetResolvedItems((sName ? pPool.Find(sPrefix + sName, SfxStyleFamily.Page) : null) ?? pPool.Find(SD_STANDARD_STYLESHEET_NAME, SfxStyleFamily.Frame));
+}
+
+/** The items of a set that differ from a style's (an item the style does not give is its default). */
+function differingItems(r: EditCharItems, st: SdStyleItems): EditCharItems {
+  const out: Record<string, unknown> = {};
+  for (const k of EDIT_CHAR_ITEMS) {
+    const v = r[k];
+    if (v === undefined) continue;
+    const d = k === 'EE_CHAR_COLOR' ? st.EE_CHAR_COLOR ?? '#000000' : st[k] ?? (LEVEL_DEFAULTS as EditCharItems)[k] ?? (k === 'EE_CHAR_WEIGHT' || k === 'EE_CHAR_ITALIC' ? false : undefined);
+    if (k === 'EE_CHAR_FONTHEIGHT' ? d !== undefined && Math.abs((v as number) - (d as number)) <= 2 : typeof v === 'string' && typeof d === 'string' ? v.toLowerCase() === d.toLowerCase() : v === d) continue;
+    out[k] = v;
+  }
+  // an escapement keeps its size with it
+  if (out.EE_CHAR_ESCAPEMENT !== undefined && r.EE_CHAR_ESCAPEMENT_PROP !== undefined) out.EE_CHAR_ESCAPEMENT_PROP = r.EE_CHAR_ESCAPEMENT_PROP;
+  return out as EditCharItems;
 }
 
 /**
- * TextBody and TextParagraph: a text body's paragraphs, each a:br starting a new paragraph of the
- * same level (as the ODF import does with line breaks); in an outline, the level and whether
- * the paragraph has its bullet.
+ * TextBody and TextParagraph::insertAt: a text body's paragraphs with their runs, a:br being a
+ * line break, a run's a:hlinkClick a URL field in the theme's hyperlink colour. A paragraph's
+ * properties are its level's with its own; those its style does not give become its attributes.
  */
-function readParagraphs(txBody: XmlElement | undefined, bOutline: boolean, levels: LevelProps[], fonts: ThemeFonts, theme: ThemeColors, lost: Set<string>): OutlinerParagraph[] {
+function readParagraphs(txBody: XmlElement | undefined, rTarget: TextTarget, levels: LevelProps[], fonts: ThemeFonts, theme: ThemeColors, lost: Set<string>): OutlinerParagraph[] {
   const out: OutlinerParagraph[] = [];
+  const fnTypeface = (s: string | undefined) => resolveTypeface(s, fonts);
+  // whether a numbered list goes on at a level (the list numbering mask), and whether the level had numbers before
+  const aGoesOn: boolean[] = [], aNumbered: boolean[] = [];
   for (const p of kids(txBody, 'p')) {
     const pPr = kid(p, 'pPr');
     const nLvl = Math.min(8, Math.max(0, num(pPr, 'lvl') ?? 0));
-    const level = levels[nLvl] ?? {};
     const own = readLevel(pPr, fonts, theme);
-    const bBullet = own.bullet !== undefined ? own.bullet !== null : level.bullet !== null;
-    // the paragraph's own adjustment where its level's differs
-    const maParaAttribs = own.algn !== undefined && own.algn !== (level.algn ?? SvxAdjust.Left) ? { EE_PARA_JUST: own.algn } : undefined;
+    const level = mergeLevel(levels[nLvl], own);
+    const st = rTarget.fnStyle(nLvl);
+
+    // the runs (TextRun::insertAt)
     let runs: CharAttribList = [];
-    const push = (aText: string) => {
-      out.push(CleanParagraph({ aText, nDepth: bOutline ? nLvl : -1, ...(bOutline && !bBullet ? { bBulletState: false } : {}), maCharAttribs: runs, maParaAttribs }));
-      runs = [];
-    };
     let s = '';
+    let nCharHeight = 0;
     for (const r of kids(p)) {
       const n = localName(r);
-      if (n === 'r' || n === 'fld') {
-        const t = textOf(kid(r, 't'));
-        const rPr = kid(r, 'rPr');
-        if (t) runs = SetAttribs(ExpandAttribs(runs, s.length, s.length, t.length, {}), s.length + t.length, s.length, s.length + t.length, runItems(rPr, level, fonts, theme));
-        s += t;
-        if (n === 'fld') lost.add('Fields');
-        if (runFormattingLost(rPr)) lost.add('Text formatting');
-        if (kid(rPr, 'hlinkClick')) lost.add('Hyperlinks');
-      } else if (n === 'br') { push(s); s = ''; }
+      if (n !== 'r' && n !== 'fld' && n !== 'br') continue;
+      const t = n === 'br' ? CH_LINEBR : textOf(kid(r, 't')).replaceAll('\n', CH_LINEBR);
+      const rPr = kid(r, 'rPr');
+      const items: EditCharItems = { ...level.chars, ...ReadTextCharacterProperties(rPr, theme, fnTypeface) };
+      const hlink = n === 'br' ? undefined : kid(rPr, 'hlinkClick');
+      const sURL = ReadHyperlink(hlink, rTarget.rels, rTarget.fnSlide);
+      nCharHeight = Math.max(nCharHeight, items.EE_CHAR_FONTHEIGHT ?? 635);
+      if (sURL && theme.hlink && !KeepsTextColor(hlink)) items.EE_CHAR_COLOR = theme.hlink.toLowerCase();
+      if (sURL && attr(rPr, 'u') === undefined) items.EE_CHAR_UNDERLINE = true;
+      const aOwn = differingItems(items, st);
+      if (sURL) {
+        aOwn.EE_FEATURE_FIELD = sURL;
+        // without a colour of its own the link would be shown in the default one
+        if (items.EE_CHAR_COLOR) aOwn.EE_CHAR_COLOR = items.EE_CHAR_COLOR;
+      }
+      if (t) runs = SetAttribs(ExpandAttribs(runs, s.length, s.length, t.length, {}), s.length + t.length, s.length, s.length + t.length, aOwn);
+      s += t;
+      if (n === 'fld') lost.add('Fields');
+      if (runFormattingLost(rPr)) lost.add('Text formatting');
     }
-    push(s);
+    const nFontSize = nCharHeight || levelSize(level);
+
+    // the bullet or number (TextParagraphProperties::pushToPropSet)
+    const props = level.para!;
+    // empty paragraphs do not have bullets in ppt
+    const bHasBullet = HasBullet(props) ?? rTarget.bOutline;
+    const bBullet = bHasBullet && !!s;
+    if (bBullet && props.maBulletList.mnNumberingType === NumberingType.BITMAP) lost.add('Graphic bullets');
+    const attribs: Record<string, unknown> = {};
+    const aStyleFmt = rTarget.aRule[nLvl];
+    let nNumberingStartValue: number | undefined;
+    if (bBullet) {
+      const fmt = ToNumberFormat(props, nFontSize, aStyleFmt);
+      if (!EqualItemValue(fmt, aStyleFmt)) attribs.EE_PARA_NUMBULLET = rTarget.aRule.map((f, i) => (i === nLvl ? fmt : f));
+      if (!IsItemize(fmt)) {
+        // a list after something else starts again
+        if (!aGoesOn[nLvl] && aNumbered[nLvl]) nNumberingStartValue = 1; // from the format's start
+        aGoesOn[nLvl] = aNumbered[nLvl] = true;
+      } else aGoesOn[nLvl] = false;
+    } else aGoesOn[nLvl] = false;
+    aGoesOn.length = nLvl + 1;
+    if (bBullet) aNumbered.length = nLvl + 1;
+
+    // the paragraph's items
+    const items: EditParaItems = ToParaItems(bHasBullet && !bBullet ? { ...props, moParaLeftMargin: undefined, moFirstLineIndentation: undefined } : props, nFontSize, level.algn);
+    for (const k of EDIT_PARA_ITEMS) {
+      if (k === 'EE_PARA_NUMBULLET') continue;
+      let v: unknown = items[k];
+      // an outline's level without its bullet keeps the level's indent
+      if (k === 'EE_PARA_LRSPACE_LEFT' && !bBullet && rTarget.bOutline && nLvl > 0 && v !== undefined) v = (v as number) - (aStyleFmt?.nAbsLSpace ?? 0);
+      if (k === 'EE_PARA_LRSPACE_LEFT' && typeof v === 'number' && Math.abs(v - (st.EE_PARA_LRSPACE_LEFT ?? 0)) <= 1) continue;
+      const d = st[k] ?? (k === 'EE_PARA_JUST' ? SvxAdjust.Left : k === 'EE_PARA_ULSPACE_UPPER' ? 0 : LEVEL_DEFAULTS[k]);
+      if (v === undefined) {
+        if (st[k] === undefined || EqualItemValue(st[k], k === 'EE_PARA_JUST' ? SvxAdjust.Left : k === 'EE_PARA_ULSPACE_UPPER' ? 0 : LEVEL_DEFAULTS[k])) continue;
+        // the style's does not apply: the property's default
+        v = k === 'EE_PARA_JUST' ? SvxAdjust.Left : k === 'EE_PARA_ULSPACE_UPPER' ? 0 : LEVEL_DEFAULTS[k];
+      }
+      if (!EqualItemValue(v, d)) attribs[k] = v;
+    }
+    // the paragraph's own adjustment where its level's differs
+    if (own.algn !== undefined && own.algn !== (levels[nLvl]?.algn ?? SvxAdjust.Left)) attribs.EE_PARA_JUST = own.algn;
+    if (props.moDefaultTabSize && s.includes('\t')) rTarget.pDoc.SetDefaultTabulator(props.moDefaultTabSize);
+
+    out.push(CleanParagraph({
+      aText: s, nDepth: rTarget.bOutline || bBullet ? nLvl : -1, ...(rTarget.bOutline && !bBullet ? { bBulletState: false } : {}),
+      ...(nNumberingStartValue !== undefined ? { nNumberingStartValue } : {}), maCharAttribs: runs, maParaAttribs: attribs as EditParaItems,
+    }));
   }
   return out;
 }
@@ -416,6 +473,11 @@ interface SlideContext {
   titleLevels: LevelProps[];
   fonts: ThemeFonts;
   theme: ThemeColors;
+  /** the notes page's relations */
+  notesRels?: ShapeImportContext['rels'];
+  pDoc: SdDrawDocument;
+  /** the number of a slide's part, from 1 (0: none) */
+  fnSlide: (sPart: string) => number;
   /** the shapes of the page by their id (cNvPr), the animations' targets */
   ids?: Map<string, SdrObject>;
 }
@@ -425,6 +487,12 @@ const shapeIdOf = (e: XmlElement): string | undefined => {
   for (const nv of treeChildren(e)) if (localName(nv).startsWith('nv')) { const c = kid(nv, 'cNvPr'); if (c) return attr(c, 'id'); }
   return undefined;
 };
+
+/** Whether a shape is a link or a button (its cNvPr's a:hlinkClick), which it is not here. */
+function isLinked(e: XmlElement): boolean {
+  for (const nv of treeChildren(e)) if (localName(nv).startsWith('nv')) { const h = kid(kid(nv, 'cNvPr'), 'hlinkClick'); return !!h && !/^ppaction:\/\/(media|noaction)/.test(attr(h, 'action') ?? ''); }
+  return false;
+}
 
 /**
  * SlidePersist::createXShapes for a slide or notes page: its placeholders become presentation
@@ -437,10 +505,11 @@ function createShapes(rPage: SdPage, root: XmlElement | undefined, cx: SlideCont
     if (n === 'nvGrpSpPr' || n === 'grpSpPr' || n === 'extLst') continue;
     const ph = n === 'sp' ? placeholderOf(e) : null;
     const eKind = ph ? presObjKindOf(ph.type, bNotes) : null;
+    if (isLinked(e)) lost.add('Hyperlinks on objects');
     if (!ph || eKind === null) {
       // footers, dates and slide numbers belong to the master; the notes page's slide image is its own
       if (ph && (['dt', 'ftr', 'sldNum', 'hdr', 'sldImg'].includes(ph.type))) {
-        if (!bNotes && ph.type !== 'sldImg' && readParagraphs(kid(e, 'txBody'), false, [], cx.fonts, cx.theme, new Set()).some((p) => p.aText)) lost.add('Headers and footers');
+        if (!bNotes && ph.type !== 'sldImg' && findDeep(kid(e, 'txBody'), 't')) lost.add('Headers and footers');
         continue;
       }
       // an empty picture, chart, table or media placeholder of the slide is not content
@@ -471,13 +540,19 @@ function createShapes(rPage: SdPage, root: XmlElement | undefined, cx: SlideCont
 
     // the levels: the master's text styles, then the master's, the layout's and the slide's list styles
     const lst = (sp: XmlElement | undefined) => readListStyle(path(sp, 'txBody', 'lstStyle'), cx.fonts, cx.theme);
-    const base = eKind === PresObjKind.Title ? cx.titleLevels : cx.bodyLevels;
+    const base = eKind === PresObjKind.Title ? cx.titleLevels : eKind === PresObjKind.Notes ? cx.otherLevels : cx.bodyLevels;
     const levels = mergeLevels(base, lst(masterPh?.sp), lst(layoutPh?.sp), lst(e));
-    // the title's and subtitle's size (of the first run) is kept on the object (below): runs of that size lose nothing
+    // the title's and subtitle's size (of the first run) and alignment (of the first paragraph) are
+    // kept on the object (below): runs of that size lose nothing
     const p0 = kid(kid(e, 'txBody'), 'p');
     const sz0 = num(kid(kids(p0).find((r) => localName(r) === 'r'), 'rPr'), 'sz');
-    const nKeptSize = eKind !== PresObjKind.Outline && sz0 !== undefined ? convertPointToMm100(sz0) : undefined;
-    const aParas = readParagraphs(kid(e, 'txBody'), eKind === PresObjKind.Outline, nKeptSize === undefined ? levels : levels.map((l) => ({ ...l, sz: nKeptSize })), cx.fonts, cx.theme, lost);
+    const nKeptSize = eKind !== PresObjKind.Outline ? (sz0 !== undefined ? convertPointToMm100(sz0) : undefined) ?? levels[0]!.chars?.EE_CHAR_FONTHEIGHT : undefined;
+    const nKeptAdjust = eKind !== PresObjKind.Outline ? readLevel(kid(p0, 'pPr'), cx.fonts, cx.theme).algn ?? levels[0]!.algn : undefined;
+    const aKept: SdStyleItems = eKind === PresObjKind.Notes ? {} : { ...(nKeptSize !== undefined ? { EE_CHAR_FONTHEIGHT: nKeptSize } : {}), ...(nKeptAdjust !== undefined ? { EE_PARA_JUST: nKeptAdjust } : {}) };
+    const aParas = readParagraphs(kid(e, 'txBody'), {
+      bOutline: eKind === PresObjKind.Outline, fnStyle: (nDepth) => ({ ...presentationStyle(cx.pDoc, rPage, eKind, nDepth), ...aKept }),
+      aRule: presentationStyle(cx.pDoc, rPage, eKind, 0).EE_PARA_NUMBULLET ?? SdStyleSheetPool.GetStandardNumRule(), rels: bNotes ? cx.notesRels ?? cx.shapes.rels : cx.shapes.rels, fnSlide: cx.fnSlide, pDoc: cx.pDoc,
+    }, levels, cx.fonts, cx.theme, lost);
     if (aParas.every((p) => !p.aText)) {
       // an empty placeholder shows its prompt
       if (!pObj.IsEmptyPresObj()) rPage.RestoreDefaultText(pObj);
@@ -495,12 +570,11 @@ function createShapes(rPage: SdPage, root: XmlElement | undefined, cx: SlideCont
     // TextBodyProperties: DrawingML's text is anchored at the top unless a body says otherwise
     items.SDRATTR_TEXT_VERTADJUST = ANCHOR[anchor ?? 't'] ?? SdrTextVertAdjust.SDRTEXTVERTADJUST_TOP;
     if (eKind !== PresObjKind.Outline) {
-      const own = readLevel(kid(p0, 'pPr'), cx.fonts, cx.theme);
-      const algn = own.algn ?? levels[0]!.algn;
-      if (algn !== undefined) items.EE_PARA_JUST = algn;
-      const nSize = nKeptSize ?? levels[0]!.sz;
-      if (nSize !== undefined) items.EE_CHAR_FONTHEIGHT = nSize;
+      if (nKeptAdjust !== undefined) items.EE_PARA_JUST = nKeptAdjust;
+      if (nKeptSize !== undefined) items.EE_CHAR_FONTHEIGHT = nKeptSize;
     }
+    // PPTShapeContext: the lines of a p:txBody are as high as PowerPoint's
+    items.SDRATTR_TEXT_USEFIXEDCELLHEIGHT = true;
     pObj.SetMergedItemSet(items);
   }
 }
@@ -517,10 +591,16 @@ function createDrawShape(e: XmlElement, cx: SlideContext): SdrObject | null {
   const txBody = kid(e, 'txBody');
   const bodyPr = kid(txBody, 'bodyPr');
   pObj.maText = '';
-  const aParas = readParagraphs(txBody, false, cx.otherLevels, cx.fonts, cx.theme, cx.shapes.lost);
+  // the shape style's font colour (a:fontRef) is over the master's other styles, under the shape's list style
+  const fontRef = GetColor(path(e, 'style', 'fontRef'), cx.theme)?.toLowerCase();
+  const levels = mergeLevels(cx.otherLevels, fontRef ? Array.from({ length: 9 }, () => ({ chars: { EE_CHAR_COLOR: fontRef } })) : undefined, readListStyle(kid(txBody, 'lstStyle'), cx.fonts, cx.theme));
+  const algn = readLevel(path(txBody, 'p', 'pPr'), cx.fonts, cx.theme).algn ?? levels[0]?.algn;
+  const aParas = readParagraphs(txBody, {
+    bOutline: false, fnStyle: () => ({ ...cx.pDoc.GetStyleSheetPool().GetResolvedItems(cx.pDoc.GetStyleSheetPool().Find(SD_STANDARD_STYLESHEET_NAME, SfxStyleFamily.Frame)), ...(algn !== undefined ? { EE_PARA_JUST: algn } : {}) }),
+    aRule: SdStyleSheetPool.GetStandardNumRule(), rels: cx.shapes.rels, fnSlide: cx.fnSlide, pDoc: cx.pDoc,
+  }, levels, cx.fonts, cx.theme, cx.shapes.lost);
   if (aParas.some((p) => p.aText)) pObj.SetOutlinerParaObject(new OutlinerParaObject(aParas, OutlinerMode.TextObject));
-  const items: SdrTextItems = {};
-  const algn = readLevel(path(txBody, 'p', 'pPr'), cx.fonts, cx.theme).algn ?? cx.otherLevels[0]?.algn;
+  const items: SdrTextItems = pObj.GetOutlinerParaObject() ? { SDRATTR_TEXT_USEFIXEDCELLHEIGHT: true } : {};
   if (algn !== undefined) items.EE_PARA_JUST = algn;
   items.SDRATTR_TEXT_VERTADJUST = ANCHOR[attr(bodyPr, 'anchor') ?? 't'] ?? SdrTextVertAdjust.SDRTEXTVERTADJUST_TOP;
   const bTxBox = attr(path(e, 'nvSpPr', 'cNvSpPr'), 'txBox') === '1' || attr(path(e, 'nvSpPr', 'cNvSpPr'), 'txBox') === 'true';
@@ -624,6 +704,9 @@ export async function ImportPPTX(bytes: Uint8Array, bRepairPackage = false): Pro
   const pDoc = new SdDrawDocument();
   pDoc.CreateFirstPages();
   pDoc.StopWorkStartupDelay();
+  // set by the document shell for a PowerPoint document (docshel4.cxx's ConvertFrom)
+  pDoc.SetSummationOfParagraphs();
+  pDoc.SetDefaultTabulator(2540);
   const pMaster = pDoc.GetMasterSdPage(0, PageKind.Standard)!;
   const pFirst = pDoc.GetSdPage(0, PageKind.Standard)!;
 
@@ -662,11 +745,12 @@ export async function ImportPPTX(bytes: Uint8Array, bRepairPackage = false): Pro
   const tx = kid(masterRoot, 'txStyles');
   const titleLevels = readListStyle(kid(tx, 'titleStyle'), fonts, theme);
   const bodyLevels = readListStyle(kid(tx, 'bodyStyle'), fonts, theme);
-  const otherLevels = readListStyle(kid(tx, 'otherStyle'), fonts, theme);
+  const otherLevels = mergeLevels(readListStyle(kid(presentation, 'defaultTextStyle'), fonts, theme), readListStyle(kid(tx, 'otherStyle'), fonts, theme));
   const shapeContext = (sPart: string): ShapeImportContext => ({ theme, bytes: (p) => files.get(p.replace(/^\//, '')), rels: pkg.getRelations(sPart), lost });
 
   // the slides (PresentationFragmentHandler::finalizeImport, importSlide)
   const slideIds = kids(kid(presentation, 'sldIdLst'), 'sldId');
+  const aSlidePaths = slideIds.map((sld) => pkg.getFragmentPathFromRelId(aMainPath, attr(sld, 'r:id') ?? '')).filter((p) => p && pkg.getRoot(p));
   let pPrev: SdPage | null = null;
   let nSlide = 0;
   for (const sld of slideIds) {
@@ -718,7 +802,7 @@ export async function ImportPPTX(bytes: Uint8Array, bRepairPackage = false): Pro
     if (pkg.hasRelationOfType(aSlidePath, 'comments')) lost.add('Comments');
     if (layoutRoot && treeChildren(path(layoutRoot, 'cSld', 'spTree')).some((e) => lostName(e) && !(localName(e) === 'sp' && placeholderOf(e)))) lost.add('Master slides');
 
-    const cxt: SlideContext = { shapes: shapeContext(aSlidePath), otherLevels, layoutPhs: placeholdersOf(layoutRoot), masterPhs, layoutRoot, masterRoot, bodyLevels, titleLevels, fonts, theme, ids: new Map() };
+    const cxt: SlideContext = { shapes: shapeContext(aSlidePath), otherLevels, layoutPhs: placeholdersOf(layoutRoot), masterPhs, layoutRoot, masterRoot, bodyLevels, titleLevels, fonts, theme, ids: new Map(), pDoc, fnSlide: (sPart) => aSlidePaths.indexOf(sPart) + 1 };
     createShapes(pPage, slide, cxt, false, lost);
     // SlideTimingContext: the slide's custom animation, its targets the shapes read
     const timing = kid(slide, 'timing');
@@ -732,6 +816,7 @@ export async function ImportPPTX(bytes: Uint8Array, bRepairPackage = false): Pro
     // the notes page
     const aNotesPath = pkg.getFragmentPathFromFirstType(aSlidePath, 'notesSlide');
     const pNotes = pDoc.GetSdPage(nSlide, PageKind.Notes);
+    if (aNotesPath) cxt.notesRels = pkg.getRelations(aNotesPath);
     if (aNotesPath && pNotes) createShapes(pNotes, pkg.getRoot(aNotesPath), cxt, true, lost);
     pPrev = pPage;
     nSlide++;

@@ -160,7 +160,7 @@ export function pasteClipboard(c: Controller, d: DataTransfer): void {
   const w = Math.round(pPage.GetWidth() / 2), x = Math.round((pPage.GetWidth() - w) / 2), y = Math.round(pPage.GetHeight() / 3);
   const pObj = new SdrObject(SdrObjKind.Text, new Rectangle(x, y, x + w - 1, y + 999));
   pObj.SetMergedItemSet({ SDRATTR_TEXT_AUTOGROWHEIGHT: true });
-  pObj.SetOutlinerParaObject(new OutlinerParaObject(text.replace(/\r\n?/g, '\n').split('\n').map((aText) => ({ aText, nDepth: 0 })), OutlinerMode.TextObject));
+  pObj.SetOutlinerParaObject(new OutlinerParaObject(text.replace(/\r\n?/g, '\n').split('\n').map((aText) => ({ aText, nDepth: -1 })), OutlinerMode.TextObject));
   const h = grownHeight(c.measurer, c.doc, pPage, pObj);
   if (h) pObj.SetLogicRect(new Rectangle(x, y, x + w - 1, y + h - 1));
   c.endTextEdit();
