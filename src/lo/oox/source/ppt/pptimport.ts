@@ -631,7 +631,7 @@ function createShapes(rPage: SdPage, root: XmlElement | undefined, cx: SlideCont
         continue;
       }
       // (an empty media placeholder is not content)
-      if (ph || bNotes) { const name = ph ? null : lostName(e); if (name) lost.add(name); continue; }
+      if (ph) continue;
       const nLost = lost.size;
       const pObj = createDrawShape(e, cx);
       if (pObj) {
@@ -887,6 +887,7 @@ function createGraphicFrame(e: XmlElement, aRect: Rectangle, cx: SlideContext): 
   // ChartGraphicDataContext: a chart has the data cached in its part
   const pChart = ImportGraphicFrameChart({ ...cx.shapes, theme: cx.theme, bPresentation: true, createDataSequence: () => null }, e);
   if (pChart) {
+    if (num(kid(e, 'xfrm'), 'rot')) cx.shapes.lost.add('Rotated charts (shown unrotated)');
     const pObj = new SdrObject(SdrObjKind.OLE2, aRect);
     pObj.mpChart = pChart;
     return pObj;
@@ -934,7 +935,7 @@ function createGraphicFrame(e: XmlElement, aRect: Rectangle, cx: SlideContext): 
  * says spAutoFit.
  */
 function createDrawShape(e: XmlElement, cx: SlideContext): SdrObject | null {
-  const pObj = ImportDrawingMLShape({ ...cx.shapes, graphicFrame: (f, r) => createGraphicFrame(f, r, cx), groupChild: (c) => createDrawShape(c, cx) }, e);
+  const pObj = ImportDrawingMLShape({ ...cx.shapes, graphicFrame: (f, r) => createGraphicFrame(f, r, cx), groupChild: (c) => { if (isLinked(c)) cx.shapes.lost.add('Hyperlinks on objects'); return createDrawShape(c, cx); } }, e);
   if (!pObj || pObj.mpGraphic || pObj.mpChart || pObj.IsGroupObject() || pObj instanceof SdrTableObj || pObj.GetObjIdentifier() === SdrObjKind.Line) return pObj;
   const txBody = kid(e, 'txBody');
   const bodyPr = kid(txBody, 'bodyPr');
@@ -1172,8 +1173,12 @@ export async function ImportPPTX(bytes: Uint8Array, bRepairPackage = false): Pro
 
     // the notes page
     const aNotesPath = pkg.getFragmentPathFromFirstType(aSlidePath, 'notesSlide');
-    if (aNotesPath) cxt.notesRels = pkg.getRelations(aNotesPath);
-    if (aNotesPath && pNotes) createShapes(pNotes, pkg.getRoot(aNotesPath), cxt, true, lost);
+    if (aNotesPath && pNotes) {
+      const aNotesContext = { ...cxt, shapes: shapeContext(aNotesPath, theme, themeRoot), notesRels: pkg.getRelations(aNotesPath), ids: undefined };
+      createShapes(pNotes, pkg.getRoot(aNotesPath), aNotesContext, true, lost);
+      const aNotesMaster = pkg.getFragmentPathFromFirstType(aNotesPath, 'notesMaster');
+      if (aNotesMaster && treeChildren(path(pkg.getRoot(aNotesMaster), 'cSld', 'spTree')).some((e) => ['sp', 'pic', 'cxnSp', 'graphicFrame', 'grpSp'].includes(localName(e)) && !placeholderOf(e))) lost.add('Objects on the notes master');
+    }
     pPrev = pPage;
     nSlide++;
   }

@@ -1360,7 +1360,10 @@ function ExportDrawShape(rCxt: ShapeExportContext, pObj: SdrObject, bMasterPage 
       return ExportTable(rCxt.table, o);
     },
     groupChild: (o) => ExportDrawShape(rCxt, o, bMasterPage),
-    graphicProps: (o) => ((o.mpGraphic || o.IsGroupObject()) && !o.mpShape ? [] : o.mpChart ? ['draw:stroke="none" draw:fill="none"'] : o instanceof SdrTableObj ? [] : [...ExportPadding(it), ...(o.mpShape ? ExportTextFrameItems(it) : ExportTextFrameItems({ ...it, SDRATTR_TEXT_WORDWRAP: undefined })), ...(!o.mpShape && it.SDRATTR_TEXT_WORDWRAP === false ? ['draw:auto-grow-width="true"'] : []), ...(o.GetObjIdentifier() === SdrObjKind.Text && !o.mpShape ? [`draw:textarea-vertical-align="${sV}"`] : [])]),
+    graphicProps: (o) => ((o.mpGraphic || o.IsGroupObject()) && !o.mpShape ? [] : o.mpChart ? ['draw:stroke="none" draw:fill="none"'] : o instanceof SdrTableObj ? [] : [...ExportPadding(it), ...(o.mpShape ? ExportTextFrameItems(o.GetObjIdentifier() === SdrObjKind.Line ? it : { ...it, SDRATTR_TEXT_WORDWRAP: it.SDRATTR_TEXT_WORDWRAP ?? true }) : ExportTextFrameItems({ ...it, SDRATTR_TEXT_WORDWRAP: undefined })), ...(!o.mpShape && it.SDRATTR_TEXT_WORDWRAP === false ? ['draw:auto-grow-width="true"'] : []), 
+      // (a shape without these shrinks to its text in LibreOffice)
+      ...(o.mpShape && o.GetObjIdentifier() !== SdrObjKind.Line ? ['draw:auto-grow-height="false"'] : []),
+      ...(o.GetObjIdentifier() === SdrObjKind.Text && !o.mpShape ? [`draw:textarea-vertical-align="${sV}"`] : [])]),
   }, pOut, r, ` draw:layer="${bMasterPage ? 'backgroundobjects' : 'layout'}"${sAttrs}`);
 }
 
@@ -1590,7 +1593,7 @@ function ExportDocument(sh: DrawDocShell, bTemplate: boolean): { content: string
     const sName = p.GetRealName() || `page${i + 1}`;
     let notes = '';
     if (pNotes) {
-      notes = `<presentation:notes draw:style-name="${notesStyle(pNotes)}"${useDecls(pNotes)}>${ExportPageThumbnail(pNotes, i + 1, '')}${[...pNotes].map((o) => ExportFrame(rShapes, pNotes, o)).join('')}</presentation:notes>`;
+      notes = `<presentation:notes draw:style-name="${notesStyle(pNotes)}"${useDecls(pNotes)}>${ExportPageThumbnail(pNotes, i + 1, '')}${[...pNotes].map((o) => (IsPresFrame(pNotes, o) ? ExportFrame(rShapes, pNotes, o) : ExportDrawShape(rShapes, o))).join('')}</presentation:notes>`;
     }
     // a slide with a transition has an id its transition node begins with
     const sPageId = p.getTransitionType() ? `id${++nIds}` : '';

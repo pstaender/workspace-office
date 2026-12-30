@@ -4,6 +4,7 @@ import type { SdrObjList, SdrObject } from '@lo/svx/source/svdraw/svdobj.ts';
 import { Cell } from '@lo/svx/source/table/cell.ts';
 import { SdrTableObj } from '@lo/svx/source/table/svdotable.ts';
 import type { CellPos } from '@lo/svx/source/table/tablemodel.ts';
+import { IterNoGroups } from '@lo/svx/source/svdraw/svdogrp.ts';
 
 export interface ObjectPath { nObj: number; aPath?: number[]; aCell?: CellPos }
 
@@ -32,4 +33,12 @@ export function objectAt(rPage: SdrObjList | null, r: ObjectPath): SdrObject | n
   for (const n of r.aPath ?? []) p = p?.GetSubList()?.GetObj(n) ?? null;
   if (r.aCell) return p instanceof SdrTableObj ? p.getCell(r.aCell) : null;
   return p;
+}
+
+/** The objects, those of groups and the cells of tables (without the covered ones) in their place: what can have a text. */
+export function* IterTextObjects(rList: Iterable<SdrObject>): Generator<SdrObject> {
+  for (const o of IterNoGroups(rList)) {
+    if (o instanceof SdrTableObj) yield* o.getTable().getRows().flatMap((r) => r.maCells.filter((x) => !x.isMerged()));
+    else yield o;
+  }
 }

@@ -21,7 +21,7 @@
 import { Point, Rectangle } from '../../../tools/source/generic/gen.ts';
 import { SdrObjKind, type SdrObjList, type SdrObject, type SdrPage } from './svdobj.ts';
 import { SdrObjGroup } from './svdogrp.ts';
-import { TurnedCorners, UnturnPoint } from './svdtrans.ts';
+import { ImpMirror, IsRotatable, NbcMirror, TurnedCorners, UnturnPoint } from './svdtrans.ts';
 import * as S from '../../../include/svx/strings.ts';
 
 /** What the view needs from the model: undo brackets and change notification (SdrModel). */
@@ -363,26 +363,20 @@ export class SdrEditView {
     this.mrModel.EndUndo();
   }
 
-  /** MirrorMarkedObjHorizontal and Vertical: the marked shapes flipped (around their own centres). */
+  /** MirrorMarkedObjHorizontal and Vertical: the marked shapes flipped (around their own centres), a group with its objects. */
   MirrorMarkedObj(bHorizontal: boolean): void {
-    const aShapes = this.maMarkList.filter((o) => o.mpShape);
-    if (!aShapes.length) return;
+    if (!this.IsMirrorAllowed()) return;
     this.mrModel.BegUndo(this.ImpGetDescriptionString(bHorizontal ? S.STR_EditMirrorHori : S.STR_EditMirrorVert));
     const aAll = this.GetMarkedObjRect()!;
-    for (const o of aShapes) {
-      const s = o.mpShape!;
-      o.mpShape = bHorizontal ? { ...s, m_bFlipH: !s.m_bFlipH, ...(s.m_nRotate ? { m_nRotate: (360 - s.m_nRotate) % 360 } : {}), ...(s.m_nShear ? { m_nShear: -s.m_nShear } : {}) } : { ...s, m_bFlipV: !s.m_bFlipV, ...(s.m_nRotate ? { m_nRotate: (360 - s.m_nRotate) % 360 } : {}), ...(s.m_nShear ? { m_nShear: -s.m_nShear } : {}) };
+    for (const o of this.maMarkList) {
       // several objects are mirrored around the centre of their union
-      if (this.maMarkList.length > 1) {
-        const r = o.GetSnapRect();
-        if (bHorizontal) o.NbcMove(aAll.Left() + aAll.Right() - r.Left() - r.Right(), 0);
-        else o.NbcMove(0, aAll.Top() + aAll.Bottom() - r.Top() - r.Bottom());
-      }
+      if (this.maMarkList.length > 1 || o.GetSubList()) NbcMirror(o, aAll, bHorizontal);
+      else ImpMirror(o, bHorizontal);
     }
     this.mrModel.SetChanged();
     this.mrModel.EndUndo();
   }
-  IsMirrorAllowed(): boolean { return this.maMarkList.length > 0 && this.maMarkList.every((o) => !!o.mpShape); }
+  IsMirrorAllowed(): boolean { return this.maMarkList.length > 0 && this.maMarkList.every((o) => (o.GetSubList() ? IsRotatable(o) : !!o.mpShape)); }
 
   /** SetAttrToMarked: a change of the marked objects (fnChange replaces what it changes), one undo action. */
   SetAttrToMarked(fnChange: (pObj: SdrObject) => void, rStr = S.STR_EditSetAttributes): void {

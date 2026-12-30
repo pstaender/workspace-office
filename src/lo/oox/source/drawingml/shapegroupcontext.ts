@@ -7,8 +7,9 @@
 // group's own coordinates (chOff, chExt), and the group's flip and rotation are the object's too:
 // each object is given its a:xfrm on the page first (what Shape::createAndInsert does with
 // aParentTransformation) and read as any other shape then, groups in groups the same way. The
-// group object itself has no rotation or flip. Left out: the group's fill for its shapes
-// (a:grpFill), group effects.
+// group object itself has no rotation or flip. A shape with the group's fill (a:grpFill) gets a copy
+// of it: a gradient or picture runs through each shape instead of through the whole group
+// (reported). Left out: group effects (reported).
 import { childElements, type XmlElement } from '../../../xmloff/source/core/xmlparse.ts';
 import type { SdrObject } from '../../../svx/source/svdraw/svdobj.ts';
 import { SdrObjGroup } from '../../../svx/source/svdraw/svdogrp.ts';
@@ -65,20 +66,34 @@ function transformChild(e: XmlElement, rGroup: XmlElement): XmlElement | null {
     ...(chExt || ln(e) === 'grpSp' ? [el(chExt, 'chExt', [['cx', String(num(chExt, 'cx') || num(ext, 'cx'))], ['cy', String(num(chExt, 'cy') || num(ext, 'cy'))]])] : []),
   ];
   const xNew: XmlElement = { name: x.name, attrs: aAttrs, children: aChildren };
-  const replace = (p: XmlElement, a: XmlElement, b: XmlElement): XmlElement => ({ name: p.name, attrs: p.attrs, children: p.children.map((c) => (c === a ? b : c)) });
-  const prNew = replace(pr, x, xNew);
-  return pr === e ? prNew : replace(e, pr, prNew);
+  const prNew = replaceChild(pr, x, xNew);
+  return pr === e ? prNew : replaceChild(e, pr, prNew);
 }
 
+const FILL = /^(noFill|solidFill|gradFill|pattFill|blipFill|grpFill)$/;
+/** An object with the group's fill in place of its a:grpFill (FillProperties::assignUsed of the group's). */
+function withGroupFill(e: XmlElement, rGroup: XmlElement, lost: Set<string>): XmlElement {
+  const pr = xfrmParent(e), g = kid(pr, 'grpFill');
+  if (!pr || pr === e || !g) return e;
+  const fill = childElements(kid(rGroup, 'grpSpPr') ?? rGroup).find((c) => FILL.test(ln(c)));
+  if (fill && (ln(fill) === 'gradFill' || ln(fill) === 'blipFill')) lost.add('Fills of whole groups (shown in each shape)');
+  // (a group without one: its shapes have none)
+  const f = fill && ln(fill) !== 'grpFill' ? fill : { name: 'a:noFill', attrs: new Map<string, string>(), children: [] };
+  return replaceChild(e, pr, replaceChild(pr, g, f));
+}
+const replaceChild = (p: XmlElement, a: XmlElement, b: XmlElement): XmlElement => ({ name: p.name, attrs: p.attrs, children: p.children.map((c) => (c === a ? b : c)) });
+
 /** ShapeGroupContext: the group object of a grpSp whose a:xfrm is on the page; null without objects. */
-export function ImportGroupShape(rChild: (e: XmlElement) => SdrObject | null, grpSp: XmlElement): SdrObjGroup | null {
+export function ImportGroupShape(rChild: (e: XmlElement) => SdrObject | null, grpSp: XmlElement, lost: Set<string>): SdrObjGroup | null {
   const aObjects: SdrObject[] = [];
+  const effects = kid(kid(grpSp, 'grpSpPr'), 'effectLst');
+  if (effects && childElements(effects).length) lost.add('Effects of groups');
   for (const c of childElements(grpSp)) {
     // mc:AlternateContent: the choice, else the fallback
     const e = ln(c) === 'AlternateContent' ? childElements(kid(c, 'Choice') ?? kid(c, 'Fallback') ?? c)[0] : c;
     if (!e || !['sp', 'pic', 'cxnSp', 'graphicFrame', 'grpSp'].includes(ln(e))) continue;
     const t = transformChild(e, grpSp);
-    const pObj = t && rChild(t);
+    const pObj = t && rChild(withGroupFill(t, grpSp, lost));
     if (pObj) aObjects.push(pObj);
   }
   if (!aObjects.length) return null;

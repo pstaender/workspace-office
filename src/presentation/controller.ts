@@ -40,7 +40,7 @@ import type { ShapeDialogId } from '@shell/drawcommands.ts';
 import type { SdrObject as MarkedObject } from '@lo/svx/source/svdraw/svdobj.ts';
 import type { Point } from '@lo/tools/source/generic/gen.ts';
 import { cellTextSize, grownHeight } from './render.ts';
-import { objectAt, objectPath } from './objectpath.ts';
+import { IterTextObjects, objectAt, objectPath } from './objectpath.ts';
 import type { CellPos } from '@lo/svx/source/table/tablemodel.ts';
 import { Cell } from '@lo/svx/source/table/cell.ts';
 import { IterNoGroups } from '@lo/svx/source/svdraw/svdogrp.ts';
@@ -350,7 +350,7 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
     for (const s of this.doc.GetStyleSheetPool().GetStyles()) { const f = s.GetItemSet().EE_CHAR_FONTINFO; if (f) out.add(f); bullets(s.GetItemSet()); }
     const pages = Array.from({ length: this.showSlideCount() }, (_, i) => this.showSlide(i));
     for (const pPage of [...pages, ...new Set(pages.map((p) => p.TRG_GetMasterPage()))]) {
-      for (const o of [...IterNoGroups(pPage)].flatMap((x) => (x instanceof SdrTableObj ? x.getTable().getRows().flatMap((r) => r.maCells) : [x]))) {
+      for (const o of IterTextObjects(pPage)) {
         for (const p of o.GetOutlinerParaObject()?.GetParagraphs() ?? []) bullets(p.maParaAttribs);
         for (const p of o.GetOutlinerParaObject()?.GetParagraphs() ?? []) for (const a of p.maCharAttribs ?? []) if (a.aItems.EE_CHAR_FONTINFO) out.add(a.aItems.EE_CHAR_FONTINFO);
         if (o instanceof Cell) { const f = o.GetItemSet().EE_CHAR_FONTINFO; if (f) out.add(f); }

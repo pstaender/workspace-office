@@ -16,6 +16,7 @@ import { STR_ExchangePaste } from '@lo/include/svx/strings.ts';
 import type { Controller } from './controller.ts';
 import { grownHeight } from './render.ts';
 import { pasteSlides } from './slideclipboard.ts';
+import { IterTextObjects } from './objectpath.ts';
 import { IterNoGroups } from '@lo/svx/source/svdraw/svdogrp.ts';
 import { SdrTableObj } from '@lo/svx/source/table/svdotable.ts';
 import { InsertOrReplace } from '@lo/sd/source/ui/table/tablefunction.ts';
@@ -139,7 +140,7 @@ export function copyObjects(c: Controller, d: DataTransfer, bCut: boolean): bool
   if (!objs.length) return false;
   const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   lastClip = { id, objs: objs.map((o) => o.CloneSdrObject()) };
-  const text = objs.map((o) => o.GetOutlinerParaObject()?.GetParagraphs().map((p) => p.aText).join('\n') ?? '').filter(Boolean).join('\n');
+  const text = [...IterTextObjects(objs)].map((o) => o.GetOutlinerParaObject()?.GetParagraphs().map((p) => p.aText).join('\n') ?? '').filter(Boolean).join('\n');
   d.setData('text/html', `<meta name="${CLIP_META}" content="${id}"><p>${escapeXml(text)}</p>`);
   d.setData('text/plain', text);
   if (bCut) { c.view.DeleteMarked(); c.notify(); }

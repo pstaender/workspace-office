@@ -26,6 +26,8 @@ import { AnimationNode } from '../../../animations/source/animcore/animcore.ts';
 import { CreateTimingRoot, MainSequence } from './CustomAnimationEffect.ts';
 import { Point, Rectangle, Size } from '../../../tools/source/generic/gen.ts';
 import { SdrObject, SdrObjKind, SdrPage, SdrTextVertAdjust, SvxAdjust, type SdrPageFillItems } from '../../../svx/source/svdraw/svdobj.ts';
+import { IterNoGroups } from '../../../svx/source/svdraw/svdogrp.ts';
+import { SdrTableObj } from '../../../svx/source/table/svdotable.ts';
 import { OutlinerMode, OutlinerParaObject } from '../../../editeng/source/outliner/outlobj.ts';
 import { InsertField } from '../../../editeng/source/editeng/ContentNode.ts';
 import { CH_FEATURE, SvxDateFormat, SvxTimeFormat, type SvxFieldData } from '../../../editeng/source/items/flditem.ts';
@@ -1048,6 +1050,7 @@ export class SdPage extends SdrPage {
     const aMap = new Map<SdrObject, SdrObject>();
     for (const pObj of this) {
       const pNew = pObj.CloneSdrObject();
+      if (rTargetModel !== this.mpModel) for (const x of IterNoGroups([pNew])) if (x instanceof SdrTableObj) x.SetSdrModel(rTargetModel);
       if (pNew.GetUserCall() === this) pNew.SetUserCall(p);
       aMap.set(pObj, pNew);
       p.InsertObject(pNew);

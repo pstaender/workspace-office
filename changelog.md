@@ -92,6 +92,11 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
   on `src/lo/chart2/source/controller/dialogs/DataBrowserModel.ts`); the chart dialog and the reading of charts in
   Office files are now shared with Calc (`src/shell/chart.ts`, `src/shell/ui/ChartDialog.tsx`)
 - Tables, groups and charts are read from and written to ODP and PPTX files
+- Presentation: the text features work in table cells and grouped shapes (Character and Paragraph dialogs, lists,
+  links, Find and Replace); groups are turned, slanted, aligned, distributed and given a line and fill as one
+- Presentation: shapes with text keep their size when LibreOffice opens the ODP (before, they shrank to the text)
+- Presentation: drawing objects on notes pages are kept in ODP and PPTX files; pictures and image fills inside
+  groups are printed; the shapes of a PowerPoint group that take the group's fill have it
 - Document model: node array, paragraphs, character attributes, paragraph styles, page style
 - Editing: insert, delete, split and join paragraphs, undo and redo
 - Layout: line breaking, alignment, justification, tabs, line spacing, pagination with widow, orphan

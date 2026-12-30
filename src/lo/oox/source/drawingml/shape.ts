@@ -91,7 +91,7 @@ export function ImportShape(rCxt: ShapeImportContext, el: XmlElement, aAnchorRec
     e = inner;
   }
   const kind = ln(e);
-  if (kind === 'grpSp' && rCxt.groupChild) return ImportGroupShape(rCxt.groupChild, e);
+  if (kind === 'grpSp' && rCxt.groupChild) return ImportGroupShape(rCxt.groupChild, e, lost);
   if (kind === 'grpSp') { lost.add('Grouped shapes'); return null; }
   const aRect = aAnchorRect ?? XfrmRect(e);
   if (!aRect) return null;

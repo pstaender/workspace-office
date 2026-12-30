@@ -4,7 +4,7 @@
 // and the shared Line, Area, Name and Alt Text dialogs for the marked objects.
 import { useRef, useState } from 'react';
 import { SdrObjKind, SdrTextVertAdjust, type SdrGrafCrop, type SdrObject, type SdrTextHorzAdjust, type SdrTextItems } from '@lo/svx/source/svdraw/svdobj.ts';
-import { IsRotateAllowed, IsShearAllowed, RotateMarkedObj, SetMarkedLogicRect } from '@lo/svx/source/svdraw/svddrgmt.ts';
+import { IsRotateAllowed, IsShearAllowed, RotateMarkedObj, SetMarkedLogicRect, ShearMarkedObj } from '@lo/svx/source/svdraw/svddrgmt.ts';
 import { STR_EditPosSize, STR_EditSetAttributes } from '@lo/include/svx/strings.ts';
 import { Point, Rectangle } from '@lo/tools/source/generic/gen.ts';
 import { shapeDialogHost } from '@shell/drawcommands.ts';
@@ -62,7 +62,8 @@ function TransformDialog({ c }: { c: Controller }) {
       else v.MoveMarkedObj(x - r.Left(), y - r.Top());
       if (bResized) v.SetAttrToMarked((o) => { if (textItems(c, o).SDRATTR_TEXT_AUTOGROWHEIGHT) { o.SetMergedItemSet({ SDRATTR_TEXT_MINFRAMEHEIGHT: o.GetLogicRect().GetHeight() }); adjustTextFrame(c, o); } });
     }
-    if (nSlant !== nSlant0) v.SetAttrToMarked((o) => o.SetShearAngle(nSlant));
+    // (a group's objects are slanted about its centre)
+    if (nSlant !== nSlant0) { if (one!.IsGroupObject()) ShearMarkedObj(v, new Point(Math.round(cx), Math.round(cy)), nSlant, false); else v.SetAttrToMarked((o) => o.SetShearAngle(nSlant)); }
     if (corner && Math.abs(nRadius - corner.nRadius) > 0.5) v.SetAttrToMarked((o) => { if (o.mpShape) o.mpShape = { ...o.mpShape, m_aAdjust: cornerRadius(o)!.adjust(nRadius) }; });
     if (nAngle !== nAngle0) RotateMarkedObj(v, pivot ? new Point(pivot.x, pivot.y) : new Point(Math.round(cx), Math.round(cy)), nAngle0 - nAngle);
     if (bPos !== bPos0 || bSize !== bSize0) v.SetAttrToMarked((o) => { o.SetMoveProtect(bPos); o.SetResizeProtect(bSize || bPos); });
@@ -191,7 +192,7 @@ export function ObjectDialog({ c }: { c: Controller }) {
     case 'objname': return <ObjectNameDialog c={c} name={o.GetName()} isTaken={(n) => nameTaken(c, n)} onApply={(n) => change((x) => x.SetName(n))} />;
     case 'alttext': return <ObjectTitleDescDialog c={c} title={o.GetTitle()} description={o.GetDescription()} onApply={(a, b) => { if (a !== o.GetTitle() || b !== o.GetDescription()) change((x) => { x.SetTitle(a); x.SetDescription(b); }); }} />;
     default: {
-      const h = shapeDialogHost(SHAPE_HOST, c);
+      const h = shapeDialogHost(SHAPE_HOST, c, c.dialog === 'shapearea');
       return h && (c.dialog === 'shapeline' ? <LineDialog c={c} host={h} /> : <AreaDialog c={c} host={h} />);
     }
   }

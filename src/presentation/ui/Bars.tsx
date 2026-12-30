@@ -6,7 +6,8 @@
 // slide number, the layout, the zoom).
 import { MAX_SLIDES_PER_ROW, type Controller } from '../controller.ts';
 import { dispatch, LINE_SPACINGS, ToolboxTools } from '../commands.ts';
-import { ALIGN_COMMANDS, objectShape } from '../objectcommands.ts';
+import { IterTextObjects } from '../objectpath.ts';
+import { ALIGN_COMMANDS, objectShape, SHAPE_HOST } from '../objectcommands.ts';
 import { toolbars, tooltip } from './labels.ts';
 import { ToolButton, ToolPopup, isImplemented } from '@shell/ui/Bars.tsx';
 import { FontNameBox, FontSizeBox } from '@shell/ui/FontBoxes.tsx';
@@ -52,13 +53,15 @@ const TEXT_CONTROLS = new Set(['.uno:CharFontName', '.uno:FontHeight', '.uno:Col
 function usedColors(c: Controller): Set<string> {
   const out = new Set<string>();
   for (const s of c.doc.GetStyleSheetPool().GetStyles()) { const v = s.GetItemSet().EE_CHAR_COLOR; if (v) out.add(v.toLowerCase()); }
-  for (const o of c.slide()) for (const p of o.GetOutlinerParaObject()?.GetParagraphs() ?? []) for (const a of p.maCharAttribs ?? []) if (a.aItems.EE_CHAR_COLOR) out.add(a.aItems.EE_CHAR_COLOR.toLowerCase());
-  for (const o of c.slide()) for (const p of o.GetOutlinerParaObject()?.GetParagraphs() ?? []) for (const a of p.maCharAttribs ?? []) if (a.aItems.EE_CHAR_BKGCOLOR) out.add(a.aItems.EE_CHAR_BKGCOLOR.toLowerCase());
+  for (const o of IterTextObjects(c.slide())) for (const p of o.GetOutlinerParaObject()?.GetParagraphs() ?? []) for (const a of p.maCharAttribs ?? []) if (a.aItems.EE_CHAR_COLOR) out.add(a.aItems.EE_CHAR_COLOR.toLowerCase());
+  for (const o of IterTextObjects(c.slide())) for (const p of o.GetOutlinerParaObject()?.GetParagraphs() ?? []) for (const a of p.maCharAttribs ?? []) if (a.aItems.EE_CHAR_BKGCOLOR) out.add(a.aItems.EE_CHAR_BKGCOLOR.toLowerCase());
   return new Set([...out].slice(0, 16));
 }
 
 export function ToolBar({ c }: { c: Controller }) {
   const marked = !c.textEdit && !c.outline && !c.slideShow ? c.view.GetMarkedObjectList() : [];
+  // the line and fill the controls show: a single object's, or a group's first
+  const pShaped = marked.length === 1 ? SHAPE_HOST.marked(c)[0] : undefined, shape = pShaped ? objectShape(c, pShaped) : null;
   const bShapes = marked.length > 0;
   // Only commands that work are shown: unlike the menus, the toolbar stays minimal.
   const shown = (cmd: string) => isImplemented(cmd) || ToolboxTools(cmd).length > 0 || (bShapes && DRAW_CONTROLS.has(cmd));
@@ -67,7 +70,7 @@ export function ToolBar({ c }: { c: Controller }) {
   const render = (list: typeof toolbars[string]) => tidy(list).map((tb, i) => (tb.sep ? <span key={i} className="tool-sep" />
     : tb.cmd === '.uno:ObjectAlign' ? <ToolPopup key={tb.cmd} c={c} cmd={tb.cmd} options={ALIGN_COMMANDS.map((x, k): [number, string] => [k, tooltip(x)])} />
     : ToolboxTools(tb.cmd!).length ? <ToolboxPopup key={tb.cmd} c={c} cmd={tb.cmd!} />
-    : (bShapes ? drawControl(c, tb.cmd!, marked.length === 1 ? objectShape(c, marked[0]!) : null) : undefined) ?? <ToolButton key={tb.cmd} c={c} cmd={tb.cmd!} />));
+    : (bShapes ? drawControl(c, tb.cmd!, shape) : undefined) ?? <ToolButton key={tb.cmd} c={c} cmd={tb.cmd!} />));
   // the Text Formatting bar while a text is edited (its commands that work)
   const bText = !!c.activeEdit && canFormatText(c);
   const textItems = bText ? toolbars['textobjectbar']!.filter((tb) => tb.sep || (tb.visible && tb.cmd && (isImplemented(tb.cmd) || TEXT_CONTROLS.has(tb.cmd)))) : [];
@@ -86,7 +89,7 @@ export function ToolBar({ c }: { c: Controller }) {
       {c.outline && <div className="tool-break" role="group" aria-label={SdResId(STR_OUTLINE_MODE)} data-testid="outline-toolbar">{render(items('outlinetoolbar'))}</div>}
       {!c.outline && c.mainView !== 'sorter' && <div className="tool-break" role="group" aria-label={tooltip('.uno:InsertDraw')}>
         {render(drawing)}
-        {objectBar.length > 0 && <><span className="tool-sep" />{render(objectBar)}{drawControl(c, '.uno:FillColor', marked.length === 1 ? objectShape(c, marked[0]!) : null)}</>}
+        {objectBar.length > 0 && <><span className="tool-sep" />{render(objectBar)}{drawControl(c, '.uno:FillColor', shape)}</>}
       </div>}
       {!c.slideShow && !c.outline && c.mainView !== 'sorter' && c.tables.GetTable() && <div className="tool-break" role="group" aria-label={tooltip('.uno:TableMenu')} data-testid="table-bar">{render(items('tableobjectbar').filter((tb) => tb.cmd !== '.uno:InsertTable' && !DRAW_CONTROLS.has(tb.cmd ?? '')))}</div>}
       {bText && <div className="tool-break" role="group" aria-label={tooltip('.uno:FontDialog')} data-testid="text-formatting-bar">{renderText(textItems)}</div>}

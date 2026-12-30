@@ -133,9 +133,9 @@ the Crop dialog, their line and fill set from the drawing object bar and in the 
 pattern and hatch fills, shadows with blur, transparency and transparency gradients), the Position
 and Size (position, size, rotation, slant, corner radius, protection) and Text dialogs, Name and Alt Text,
 the same attributes on the placeholders, and the text of shapes and text boxes edited
-as the placeholders' is; groups (Format > Group: Group, Ungroup, Enter and Exit Group, moved, resized
-and flipped as one; `src/lo/svx/source/svdraw/svdogrp.ts`); tables (Insert > Table, `src/presentation/tables.ts` on
-`src/lo/svx/source/table`: cell text edited in place with Tab going through the cells, cells, rows and columns
+as the placeholders' is; groups (Format > Group: Group, Ungroup, Enter and Exit Group, moved, resized,
+flipped, turned, slanted, given a line and fill, aligned and distributed as one; `src/lo/svx/source/svdraw/svdogrp.ts`); tables (Insert > Table, `src/presentation/tables.ts` on
+`src/lo/svx/source/table`: cell text edited in place with Tab going through the cells and with all the text features below, cells, rows and columns
 selected and deleted or inserted, cells merged and split, column widths and row heights dragged, the table designs,
 borders, backgrounds and padding, optimal and equal sizes); charts (Insert > Chart, a double click edits one:
 its type, data table, title, legend and labels; `src/presentation/charts.ts`, the chart model, its painting and the dialog
@@ -183,12 +183,13 @@ and Download As writes PowerPoint (.pptx) with the same content (`src/lo/sd/sour
 | Views | The Handout view and its master, collapsing slides in the Outline view and showing it without formatting, dragging text in it, slides copied to another window or application (their text is), the Navigator, the sidebar (Layouts, Master Slides; the Animation and Slide Transition panes are there, see below) |
 | Content | Media, connectors and embedded objects other than charts (an ODP with them opens as a copy listing what was left out); SmartArt; loading masters from other files (Load... in Change Slide Master), headers and footers of notes and handouts, hatch and pattern backgrounds, the Slide tab of Slide Properties (slide size and orientation) |
 | Drawing objects | Point editing, adjusting shapes at their yellow handles, own entries in the lists of gradients, hatches, patterns, dashes and arrow styles (Add and Modify in the dialogs), glow, soft edges and 3D effects, gradient lines, the Image filters |
+| Groups | A PowerPoint group's gradient or picture fill running through all its shapes (each shape shows the whole of it), and effects of a whole group (both reported when a file has them) |
 | Tables | Rotated tables, cells with gradient, pattern or picture fills, diagonal borders and stacked text (reported when a file has them), defining own table styles, the table designs of a PowerPoint file as designs (their look becomes the cells' own formatting) |
-| Charts | The chart edit mode with its element dialogs, and the types and features Calc's charts lack too (see there); one text colour and typeface per chart, exploded pie slices, slanted axis labels; error bars and hierarchical categories in the data table; the embedded workbook of a PowerPoint chart (PowerPoint shows a chart written here, but cannot edit its data); replacement images of charts in ODP |
+| Charts | Rotated charts (reported when a PowerPoint file has them); the chart edit mode with its element dialogs, and the types and features Calc's charts lack too (see there); one text colour and typeface per chart, exploded pie slices, slanted axis labels; error bars and hierarchical categories in the data table; the embedded workbook of a PowerPoint chart (PowerPoint shows a chart written here, but cannot edit its data); replacement images of charts in ODP |
 | Text | The Styles dialogs of the presentation styles, links on objects and buttons (Interaction), graphic bullets, rotated and scaled characters, emphasis marks and relief, gradient-filled text, the Asian Typography page, spelling while editing in the edit view, Rotate Case; in Find and Replace regular expressions, formats and similarity search |
 | Slide show | The OpenGL transitions (3D, Fall, Vortex …: not offered, shown as a cut when a file has them), transition sounds, custom slide shows, rehearse timings, the presenter console, the slide show settings |
 | Animations | Effects on events (a shape's click: interactive sequences are kept but not played), sounds and media in effects, physics effects, text animated by word or letter (it is animated as a whole), changes of character attributes (colour, size, weight, posture, underline are kept but not shown), formulas of values, the effect options dialog (sound, after-effect dimming, text grouping, repeat), motion path editing, automatic preview |
-| Files | The PowerPoint template and macro formats as export targets (POTX, PPTM, PPSX), the old binary format (PPT), PowerPoint content beyond the above (see Content and Text; shadowed text is not written, as in LibreOffice), PDF export, ODP features beyond the above (the handout master is not read) |
+| Files | The PowerPoint template and macro formats as export targets (POTX, PPTM, PPSX), the old binary format (PPT), PowerPoint content beyond the above (see Content and Text; shadowed text is not written, as in LibreOffice), PDF export, ODP features beyond the above (the handout master is not read), drawing objects on the notes master of a PowerPoint file (reported) |
 
 **Opening a file with unsupported content:** the missing content is listed in a notice, and the
 document opens as a copy, so saving can never overwrite your original file. Word documents always

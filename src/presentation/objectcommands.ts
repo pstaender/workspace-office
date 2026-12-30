@@ -10,6 +10,8 @@ import { PresObjKind } from '@lo/sd/inc/pres.ts';
 import type { SdPage } from '@lo/sd/source/core/sdpage.ts';
 import type { SdrShape } from '@lo/sw/inc/frmfmt.ts';
 import { AlignMarkedObjects, DistributeMarkedObjects, type SdrHorAlign, type SdrVertAlign, type SvxDistribute } from '@lo/svx/source/svdraw/svdedtv2.ts';
+import { IterNoGroups } from '@lo/svx/source/svdraw/svdogrp.ts';
+import { SdrTableObj } from '@lo/svx/source/table/svdotable.ts';
 import { IsRotateAllowed } from '@lo/svx/source/svdraw/svddrgmt.ts';
 import type { SdrGrafCrop, SdrObject, SdrTextItems } from '@lo/svx/source/svdraw/svdobj.ts';
 import { Rectangle } from '@lo/tools/source/generic/gen.ts';
@@ -26,10 +28,15 @@ const pageOf = (c: Controller): SdPage => c.slide();
 export const objectShape = (c: Controller, o: SdrObject): SdrShape => o.mpShape ?? rectAttr(c.doc, pageOf(c), o) ?? { m_sType: 'rectangle', m_aFill: null, m_aLine: null };
 const setObjectShape = (_c: Controller, o: SdrObject, s: SdrShape) => { if (o.mpShape) o.mpShape = s; else o.SetMergedItemSet({ XATTR_RECT: s }); };
 
-/** The marked objects for the shared line and fill commands and dialogs. */
+const hasShape = (o: SdrObject): boolean => !(o instanceof SdrTableObj) && !o.mpChart;
+/**
+ * The marked objects for the shared line and fill commands and dialogs: those of a group in its
+ * place. Tables and charts have none (a table's cells have their borders and background in Table
+ * Properties); with one marked the commands are disabled, in a group it stays as it is.
+ */
 export const SHAPE_HOST: ShapeAttributeHost<Controller> = {
-  marked: (c) => (marked(c) ? c.view.GetMarkedObjectList() : []),
-  change: (c, f) => { c.view.SetAttrToMarked(f); c.notify(); },
+  marked: (c) => (marked(c) && c.view.GetMarkedObjectList().every(hasShape) ? [...IterNoGroups(c.view.GetMarkedObjectList())].filter(hasShape) : []),
+  change: (c, f) => { c.view.SetAttrToMarked((o) => { for (const x of IterNoGroups([o])) if (hasShape(x)) f(x); }); c.notify(); },
   dialog: (c, id) => c.setDialog(id),
   shapeOf: objectShape,
   setShape: setObjectShape,

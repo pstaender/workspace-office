@@ -2,8 +2,9 @@
 // @upstream include/svx/svdogrp.hxx reduced
 // @upstream svx/source/svdraw/svdogrp.cxx reduced
 // SdrObjGroup: an object made of the objects of its list, its rectangle their union. Moving and
-// resizing it moves and resizes them. Left out: the reference point, glue points, shearing, the
-// diagram helper (SmartArt) and rotating by mouse; an object is resized by scaling its snap
+// resizing it moves and resizes them; rotating, slanting and mirroring it (NbcRotate …) are in
+// svdtrans.ts. Left out: the reference point, glue points, the diagram helper (SmartArt) and the
+// group's own rotation and slant (upstream its first object's); an object is resized by scaling its snap
 // rectangle around the reference point (NbcResize), as the marked objects are.
 import { Point, Rectangle } from '../../../tools/source/generic/gen.ts';
 import { SdrObjKind, SdrObjList, SdrObject, type SdrLayerID } from './svdobj.ts';

@@ -517,7 +517,7 @@ class PowerPointExport {
     aBase.EE_CHAR_WEIGHT ??= false;
     aBase.EE_CHAR_ITALIC ??= false;
     aBase.EE_CHAR_COLOR ??= sAuto;
-    return this.WriteParagraphs(rPage, pCell.GetOutlinerParaObject()?.GetParagraphs() ?? [{ aText: '', nDepth: -1 }], { EE_PARA_JUST: pCell.GetItemSet().EE_PARA_JUST ?? SvxAdjust.Left }, aBase);
+    return this.WriteParagraphs(rPage, pCell.GetOutlinerParaObject()?.GetParagraphs() ?? [{ aText: '', nDepth: -1 }], { EE_PARA_JUST: SvxAdjust.Left, ...pCell.GetMergedItemSet() }, aBase);
   }
 
   /** The paragraphs of a shape's or cell's text with the attributes of their own, over the object's items. */
@@ -582,7 +582,7 @@ class PowerPointExport {
     // the presentation objects without text: an empty one stays a placeholder
     const sEmpty = pObj.IsEmptyPresObj() && mePageType === PageType.NORMAL ? { [PresObjKind.Graphic]: 'pic', [PresObjKind.Chart]: 'chart', [PresObjKind.Table]: 'tbl' }[eKind as number] : undefined;
     if (sEmpty) return `<p:sp><p:nvSpPr><p:cNvPr id="${++this.mnShapeIdMax}" name="PlaceHolder ${this.mnShapeIdMax - 1}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="${sEmpty}"/></p:nvPr></p:nvSpPr><p:spPr>${WriteShapeTransformation(pObj.GetLogicRect())}</p:spPr></p:sp>`;
-    if (ePlaceholder === PlaceholderType.None) return !pObj.IsEmptyPresObj() && (mePageType === PageType.NORMAL || mePageType === PageType.MASTER) ? this.WriteDrawingObject(rPage, pObj) : '';
+    if (ePlaceholder === PlaceholderType.None) return !pObj.IsEmptyPresObj() && (mePageType === PageType.NORMAL || mePageType === PageType.MASTER || mePageType === PageType.NOTICE) ? this.WriteDrawingObject(rPage, pObj) : '';
     // MSO does not like subtitles on master slides
     if (ePlaceholder === PlaceholderType.Subtitle && mePageType === PageType.MASTER) return '';
     // the notes page's slide image (WritePageShape)
@@ -713,6 +713,7 @@ class PowerPointExport {
     const nThemeNum = this.mpDoc.GetMasterSdPageCount(PageKind.Standard) + 1;
     this.WriteTheme(nThemeNum, { ...this.themeOf(this.mpDoc.GetMasterSdPage(0, PageKind.Standard)!), aName: 'Office Theme' });
     pFS.addRelation(`${NS_REL}/theme`, `../theme/theme${nThemeNum}.xml`);
+    this.mpCurFS = pFS;
     const pNotesMaster = this.mpDoc.GetMasterSdPage(0, PageKind.Notes);
     pFS.data = `${HEAD}<p:notesMaster ${presentationNamespaces}><p:cSld>${pNotesMaster ? this.WriteShapeTree(pNotesMaster, PageType.NOTICE) : `<p:spTree>${MAIN_GROUP}</p:spTree>`}</p:cSld>`
       // color map - now it uses colors from hardcoded theme, once we eventually generate theme, this might need update
@@ -743,11 +744,12 @@ class PowerPointExport {
     return { sldId, pFS };
   }
 
-  /** ImplWriteNotes: a slide's notes, when they have text. */
+  /** ImplWriteNotes: a slide's notes, when they have text or drawing objects. */
   private ImplWriteNotes(nPageNum: number, pSlideFS: Fragment): void {
     const pNotes = this.mpDoc.GetSdPage(nPageNum, PageKind.Notes);
     if (!this.mbCreateNotes || !pNotes || !this.ContainsOtherShapeThanPlaceholders(pNotes)) return;
     const pFS = this.openFragment(`ppt/notesSlides/notesSlide${nPageNum + 1}.xml`, `${CT}notesSlide+xml`);
+    this.mpCurFS = pFS;
     pFS.data = `${HEAD}<p:notes ${presentationNamespaces}><p:cSld>${this.WriteShapeTree(pNotes, PageType.NOTICE)}</p:cSld></p:notes>`;
     // add implicit relation to slide
     pFS.addRelation(`${NS_REL}/slide`, `../slides/slide${nPageNum + 1}.xml`);

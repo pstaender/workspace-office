@@ -9,7 +9,7 @@
 import { Point, Rectangle } from '../../../tools/source/generic/gen.ts';
 import type { SdrEditView, SdrHdlKind } from './svdedtv.ts';
 import type { SdrObject } from './svdobj.ts';
-import { NbcRotate, NbcShear, TurnPoint } from './svdtrans.ts';
+import { IsRotatable, IsShearable, NbcRotate, NbcShear, TurnPoint } from './svdtrans.ts';
 import * as S from '../../../include/svx/strings.ts';
 
 const SNAP_ANGLE = 15;
@@ -43,10 +43,8 @@ export function ShearMarkedObj(rView: SdrEditView, rRef: Point, nAngle: number, 
 }
 
 /** Whether the marked objects may be turned (their position is not protected), or slanted (all are shapes). */
-export const IsRotateAllowed = (rView: SdrEditView): boolean => rView.AreObjectsMarked() && rView.GetMarkedObjectList().every((o) => !o.IsMoveProtect() && canRotate(o));
-export const IsShearAllowed = (rView: SdrEditView): boolean => IsRotateAllowed(rView) && rView.GetMarkedObjectList().every((o) => !!o.mpShape && !o.IsResizeProtect());
-/** SdrObjTransformInfoRec::bRotateFreeAllowed: shapes, texts and graphics turn. */
-const canRotate = (o: SdrObject): boolean => !!o.mpShape || !!o.mpGraphic || o.IsTextObj();
+export const IsRotateAllowed = (rView: SdrEditView): boolean => rView.AreObjectsMarked() && rView.GetMarkedObjectList().every((o) => !o.IsMoveProtect() && IsRotatable(o));
+export const IsShearAllowed = (rView: SdrEditView): boolean => IsRotateAllowed(rView) && rView.GetMarkedObjectList().every((o) => IsShearable(o) && !o.IsResizeProtect());
 
 /**
  * SdrTextObj::applySpecialDrag: the unturned rectangle a turned object gets when a handle's

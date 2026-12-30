@@ -5,12 +5,13 @@
 import type { Controller } from './controller.ts';
 import { EditMode, PageKind, PresObjKind } from '@lo/sd/inc/pres.ts';
 import { HasText, ImpSearch, type SearchItem } from '@lo/editeng/source/editeng/impedit4.ts';
-import { CreateDocumentIterator, SearchOnce, type IteratorPosition, type SearchStart } from '@lo/sd/source/ui/view/Outliner.ts';
+import { CreateDocumentIterator, IsSameObject, SearchOnce, type IteratorPosition, type SearchStart } from '@lo/sd/source/ui/view/Outliner.ts';
 import { OutlinerParaObject, type OutlinerParagraph } from '@lo/editeng/source/outliner/outlobj.ts';
 import { Rectangle } from '@lo/tools/source/generic/gen.ts';
 import type { FindOptions } from '@shell/ui/FindReplaceBar.tsx';
 import { t } from '@shell/i18n.ts';
 import { grownHeight } from './render.ts';
+import { objectAt } from './objectpath.ts';
 import { SlideTextEdit } from './textedit.ts';
 
 const itemOf = (q: string, o: FindOptions, bBackward: boolean): SearchItem => ({ aSearchString: q, bMatchCase: o.matchCase, bWordOnly: o.wholeWords, bBackward });
@@ -20,12 +21,12 @@ function searchStart(c: Controller): SearchStart {
   const e = c.textEdit;
   if (e) {
     const [a, b] = e.edit.selection();
-    return { ePageKind: e.ePageKind, nPageIndex: e.nPage, nObj: e.nObj, aSelection: a.nPara === b.nPara ? { nPara: a.nPara, nStart: a.nIndex, nEnd: b.nIndex } : { nPara: b.nPara, nStart: b.nIndex, nEnd: b.nIndex } };
+    return { ePageKind: e.ePageKind, nPageIndex: e.nPage, nObj: e.nObj, ...(e.aPath ? { aPath: e.aPath } : {}), ...(e.aCell ? { aCell: e.aCell } : {}), aSelection: a.nPara === b.nPara ? { nPara: a.nPara, nStart: a.nIndex, nEnd: b.nIndex } : { nPara: b.nPara, nStart: b.nIndex, nEnd: b.nIndex } };
   }
   return { ePageKind: c.pageKind(), nPageIndex: c.curPage };
 }
 
-const isEdited = (c: Controller, p: IteratorPosition): boolean => !!c.textEdit && !c.textEdit.bMaster && c.textEdit.ePageKind === p.ePageKind && c.textEdit.nPage === p.nPageIndex && c.textEdit.nObj === p.nObj;
+const isEdited = (c: Controller, p: IteratorPosition): boolean => !!c.textEdit && !c.textEdit.bMaster && IsSameObject({ ...c.textEdit, nPageIndex: c.textEdit.nPage }, p);
 const parasOf = (c: Controller, p: IteratorPosition): readonly OutlinerParagraph[] => (isEdited(c, p) ? c.textEdit!.edit.paras : p.pObj.GetOutlinerParaObject()?.GetParagraphs() ?? []);
 
 /** Finds in the outline's text, from the cursor on, and around its end. */
@@ -54,7 +55,7 @@ export function findNext(c: Controller, q: string, o: FindOptions, bBackward: bo
     c.endTextEdit();
     c.setMainView(p.ePageKind === PageKind.Notes ? 'notes' : 'normal', EditMode.Page, false);
     if (p.nPageIndex !== c.curPage) c.setCurrentSlide(p.nPageIndex);
-    c.beginTextEdit(c.slide().GetObj(p.nObj)!);
+    c.beginTextEdit(objectAt(c.slide(), p)!);
   }
   c.textEdit!.edit.setSelection({ nPara: s.nPara, nIndex: s.nStart }, { nPara: s.nPara, nIndex: s.nEnd });
   c.notify();
@@ -68,8 +69,8 @@ function isMatch(item: SearchItem, text: string, s: number, e: number): boolean 
 }
 
 /** Replaces matches in an object's text, keeping the attributes; the frame takes its new height. */
-function replaceIn(c: Controller, p: { ePageKind: PageKind; nPageIndex: number; nObj: number }, fn: (e: SlideTextEdit) => void): void {
-  const pPage = c.doc.GetSdPage(p.nPageIndex, p.ePageKind)!, pObj = pPage.GetObj(p.nObj)!;
+function replaceIn(c: Controller, p: IteratorPosition, fn: (e: SlideTextEdit) => void): void {
+  const pPage = c.doc.GetSdPage(p.nPageIndex, p.ePageKind)!, pObj = objectAt(pPage, p)!;
   const opo = pObj.GetOutlinerParaObject()!;
   const e = new SlideTextEdit(opo.GetParagraphs(), pPage.GetPresObjKind(pObj) === PresObjKind.Outline);
   fn(e);

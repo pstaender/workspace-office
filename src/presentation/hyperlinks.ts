@@ -9,7 +9,10 @@ import type { SdPage } from '@lo/sd/source/core/sdpage.ts';
 import { FindField } from '@lo/editeng/source/editeng/ContentNode.ts';
 import { Point } from '@lo/tools/source/generic/gen.ts';
 import { createObject } from './drawing.ts';
-import { layoutText, positionAt } from './render.ts';
+import { RotatePoint, UnturnPoint } from '@lo/svx/source/svdraw/svdtrans.ts';
+import { Cell } from '@lo/svx/source/table/cell.ts';
+import { IterTextObjects } from './objectpath.ts';
+import { cellRotation, layoutText, positionAt } from './render.ts';
 import { STR_PAGE } from '@lo/sd/inc/strings.ts';
 import { SdResId } from '@lo/sd/source/ui/app/sdmod.ts';
 
@@ -62,17 +65,19 @@ export function openURL(c: Controller, url: string): void {
 /** The link at a point of a slide (1/100 mm), of its topmost object with a text there. */
 export function linkAt(c: Controller, pPage: SdPage, x: number, y: number): string | null {
   const pEdited = pPage === c.slide() ? c.editedObject() : null;
-  for (const pObj of [...pPage].reverse()) {
+  for (const pObj of [...IterTextObjects(pPage)].reverse()) {
     if (!pObj.IsVisible() || !pObj.IsTextObj() || pObj.IsEmptyPresObj()) continue;
     const paras = pObj === pEdited ? c.textEdit!.edit.paras : pObj.GetOutlinerParaObject()?.GetParagraphs() ?? [];
     if (!paras.some((p) => p.maCharAttribs?.some((a) => a.aItems.EE_FEATURE_URLFIELD))) {
       const r = pObj.GetSnapRect();
       // another object's fill covers what is below it
-      if (pObj.mpShape?.m_aFill && x >= r.Left() && x <= r.Right() && y >= r.Top() && y <= r.Bottom()) return null;
+      if ((pObj.mpShape?.m_aFill || (pObj instanceof Cell && pObj.GetItemSet().XATTR_FILLCOLOR)) && x >= r.Left() && x <= r.Right() && y >= r.Top() && y <= r.Bottom()) return null;
       continue;
     }
     const lay = layoutText(c.measurer, c.doc, pPage, pObj, paras);
-    const px = x - lay.frame.Left(), py = y - lay.frame.Top();
+    // (where the point is in the text laid out unturned)
+    const q0 = pObj instanceof Cell ? RotatePoint(new Point(Math.round(x), Math.round(y)), pObj.GetLogicRect().Center(), -cellRotation(pObj)) : UnturnPoint(new Point(Math.round(x), Math.round(y)), pObj);
+    const px = q0.X() - lay.frame.Left(), py = q0.Y() - lay.frame.Top();
     const l = lay.lines.find((k) => py >= k.y - k.ascent && py <= k.y + k.descent);
     const q = l?.portions.find((k) => px >= l.x + k.x && px < l.x + k.x + k.width);
     if (!l || !q) continue;

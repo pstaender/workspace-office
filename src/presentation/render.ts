@@ -78,7 +78,7 @@ export function paragraphStyle(rDoc: SdDrawDocument, rPage: SdPage, eKind: PresO
 }
 
 /** The turn of a cell's text (SvxTextRotateItem), clockwise degrees. */
-const cellRotation = (pObj: SdrObject): number => (pObj instanceof Cell ? (360 - (pObj.GetItemSet().SDRATTR_TABLE_TEXT_ROTATION ?? 0)) % 360 : 0);
+export const cellRotation = (pObj: SdrObject): number => (pObj instanceof Cell ? (360 - (pObj.GetItemSet().SDRATTR_TABLE_TEXT_ROTATION ?? 0)) % 360 : 0);
 
 /** The rule of a paragraph without its own: its style's, else the default drawing style's bullets. */
 export function styleNumRule(rDoc: SdDrawDocument, rPage: SdPage, eKind: PresObjKind, own?: EditParaItems): (p: OutlinerParagraph) => SvxNumRule {
