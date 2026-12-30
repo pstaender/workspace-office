@@ -53,6 +53,9 @@ type Drag =
   | { kind: 'edge'; pTable: SdrTableObj; bHorizontal: boolean; nEdge: number; nPos: number; nMin: number; nMax: number; nOffset: number }
   | { kind: 'band'; start: Point; end: Point; bAdd: boolean };
 
+/** What a double click on an empty placeholder of a kind inserts. */
+const EMPTY_OBJECT_COMMANDS: Partial<Record<PresObjKind, string>> = { [PresObjKind.Table]: '.uno:InsertTable', [PresObjKind.Graphic]: '.uno:InsertGraphic', [PresObjKind.Chart]: '.uno:InsertObjectChart' };
+
 /** The cursor over a handle. */
 const HANDLE_CURSOR: Record<SdrHdlKind, string> = {
   UpperLeft: 'nwse-resize', LowerRight: 'nwse-resize', UpperRight: 'nesw-resize', LowerLeft: 'nesw-resize',
@@ -432,6 +435,11 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
         if (r.GetWidth() * fit.scale > DRAG_START || r.GetHeight() * fit.scale > DRAG_START) c.view.MarkObjInRect(r, d.bAdd);
       });
       return;
+    }
+    // an empty placeholder of an image, a table …: a double click inserts it
+    if (k.n === 2 && o.IsEmptyPresObj() && !o.IsTextObj()) {
+      const cmd = EMPTY_OBJECT_COMMANDS[pPage.GetPresObjKind(o)];
+      if (cmd) { dispatch(c, cmd); return; }
     }
     // the edited object, a placeholder's or text frame's inside, a shape by a double click: its text
     if (o === c.editedObject() || (!e.shiftKey && editsOnClick(pPage, o) && !c.view.IsObjMarked(o) && !onBorder(o, pt, tol)) || (k.n === 2 && o.IsTextObj() && !o.mpGraphic && c.view.IsObjMarked(o))) {

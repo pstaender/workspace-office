@@ -474,6 +474,23 @@ function paintText(ctx: CanvasRenderingContext2D, m: CanvasTextMeasurer, rDoc: S
   }
 }
 
+/** An empty placeholder of an image, a chart, a table …: its outline and its prompt in the middle. */
+function paintEmptyObject(ctx: CanvasRenderingContext2D, rPage: SdPage, pObj: SdrObject): void {
+  const r = pObj.GetLogicRect();
+  ctx.save();
+  ctx.strokeStyle = '#a0a0a0';
+  ctx.lineWidth = 2 * (ctx.getTransform().a ? 1 / ctx.getTransform().a : 1);
+  ctx.setLineDash([60, 60]);
+  ctx.strokeRect(r.Left(), r.Top(), r.GetWidth(), r.GetHeight());
+  ctx.fillStyle = '#808080';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '700px "Liberation Sans", sans-serif';
+  const s = rPage.GetPresObjText(rPage.GetPresObjKind(pObj));
+  if (s) ctx.fillText(s, r.Left() + r.GetWidth() / 2, r.Top() + r.GetHeight() / 2, r.GetWidth() * 0.9);
+  ctx.restore();
+}
+
 /** Paints an object paler when it is outside the entered group (ViewObjectContact's ghosted objects). */
 function ghosted(ctx: CanvasRenderingContext2D, pObj: SdrObject, o: PaintOptions, fnPaint: () => void): void {
   if (!o.fnGhosted?.(pObj)) { fnPaint(); return; }
@@ -489,6 +506,7 @@ export function paintObject(ctx: CanvasRenderingContext2D, m: CanvasTextMeasurer
   const pSub = pObj.GetSubList();
   if (pSub) { for (const p of pSub) if (p.IsVisible()) ghosted(ctx, p, o, () => paintObject(ctx, m, rDoc, rPage, p, o)); return; }
   if (pObj instanceof SdrTableObj) { paintTable(ctx, pObj, (pCell) => paintText(ctx, m, rDoc, rPage, pCell, o)); return; }
+  if (pObj.IsEmptyPresObj() && !pObj.IsTextObj() && !pObj.mpGraphic) { if (o.bEditView) paintEmptyObject(ctx, rPage, pObj); return; }
   if (pObj.mpGraphic) paintGraphic(ctx, pObj, o);
   else if (pObj.mpShape) paintShape(ctx, pObj);
   if (pObj.IsTextObj()) paintText(ctx, m, rDoc, rPage, pObj, o);

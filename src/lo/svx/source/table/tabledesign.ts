@@ -93,7 +93,8 @@ export function CreateTableDesignFamily(): TableDesignFamily {
   const make = (rName: string, rItems: CellItems, pParent: CellStyleSheet | null): CellStyleSheet => { const p = new CellStyleSheet(rName, pParent, rItems); f.insertCellStyle(p); return p; };
   const pDefault = make('default', {
     XATTR_FILLCOLOR: '#ffffff', SDRATTR_TABLE_BORDER: box('#ffffff'), SDRATTR_TEXT_LEFTDIST: 100, SDRATTR_TEXT_RIGHTDIST: 100, SDRATTR_TEXT_UPPERDIST: 100, SDRATTR_TEXT_LOWERDIST: 100,
-    SDRATTR_TEXT_VERTADJUST: 0, EE_CHAR_COLOR: null, EE_CHAR_FONTHEIGHT: 635,
+    // (the font is the document's default one, written here for programs with another default)
+    SDRATTR_TEXT_VERTADJUST: 0, EE_CHAR_COLOR: null, EE_CHAR_FONTINFO: 'Liberation Sans', EE_CHAR_FONTHEIGHT: 635,
   }, null);
   const s = (rName: string, rItems: CellItems): CellStyleSheet => make(rName, rItems, pDefault);
   const pNone = s('bg-none', { XATTR_FILLCOLOR: null, SDRATTR_TABLE_BORDER: box('#000000') });

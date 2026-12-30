@@ -6,7 +6,8 @@
 // draw:text-box), a line (ImpExportLineShape) and every other shape as draw:custom-shape with its
 // enhanced geometry (ImpExportCustomShape), with the automatic graphic style of its fill, line,
 // text anchor, transparency and protection, its name, title and description. An embedded object
-// (draw:object) is written by the application. Reduced as the import (ximpshap.ts) is.
+// (draw:object) and a table (table:table) are written by the application, a group (ImpExportGroupShape)
+// for one that has groups. Reduced as the import (ximpshap.ts) is.
 import { escapeXml } from '../core/xmlparse.ts';
 import { BytesToBase64, convertMm100ToMeasure } from '../core/xmluconv.ts';
 import { ExportEnhancedGeometry } from './ximpcustomshape.ts';
@@ -26,6 +27,10 @@ export interface XMLShapeExportContext {
   text?: (pObj: SdrObject) => string;
   /** More graphic properties of an object (written into its automatic style). */
   graphicProps?: (pObj: SdrObject) => string[];
+  /** A table object's table:table element; '' for another object. */
+  table?: (pObj: SdrObject) => string;
+  /** The shapes of a group, written. */
+  groupChild?: (pObj: SdrObject) => string;
 }
 
 /** The text of a shape as paragraphs (its maText, one paragraph per line). */
@@ -38,9 +43,15 @@ export function ExportShape(rCxt: XMLShapeExportContext, pObj: SdrObject, aSnap:
   if (pObj.GetName()) sAttrs += ` draw:name="${escapeXml(pObj.GetName())}"`;
   if (!pObj.IsVisible()) sAttrs += ' draw:display="none"';
   const titleDesc = (pObj.GetTitle() ? `<svg:title>${escapeXml(pObj.GetTitle())}</svg:title>` : '') + (pObj.GetDescription() ? `<svg:desc>${escapeXml(pObj.GetDescription())}</svg:desc>` : '');
+  const pSubList = pObj.GetSubList();
+  if (pSubList && rCxt.groupChild) {
+    // ImpExportGroupShape (a group has no layer attribute)
+    const style = rCxt.graphicStyle(props.join(' '));
+    return `<draw:g draw:style-name="${style}"${sAttrs.replace(/ draw:layer="[^"]*"/, '')}>${titleDesc}${[...pSubList].map(rCxt.groupChild).join('')}</draw:g>`;
+  }
   const text = (rCxt.text ?? PlainText)(pObj);
   const sFramePos = ` svg:x="${convertMm100ToMeasure(aSnap.Left())}" svg:y="${convertMm100ToMeasure(aSnap.Top())}" svg:width="${convertMm100ToMeasure(aSnap.GetWidth())}" svg:height="${convertMm100ToMeasure(aSnap.GetHeight())}"`;
-  const sObject = rCxt.object?.(pObj) ?? '';
+  const sObject = rCxt.object?.(pObj) || rCxt.table?.(pObj) || '';
   if (sObject) {
     const style = rCxt.graphicStyle(props.join(' '));
     return `<draw:frame draw:style-name="${style}"${sAttrs}${sFramePos}>${sObject}${titleDesc}</draw:frame>`;

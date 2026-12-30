@@ -11,13 +11,15 @@
 // and the polygon and path contexts, with SdXMLShapeContext's transformation, name, title,
 // description, protection and visibility. Reduced: the shape is read into the port's SdrObject
 // (geometry, fill colour, line colour and width, flips, rotation, the text as plain paragraphs);
-// groups, connectors, line ends, gradients, hatches and bitmap fills, shadows and text formatting
-// are left out and reported.
+// connectors, line ends, gradients, hatches and bitmap fills, shadows and text formatting
+// are left out and reported. Tables (SdXMLTableShapeContext, in XMLTableImport.ts) and groups
+// (SdXMLGroupShapeContext, ximpgrp.cxx) are read for an application that has them.
 import { child, childElements, type XmlElement } from '../core/xmlparse.ts';
 import { convertMeasureToMm100, MIME_BY_EXT, Base64ToBytes } from '../core/xmluconv.ts';
 import { ImportEnhancedGeometry } from './ximpcustomshape.ts';
 import { GetCustomShapeContent } from '../../../svx/source/customshapes/EnhancedCustomShapeGeometry.ts';
 import { Rectangle } from '../../../tools/source/generic/gen.ts';
+import { SdrObjGroup } from '../../../svx/source/svdraw/svdogrp.ts';
 import { SdrObject, SdrObjKind } from '../../../svx/source/svdraw/svdobj.ts';
 import { COL_DEFAULT_SHAPE_FILLING, COL_DEFAULT_SHAPE_STROKE, type SdrShape } from '../../../sw/inc/frmfmt.ts';
 import { EnhancedCustomShapeSegmentCommand as C, type B2DPolygon, type CustomShapeGeometry, type EnhancedCustomShapeParameterPair } from '../../../svx/source/customshapes/EnhancedCustomShape2d.ts';
@@ -97,6 +99,10 @@ export interface XMLShapeImportContext {
   object?: (pObject: XmlElement, aRect: Rectangle) => SdrObject | null;
   /** Whether draw:frame with draw:text-box is read as a text frame (SdrObjKind.Text); otherwise it is lost. */
   bTextFrames?: boolean;
+  /** draw:frame with table:table: the table object, for an application that has tables; otherwise it is lost. */
+  table?: (pTable: XmlElement, pFrame: XmlElement, aRect: Rectangle) => SdrObject | null;
+  /** A shape of a group (draw:g), for an application that has groups; otherwise groups are lost. */
+  groupChild?: (pChild: XmlElement) => SdrObject | null;
 }
 
 /** The text of an element's paragraphs (text:p, text:h), one per line. */
@@ -145,7 +151,15 @@ export function ImportShape(rCxt: XMLShapeImportContext, el: XmlElement): SdrObj
       }
       if (kids.some((k) => k.name === 'draw:object-ole')) { lost.add('Embedded objects'); return null; }
       if (kids.some((k) => k.name === 'draw:plugin')) { lost.add('Media'); return null; }
-      if (kids.some((k) => k.name === 'table:table')) { lost.add('Tables'); return null; }
+      const pTable = kids.find((k) => k.name === 'table:table');
+      if (pTable) {
+        if (!rCxt.table) { lost.add('Tables'); return null; }
+        if (ApplyTransform(el, r)) lost.add('Rotated tables (shown unrotated)');
+        const p = rCxt.table(pTable, el, rectOf(r));
+        if (!p) return null;
+        pObj = p;
+        break;
+      }
       const box = kids.find((k) => k.name === 'draw:text-box');
       if (box && !kids.some((k) => k.name === 'draw:image')) {
         if (!rCxt.bTextFrames) { lost.add('Text boxes'); return null; }
@@ -247,7 +261,14 @@ export function ImportShape(rCxt: XMLShapeImportContext, el: XmlElement): SdrObj
       break;
     }
     case 'draw:control': lost.add('Form controls'); return null;
-    case 'draw:g': lost.add('Grouped shapes'); return null;
+    case 'draw:g': {
+      // SdXMLGroupShapeContext: a group of the shapes in it
+      if (!rCxt.groupChild) { lost.add('Grouped shapes'); return null; }
+      const aChildren = childElements(el).filter((k) => !/^(svg:(title|desc)|office:event-listeners|draw:glue-point)$/.test(k.name)).map((k) => rCxt.groupChild!(k)).filter((o) => !!o);
+      if (!aChildren.length) return null;
+      pObj = new SdrObjGroup(aChildren);
+      break;
+    }
     case 'draw:connector': lost.add('Connectors'); return null;
     case 'draw:measure': lost.add('Dimension lines'); return null;
     default: lost.add('Drawing objects'); return null;

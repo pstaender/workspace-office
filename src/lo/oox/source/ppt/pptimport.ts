@@ -26,8 +26,10 @@
 // (p:transition) by slidetransition.ts. The layout's background, else the master's, is the master
 // page's.
 // Reduced: the import runs on parsed XML trees instead of SAX contexts, onto the ported sd model; the
-// notes master is LibreOffice's own. Not imported, and reported through `lost`:
-// tables, charts, diagrams, OLE and media objects, groups, fills and lines of a master's
+// notes master is LibreOffice's own. Tables are table objects (drawingml/table), a table placeholder's
+// the page's table object; groups are group objects (drawingml/shapegroupcontext.ts). An empty picture,
+// chart or table placeholder is an empty presentation object. Not imported, and reported through `lost`:
+// charts, diagrams, OLE and media objects, fills and lines of a master's
 // placeholders, pattern backgrounds, transition sounds, sounds and media in animations,
 // comments, custom shows, macros, hyperlinks, fields of unknown types (their text is kept), the character formatting
 // the edit engine's items do not keep (superscript, highlighting, gradient fills) and the line
@@ -60,6 +62,9 @@ import { RenameLayoutTemplate } from '../../../sd/source/core/drawdoc4.ts';
 import { FillStyle, SdrObject, SdrObjKind, SdrTextVertAdjust, SvxAdjust, type SdrPageFillItems, type SdrTextItems } from '../../../svx/source/svdraw/svdobj.ts';
 import { findDeep, ImportShape as ImportDrawingMLShape, type ShapeImportContext } from '../drawingml/shape.ts';
 import { ImportGradFill } from '../drawingml/fillproperties.ts';
+import { ImportTable, type TableImportContext } from '../drawingml/table/tableproperties.ts';
+import { SdrTableObj } from '../../../svx/source/table/svdotable.ts';
+import type { CellItems } from '../../../svx/source/table/tabledesign.ts';
 import { MIME_BY_EXT } from '../../../xmloff/source/core/xmluconv.ts';
 import { ImportTiming } from './timenodelistcontext.ts';
 import { FindTransitionElement, ImportSlideTransition } from './slidetransition.ts';
@@ -457,9 +462,15 @@ function lostName(e: XmlElement): string | null {
   }
 }
 
+/** The shape contexts' context of a page's part, with the presentation's table styles (a:tblStyleLst). */
+interface PageShapeContext extends ShapeImportContext { tableStyles: XmlElement | undefined }
+
+/** The kinds of the placeholders without text. */
+const EMPTY_KIND: Record<string, PresObjKind> = { pic: PresObjKind.Graphic, clipArt: PresObjKind.Graphic, chart: PresObjKind.Chart, tbl: PresObjKind.Table };
+
 interface SlideContext {
   /** The shape contexts' context for the page's part (its relations and the package). */
-  shapes: ShapeImportContext;
+  shapes: PageShapeContext;
   /** The levels of the text of other shapes (the master's otherStyle). */
   otherLevels: LevelProps[];
   layoutPhs: Placeholder[];
@@ -470,6 +481,8 @@ interface SlideContext {
   titleLevels: LevelProps[];
   fonts: ThemeFonts;
   theme: ThemeColors;
+  doc: SdDrawDocument;
+  themeRoot: XmlElement | undefined;
   /** the shapes of the page by their id (cNvPr), the animations' targets */
   ids?: Map<string, SdrObject>;
 }
@@ -501,11 +514,24 @@ function createShapes(rPage: SdPage, root: XmlElement | undefined, cx: SlideCont
         }
         continue;
       }
-      // an empty picture, chart, table or media placeholder of the slide is not content
+      // PPTShape::addShape: an empty picture, chart or table placeholder of the slide is an empty presentation object
+      const eEmpty = ph && !bNotes ? EMPTY_KIND[ph.type] : undefined;
+      if (ph && eEmpty !== undefined) {
+        const aRect = xfrmRect(e) ?? xfrmRect(findPlaceholder(cx.layoutPhs, ph, false)?.sp);
+        const pObj = aRect ? rPage.CreatePresObj(eEmpty, false, aRect) : null;
+        if (pObj) { pObj.SetLogicRect(aRect!); const id = shapeIdOf(e); if (id) cx.ids?.set(id, pObj); }
+        continue;
+      }
+      // (an empty media placeholder is not content)
       if (ph || bNotes) { const name = ph ? null : lostName(e); if (name) lost.add(name); continue; }
       const nLost = lost.size;
       const pObj = createDrawShape(e, cx);
-      if (pObj) { rPage.InsertObject(pObj); const id = shapeIdOf(e); if (id) cx.ids?.set(id, pObj); }
+      if (pObj) {
+        rPage.InsertObject(pObj);
+        // a table in the place of a placeholder is the page's presentation object
+        if (n === 'graphicFrame' && pObj instanceof SdrTableObj && placeholderOf(e)) rPage.InsertPresObj(pObj, PresObjKind.Table);
+        const id = shapeIdOf(e); if (id) cx.ids?.set(id, pObj);
+      }
       else if (lost.size === nLost) { const name = lostName(e); if (name) lost.add(name); }
       continue;
     }
@@ -664,7 +690,7 @@ function mapColors(theme: ThemeColors, rMap: XmlElement | undefined): ThemeColor
 }
 
 /** PresentationFragmentHandler::importMasterSlide for one layout: the master page, its styles, background, shapes and placeholders. */
-function importMasterSlide(pDoc: SdDrawDocument, nIndex: number, m: MasterParts, shapeContext: (sPart: string, theme: ThemeColors) => ShapeImportContext, lost: Set<string>): SdPage {
+function importMasterSlide(pDoc: SdDrawDocument, nIndex: number, m: MasterParts, shapeContext: (sPart: string, theme: ThemeColors) => PageShapeContext, lost: Set<string>): SdPage {
   const { masterRoot, layoutRoot, fonts } = m;
   // (the layout's own colour map is the whole master page's)
   const theme = mapColors(m.theme, path(layoutRoot, 'clrMapOvr', 'overrideClrMapping'));
@@ -694,7 +720,7 @@ function importMasterSlide(pDoc: SdDrawDocument, nIndex: number, m: MasterParts,
   const bHideMaster = ['0', 'false'].includes(attr(layoutRoot, 'showMasterSp') ?? '');
   for (const [root, shapes, bLayout] of [[masterRoot, aMasterCxt, !layoutRoot], [layoutRoot, aLayoutCxt, true]] as const) {
     if (!root || (root === masterRoot && bHideMaster)) continue;
-    const cx: SlideContext = { shapes, otherLevels: m.otherLevels, layoutPhs: layoutRoot ? layoutPhs : [], masterPhs: m.masterPhs, layoutRoot, masterRoot, bodyLevels: m.bodyLevels, outlineLevels: m.bodyLevels, titleLevels: m.titleLevels, fonts, theme };
+    const cx: SlideContext = { shapes, otherLevels: m.otherLevels, layoutPhs: layoutRoot ? layoutPhs : [], masterPhs: m.masterPhs, layoutRoot, masterRoot, bodyLevels: m.bodyLevels, outlineLevels: m.bodyLevels, titleLevels: m.titleLevels, fonts, theme, doc: pDoc, themeRoot: m.themeRoot };
     for (const e of treeChildren(path(root, 'cSld', 'spTree'))) {
       const n = localName(e);
       if (n === 'nvGrpSpPr' || n === 'grpSpPr' || n === 'extLst') continue;
@@ -733,6 +759,44 @@ function importMasterSlide(pDoc: SdDrawDocument, nIndex: number, m: MasterParts,
   return pPage;
 }
 
+/** GraphicalObjectFrameContext: a graphic frame's table; null for what is not read. */
+function createGraphicFrame(e: XmlElement, aRect: Rectangle, cx: SlideContext): SdrObject | null {
+  const tbl = path(e, 'graphic', 'graphicData', 'tbl');
+  if (!tbl) return null;
+  if (num(kid(e, 'xfrm'), 'rot')) cx.shapes.lost.add('Rotated tables (shown unrotated)');
+  const fmt = path(cx.themeRoot, 'themeElements', 'fmtScheme');
+  const rCxt: TableImportContext = {
+    theme: cx.theme, lost: cx.shapes.lost, tableStyles: cx.shapes.tableStyles,
+    lineStyles: kids(kid(fmt, 'lnStyleLst')), fillStyles: kids(kid(fmt, 'fillStyleLst')),
+    typeface: (s) => (s === 'minor' ? cx.fonts.minor : s === 'major' ? cx.fonts.major : resolveTypeface(s, cx.fonts)),
+    text: (txBody, rStyle) => {
+      // TextParagraph::getCharacterStyle: the master's text style, the table style's, the text's list style
+      const aStyle: LevelProps = {
+        ...(rStyle.EE_CHAR_COLOR ? { color: rStyle.EE_CHAR_COLOR } : {}), ...(rStyle.EE_CHAR_WEIGHT !== undefined ? { bold: rStyle.EE_CHAR_WEIGHT } : {}),
+        ...(rStyle.EE_CHAR_ITALIC !== undefined ? { italic: rStyle.EE_CHAR_ITALIC } : {}), ...(rStyle.EE_CHAR_FONTINFO ? { font: rStyle.EE_CHAR_FONTINFO } : {}),
+      };
+      const levels = mergeLevels(cx.otherLevels, Array.from({ length: 9 }, () => aStyle), readListStyle(kid(txBody, 'lstStyle'), cx.fonts, cx.theme));
+      // the first level's are the cell's own items, which the paragraphs differ from
+      const l0 = levels[0]!;
+      const aParas = readParagraphs(txBody, false, levels, cx.fonts, cx.theme, cx.shapes.lost, Array.from({ length: 9 }, () => l0));
+      const bEmpty = aParas.every((p) => !p.aText);
+      const aItems: CellItems = {
+        EE_CHAR_FONTHEIGHT: l0.sz ?? 635, EE_CHAR_COLOR: l0.color?.toLowerCase() ?? null, EE_CHAR_WEIGHT: !!l0.bold, EE_CHAR_ITALIC: !!l0.italic,
+        ...(l0.font ? { EE_CHAR_FONTINFO: l0.font } : {}), EE_PARA_JUST: l0.algn ?? SvxAdjust.Left,
+      };
+      // tdf#144092 For empty cells push character styles & endParaRPr to the Cell's properties
+      if (bEmpty) {
+        const p = kid(txBody, 'p');
+        Object.assign(aItems, runItems(kid(p, 'endParaRPr'), l0, cx.fonts, cx.theme));
+        const algn = readLevel(kid(p, 'pPr'), cx.fonts, cx.theme).algn;
+        if (algn !== undefined) aItems.EE_PARA_JUST = algn;
+      }
+      return { pText: bEmpty && aParas.length <= 1 ? null : new OutlinerParaObject(aParas, OutlinerMode.TextObject), aItems };
+    },
+  };
+  return ImportTable(rCxt, cx.doc, tbl, aRect);
+}
+
 /**
  * A slide's shape other than a placeholder (Shape::createAndInsert): the DrawingML shape contexts'
  * object, its text as paragraphs with the first paragraph's alignment and the body's anchor. A
@@ -740,8 +804,8 @@ function importMasterSlide(pDoc: SdDrawDocument, nIndex: number, m: MasterParts,
  * says spAutoFit.
  */
 function createDrawShape(e: XmlElement, cx: SlideContext): SdrObject | null {
-  const pObj = ImportDrawingMLShape(cx.shapes, e);
-  if (!pObj || pObj.mpGraphic || pObj.GetObjIdentifier() === SdrObjKind.Line) return pObj;
+  const pObj = ImportDrawingMLShape({ ...cx.shapes, graphicFrame: (f, r) => createGraphicFrame(f, r, cx), groupChild: (c) => createDrawShape(c, cx) }, e);
+  if (!pObj || pObj.mpGraphic || pObj.IsGroupObject() || pObj instanceof SdrTableObj || pObj.GetObjIdentifier() === SdrObjKind.Line) return pObj;
   const txBody = kid(e, 'txBody');
   const bodyPr = kid(txBody, 'bodyPr');
   pObj.maText = '';
@@ -872,7 +936,9 @@ export async function ImportPPTX(bytes: Uint8Array, bRepairPackage = false): Pro
 
   // the masters: a master page for every layout of every slide master (PresentationFragmentHandler::importMasterSlides)
   const bytesOf = (p: string): Uint8Array | undefined => files.get(p.replace(/^\//, ''));
-  const shapeContext = (sPart: string, theme: ThemeColors): ShapeImportContext => ({ theme, bytes: bytesOf, rels: pkg.getRelations(sPart), lost });
+  // the table styles (TableStyleListFragmentHandler)
+  const tableStyles = pkg.getRoot(pkg.getFragmentPathFromFirstType(aMainPath, 'tableStyles'));
+  const shapeContext = (sPart: string, theme: ThemeColors): PageShapeContext => ({ theme, bytes: bytesOf, rels: pkg.getRelations(sPart), lost, tableStyles });
   const aMasterPages: MasterPersist[] = [];
   for (const m of kids(kid(presentation, 'sldMasterIdLst'), 'sldMasterId')) {
     const aMasterPath = pkg.getFragmentPathFromRelId(aMainPath, attr(m, 'r:id') ?? '');
@@ -950,7 +1016,7 @@ export async function ImportPPTX(bytes: Uint8Array, bRepairPackage = false): Pro
 
     const layoutPhs = placeholdersOf(layoutRoot);
     const outlineLevels = outlineLevelsOf(bodyLevels, masterPhs, pMasterPersist?.layoutRoot ? placeholdersOf(pMasterPersist.layoutRoot) : [], fonts, theme);
-    const cxt: SlideContext = { shapes: shapeContext(aSlidePath, theme), otherLevels, layoutPhs, masterPhs, layoutRoot, masterRoot, bodyLevels, outlineLevels, titleLevels, fonts, theme, ids: new Map() };
+    const cxt: SlideContext = { shapes: shapeContext(aSlidePath, theme), otherLevels, layoutPhs, masterPhs, layoutRoot, masterRoot, bodyLevels, outlineLevels, titleLevels, fonts, theme, doc: pDoc, themeRoot, ids: new Map() };
     createShapes(pPage, slide, cxt, false, lost);
     // SlideTimingContext: the slide's custom animation, its targets the shapes read
     const timing = kid(slide, 'timing');

@@ -23,7 +23,9 @@
 // The slides' custom animations (the anim: timing tree) are read and written by xmloff's
 // animation import and export, their targets the shapes and paragraphs of the ids
 // (draw:id/xml:id) the shapes and text:p elements are written with.
-// Not supported and reported in `lost`: other shapes (tables, charts, media, groups and what the
+// Tables (table:table in a draw:frame, with the document's table designs) are read and written by
+// xmloff's table import and export, groups (draw:g) as SdrObjGroup.
+// Not supported and reported in `lost`: other shapes (charts, media and what the
 // shape contexts leave out), text formatting (spans with a style), slide backgrounds,
 // transitions, animations of objects not imported, custom slide shows and macros. A
 // text:line-break becomes a new paragraph of the same depth.
@@ -45,6 +47,10 @@ import { ExportGradientStyle, ImportGradientStyle } from '../../../../xmloff/sou
 import type { BGradient } from '../../../../basegfx/source/tools/gradienttools.ts';
 import { ImportShape as ImportXMLShape } from '../../../../xmloff/source/draw/ximpshap.ts';
 import { ExportShape as ExportXMLShape } from '../../../../xmloff/source/draw/shapeexport.ts';
+import { SdrTableObj } from '../../../../svx/source/table/svdotable.ts';
+import type { CellItems, TableDesignStyle } from '../../../../svx/source/table/tabledesign.ts';
+import { ImportTable, ImportTableTemplates, type XMLTableImportCxt } from '../../../../xmloff/source/table/XMLTableImport.ts';
+import { ExportTable, ExportTableStyles, type XMLTableExportCxt } from '../../../../xmloff/source/table/XMLTableExport.ts';
 import { ImportTextField } from '../../../../xmloff/source/text/txtfldi.ts';
 import { ExportTextField } from '../../../../xmloff/source/text/txtflde.ts';
 import { exportDateStyle, getDateStyleName, importDateStyle } from '../../../../xmloff/source/draw/XMLNumberStyles.ts';
@@ -611,6 +617,13 @@ const MASTER_CLASS_KIND: Record<string, PresObjKind> = {
   'date-time': PresObjKind.DateTime,
   'page-number': PresObjKind.SlideNumber,
 };
+/** The other kinds of placeholders, which are presentation objects of their own kind only while they are empty. */
+const OBJECT_CLASS_KIND: Record<string, PresObjKind> = {
+  graphic: PresObjKind.Graphic,
+  object: PresObjKind.Object,
+  chart: PresObjKind.Chart,
+  table: PresObjKind.Table,
+};
 const IsHeaderFooterKind = (e: PresObjKind): boolean => e === PresObjKind.Header || e === PresObjKind.Footer || e === PresObjKind.DateTime || e === PresObjKind.SlideNumber;
 const KIND_CLASS: Partial<Record<PresObjKind, string>> = {
   [PresObjKind.Title]: 'title',
@@ -621,7 +634,10 @@ const KIND_CLASS: Partial<Record<PresObjKind, string>> = {
   [PresObjKind.Footer]: 'footer',
   [PresObjKind.DateTime]: 'date-time',
   [PresObjKind.SlideNumber]: 'page-number',
+  ...Object.fromEntries(Object.entries(OBJECT_CLASS_KIND).map(([s, e]) => [e, s])),
 };
+/** Whether a page's object is written as a presentation text object (ExportFrame): the text objects, and every empty placeholder. */
+const IsPresFrame = (p: SdPage, o: SdrObject): boolean => { const e = p.GetPresObjKind(o); return e !== PresObjKind.NONE && (o.IsEmptyPresObj() || !Object.values(OBJECT_CLASS_KIND).includes(e)); };
 
 const frameRect = (f: XmlElement): Rectangle | undefined => {
   const x = convertMeasureToMm100(attr(f, 'svg:x')), y = convertMeasureToMm100(attr(f, 'svg:y'));
@@ -640,6 +656,8 @@ interface ShapeImportContext {
   ids?: Map<string, AnimationTarget>;
   /** the ids of the paragraphs of the shape being read */
   paraIds?: Map<string, number>;
+  /** reading the tables */
+  table?: XMLTableImportCxt;
 }
 
 /** The ids of a shape (draw:id, xml:id) and of its paragraphs, for the animations. */
@@ -669,8 +687,12 @@ function ImportDrawShape(rCxt: ShapeImportContext, f: XmlElement): SdrObject | n
   const sFamily = attr(f, 'draw:style-name') === undefined && attr(f, 'presentation:style-name') !== undefined ? 'presentation' : 'graphic';
   if (sFamily === 'presentation') f = { ...f, attrs: new Map(f.attrs).set('draw:style-name', attr(f, 'presentation:style-name')!) };
   const sStyle = attr(f, 'draw:style-name');
-  const pObj = ImportXMLShape({ graphicProp: (st, k) => styleProp(rCxt, sFamily, st, 'style:graphic-properties', k), picture: rCxt.picture, lost: rCxt.lost, bTextFrames: true }, f);
-  if (!pObj || pObj.mpGraphic || pObj.GetObjIdentifier() === SdrObjKind.Line) return pObj;
+  const pObj = ImportXMLShape({ graphicProp: (st, k) => styleProp(rCxt, sFamily, st, 'style:graphic-properties', k), picture: rCxt.picture, lost: rCxt.lost, bTextFrames: true,
+    table: (pTable, pFrame, aRect) => (rCxt.table ? ImportTable(rCxt.table, null, pFrame, pTable, aRect) : null),
+    // (the ids of a group's shapes are no targets of the animations)
+    groupChild: (k) => ImportDrawShape({ ...rCxt, ids: undefined, paraIds: undefined }, k),
+  }, f);
+  if (!pObj || pObj.mpGraphic || pObj instanceof SdrTableObj || pObj.IsGroupObject() || pObj.GetObjIdentifier() === SdrObjKind.Line) return pObj;
   const box = child(f, 'draw:text-box');
   const aParas = ImportParagraphs(box ?? f, false, rCxt.lost, rCxt.paraIds, rCxt.style);
   pObj.maText = '';
@@ -727,8 +749,9 @@ function ImportShapes(rPage: SdPage, e: XmlElement, rCxt: ShapeImportContext): v
       continue;
     }
     const sClass = attr(f, 'presentation:class');
-    const eKind = sClass !== undefined ? aClassKind[sClass] : undefined;
-    const box = child(f, 'draw:text-box');
+    const bEmptyObject = sClass !== undefined && !bMaster && OBJECT_CLASS_KIND[sClass] !== undefined && attr(f, 'presentation:placeholder') === 'true';
+    const eKind = sClass !== undefined ? aClassKind[sClass] ?? (bEmptyObject ? OBJECT_CLASS_KIND[sClass] : undefined) : undefined;
+    const box = child(f, 'draw:text-box') ?? (bEmptyObject ? f : undefined);
     if (f.name !== 'draw:frame' || eKind === undefined || !box) {
       // an empty placeholder of another kind (a picture's, a table's …) shows nothing here
       if (sClass && attr(f, 'presentation:placeholder') === 'true') continue;
@@ -736,6 +759,10 @@ function ImportShapes(rPage: SdPage, e: XmlElement, rCxt: ShapeImportContext): v
       const pObj = ImportDrawShape(rCxt, f);
       if (pObj && bMaster) pObj.SetLayer(rPage.getSdrModelFromSdrPage().GetLayerIDBackgroundObjects());
       if (pObj) { rPage.InsertObject(pObj); aOrder.push(pObj); RegisterIds(rCxt, f, pObj); }
+      if (pObj instanceof SdrTableObj) {
+        pObj.SetSdrModel(rPage.getSdrModelFromSdrPage());
+        if (sClass === 'table' && !bMaster) rPage.InsertPresObj(pObj, PresObjKind.Table);
+      }
       continue;
     }
     const nIndex = (aIndex.get(eKind) ?? 0) + 1;
@@ -765,7 +792,7 @@ function ImportShapes(rPage: SdPage, e: XmlElement, rCxt: ShapeImportContext): v
   // presentation objects of the layout the file does not have are removed (the file's slide has none)
   for (const pObj of [...rPage.GetPresentationShapeList()]) {
     const eKind = rPage.GetPresObjKind(pObj);
-    if (!Object.values(aClassKind).includes(eKind)) continue;
+    if (!Object.values(aClassKind).includes(eKind) && !(pObj.IsEmptyPresObj() && Object.values(OBJECT_CLASS_KIND).includes(eKind))) continue;
     let n = 0;
     for (const o of rPage.GetPresentationShapeList()) { if (rPage.GetPresObjKind(o) === eKind) n++; if (o === pObj) break; }
     if (n > (aIndex.get(eKind) ?? 0) && (bMaster || pObj.IsEmptyPresObj())) rPage.RemoveObject(rPage.GetOrdNum(pObj));
@@ -915,9 +942,23 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
     for (const m of aMaps) { const st = m.get(`${sFamily}/${sName}`); if (st) return st; }
     return undefined;
   };
-  const rShapes: ShapeImportContext = { style: styleLookup(aStyleMaps), picture: (sHref) => files.get(sHref) ?? null, lost };
+  /** The context of reading tables with a style lookup (XMLTableImport). */
+  const tableContext = (style: ShapeImportContext['style']): XMLTableImportCxt => ({
+    style, lost, designs: pDoc.GetTableDesignFamily(),
+    textItems: (e) => {
+      const { EE_FEATURE_FIELD: _f, ...r } = ImportCharItems(child(e, 'style:text-properties'));
+      const eAdjust = XML_TO_ADJUST[attr(child(e, 'style:paragraph-properties'), 'fo:text-align') ?? ''];
+      return eAdjust === undefined ? r : { ...r, EE_PARA_JUST: eAdjust };
+    },
+    text: (c) => {
+      const aParas = ImportParagraphs(c, false, lost, undefined, style);
+      return aParas.length > 1 || aParas[0]?.aText ? new OutlinerParaObject(aParas, OutlinerMode.TextObject) : null;
+    },
+  });
+  const rShapes: ShapeImportContext = { style: styleLookup(aStyleMaps), picture: (sHref) => files.get(sHref) ?? null, lost, table: tableContext(styleLookup(aStyleMaps)) };
   // (the master pages' automatic styles are those of styles.xml, content.xml may have others of their names)
-  const rMasterShapes: ShapeImportContext = { ...rShapes, style: styleLookup(aStyleMaps.slice(1)) };
+  const rMasterShapes: ShapeImportContext = { ...rShapes, style: styleLookup(aStyleMaps.slice(1)), table: tableContext(styleLookup(aStyleMaps.slice(1))) };
+  ImportTableTemplates(rMasterShapes.table!, officeStyles);
   // drawing page styles: the hidden slides, the transitions, the backgrounds
   const pageProperties = (rCxt: ShapeImportContext, sName: string | undefined) => child(rCxt.style('drawing-page', sName), 'style:drawing-page-properties');
   // the gradients and fill images of office:styles, by name
@@ -1090,7 +1131,7 @@ export async function ImportODP(bytes: Uint8Array, bRepairPackage = false): Prom
 
 // --- export ---
 
-const NS = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0" xmlns:ooo="http://openoffice.org/2004/office" xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" xmlns:smil="urn:oasis:names:tc:opendocument:xmlns:smil-compatible:1.0" xmlns:anim="urn:oasis:names:tc:opendocument:xmlns:animation:1.0" office:version="1.3"';
+const NS = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0" xmlns:ooo="http://openoffice.org/2004/office" xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" xmlns:smil="urn:oasis:names:tc:opendocument:xmlns:smil-compatible:1.0" xmlns:anim="urn:oasis:names:tc:opendocument:xmlns:animation:1.0" office:version="1.3"';
 const HEAD = '<?xml version="1.0" encoding="UTF-8"?>';
 
 /** A presentation object as a draw:frame (SdXMLShapeExport for a presentation text object). */
@@ -1109,7 +1150,8 @@ function ExportFrame(rCxt: ShapeExportContext, pPage: SdPage, pObj: SdrObject): 
   const bEmpty = pObj.IsEmptyPresObj();
   const sText = bEmpty ? '' : ExportParagraphs(pObj.GetOutlinerParaObject(), eKind === PresObjKind.Outline, 'L1', rCxt.textStyles);
   return `<draw:frame${sStyle ? ` presentation:style-name="${sStyle}"` : ''} draw:layer="${pPage.IsMasterPage() ? 'backgroundobjects' : 'layout'}" svg:width="${mm100ToXml(r.GetWidth())}" svg:height="${mm100ToXml(r.GetHeight())}" svg:x="${mm100ToXml(r.Left())}" svg:y="${mm100ToXml(r.Top())}" presentation:class="${sClass}"${bEmpty && !bHeaderFooter ? ' presentation:placeholder="true"' : ''}>`
-    + (sText ? `<draw:text-box>${sText}</draw:text-box>` : '<draw:text-box/>') + '</draw:frame>';
+    // (an empty placeholder of another kind has no content: its class tells what it is)
+    + (sText ? `<draw:text-box>${sText}</draw:text-box>` : bEmpty && Object.values(OBJECT_CLASS_KIND).includes(eKind) ? '' : '<draw:text-box/>') + '</draw:frame>';
 }
 
 /** What writing the drawing objects needs: their automatic styles and pictures. */
@@ -1122,10 +1164,16 @@ interface ShapeExportContext {
   textStyles: TextStyleContext;
   /** The package path a graphic is written to. */
   picture: (pObj: SdrObject) => string;
+  /** Writing the tables (their designs are noted as in use). */
+  table: XMLTableExportCxt;
+  designs: Set<TableDesignStyle>;
 }
 
+/** The attributes of a cell's paragraph and text properties. */
+const CellTextItemsXml = (r: Readonly<CellItems>): { sPara: string; sText: string } => ({ sPara: r.EE_PARA_JUST !== undefined ? `fo:text-align="${ADJUST_TO_XML[r.EE_PARA_JUST] ?? 'start'}"` : '', sText: CharItemsXml(r) });
+
 /** A drawing object of a slide through xmloff's ExportShape: its text with its alignment and its text anchor. */
-function ExportDrawShape(rCxt: ShapeExportContext, pObj: SdrObject, bMasterPage = false): string {
+function ExportDrawShape(rCxt: ShapeExportContext, pObj: SdrObject, bMasterPage = false, sAttrs = ''): string {
   const it = pObj.GetMergedItemSet();
   const eAdjust = it.EE_PARA_JUST;
   const sAlign = eAdjust === SvxAdjust.Center ? 'center' : eAdjust === SvxAdjust.Right ? 'end' : eAdjust === SvxAdjust.Block ? 'justify' : eAdjust === SvxAdjust.Left ? 'start' : '';
@@ -1143,8 +1191,15 @@ function ExportDrawShape(rCxt: ShapeExportContext, pObj: SdrObject, bMasterPage 
     graphicStyle: rCxt.graphicStyle,
     picture: rCxt.picture,
     text,
+    table: (o) => {
+      if (!(o instanceof SdrTableObj)) return '';
+      const pDesign = o.getTableStyle();
+      if (pDesign) rCxt.designs.add(pDesign);
+      return ExportTable(rCxt.table, o);
+    },
+    groupChild: (o) => ExportDrawShape(rCxt, o, bMasterPage),
     graphicProps: (o) => (o.mpGraphic && !o.mpShape ? ['draw:stroke="none" draw:fill="none"'] : o.GetObjIdentifier() === SdrObjKind.Text && !o.mpShape ? [`draw:textarea-vertical-align="${sV}"`] : []),
-  }, pOut, r, ` draw:layer="${bMasterPage ? 'backgroundobjects' : 'layout'}"`);
+  }, pOut, r, ` draw:layer="${bMasterPage ? 'backgroundobjects' : 'layout'}"${sAttrs}`);
 }
 
 /** The page thumbnail of a notes page (presentation:class="page"). */
@@ -1209,23 +1264,34 @@ function ExportDocument(sh: DrawDocShell, bTemplate: boolean): { content: string
     if (!n) { n = `Bitmap_${aImageNames.size + 1}`; aImageNames.set(g, n); aFillStyles.push(`<draw:fill-image draw:name="${n}" xlink:href="${picturePath(g)}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>`); }
     return n;
   };
+  // the table designs in use
+  const aDesigns = new Set<TableDesignStyle>();
   /** The automatic styles of the objects of content.xml's slides, or (named M…) of styles.xml's master pages. */
   const automaticStyles = (sPrefix: string): { rCxt: ShapeExportContext; Xml: () => string } => {
     const aGraphicStyles = new Map<string, string>(), aPresStyles = new Map<string, string>(), aParaStyles = new Map<string, string>(), aTextStyles = new Map<string, string>();
     const aDataStyles = new Set<number>();
+    const aTableStyles = { 'table-column': new Map<string, string>(), 'table-row': new Map<string, string>(), 'table-cell': new Map<string, string>() };
     const add = (m: Map<string, string>, sName: string) => (sProps: string): string => { let n = m.get(sProps); if (!n) { n = `${sPrefix}${sName}${m.size + 1}`; m.set(sProps, n); } return n; };
     const pres = add(aPresStyles, 'pr');
     const style = (m: Map<string, string>, fn: (sProps: string, n: string) => string): string => [...m].map(([sProps, n]) => fn(sProps, n)).join('');
+    const textStyles: TextStyleContext = { paragraph: add(aParaStyles, 'P'), text: add(aTextStyles, 'T'), data: (nFormat) => { aDataStyles.add(nFormat); return getDateStyleName(nFormat); } };
     return {
       rCxt: {
         graphicStyle: add(aGraphicStyles, 'gr'),
         presentationStyle: (sParent, sElements) => pres(`${sParent}\n${sElements}`),
-        textStyles: { paragraph: add(aParaStyles, 'P'), text: add(aTextStyles, 'T'), data: (nFormat) => { aDataStyles.add(nFormat); return getDateStyleName(nFormat); } },
+        textStyles,
+        designs: aDesigns,
+        table: {
+          style: (sFamily, sElements) => add(aTableStyles[sFamily], sFamily === 'table-column' ? 'co' : sFamily === 'table-row' ? 'ro' : 'ce')(sElements),
+          textItems: CellTextItemsXml,
+          text: (p) => ExportParagraphs(p, false, 'L1', textStyles),
+        },
         picture: (pObj) => picturePath(pObj.mpGraphic!),
       },
       Xml: () => [...aDataStyles].map(exportDateStyle).join('')
         + style(aGraphicStyles, (sProps, n) => `<style:style style:name="${n}" style:family="graphic" style:parent-style-name="standard"><style:graphic-properties ${sProps}/></style:style>`)
         + style(aPresStyles, (s, n) => `<style:style style:name="${n}" style:family="presentation"${s.startsWith('\n') ? '' : ` style:parent-style-name="${s.slice(0, s.indexOf('\n'))}"`}>${s.slice(s.indexOf('\n') + 1)}</style:style>`)
+        + Object.entries(aTableStyles).map(([sFamily, m]) => style(m, (sElements, n) => `<style:style style:name="${n}" style:family="${sFamily}">${sElements}</style:style>`)).join('')
         + style(aParaStyles, (sProps, n) => `<style:style style:name="${n}" style:family="paragraph"><style:paragraph-properties ${sProps}/></style:style>`)
         + style(aTextStyles, (sProps, n) => `<style:style style:name="${n}" style:family="text"><style:text-properties ${sProps}/></style:style>`),
     };
@@ -1236,7 +1302,7 @@ function ExportDocument(sh: DrawDocShell, bTemplate: boolean): { content: string
   let aIds = new Map<SdrObject, Map<number, string>>();
   let nIds = 0;
   const exportObject = (p: SdPage, o: SdrObject): string => {
-    let x = p.GetPresObjKind(o) !== PresObjKind.NONE ? ExportFrame(rShapes, p, o) : ExportDrawShape(rShapes, o);
+    let x = IsPresFrame(p, o) ? ExportFrame(rShapes, p, o) : ExportDrawShape(rShapes, o, false, p.GetPresObjKind(o) === PresObjKind.Table ? ' presentation:class="table"' : '');
     const ids = aIds.get(o);
     if (!ids || !x) return x;
     const id = ids.get(-1);
@@ -1370,7 +1436,7 @@ function ExportDocument(sh: DrawDocShell, bTemplate: boolean): { content: string
   const pNotesPage = pDoc.GetSdPage(0, PageKind.Notes);
   const handoutLayout = pHandoutMaster && pHandout ? LayoutName(AutoLayout.AUTOLAYOUT_NONE, pHandout.GetSize()) : undefined;
   /** A master page's objects in their order. */
-  const masterObjects = (p: SdPage): string => [...p].map((o) => (p.GetPresObjKind(o) !== PresObjKind.NONE ? ExportFrame(rMasterShapes, p, o) : ExportDrawShape(rMasterShapes, o, true))).join('');
+  const masterObjects = (p: SdPage): string => [...p].map((o) => (IsPresFrame(p, o) ? ExportFrame(rMasterShapes, p, o) : ExportDrawShape(rMasterShapes, o, true))).join('');
   const handoutMaster = pHandoutMaster
     ? `<style:handout-master${handoutLayout ? ` presentation:presentation-page-layout-name="${handoutLayout}"` : ''} style:page-layout-name="PM0">${masterObjects(pHandoutMaster)}</style:handout-master>`
     : '';
@@ -1386,7 +1452,7 @@ function ExportDocument(sh: DrawDocShell, bTemplate: boolean): { content: string
     + aMasters.map((p, i) => `<style:style style:name="Mdp${i + 1}" style:family="drawing-page"><style:drawing-page-properties draw:background-size="border" ${p.getSdrPageProperties().HasFill() ? ExportPageFill(p.getSdrPageProperties().GetItemSet(), fnGradient, fnImage) : 'draw:fill="none" '}/></style:style>`).join('')
     + masterShapeStylesXml();
   const layers = '<draw:layer-set><draw:layer draw:name="layout"/><draw:layer draw:name="background"/><draw:layer draw:name="backgroundobjects"/><draw:layer draw:name="controls"/><draw:layer draw:name="measurelines"/></draw:layer-set>';
-  const styles = `${HEAD}<office:document-styles ${NS}><office:styles>${aFillStyles.join('')}${aStyles.join('')}${aLayoutXml.join('')}</office:styles><office:automatic-styles>${stylesAuto}</office:automatic-styles><office:master-styles>${layers}${handoutMaster}${masterPages}</office:master-styles></office:document-styles>`;
+  const styles = `${HEAD}<office:document-styles ${NS}><office:styles>${aFillStyles.join('')}${aStyles.join('')}${ExportTableStyles({ textItems: CellTextItemsXml }, aDesigns)}${aLayoutXml.join('')}</office:styles><office:automatic-styles>${stylesAuto}</office:automatic-styles><office:master-styles>${layers}${handoutMaster}${masterPages}</office:master-styles></office:document-styles>`;
 
   sh.m_xDocProps.setGenerator(GetGeneratorString());
   const meta = `${HEAD}<office:document-meta ${NS}>${sh.m_xDocProps.Write()}</office:document-meta>`;

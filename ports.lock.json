@@ -320,6 +320,28 @@
       "oox/source/drawingml/shape.cxx": "9a5c729f91bb6ea8803816d9ddcd952f65dac7af",
       "oox/source/drawingml/shapecontext.cxx": "91983e9d5413bb466fceb5c5540df0d66bfc8bff"
     },
+    "src/lo/oox/source/drawingml/shapegroupcontext.ts": {
+      "oox/source/drawingml/shape.cxx": "9a5c729f91bb6ea8803816d9ddcd952f65dac7af",
+      "oox/source/drawingml/shapegroupcontext.cxx": "4f78358e9c95d3c857f790a3f3eaf6af8b0b73b2",
+      "oox/source/drawingml/transform2dcontext.cxx": "63d197abb81b6ea141c351e120a4a14cc4efdbdd",
+      "oox/source/ppt/pptshapegroupcontext.cxx": "ef8934835bedd6a2d2a5474ab166f64469561574"
+    },
+    "src/lo/oox/source/drawingml/table/predefined-table-styles.ts": {
+      "oox/source/drawingml/table/predefined-table-styles.cxx": "fa13de0b2d34bc0f802c0c841c4399cd2619167e"
+    },
+    "src/lo/oox/source/drawingml/table/tablecell.ts": {
+      "oox/source/drawingml/table/tablecell.cxx": "0da7c2092eecc8997551a1aec46b2c6c5dbc3d72",
+      "oox/source/drawingml/table/tablecellcontext.cxx": "3dbcccc1961184abe7f6fe8ecb5aa586639a7b85",
+      "oox/source/drawingml/table/tablepartstylecontext.cxx": "351b9ac2704a510c59398286fda3779d273e6fd0",
+      "oox/source/drawingml/table/tablestylecellstylecontext.cxx": "20d68d14f933dc0f480d10adecf59dc4bc700c8b",
+      "oox/source/drawingml/table/tablestyletextstylecontext.cxx": "21fb6828b52c80f80ec38a7ef7b8cea8890cd078"
+    },
+    "src/lo/oox/source/drawingml/table/tableproperties.ts": {
+      "oox/source/drawingml/table/tablecontext.cxx": "fd7707ff717b7b8851b259f17de6877f8b17b563",
+      "oox/source/drawingml/table/tableproperties.cxx": "ab4f4d69e1df9601b44bc328da55bc291ac86fe0",
+      "oox/source/drawingml/table/tablerowcontext.cxx": "cf0afa4a25c6b04fd8ec64cedbef1d38f27beb6b",
+      "oox/source/drawingml/table/tablestylelistfragmenthandler.cxx": "736b69d0fffb84f8c9b138d763b6e6d0433fb178"
+    },
     "src/lo/oox/source/drawingml/textfield.ts": {
       "oox/source/drawingml/textfield.cxx": "1c9641996cddc1fdb0b793b80bf91d238f1ff77a"
     },
@@ -330,6 +352,9 @@
       "oox/source/export/drawingml.cxx": "67e73f0be67acfdd1fcefe34fd133b86ea261f87"
     },
     "src/lo/oox/source/export/shapes.ts": {
+      "oox/source/export/shapes.cxx": "4adb4f2a187cd968a6dcfb8a202c00e4a772a7d2"
+    },
+    "src/lo/oox/source/export/tableexport.ts": {
       "oox/source/export/shapes.cxx": "4adb4f2a187cd968a6dcfb8a202c00e4a772a7d2"
     },
     "src/lo/oox/source/export/ThemeExport.ts": {
@@ -2206,6 +2231,13 @@
     "src/lo/xmloff/source/style/xmlnumfe.ts": {
       "xmloff/source/style/xmlnumfe.cxx": "d5f653e0b0720827a5787dcdbf511ad559b1bb9f",
       "xmloff/source/style/xmlnumfi.cxx": "778547724d17e052d051648e52704e24fbd39219"
+    },
+    "src/lo/xmloff/source/table/XMLTableExport.ts": {
+      "xmloff/source/table/XMLTableExport.cxx": "455319dfcdf7c94516f4e4cc086d290e7172f9b0"
+    },
+    "src/lo/xmloff/source/table/XMLTableImport.ts": {
+      "xmloff/source/draw/ximpshap.cxx": "9675810e3f762df48e909f7ccb49c998c1772a13",
+      "xmloff/source/table/XMLTableImport.cxx": "a1effb5c51179d7c06f66e03738cfa9ac8a2d5bd"
     },
     "src/lo/xmloff/source/text/txtflde.ts": {
       "xmloff/source/text/txtflde.cxx": "c841cb6014deb02c344870f58ef87c789305d477"

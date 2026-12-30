@@ -4,7 +4,8 @@ import type { Cell } from '@lo/svx/source/table/cell.ts';
 import type { SdrTableObj } from '@lo/svx/source/table/svdotable.ts';
 import type { SvxBorderLine, SvxBorderLineStyle } from '@lo/svx/source/table/tabledesign.ts';
 
-/** The dashes of a line style, in line widths (svtools' GetDashing). */
+/** The dashes of a line style (svtools' GetDashing), scaled by the pattern's 10 twips whatever the line's width (sdrframeborderprimitive2d). */
+const PATTERN_SCALE = 10 * (127 / 72);
 const DASHES: Partial<Record<SvxBorderLineStyle, number[]>> = { dotted: [1, 2], dashed: [16, 5], 'dash-dot': [16, 5, 5, 5], 'dash-dot-dot': [16, 5, 5, 5, 5, 5] };
 
 const sameLine = (a: SvxBorderLine | null, b: SvxBorderLine | null): boolean => a === b || (!!a && !!b && a.nWidth === b.nWidth && a.aColor === b.aColor && a.eStyle === b.eStyle);
@@ -14,7 +15,7 @@ function strokeLine(ctx: CanvasRenderingContext2D, l: SvxBorderLine, x1: number,
   const px = 1 / (Math.abs(ctx.getTransform().a) || 1);
   const w = Math.max(l.nWidth, px);
   ctx.strokeStyle = l.aColor;
-  ctx.setLineDash((DASHES[l.eStyle] ?? []).map((n) => n * w));
+  ctx.setLineDash((DASHES[l.eStyle] ?? []).map((n) => n * PATTERN_SCALE));
   ctx.lineCap = l.eStyle === 'solid' || l.eStyle === 'double' ? 'square' : 'butt';
   const line = (d: number, lw: number): void => {
     const dx = x1 === x2 ? d : 0, dy = y1 === y2 ? d : 0;
@@ -30,15 +31,21 @@ function strokeLine(ctx: CanvasRenderingContext2D, l: SvxBorderLine, x1: number,
 export function paintTable(ctx: CanvasRenderingContext2D, pTable: SdrTableObj, fnText: (pCell: Cell) => void): void {
   const lay = pTable.getTableLayouter();
   const r = pTable.GetSnapRect();
-  const cells = pTable.getTable().getRows().flatMap((x) => x.maCells).filter((c) => !c.isMerged());
-  for (const c of cells) {
+  const rows = pTable.getTable().getRows();
+  const cells = rows.flatMap((x) => x.maCells).filter((c) => !c.isMerged());
+  // an opaque cell reaches a pixel under its opaque neighbours, so that no seam shows between them
+  const px = 1 / (Math.abs(ctx.getTransform().a) || 1);
+  const opaque = (c: Cell | undefined): boolean => { const s = c?.GetItemSet(); return !!s?.XATTR_FILLCOLOR && !s.XATTR_FILLTRANSPARENCE && !c!.isMerged(); };
+  for (const [nRow, nCol, c] of rows.flatMap((x, y) => x.maCells.map((c, i) => [y, i, c] as const))) {
+    if (c.isMerged()) continue;
     const s = c.GetItemSet();
+    const nRight = opaque(c) && opaque(rows[nRow]!.maCells[nCol + c.getColumnSpan()]) ? px : 0, nBottom = opaque(c) && opaque(rows[nRow + c.getRowSpan()]?.maCells[nCol]) ? px : 0;
     if (s.XATTR_FILLCOLOR) {
       const q = c.GetLogicRect();
       ctx.save();
       ctx.globalAlpha *= 1 - (s.XATTR_FILLTRANSPARENCE ?? 0) / 100;
       ctx.fillStyle = s.XATTR_FILLCOLOR;
-      ctx.fillRect(q.Left(), q.Top(), q.Right() - q.Left(), q.Bottom() - q.Top());
+      ctx.fillRect(q.Left(), q.Top(), q.Right() - q.Left() + nRight, q.Bottom() - q.Top() + nBottom);
       ctx.restore();
     }
   }

@@ -17,6 +17,8 @@ import type { Controller } from './controller.ts';
 import { grownHeight } from './render.ts';
 import { IterNoGroups } from '@lo/svx/source/svdraw/svdogrp.ts';
 import { SdrTableObj } from '@lo/svx/source/table/svdotable.ts';
+import { InsertOrReplace } from '@lo/sd/source/ui/table/tablefunction.ts';
+import { PresObjKind } from '@lo/sd/inc/pres.ts';
 
 /** twips to 1/100 mm */
 const twipsToMm100 = (n: number) => Math.round((n * 127) / 72);
@@ -55,11 +57,19 @@ export async function insertImageFile(c: Controller, file: Blob): Promise<void> 
     const fGrfWH = w / h, fWinWH = maxW / maxH;
     if (fGrfWH < fWinWH) { w = Math.trunc(maxH * fGrfWH); h = maxH; } else { w = maxW; h = Math.trunc(maxW / fGrfWH); }
   }
+  // the marked empty placeholder of an image takes it, fitted into its rectangle
+  const pMarked = c.view.GetMarkedObj();
+  const pPickObj = pMarked?.IsEmptyPresObj() && !pMarked.IsTextObj() ? pMarked : null;
+  if (pPickObj && w && h) {
+    const p = pPickObj.GetLogicRect(), f = Math.min(p.GetWidth() / w, p.GetHeight() / h);
+    w = Math.round(w * f); h = Math.round(h * f);
+    center.x = p.Center().X(); center.y = p.Center().Y();
+  }
   const x = Math.round(center.x - w / 2), y = Math.round(center.y - h / 2);
   const pObj = new SdrObject(SdrObjKind.Graphic, new Rectangle(x, y, x + w - 1, y + h - 1));
   pObj.mpGraphic = { maData: data, maMimeType: mime };
   c.drawTool = null;
-  c.view.InsertObjectAtView(pObj, TakeObjNameSingul(pObj));
+  InsertOrReplace(c.view, pPage, pPickObj, pObj, PresObjKind.Graphic, TakeObjNameSingul(pObj));
   c.notify();
 }
 
