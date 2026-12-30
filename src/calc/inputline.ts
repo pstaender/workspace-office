@@ -44,25 +44,29 @@ export function ColorCss(rColor: string | null | undefined, rBackground: string 
   return `color:${pair(l, d)};${lb === 'transparent' && db === 'transparent' ? '' : `background-color:${pair(lb, db)};`}`;
 }
 
-/** The style of a text with these attributes. */
-function PartCss(a: EditCharAttribs, rBackground: string | null | undefined): string {
-  const font = cssFont({ family: a.ATTR_FONT ?? 'Liberation Sans', size: INPUT_LINE_SIZE, bold: !!a.ATTR_FONT_WEIGHT, italic: !!a.ATTR_FONT_POSTURE });
+/** The style of a text with these attributes: on the bar, or with nPPT (pixels per twip) in the cell, at its size and in its own colour. */
+function PartCss(a: EditCharAttribs, rBackground: string | null | undefined, nPPT?: number): string {
+  const nEsc = nPPT ? Math.sign(a.ESCAPEMENT ?? 0) : 0;
+  const size = nPPT ? (a.ATTR_FONT_HEIGHT ?? 200) * nPPT * (nEsc ? 0.58 : 1) : INPUT_LINE_SIZE;
+  const font = cssFont({ family: a.ATTR_FONT ?? 'Liberation Sans', size, bold: !!a.ATTR_FONT_WEIGHT, italic: !!a.ATTR_FONT_POSTURE });
   const bUnder = a.URL !== undefined || (a.ATTR_FONT_UNDERLINE && a.ATTR_FONT_UNDERLINE !== 'none');
   const deco = [bUnder && 'underline', a.ATTR_FONT_OVERLINE && a.ATTR_FONT_OVERLINE !== 'none' && 'overline', a.ATTR_FONT_CROSSEDOUT && 'line-through'].filter(Boolean).join(' ');
   const line = a.URL === undefined && bUnder ? a.ATTR_FONT_UNDERLINE! : 'single';
   const style = { single: '', none: '', double: ' double', dotted: ' dotted', dash: ' dashed', wave: ' wavy' }[line];
-  return `font:${font};line-height:${INPUT_LINE_HEIGHT}px;${deco ? `text-decoration:${deco}${style};` : ''}${a.URL !== undefined ? 'color:LinkText;' : ColorCss(a.ATTR_FONT_COLOR, rBackground)}`;
+  const place = nPPT ? `line-height:1.25;${nEsc ? `vertical-align:${nEsc > 0 ? 'super' : 'sub'};` : ''}` : `line-height:${INPUT_LINE_HEIGHT}px;`;
+  const color = a.URL !== undefined ? 'color:LinkText;' : nPPT ? (a.ATTR_FONT_COLOR ? `color:${a.ATTR_FONT_COLOR};` : '') : ColorCss(a.ATTR_FONT_COLOR, rBackground);
+  return `font:${font};${place}${deco ? `text-decoration:${deco}${style};` : ''}${color}`;
 }
 
-/** The text's parts: `aCell` are the cell's attributes, which the runs override. */
-export function TextParts(rText: string, aRuns: readonly TextRun[], aCell: EditCharAttribs, rBackground?: string | null): TextPart[] {
+/** The text's parts: `aCell` are the cell's attributes, which the runs override; with nPPT as the cell shows them. */
+export function TextParts(rText: string, aRuns: readonly TextRun[], aCell: EditCharAttribs, rBackground?: string | null, nPPT?: number): TextPart[] {
   const cuts = new Set([0, rText.length]);
   for (const r of aRuns) for (const n of [r.nStart, r.nEnd]) if (n > 0 && n < rText.length) cuts.add(n);
   const at = [...cuts].sort((x, y) => x - y);
   const out: TextPart[] = [];
   for (let i = 0; i + 1 < at.length; i++) {
     const nStart = at[i]!, nEnd = at[i + 1]!;
-    const css = PartCss({ ...aCell, ...AttribsAt(aRuns.filter((r) => r.nStart <= nStart && r.nEnd >= nEnd), nStart) }, rBackground);
+    const css = PartCss({ ...aCell, ...AttribsAt(aRuns.filter((r) => r.nStart <= nStart && r.nEnd >= nEnd), nStart) }, rBackground, nPPT);
     const last = out[out.length - 1];
     if (last?.css === css) last.text += rText.slice(nStart, nEnd);
     else out.push({ text: rText.slice(nStart, nEnd), css });

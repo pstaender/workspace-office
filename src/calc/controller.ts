@@ -837,7 +837,7 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
       text,
       runs: this.edit ? this.edit.runs : pEdit && pEdit.GetString() === text ? RunsOf(pEdit) : [],
       aCell: {
-        ATTR_FONT: p.GetItem('ATTR_FONT'), ATTR_FONT_WEIGHT: p.GetItem('ATTR_FONT_WEIGHT'), ATTR_FONT_POSTURE: p.GetItem('ATTR_FONT_POSTURE'),
+        ATTR_FONT: p.GetItem('ATTR_FONT'), ATTR_FONT_HEIGHT: p.GetItem('ATTR_FONT_HEIGHT'), ATTR_FONT_WEIGHT: p.GetItem('ATTR_FONT_WEIGHT'), ATTR_FONT_POSTURE: p.GetItem('ATTR_FONT_POSTURE'),
         ATTR_FONT_UNDERLINE: p.GetItem('ATTR_FONT_UNDERLINE'), ATTR_FONT_OVERLINE: p.GetItem('ATTR_FONT_OVERLINE'),
         ATTR_FONT_CROSSEDOUT: p.GetItem('ATTR_FONT_CROSSEDOUT'), ATTR_FONT_COLOR: p.GetItem('ATTR_FONT_COLOR'),
       },
