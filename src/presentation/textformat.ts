@@ -21,11 +21,21 @@ import { ChangeFontSize } from '@lo/editeng/source/editeng/editview.ts';
 import { Rectangle } from '@lo/tools/source/generic/gen.ts';
 import { grownHeight, paragraphStyle, resolvedParaItems, styleNumRule } from './render.ts';
 import { isStylePlaceholder, setMasterNumRule, setMasterStyles } from './masterview.ts';
+import type { ParagraphSource } from './outlineedit.ts';
 
 /** An item the characters differ in. */
 const MIXED = Symbol('mixed');
 
-type CharFn = (r: Readonly<EditCharItems>, nPara: number, pObj: SdrObject) => EditCharItems;
+type CharFn = (r: Readonly<EditCharItems>, nPara: number, pObj: SdrObject | null) => EditCharItems;
+
+/** What an object's paragraphs take their style from. */
+const objSource = (c: Controller, pObj: SdrObject): ParagraphSource => { const pPage = c.slide(); return { pPage, eKind: pPage.GetPresObjKind(pObj), pObj }; };
+/** What a paragraph of the edited text (an object's or the outline) takes its style from. */
+const editSource = (c: Controller, nPara: number): ParagraphSource | null => {
+  if (c.outline) return c.outline.sourceOf(nPara);
+  const pObj = c.editedObject();
+  return pObj && objSource(c, pObj);
+};
 
 /** The text objects of the marked ones that have text (an empty placeholder's prompt is not its text). */
 function markedTextObjects(c: Controller): SdrObject[] {
@@ -34,14 +44,13 @@ function markedTextObjects(c: Controller): SdrObject[] {
 
 /** Whether text formatting applies: a text is edited, or text objects are marked. */
 export function canFormatText(c: Controller): boolean {
-  return !c.slideShow && (!!c.textEdit || markedTextObjects(c).length > 0);
+  return !c.slideShow && (!!c.activeEdit || markedTextObjects(c).length > 0);
 }
 
 /** The paragraph's style's items (its presentation style by level, or the default drawing style). */
-function styleItems(c: Controller, pObj: SdrObject, nDepth: number): Readonly<EditCharItems> & EditParaItems {
-  const p = c.slide();
-  const st = paragraphStyle(c.doc, p, p.GetPresObjKind(pObj), nDepth);
-  const own = pObj.GetMergedItemSet();
+function styleItems(c: Controller, { pPage, eKind, pObj }: ParagraphSource, nDepth: number): Readonly<EditCharItems> & EditParaItems {
+  const st = paragraphStyle(c.doc, pPage, eKind, nDepth);
+  const own = pObj?.GetMergedItemSet() ?? {};
   return { ...st, ...(own.EE_CHAR_FONTHEIGHT !== undefined ? { EE_CHAR_FONTHEIGHT: own.EE_CHAR_FONTHEIGHT } : {}), ...(own.EE_PARA_JUST !== undefined ? { EE_PARA_JUST: own.EE_PARA_JUST } : {}) };
 }
 
@@ -81,32 +90,34 @@ function changeMarkedTexts(c: Controller, fn: (rParas: readonly OutlinerParagrap
 export function applyCharItems(c: Controller, r: Readonly<EditCharItems> | CharFn): void {
   // a master page's title and outline: their presentation styles (DrawView::SetAttributes)
   setMasterStyles(c, r);
-  const e = c.textEdit;
-  if (e?.edit.bReadOnly) { c.notify(); return; }
+  const e = c.activeEdit;
+  if (e?.bReadOnly) { c.notify(); return; }
   if (e) {
-    const pObj = c.editedObject()!;
-    e.edit.setCharItems(typeof r === 'function' ? (x, nPara) => r(x, nPara, pObj) : r);
+    const pObj = c.editedObject();
+    e.setCharItems(typeof r === 'function' ? (x, nPara) => r(x, nPara, pObj) : r);
   } else {
     changeMarked(c, (p, i, o) => mapRuns(p, 0, p.aText.length, (x) => (typeof r === 'function' ? r(x, i, o) : { ...x, ...r })));
   }
-  c.notify();
+  c.editChanged();
 }
 
 /** Paragraph items set on the edit's selected paragraphs or all paragraphs of the marked objects. */
 export function applyParaItems(c: Controller, r: EditParaItems): void {
   setMasterStyles(c, r);
-  if (c.textEdit?.edit.bReadOnly) { c.notify(); return; }
-  if (c.textEdit) c.textEdit.edit.setParaItems(r);
+  const e = c.activeEdit;
+  if (e?.bReadOnly) { c.notify(); return; }
+  if (e) e.setParaItems(r);
   else changeMarked(c, (p) => CleanParagraph({ ...p, maParaAttribs: { ...p.maParaAttribs, ...r } }));
-  c.notify();
+  c.editChanged();
 }
 
 /** Format > Clear Direct Formatting (SID_SET_DEFAULT): the attributes of the selection, or of the marked objects' text, removed. */
 export function clearDirectFormatting(c: Controller): void {
-  if (c.textEdit?.edit.bReadOnly) return;
-  if (c.textEdit) c.textEdit.edit.clearAttribs();
+  const e = c.activeEdit;
+  if (e?.bReadOnly) return;
+  if (e) e.clearAttribs();
   else changeMarked(c, (p) => CleanParagraph({ ...p, maCharAttribs: undefined, maParaAttribs: undefined }));
-  c.notify();
+  c.editChanged();
 }
 
 /**
@@ -114,13 +125,11 @@ export function clearDirectFormatting(c: Controller): void {
  * characters differ in is undefined (the controls show no value).
  */
 export function charAttribs(c: Controller): Readonly<EditCharItems> {
-  const e = c.textEdit;
-  if (e) {
-    const pObj = c.editedObject();
-    if (!pObj) return {};
+  if (c.activeEdit) {
+    if (!editSource(c, 0)) return {};
     const out: Record<string, unknown> = {};
     for (const k of EDIT_CHAR_ITEMS) {
-      const v = selectionValue(c, pObj, k);
+      const v = selectionValue(c, k);
       if (v !== MIXED) out[k] = v;
     }
     return out as EditCharItems;
@@ -130,7 +139,7 @@ export function charAttribs(c: Controller): Readonly<EditCharItems> {
   for (const o of objs) {
     // (a master page's outline shows its first level's style, which formatting it changes)
     for (const p of o.GetOutlinerParaObject()!.GetParagraphs().slice(0, isStylePlaceholder(c.slide(), o) ? 1 : undefined)) {
-      const st = styleItems(c, o, p.nDepth);
+      const st = styleItems(c, objSource(c, o), p.nDepth);
       const own = p.aText ? GetRangeItems(p.maCharAttribs, 0, p.aText.length) : {};
       const r: Record<string, unknown> = {};
       for (const k of EDIT_CHAR_ITEMS) {
@@ -151,14 +160,15 @@ export function charAttribs(c: Controller): Readonly<EditCharItems> {
  * An item's value over the edit's selection: each character's (its run's, else its paragraph
  * style's), MIXED where they differ; without a selection (or none of a character) what typed text gets.
  */
-function selectionValue(c: Controller, pObj: SdrObject, k: keyof EditCharItems): unknown {
-  const e = c.textEdit!.edit;
+function selectionValue(c: Controller, k: keyof EditCharItems): unknown {
+  const e = c.activeEdit!;
   const [a, b] = e.selection();
   let v: unknown = MIXED, bFirst = true;
   for (let i = a.nPara; i <= b.nPara; i++) {
     const p = e.paras[i]!;
     const s = i === a.nPara ? a.nIndex : 0, t = i === b.nPara ? b.nIndex : p.aText.length;
-    const st = styleItems(c, pObj, p.nDepth);
+    if (s === t) continue;
+    const st = styleItems(c, editSource(c, i)!, p.nDepth);
     for (let n = s; n < t; n++) {
       const x = GetCharItems(p.maCharAttribs, n)[k];
       const val = x !== undefined ? x : st[k];
@@ -167,31 +177,29 @@ function selectionValue(c: Controller, pObj: SdrObject, k: keyof EditCharItems):
   }
   if (!bFirst) return v;
   const own = e.charItems()[k];
-  return own !== undefined ? own : styleItems(c, pObj, e.paras[e.caret.nPara]?.nDepth ?? 0)[k];
+  return own !== undefined ? own : styleItems(c, editSource(c, e.caret.nPara)!, e.paras[e.caret.nPara]?.nDepth ?? 0)[k];
 }
 
 /** The paragraphs the paragraph attributes apply to: the edit's selected ones, or all of the marked objects. */
-function formattedParagraphs(c: Controller): { p: OutlinerParagraph; pObj: SdrObject }[] {
-  const e = c.textEdit;
+function formattedParagraphs(c: Controller): { p: OutlinerParagraph; src: ParagraphSource }[] {
+  const e = c.activeEdit;
   if (e) {
-    const pObj = c.editedObject();
-    const [a, b] = e.edit.selection();
-    return pObj ? e.edit.paras.slice(a.nPara, b.nPara + 1).map((p) => ({ p, pObj })) : [];
+    const [a, b] = e.selection();
+    return e.paras.slice(a.nPara, b.nPara + 1).flatMap((p, i) => { const src = editSource(c, a.nPara + i); return src ? [{ p, src }] : []; });
   }
-  return markedTextObjects(c).flatMap((pObj) => pObj.GetOutlinerParaObject()!.GetParagraphs().map((p) => ({ p, pObj })));
+  return markedTextObjects(c).flatMap((pObj) => pObj.GetOutlinerParaObject()!.GetParagraphs().map((p) => ({ p, src: objSource(c, pObj) })));
 }
 
 /** A paragraph's attributes over its style's. */
-function paraItemsOf(c: Controller, pObj: SdrObject, p: OutlinerParagraph): EditParaItems {
-  const pPage = c.slide();
-  return resolvedParaItems(paragraphStyle(c.doc, pPage, pPage.GetPresObjKind(pObj), p.nDepth), pObj.GetMergedItemSet(), p);
+function paraItemsOf(c: Controller, { pPage, eKind, pObj }: ParagraphSource, p: OutlinerParagraph): EditParaItems {
+  return resolvedParaItems(paragraphStyle(c.doc, pPage, eKind, p.nDepth), pObj?.GetMergedItemSet() ?? {}, p);
 }
 
 /** The paragraph attributes of the selection over the styles': an item the paragraphs differ in is undefined. */
 export function paraAttribs(c: Controller): EditParaItems {
   let out: Record<string, unknown> | null = null;
-  for (const { p, pObj } of formattedParagraphs(c)) {
-    const r = paraItemsOf(c, pObj, p) as Record<string, unknown>;
+  for (const { p, src } of formattedParagraphs(c)) {
+    const r = paraItemsOf(c, src, p) as Record<string, unknown>;
     if (!out) out = { ...r };
     else for (const k of EDIT_PARA_ITEMS) if (!EqualItemValue(out[k], r[k])) out[k] = undefined;
   }
@@ -201,7 +209,7 @@ export function paraAttribs(c: Controller): EditParaItems {
 /** The adjustment of the selection's first paragraph (or the marked objects' first). */
 export function paraAdjust(c: Controller): SvxAdjust | undefined {
   const f = formattedParagraphs(c)[0];
-  return f && (paraItemsOf(c, f.pObj, f.p).EE_PARA_JUST ?? SvxAdjust.Left);
+  return f && (paraItemsOf(c, f.src, f.p).EE_PARA_JUST ?? SvxAdjust.Left);
 }
 
 type CharToggle = 'EE_CHAR_WEIGHT' | 'EE_CHAR_ITALIC' | 'EE_CHAR_UNDERLINE' | 'EE_CHAR_STRIKEOUT' | 'EE_CHAR_OVERLINE' | 'EE_CHAR_SHADOW' | 'EE_CHAR_OUTLINE';
@@ -216,9 +224,9 @@ export function toggleUnderline(c: Controller, eNew: EditLineStyle): void {
 
 /** Format > Text > UPPERCASE and so on (OutlinerView::TransliterateText): the selection, the word at the caret or the marked objects' text. */
 export function changeCase(c: Controller, eMode: TransliterationFlags): void {
-  if (c.textEdit) c.textEdit.edit.transliterate(eMode);
+  if (c.activeEdit) c.activeEdit.transliterate(eMode);
   else changeMarkedTexts(c, (l, o) => { const e = new SlideTextEdit(l, o.GetOutlinerParaObject()!.GetOutlinerMode() === OutlinerMode.OutlineObject); e.selectAll(); e.transliterate(eMode); return e.paras; });
-  c.notify();
+  c.editChanged();
 }
 
 /** Superscript and subscript (SvxEscapementItem::GetEscapement). */
@@ -235,31 +243,35 @@ const NO_TEXT: OutlinerParagraph = { aText: '', nDepth: 0 };
 /** Increase and Decrease Indent (SID_INC_INDENT): without a selection all paragraphs of the edited text. */
 export function changeIndent(c: Controller, bInc: boolean): void {
   setMasterStyles(c, (r) => ({ ...r, ...SetIndent(NO_TEXT, r as EditParaItems, bInc).maParaAttribs }));
-  changeEach(c, (p, pObj) => SetIndent(p, paraItemsOf(c, pObj, p), bInc));
+  changeEach(c, (p, src) => SetIndent(p, paraItemsOf(c, src, p), bInc));
 }
 /** Increase and Decrease Paragraph Spacing (SID_PARASPACE_INCREASE) */
 export function changeParaSpace(c: Controller, bInc: boolean): void {
   setMasterStyles(c, (r) => ({ ...r, ...SetParaSpace(NO_TEXT, r as EditParaItems, bInc).maParaAttribs }));
-  changeEach(c, (p, pObj) => SetParaSpace(p, paraItemsOf(c, pObj, p), bInc));
+  changeEach(c, (p, src) => SetParaSpace(p, paraItemsOf(c, src, p), bInc));
 }
-function changeEach(c: Controller, fn: (p: OutlinerParagraph, pObj: SdrObject) => OutlinerParagraph): void {
-  const e = c.textEdit?.edit, pObj = c.editedObject();
-  if (e && pObj) {
-    const bAll = !e.hasSelection();
-    e.changeParagraphs((l, a, b) => l.map((p, i) => (bAll || (i >= a && i <= b) ? fn(p, pObj) : p)));
-  } else changeMarked(c, (p, _i, o) => fn(p, o));
-  c.notify();
+function changeEach(c: Controller, fn: (p: OutlinerParagraph, src: ParagraphSource) => OutlinerParagraph): void {
+  const e = c.activeEdit;
+  if (e && editSource(c, 0)) {
+    // (in the outline only the cursor's paragraph)
+    const bAll = !e.hasSelection() && !c.outline;
+    e.changeParagraphs((l, a, b) => l.map((p, i) => (bAll || (i >= a && i <= b) ? fn(p, editSource(c, i)!) : p)));
+  } else changeMarked(c, (p, _i, o) => fn(p, objSource(c, o)));
+  c.editChanged();
 }
 
 // --- bullets and numbering (FuBulletAndPosition::SetCurrentBulletsNumbering, View::ChangeMarkedObjectsBulletsNumbering) ---
 
-const ruleOf = (c: Controller, pObj: SdrObject): StyleNumRule => { const p = c.slide(); return styleNumRule(c.doc, p, p.GetPresObjKind(pObj), pObj.GetMergedItemSet()); };
+const ruleOf = (c: Controller, { pPage, eKind, pObj }: ParagraphSource): StyleNumRule => styleNumRule(c.doc, pPage, eKind, pObj?.GetMergedItemSet());
+/** The paragraphs of the outline's selection that can have bullets: a slide's title has none. */
+const isTitleSelected = (c: Controller): boolean => { const e = c.outline?.edit; if (!e) return false; const [a, b] = e.selection(); return e.paras.slice(a.nPara, b.nPara + 1).some((p) => p.nPage !== undefined); };
+export const canFormatBullets = (c: Controller): boolean => canFormatText(c) && !isTitleSelected(c);
 
 /** Whether the selection's paragraphs all have bullets (0) or numbers (1), or not (2). */
 export function bulletsNumberingStatus(c: Controller): 0 | 1 | 2 {
-  const e = c.textEdit?.edit, pObj = c.editedObject();
-  if (e && pObj) { const [a, b] = e.selection(); return GetBulletsNumberingStatus(e.paras, a.nPara, b.nPara, ruleOf(c, pObj)); }
-  const st = markedTextObjects(c).map((o) => { const l = o.GetOutlinerParaObject()!.GetParagraphs(); return GetBulletsNumberingStatus(l, 0, l.length - 1, ruleOf(c, o)); });
+  const e = c.activeEdit, src = e && editSource(c, e.selection()[0].nPara);
+  if (e && src) { const [a, b] = e.selection(); return GetBulletsNumberingStatus(e.paras, a.nPara, b.nPara, ruleOf(c, src)); }
+  const st = markedTextObjects(c).map((o) => { const l = o.GetOutlinerParaObject()!.GetParagraphs(); return GetBulletsNumberingStatus(l, 0, l.length - 1, ruleOf(c, objSource(c, o))); });
   return st.length && st.every((x) => x === st[0]) ? st[0]! : 2;
 }
 
@@ -268,7 +280,7 @@ export function currentNumRule(c: Controller): { aRule: SvxNumRule; nDepth: numb
   const f = formattedParagraphs(c)[0];
   if (!f) return null;
   const own = f.p.maParaAttribs?.EE_PARA_NUMBULLET;
-  return { aRule: own ?? ruleOf(c, f.pObj)(f.p) ?? [], nDepth: f.p.nDepth, bHas: f.p.nDepth >= 0 && f.p.bBulletState !== false };
+  return { aRule: own ?? ruleOf(c, f.src)(f.p) ?? [], nDepth: f.p.nDepth, bHas: f.p.nDepth >= 0 && f.p.bBulletState !== false };
 }
 
 /** Unordered List and Ordered List: bullets (or numbers) on, or off where all paragraphs have them. */
@@ -277,17 +289,17 @@ export function toggleBullets(c: Controller, bHandleBullets: boolean): void {
   if (!cur) return;
   const aRule = bHandleBullets ? GetBulletToggleRule(cur.aRule) : GetNumberingToggleRule(cur.aRule);
   if (bulletsNumberingStatus(c) !== (bHandleBullets ? 0 : 1)) setMasterNumRule(c, aRule);
-  const e = c.textEdit?.edit, pObj = c.editedObject();
-  if (e && pObj) {
-    const fn = ruleOf(c, pObj);
+  const e = c.activeEdit, src = e && editSource(c, e.selection()[0].nPara);
+  if (e && src) {
+    const fn = ruleOf(c, src);
     e.changeParagraphs((l, a, b) => (ShouldToggleOn(l, a, b, bHandleBullets, fn) ? ApplyBulletsNumbering(l, a, b, bHandleBullets, aRule, true, fn)
       : SwitchOffBulletsNumbering(l, a, b, e.bOutline ? OutlinerMode.OutlineObject : OutlinerMode.TextObject)));
   } else {
     const bOn = bulletsNumberingStatus(c) !== (bHandleBullets ? 0 : 1);
-    changeMarkedTexts(c, (l, o) => (bOn ? ApplyBulletsNumbering(l, 0, l.length - 1, bHandleBullets, aRule, true, ruleOf(c, o))
+    changeMarkedTexts(c, (l, o) => (bOn ? ApplyBulletsNumbering(l, 0, l.length - 1, bHandleBullets, aRule, true, ruleOf(c, objSource(c, o)))
       : SwitchOffBulletsNumbering(l, 0, l.length - 1, o.GetOutlinerParaObject()!.GetOutlinerMode())));
   }
-  c.notify();
+  c.editChanged();
 }
 
 /** The Bullets and Numbering dialog's rule on the selection (EnsureNumberingIsOn, then SetAttributes); null removes the list. */
@@ -295,16 +307,18 @@ export function applyNumRule(c: Controller, aRule: SvxNumRule | null): void {
   if (aRule) setMasterNumRule(c, aRule);
   const f = (l: readonly OutlinerParagraph[], a: number, b: number, eMode: OutlinerMode): OutlinerParagraph[] => (aRule ? ApplyBulletsNumbering(l, a, b, false, null, false, () => null)
     .map((p, i) => (i < a || i > b ? p : CleanParagraph({ ...p, maParaAttribs: { ...p.maParaAttribs, EE_PARA_NUMBULLET: aRule } }))) : SwitchOffBulletsNumbering(l, a, b, eMode));
-  if (c.textEdit) { const e = c.textEdit.edit; e.changeParagraphs((l, a, b) => f(l, a, b, e.bOutline ? OutlinerMode.OutlineObject : OutlinerMode.TextObject)); }
+  const e = c.activeEdit;
+  if (e) { e.changeParagraphs((l, a, b) => f(l, a, b, e.bOutline ? OutlinerMode.OutlineObject : OutlinerMode.TextObject)); }
   else changeMarkedTexts(c, (l, o) => f(l, 0, l.length - 1, o.GetOutlinerParaObject()!.GetOutlinerMode()));
-  c.notify();
+  c.editChanged();
 }
 
 /** Grow and Shrink (FuText::ChangeFontSize): each run's height one standard size up or down. */
 export function changeFontSize(c: Controller, bGrow: boolean): void {
   applyCharItems(c, (r, nPara, pObj) => {
-    const nDepth = c.textEdit ? c.textEdit.edit.paras[nPara]?.nDepth ?? 0 : pObj.GetOutlinerParaObject()?.GetDepth(nPara) ?? 0;
-    const nHeight = r.EE_CHAR_FONTHEIGHT ?? styleItems(c, pObj, nDepth).EE_CHAR_FONTHEIGHT ?? 635;
+    const nDepth = c.activeEdit ? c.activeEdit.paras[nPara]?.nDepth ?? 0 : pObj?.GetOutlinerParaObject()?.GetDepth(nPara) ?? 0;
+    const src = c.outline ? c.outline.sourceOf(nPara) : objSource(c, pObj!);
+    const nHeight = r.EE_CHAR_FONTHEIGHT ?? styleItems(c, src, nDepth).EE_CHAR_FONTHEIGHT ?? 635;
     const n = ChangeFontSize(bGrow, nHeight);
     return n === null ? { ...r } : { ...r, EE_CHAR_FONTHEIGHT: n };
   });

@@ -41,14 +41,22 @@ interface SdModelState { aPages: SdPage[]; aMasterPages: SdPage[]; xPool: SdStyl
 export class SdUndoModelState extends SfxUndoAction {
   private readonly mrDoc: SdDrawDocument;
   private readonly maBefore: SdModelState;
-  private readonly maAfter: SdModelState;
+  private maAfter: SdModelState;
+  private readonly mnMergeId: number;
   private readonly maComment: string;
-  constructor(rDoc: SdDrawDocument, aBefore: SdModelState, aAfter: SdModelState, rComment: string) {
+  constructor(rDoc: SdDrawDocument, aBefore: SdModelState, aAfter: SdModelState, rComment: string, nMergeId = 0) {
     super();
     this.mrDoc = rDoc;
     this.maBefore = aBefore;
     this.maAfter = aAfter;
     this.maComment = rComment;
+    this.mnMergeId = nMergeId;
+  }
+  /** Changes with the same merge id become one (typing in the outline view, OutlineView::TryToMergeUndoActions). */
+  override Merge(pNextAction: SfxUndoAction): boolean {
+    if (!this.mnMergeId || !(pNextAction instanceof SdUndoModelState) || pNextAction.mnMergeId !== this.mnMergeId) return false;
+    this.maAfter = pNextAction.maAfter;
+    return true;
   }
   override Undo(): void { this.mrDoc.RestoreState(this.maBefore); }
   override Redo(): void { this.mrDoc.RestoreState(this.maAfter); }
@@ -535,15 +543,15 @@ export class SdDrawDocument {
     }
   }
 
-  /** SdrModel::EndUndo: the action is added if anything changed; the change is broadcast. */
-  EndUndo(): void {
+  /** SdrModel::EndUndo: the action is added if anything changed (merged into the one before it with the same nMergeId); the change is broadcast. */
+  EndUndo(nMergeId = 0): void {
     if (this.mnUndoLevel === 0) return;
     if (--this.mnUndoLevel > 0) return;
     const aBefore = this.maUndoBefore!;
     this.maUndoBefore = null;
     if (this.IsUndoEnabled()) {
       const aAfter = this.CaptureState();
-      this.mpUndoManager!.AddUndoAction(new SdUndoModelState(this, aBefore, aAfter, this.maUndoComment));
+      this.mpUndoManager!.AddUndoAction(new SdUndoModelState(this, aBefore, aAfter, this.maUndoComment, nMergeId), nMergeId !== 0);
     }
     this.Broadcast();
   }

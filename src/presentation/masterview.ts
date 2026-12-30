@@ -119,7 +119,7 @@ export function applyMasterPage(c: Controller, pMaster: SdPage, bExchange: boole
   c.view.UnmarkAll();
   const sel = c.selectedSlides();
   const all = Array.from({ length: c.slideCount() }, (_, i) => c.slide(i));
-  const old = c.slide().TRG_GetMasterPage();
+  const old = c.slide(c.curPage).TRG_GetMasterPage();
   const list = bExchange ? all.filter((p) => p.TRG_GetMasterPage() === old) : (sel.length ? sel : [c.curPage]).map((i) => c.slide(i));
   c.doc.BegUndo(sdTranslate(S.STR_UNDO_SET_PRESLAYOUT));
   AssignMasterPageToPageList(c.doc, pMaster, list);
@@ -144,6 +144,6 @@ export function toggleMasterObjects(c: Controller): void {
 
 /** Insert > Field: a field at the caret of the edited text. */
 export function insertField(c: Controller, rField: SvxFieldData): void {
-  c.textEdit?.edit.insertField(rField);
-  c.notify();
+  c.activeEdit?.insertField(rField);
+  c.editChanged();
 }

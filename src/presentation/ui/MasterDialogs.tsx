@@ -37,7 +37,7 @@ function LayoutPreview({ master, s }: { master: SdPage; s: HeaderFooterSettings 
 
 /** Insert > Header and Footer: the slides' date and time, footer and slide number. */
 function HeaderFooter({ c }: { c: Controller }) {
-  const page = c.slide();
+  const page = c.slide(c.curPage);
   const [s, setS] = useState(page.getHeaderFooterSettings());
   const [bNotOnTitle, setNotOnTitle] = useState(() => IsNotOnTitle(c.doc));
   const set = (r: Partial<HeaderFooterSettings>) => setS({ ...s, ...r });
@@ -126,7 +126,7 @@ function MasterThumb({ c, page }: { c: Controller; page: SdPage }) {
 /** Slide > Change Slide Master: a master of the document for the selected slides. */
 function PresentationLayout({ c }: { c: Controller }) {
   const pages = masterPages(c);
-  const [n, setN] = useState(() => Math.max(0, pages.indexOf(c.slide().TRG_GetMasterPage())));
+  const [n, setN] = useState(() => Math.max(0, pages.indexOf(c.slide(c.curPage).TRG_GetMasterPage())));
   const [bExchange, setExchange] = useState(false);
   const [bDelete, setDelete] = useState(false);
   const submit = (e: FormEvent) => { e.preventDefault(); if (pages[n]) applyMasterPage(c, pages[n], bExchange, bDelete); close(c); };
@@ -159,7 +159,7 @@ function RenameMaster({ c }: { c: Controller }) {
   return (
     <Modal c={c} title={SdResId(S.STR_TITLE_RENAMEMASTERSLIDE)}>
       <form onSubmit={submit}>
-        <Field label={SdResId(S.STR_DESC_RENAMESLIDE)}><input name="name" data-testid="rename-master" defaultValue={c.slide().GetName()} autoFocus onFocus={(e) => e.currentTarget.select()} /></Field>
+        <Field label={SdResId(S.STR_DESC_RENAMESLIDE)}><input name="name" data-testid="rename-master" defaultValue={c.slide(c.curPage).GetName()} autoFocus onFocus={(e) => e.currentTarget.select()} /></Field>
         <Actions c={c} />
       </form>
     </Modal>

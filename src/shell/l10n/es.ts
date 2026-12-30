@@ -421,6 +421,8 @@ const es: Catalogue = {
   "presentation.slideOf": "Diapositiva {n} de {count}",
   "presentation.hidden": "Oculta",
   "presentation.zoom": "Escala",
+  "presentation.slidesPerRow": "Diapositivas por fila",
+  "presentation.perRow": "{n} por fila",
   "presentation.zoomIn": "Acercar",
   "presentation.zoomOut": "Alejar",
   "presentation.gotoSlide": "Diapositiva (1 a {count})",
@@ -504,7 +506,12 @@ const es: Catalogue = {
   "find.wrappedToEnd": "Se llegó al principio; se continúa desde el final",
   "presentation.character": "Carácter",
   "presentation.paragraph": "Párrafo",
-  "presentation.foundInNotes": "Encontrado en las notas de la diapositiva {n}.",
+  "sd.STR_SLIDE_SORTER_MODE": "Clasificador de diapositivas",
+  "sd.STR_NORMAL_MODE": "Normal",
+  "sd.STR_OUTLINE_MODE": "Esquema",
+  "sd.STR_NOTES_MODE": "Notas",
+  "sd.STR_NOTES_MASTER_MODE": "Patrón de notas",
+  "sd.STR_UNDO_CHANGE_TITLE_AND_LAYOUT": "Modificar título y esquema",
 };
 
 export default es;

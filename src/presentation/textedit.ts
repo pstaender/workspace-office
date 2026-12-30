@@ -56,7 +56,7 @@ export class SlideTextEdit {
   private undoStack: Snapshot[] = [];
   private redoStack: Snapshot[] = [];
   /** What the last change was: typing joins the change before it into one undo step. */
-  private lastChange: 'type' | 'other' | null = null;
+  protected lastChange: 'type' | 'other' | null = null;
   /** The attributes set at the caret without a selection: what typed text gets (null: those of the text before it). */
   typing: Readonly<EditCharItems> | null = null;
 
@@ -161,7 +161,7 @@ export class SlideTextEdit {
 
   // --- changes ---
 
-  private snapshot(kind: 'type' | 'other'): void {
+  protected snapshot(kind: 'type' | 'other'): void {
     if (!(kind === 'type' && this.lastChange === 'type')) {
       this.undoStack.push({ paras: this.paras, caret: this.caret, anchor: this.anchor });
       if (this.undoStack.length > 200) this.undoStack.shift();
@@ -240,6 +240,7 @@ export class SlideTextEdit {
       // a new paragraph keeps the level and paragraph attributes of the one it was split from, and has its bullet again
       return i === 0 ? withText(p, aText, own) : this.normalise({ aText, nDepth: p.nDepth, maCharAttribs: own, ...(p.maParaAttribs ? { maParaAttribs: p.maParaAttribs } : {}) });
     });
+    this.paragraphsMade(p, made);
     // an empty paragraph made keeps the attributes for typing
     if (parts.length > 1 && !after && !parts[parts.length - 1]) this.typing = typing;
     this.paras = [...this.paras.slice(0, c.nPara), ...made, ...this.paras.slice(c.nPara + 1)];
@@ -249,6 +250,9 @@ export class SlideTextEdit {
     if (bLines) this.lastChange = 'other';
     if (!(parts.length > 1 && !after && !last)) this.typing = null;
   }
+
+  /** Called with the paragraphs a paragraph was split into (the outline's: a title split makes a slide). */
+  protected paragraphsMade(_rOld: OutlinerParagraph, _rMade: OutlinerParagraph[]): void { /* nothing here */ }
 
   /** Inserts a field at the caret, replacing the selection (OutlinerView::InsertField). */
   insertField(rField: SvxFieldData): void {
@@ -305,6 +309,22 @@ export class SlideTextEdit {
       // a level changed gets its bullet (OutlineView switches the bullet on with the level)
       return CleanParagraph({ ...p, nDepth: Math.min(8, Math.max(0, p.nDepth + nDelta)), bBulletState: undefined });
     });
+    this.lastChange = null;
+  }
+
+  /** Moves the selected paragraphs one up (-1) or down (+1), the selection with them (OutlinerView::AdjustHeight, EditView::MoveParagraphs). */
+  moveParagraphs(nDiff: number): void {
+    if (this.bReadOnly) return;
+    const [a, b] = this.selection();
+    if (nDiff < 0 ? a.nPara === 0 : b.nPara >= this.paras.length - 1) return;
+    this.snapshot('other');
+    const l = [...this.paras];
+    if (nDiff < 0) l.splice(b.nPara, 0, ...l.splice(a.nPara - 1, 1));
+    else l.splice(a.nPara, 0, ...l.splice(b.nPara + 1, 1));
+    this.paras = l;
+    const n = nDiff < 0 ? -1 : 1;
+    this.caret = { ...this.caret, nPara: this.caret.nPara + n };
+    this.anchor = { ...this.anchor, nPara: this.anchor.nPara + n };
     this.lastChange = null;
   }
 

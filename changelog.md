@@ -29,6 +29,14 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
   ODP and PPTX; a PowerPoint text's lines have PowerPoint's height, and its line breaks stay line
   breaks. Writer's and Presentation's dialogs share their fields, the Bullets and Numbering dialog and
   the Find and Replace bar (`src/shell/ui/`)
+- Presentation: the Outline, Notes, Slide Sorter and Master Notes views (View menu, the tabs above the
+  edit view, View > Views Tab Bar; the view is kept when the presentation is opened again). The
+  outline is all titles and outlines as one text (reduced port of `outlview.cxx`), whose title
+  paragraphs make, move and remove slides; the notes page shows its slide and its notes text, edited
+  and formatted as on a slide, found by Find and Replace and printed from the Notes view; the Slide Sorter
+  (reduced ports of the slide sorter's `SlsLayouter`, `SlsPageObjectLayouter` and `SlsClipboard`,
+  shared with the slide pane) selects, moves, copies, pastes, duplicates and deletes slides. Move Up
+  and Move Down of outline paragraphs
 - The suite layout: the repository is the monorepo of Workspace Office's apps. The shared web shell
   is in `src/shell/`, Writer in `src/writer/` (formerly `src/app/`); the build makes one page per app
   (Writer at `writer/`) and a Start Center at the root listing them; one service worker caches the

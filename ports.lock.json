@@ -1399,8 +1399,20 @@
     "src/lo/sd/source/ui/sidebar/DocumentHelper.ts": {
       "sd/source/ui/sidebar/DocumentHelper.cxx": "334c1372c40778db9d26f92eab52ebe6446f3216"
     },
+    "src/lo/sd/source/ui/slidesorter/controller/SlsClipboard.ts": {
+      "sd/source/core/drawdoc2.cxx": "c89b605a90e3b70836fba64e60d5107162d371d7",
+      "sd/source/ui/slidesorter/controller/SlsClipboard.cxx": "613f558b746405f1238956710822dfa243d6751b"
+    },
     "src/lo/sd/source/ui/slidesorter/controller/SlsSlotManager.ts": {
       "sd/source/ui/slidesorter/controller/SlsSlotManager.cxx": "5d6f8b1dd796915816bd58f1b4d3844ac0c4e8bb"
+    },
+    "src/lo/sd/source/ui/slidesorter/view/SlsLayouter.ts": {
+      "sd/source/ui/slidesorter/inc/view/SlsLayouter.hxx": "2629d15b574f82aa585cb9fb39cd8ef557ca7ca3",
+      "sd/source/ui/slidesorter/view/SlsLayouter.cxx": "203e8a380bd89073c824eef3397a16f29316a3d4"
+    },
+    "src/lo/sd/source/ui/slidesorter/view/SlsPageObjectLayouter.ts": {
+      "sd/source/ui/slidesorter/inc/view/SlsPageObjectLayouter.hxx": "8bb77a988fef4a3972b66325d8295a35689cac93",
+      "sd/source/ui/slidesorter/view/SlsPageObjectLayouter.cxx": "b26eb0746f301345298c3664a4f71ac24f5211bf"
     },
     "src/lo/sd/source/ui/unoidl/unomodel.ts": {
       "sd/source/ui/unoidl/unomodel.cxx": "40fa46d51eac77f3895007b1406fbca2acaacbcc"
@@ -1421,6 +1433,12 @@
     "src/lo/sd/source/ui/view/Outliner.ts": {
       "sd/source/ui/view/Outliner.cxx": "d68097546da5a7a8514d99c33501fae3adb92fdb",
       "sd/source/ui/view/OutlinerIterator.cxx": "937227f2727a9b9e313270b0b2d58715f90e59e1"
+    },
+    "src/lo/sd/source/ui/view/outlnvsh.ts": {
+      "sd/source/ui/view/outlnvsh.cxx": "1803297eae4d1f8c0a1cad4837584b5825e56338"
+    },
+    "src/lo/sd/source/ui/view/outlview.ts": {
+      "sd/source/ui/view/outlview.cxx": "ad33f0a0164413c542c091fba465124cf9b876d3"
     },
     "src/lo/sd/source/ui/view/sdview.ts": {
       "sd/source/ui/view/sdview.cxx": "218e8c1ad8698b686dcc6d9048bc48be8f89dd50"

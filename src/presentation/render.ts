@@ -9,7 +9,7 @@ import type { CanvasTextMeasurer, FontDesc } from '@lo/vcl/source/outdev/text.ts
 import { cssFont } from '@lo/vcl/source/outdev/text.ts';
 import type { SdPage } from '@lo/sd/source/core/sdpage.ts';
 import type { SdDrawDocument } from '@lo/sd/source/core/drawdoc.ts';
-import { PresObjKind } from '@lo/sd/inc/pres.ts';
+import { PageKind, PresObjKind } from '@lo/sd/inc/pres.ts';
 import { SD_STANDARD_STYLESHEET_NAME, SdStyleSheetPool, SfxStyleFamily, type SdStyleItems } from '@lo/sd/source/core/stlpool.ts';
 import { FillStyle, SdrObjKind, SdrTextVertAdjust, SvxAdjust, type SdrGraphic, type SdrObject } from '@lo/svx/source/svdraw/svdobj.ts';
 import { createGradientSteps } from '@lo/basegfx/source/tools/gradienttools.ts';
@@ -201,7 +201,7 @@ export function positionAt(m: CanvasTextMeasurer, lay: TextLayout, paras: readon
 const cmpPos = (a: TextPos, b: TextPos): number => a.nPara - b.nPara || a.nIndex - b.nIndex;
 
 /** The selection's highlight and the caret of the edited text, in the frame's coordinates (1/100 mm). */
-function paintEdit(ctx: CanvasRenderingContext2D, m: CanvasTextMeasurer, lay: TextLayout, e: NonNullable<PaintOptions['edit']>, left: number, top: number): void {
+export function paintEdit(ctx: CanvasRenderingContext2D, m: CanvasTextMeasurer, lay: TextLayout, e: NonNullable<PaintOptions['edit']>, left: number, top: number): void {
   const [a, b] = cmpPos(e.caret, e.anchor) <= 0 ? [e.caret, e.anchor] : [e.anchor, e.caret];
   const px = 1 / (ctx.getTransform().a || 1);
   if (cmpPos(a, b) !== 0) {
@@ -323,8 +323,40 @@ function paintText(ctx: CanvasRenderingContext2D, m: CanvasTextMeasurer, rDoc: S
   }
 }
 
+/** The slide a page object (SdrPageObj) shows: the slide of a notes page, or the slide master of a notes master. */
+function shownPage(rDoc: SdDrawDocument, rPage: SdPage): SdPage | null {
+  if (rPage.GetPageKind() !== PageKind.Notes) return null;
+  if (!rPage.IsMasterPage()) return rDoc.GetPage(rPage.GetPageNum() - 1);
+  for (let i = 0; i < rDoc.GetMasterSdPageCount(PageKind.Standard); i++) {
+    const p = rDoc.GetMasterSdPage(i, PageKind.Standard)!;
+    if (p.GetLayoutName() === rPage.GetLayoutName()) return p;
+  }
+  return null;
+}
+
+/** The slide on a notes page (ViewContactOfPageObj): the slide fitted into the object, with a frame. */
+function paintPageObject(ctx: CanvasRenderingContext2D, m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: SdPage, pObj: SdrObject, o: PaintOptions): void {
+  const p = shownPage(rDoc, rPage), r = pObj.GetLogicRect();
+  if (!p) return;
+  const s = Math.min(r.GetWidth() / p.GetWidth(), r.GetHeight() / p.GetHeight());
+  const w = p.GetWidth() * s, h = p.GetHeight() * s;
+  ctx.save();
+  ctx.translate(r.Left() + (r.GetWidth() - w) / 2, r.Top() + (r.GetHeight() - h) / 2);
+  ctx.scale(s, s);
+  ctx.beginPath();
+  ctx.rect(0, 0, p.GetWidth(), p.GetHeight());
+  ctx.clip();
+  paintSlide(ctx, m, rDoc, p, { bEditView: false, fnGraphic: o.fnGraphic });
+  ctx.strokeStyle = '#808080';
+  ctx.lineWidth = 60;
+  ctx.setLineDash([]);
+  ctx.strokeRect(0, 0, p.GetWidth(), p.GetHeight());
+  ctx.restore();
+}
+
 /** One object of a slide. */
 export function paintObject(ctx: CanvasRenderingContext2D, m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: SdPage, pObj: SdrObject, o: PaintOptions): void {
+  if (pObj.GetObjIdentifier() === SdrObjKind.Page) { paintPageObject(ctx, m, rDoc, rPage, pObj, o); return; }
   if (pObj.mpGraphic) paintGraphic(ctx, pObj, o);
   else if (pObj.mpShape) paintShape(ctx, pObj);
   if (pObj.IsTextObj()) paintText(ctx, m, rDoc, rPage, pObj, o);

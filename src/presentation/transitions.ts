@@ -81,7 +81,7 @@ export function applyTransition(c: Controller, r: TransitionChange, aPages: read
 
 /** "Apply Transition to All Slides" (applyToAllButtonClicked): the current slide's transition and advance on every slide. */
 export function applyTransitionToAll(c: Controller): void {
-  const p = c.slide();
+  const p = c.slide(c.curPage);
   const aAll = Array.from({ length: c.slideCount() }, (_, i) => i);
   c.endTextEdit();
   c.doc.BegUndo(sdTranslate(S.STR_UNDO_SLIDE_PARAMS));

@@ -14,17 +14,17 @@ import { STR_PAGE } from '@lo/sd/inc/strings.ts';
 import { SdResId } from '@lo/sd/source/ui/app/sdmod.ts';
 
 /** The link at the edited text's caret. */
-export const linkAtCursor = (c: Controller): { aURL: string; aText: string } | null => c.textEdit?.edit.fieldAtCaret() ?? null;
+export const linkAtCursor = (c: Controller): { aURL: string; aText: string } | null => c.activeEdit?.fieldAtCaret() ?? null;
 
 /** DrawViewShell::InsertURLField */
 export function insertHyperlink(c: Controller, url: string, text: string): void {
-  if (!c.textEdit) {
+  if (!c.activeEdit) {
     // a new text frame in the middle of the slide, as wide as the slide allows
     const p = c.slide(), w = Math.round(p.GetWidth() / 2), x = Math.round((p.GetWidth() - w) / 2), y = Math.round(p.GetHeight() / 2);
     createObject(c, 'text', new Point(x, y), new Point(x + w, y + 1000));
   }
-  c.textEdit?.edit.insertURLField(url, text || url);
-  c.notify();
+  c.activeEdit?.insertURLField(url, text || url);
+  c.editChanged();
 }
 
 /** The slide a link into the presentation goes to: "#Slide 3", "#name" (GetPageByName), or null. */
@@ -87,10 +87,10 @@ const hasLink = (c: Controller) => !c.slideShow && linkAtCursor(c) !== null;
 const dialog = (c: Controller) => c.setDialog('hyperlink');
 
 export const HYPERLINK_COMMANDS: CommandTable<Controller> = {
-  '.uno:HyperlinkDialog': { exec: dialog, enabled: (c) => !c.slideShow },
-  '.uno:InsertHyperlink': { exec: dialog, enabled: (c) => !c.slideShow && !linkAtCursor(c) },
+  '.uno:HyperlinkDialog': { exec: dialog, enabled: (c) => !c.slideShow && c.mainView !== 'sorter' },
+  '.uno:InsertHyperlink': { exec: dialog, enabled: (c) => !c.slideShow && c.mainView !== 'sorter' && !linkAtCursor(c) },
   '.uno:EditHyperlink': { exec: dialog, enabled: hasLink },
-  '.uno:RemoveHyperlink': { exec: (c) => { c.textEdit?.edit.removeField(); c.notify(); }, enabled: hasLink },
+  '.uno:RemoveHyperlink': { exec: (c) => { c.activeEdit?.removeField(); c.editChanged(); }, enabled: hasLink },
   '.uno:CopyHyperlinkLocation': { exec: (c) => { void navigator.clipboard.writeText(linkAtCursor(c)!.aURL); }, enabled: hasLink },
   '.uno:OpenHyperlinkOnCursor': { exec: (c) => openURL(c, linkAtCursor(c)!.aURL), enabled: hasLink },
 };

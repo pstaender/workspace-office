@@ -189,14 +189,14 @@ export function NumBullet({ c }: { c: Controller }) {
 
 export function Hyperlink({ c }: { c: Controller }) {
   const f = linkAtCursor(c);
-  const sel = c.textEdit?.edit.selectedText() ?? '';
+  const sel = c.activeEdit?.selectedText() ?? '';
   return <HyperlinkDialog c={c} url={f?.aURL ?? ''} text={f?.aText ?? sel.replace(/[\n\v]/g, ' ')} onApply={(url, text) => { insertHyperlink(c, url, text); setTimeout(() => c.focusEditor(), 0); }} />;
 }
 
 /** The Find and Replace bar under the toolbars. */
 export function FindPanel({ c }: { c: Controller }) {
   if (c.dialog !== 'find') return null;
-  const sel = c.textEdit?.edit.selectedText() ?? '';
+  const sel = c.activeEdit?.selectedText() ?? '';
   return (
     <FindReplaceBar wholeWords initial={/[\n\v]/.test(sel) ? '' : sel}
       onFind={(q, o, bBackward) => findNext(c, q, o, bBackward)}

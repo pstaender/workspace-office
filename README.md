@@ -142,7 +142,12 @@ spacing, Change Case; line spacing (proportional, fixed, at least, leading), the
 below, indents and tab stops; the Format > Character and Paragraph dialogs; `src/lo/editeng`); bulleted
 and numbered lists in all these texts with the Bullets and Numbering dialog; hyperlinks (Insert >
 Hyperlink: to the web, or to a slide as `#Slide 2`; opened in the edit view and the slide show); Find
-and Replace through all slides and their notes; slide masters (View > Master Slide, `src/presentation/masterview.ts`:
+and Replace through all slides and their notes; the views of the View menu and the tabs above the edit
+view: Outline (the titles and outlines of all slides as one text, `src/presentation/outlineedit.ts`:
+Enter in a title makes a slide, Tab and Shift+Tab change the level, Move Up and Down, formatting),
+Notes (the notes page with its slide and the notes text), Slide Sorter (the slides in rows: selecting
+with the mouse, the keyboard and a rubber band, dragging to move or with Ctrl to copy, Cut, Copy and
+Paste of slides, also in the slide pane) and Master Notes; slide masters (View > Master Slide, `src/presentation/masterview.ts`:
 the slide pane lists them; New, Rename and Delete Master, Master Elements, their text styles
 edited through the placeholders, their objects with the drawing tools, their backgrounds; Slide >
 Change Slide Master assigns one to the selected slides; Master Objects and Master Background show or hide
@@ -152,7 +157,7 @@ author, file name); undo and redo; the slide show from the first or the current 
 skipping hidden slides, playing the animations click by click (`src/lo/slideshow`: their timing,
 the shapes' and paragraphs' visibility, position, size, rotation, opacity, colours and the
 transition filters' wipes), the slides' transitions (wipes, fades, cuts, push, cover, uncover, comb, random)
-and their automatic advance; printing the slides; zoom; ODP and OTP open and save (slides, their names,
+and their automatic advance; printing the slides, or from the Notes view the notes pages; zoom; ODP and OTP open and save (slides, their names,
 layouts, hidden state, the placeholders' text and paragraph levels, the slide size, the presentation
 styles, notes text and the text's formatting, the drawing objects with their pictures, the animations, the transitions, the slide masters with their styles, objects, backgrounds, fields and the header and footer declarations), autosave and versions as in Writer; PowerPoint presentations (PPTX, PPTM, PPSX,
 and the templates POTX and POTM) open as copies kept as ODP (`src/lo/oox/source/ppt`: the slides
@@ -163,10 +168,10 @@ and Download As writes PowerPoint (.pptx) with the same content (`src/lo/sd/sour
 
 | Presentation: not ported yet | |
 | --- | --- |
-| Views | The Outline, Notes, Handout and Slide Sorter views, the notes and handout masters, the Navigator, the sidebar (Layouts, Master Slides; the Animation and Slide Transition panes are there, see below) |
+| Views | The Handout view and its master, collapsing slides in the Outline view and showing it without formatting, dragging text in it, slides copied to another window or application (their text is), the Navigator, the sidebar (Layouts, Master Slides; the Animation and Slide Transition panes are there, see below) |
 | Content | Tables, charts, media, groups and connectors on slides (an ODP with them opens as a copy listing what was left out); fills and lines of placeholders, loading masters from other files (Load... in Change Slide Master), headers and footers of notes and handouts, hatch and pattern backgrounds, the Slide tab of Slide Properties (slide size and orientation) |
 | Drawing objects | Rotating with the mouse, point editing, the Position and Size, Line, Area and Text dialogs, dashes, line ends' widths, gradient, hatch and bitmap fills, shadows, cropping images, the Image filters, alt text (Format > Name/Description) |
-| Text | The Styles dialogs of the presentation styles, links on objects and buttons (Interaction), graphic bullets, rotated and scaled characters, emphasis marks and relief, gradient-filled text, the Asian Typography page, spelling while editing in the edit view, Rotate Case, moving outline paragraphs up and down; in Find and Replace regular expressions, formats and similarity search |
+| Text | The Styles dialogs of the presentation styles, links on objects and buttons (Interaction), graphic bullets, rotated and scaled characters, emphasis marks and relief, gradient-filled text, the Asian Typography page, spelling while editing in the edit view, Rotate Case; in Find and Replace regular expressions, formats and similarity search |
 | Slide show | The OpenGL transitions (3D, Fall, Vortex …: not offered, shown as a cut when a file has them), transition sounds, custom slide shows, rehearse timings, the presenter console, the slide show settings |
 | Animations | Effects on events (a shape's click: interactive sequences are kept but not played), sounds and media in effects, physics effects, text animated by word or letter (it is animated as a whole), changes of character attributes (colour, size, weight, posture, underline are kept but not shown), formulas of values, the effect options dialog (sound, after-effect dimming, text grouping, repeat), motion path editing, automatic preview |
 | Files | The PowerPoint template and macro formats as export targets (POTX, PPTM, PPSX), the old binary format (PPT), PowerPoint content beyond the above (see Content and Text; shadowed text is not written, as in LibreOffice), PDF export, ODP features beyond the above (the handout master is not read) |

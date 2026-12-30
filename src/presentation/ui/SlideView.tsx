@@ -547,7 +547,7 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
   const kind = pEdited ? c.slide().GetPresObjKind(pEdited) : null;
   return (
     <div ref={wrap} className="slide-view" tabIndex={0} role="application" aria-label={t('presentation.slideView', { n: c.curPage + 1 })}
-      data-testid="slide-view" onKeyDown={onKeyDown} onMouseDown={onMouseDown} onMouseMove={onHover}
+      data-testid="slide-view" onKeyDown={onKeyDown} onFocus={() => c.setSlidesFocused(false)} onMouseDown={onMouseDown} onMouseMove={onHover}
       onContextMenu={(e) => {
         e.preventDefault();
         // the object under the mouse is marked first; the menu is its kind's (draw, graphic, multiselect) or the page's

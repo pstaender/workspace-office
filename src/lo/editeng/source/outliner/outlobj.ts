@@ -56,11 +56,14 @@ export function EqualItemValue(a: unknown, b: unknown): boolean {
  * One paragraph: its text and outline depth (Paragraph::nDepth; -1 is no outline level),
  * EE_PARA_BULLETSTATE (false: an outline paragraph without its bullet; absent is on), the number
  * its numbering starts again with (Paragraph::nNumberingStartValue, absent is -1), its character
- * attribute runs and its paragraph attributes (absent: none).
+ * attribute runs and its paragraph attributes (absent: none). nPage is ParaFlag::ISPAGE with the page
+ * it stands for, in the outline view only: the paragraph is the title of the slide of this number
+ * (-1: of a slide not made yet).
  */
 export interface OutlinerParagraph {
   readonly aText: string; readonly nDepth: number; readonly bBulletState?: boolean;
   readonly nNumberingStartValue?: number;
+  readonly nPage?: number;
   readonly maCharAttribs?: CharAttribList; readonly maParaAttribs?: EditParaItems;
 }
 
@@ -71,6 +74,7 @@ export function CleanParagraph(p: OutlinerParagraph): OutlinerParagraph {
   const aRuns = p.maCharAttribs?.filter((a) => a.nEnd > a.nStart && a.nStart < p.aText.length);
   if (aRuns?.length) out.maCharAttribs = aRuns;
   if (p.nNumberingStartValue !== undefined && p.nNumberingStartValue >= 0) out.nNumberingStartValue = p.nNumberingStartValue;
+  if (p.nPage !== undefined) out.nPage = p.nPage;
   if (p.maParaAttribs) {
     const r: Record<string, unknown> = {};
     for (const k of EDIT_PARA_ITEMS) if (p.maParaAttribs[k] !== undefined) r[k] = p.maParaAttribs[k];

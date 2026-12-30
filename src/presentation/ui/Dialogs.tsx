@@ -39,7 +39,7 @@ function RenameSlide({ c }: { c: Controller }) {
       const name = String(f.get('name') ?? '').trim();
       if (!c.renameSlide(name)) { c.setMessage(SdResId(STR_WARN_PAGE_EXISTS)); return false; }
     }}>
-      <Field label={SdResId(STR_DESC_RENAMESLIDE)}><input name="name" data-testid="rename-slide" defaultValue={c.slide().GetName()} autoFocus onFocus={(e) => e.currentTarget.select()} /></Field>
+      <Field label={SdResId(STR_DESC_RENAMESLIDE)}><input name="name" data-testid="rename-slide" defaultValue={c.slide(c.curPage).GetName()} autoFocus onFocus={(e) => e.currentTarget.select()} /></Field>
     </FormDialog>
   );
 }

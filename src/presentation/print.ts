@@ -1,7 +1,8 @@
 // File > Print: the slides shown in the slide show (hidden slides are left out, as Impress's print
 // dialog does by default), each painted as the slide show paints it onto an SVG page of the
 // slide's size, which the shell's print container shows to the browser's print dialog; pictures are
-// blob: URLs for the time of printing.
+// blob: URLs for the time of printing. From the Notes view the notes pages are printed
+// (DocumentRenderer's document choice, which is the view's by default).
 import { SVGContext } from '@lo/filter/source/svg/svgwriter.ts';
 import { PrintSVGPages, SVGPrintEnvironment, type PrintPage } from '@shell/print.ts';
 import { PageKind } from '@lo/sd/inc/pres.ts';
@@ -21,7 +22,7 @@ async function GraphicURLs(c: Controller): Promise<Map<SdrGraphic, string>> {
   const rDoc = c.doc;
   // the slides' pictures, their masters', and the background images
   const pages: SdPage[] = [];
-  for (let i = 0; i < rDoc.GetSdPageCount(PageKind.Standard); i++) pages.push(rDoc.GetSdPage(i, PageKind.Standard)!);
+  for (const eKind of new Set([PageKind.Standard, c.pageKind()])) for (let i = 0; i < rDoc.GetSdPageCount(eKind); i++) pages.push(rDoc.GetSdPage(i, eKind)!);
   for (const p of [...pages, ...new Set(pages.map((x) => x.TRG_GetMasterPage()))]) {
     for (const g of [p.getSdrPageProperties().GetItemSet().XATTR_FILLBITMAP, ...[...p].map((o) => o.mpGraphic)]) {
       if (!g || urls.has(g)) continue;
@@ -39,15 +40,16 @@ async function GraphicURLs(c: Controller): Promise<Map<SdrGraphic, string>> {
 const twips = (n: number) => Math.round((n * 1440) / 2540);
 const px = (n: number) => `${(n * 96) / 2540}px`;
 
-/** The slides as SVG pages. */
+/** The slides, or in the Notes view their notes pages, as SVG pages. */
 export function RenderSlidePages(c: Controller, urls: Map<SdrGraphic, string> = new Map()): PrintPage[] {
   const fnGraphic = (g: SdrGraphic) => { const href = urls.get(g); return href ? ({ svgHref: href, ...aSizes.get(g) } as unknown as CanvasImageSource) : null; };
   const env = SVGPrintEnvironment();
   const pages: PrintPage[] = [];
   const rDoc = c.doc;
   for (let i = 0; i < rDoc.GetSdPageCount(PageKind.Standard); i++) {
-    const p = rDoc.GetSdPage(i, PageKind.Standard)!;
+    let p = rDoc.GetSdPage(i, PageKind.Standard)!;
     if (p.IsExcluded()) continue;
+    p = rDoc.GetSdPage(i, c.pageKind())!;
     const ctx = new SVGContext(env, `s${i}`);
     paintSlide(ctx as unknown as CanvasRenderingContext2D, c.measurer, rDoc, p, { bEditView: false, fnGraphic });
     pages.push({ width: twips(p.GetWidth()), height: twips(p.GetHeight()), svg: ctx.Emit([0, 0, p.GetWidth(), p.GetHeight()], px(p.GetWidth()), px(p.GetHeight())) });

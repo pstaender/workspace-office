@@ -421,6 +421,8 @@ const fr: Catalogue = {
   "presentation.slideOf": "Diapositive {n} sur {count}",
   "presentation.hidden": "Masquée",
   "presentation.zoom": "Zoom",
+  "presentation.slidesPerRow": "Diapositives par ligne",
+  "presentation.perRow": "{n} par ligne",
   "presentation.zoomIn": "Zoom avant",
   "presentation.zoomOut": "Zoom arrière",
   "presentation.gotoSlide": "Diapositive (1 à {count})",
@@ -504,7 +506,12 @@ const fr: Catalogue = {
   "find.wrappedToEnd": "Début atteint, reprise depuis la fin",
   "presentation.character": "Caractère",
   "presentation.paragraph": "Paragraphe",
-  "presentation.foundInNotes": "Trouvé dans les notes de la diapo {n}.",
+  "sd.STR_SLIDE_SORTER_MODE": "Trieuse de diapos",
+  "sd.STR_NORMAL_MODE": "Normal",
+  "sd.STR_OUTLINE_MODE": "Plan",
+  "sd.STR_NOTES_MODE": "Notes",
+  "sd.STR_NOTES_MASTER_MODE": "Notes maîtresses",
+  "sd.STR_UNDO_CHANGE_TITLE_AND_LAYOUT": "Modifier le titre et le plan",
 };
 
 export default fr;

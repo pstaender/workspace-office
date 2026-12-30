@@ -4,7 +4,7 @@
 // or while a text is edited (as sd's ToolBarRules switch them), by the Text Formatting bar (the font name,
 // size and colour controls, the character and paragraph attributes); and the status bar (the
 // slide number, the layout, the zoom).
-import type { Controller } from '../controller.ts';
+import { MAX_SLIDES_PER_ROW, type Controller } from '../controller.ts';
 import { dispatch, LINE_SPACINGS, ToolboxTools } from '../commands.ts';
 import { toolbars, tooltip } from './labels.ts';
 import { ToolButton, ToolPopup, isImplemented } from '@shell/ui/Bars.tsx';
@@ -16,7 +16,7 @@ import { DRAW_CONTROLS, drawControl } from '@shell/ui/DrawControls.tsx';
 import { t } from '@shell/i18n.ts';
 import { autoLayoutName } from './layouts.ts';
 import { SdResId } from '@lo/sd/source/ui/app/sdmod.ts';
-import { STR_MASTERSLIDE_LABEL, STR_SLIDE_MASTER_MODE } from '@lo/sd/inc/strings.ts';
+import { STR_MASTERSLIDE_LABEL, STR_OUTLINE_MODE, STR_SLIDE_MASTER_MODE } from '@lo/sd/inc/strings.ts';
 
 export { MenuBar } from '@shell/ui/Bars.tsx';
 
@@ -57,7 +57,7 @@ function usedColors(c: Controller): Set<string> {
 }
 
 export function ToolBar({ c }: { c: Controller }) {
-  const marked = !c.textEdit && !c.slideShow ? c.view.GetMarkedObjectList() : [];
+  const marked = !c.textEdit && !c.outline && !c.slideShow ? c.view.GetMarkedObjectList() : [];
   const bShapes = marked.length > 0 && marked.every((o) => !!o.mpShape);
   // Only commands that work are shown: unlike the menus, the toolbar stays minimal.
   const shown = (cmd: string) => isImplemented(cmd) || ToolboxTools(cmd).length > 0 || (bShapes && DRAW_CONTROLS.has(cmd));
@@ -67,7 +67,7 @@ export function ToolBar({ c }: { c: Controller }) {
     : ToolboxTools(tb.cmd!).length ? <ToolboxPopup key={tb.cmd} c={c} cmd={tb.cmd!} />
     : (bShapes ? drawControl(c, tb.cmd!, marked.length === 1 ? marked[0]!.mpShape : null) : undefined) ?? <ToolButton key={tb.cmd} c={c} cmd={tb.cmd!} />));
   // the Text Formatting bar while a text is edited (its commands that work)
-  const bText = !!c.textEdit && canFormatText(c);
+  const bText = !!c.activeEdit && canFormatText(c);
   const textItems = bText ? toolbars['textobjectbar']!.filter((tb) => tb.sep || (tb.visible && tb.cmd && (isImplemented(tb.cmd) || TEXT_CONTROLS.has(tb.cmd)))) : [];
   const renderText = (list: typeof toolbars[string]) => tidy(list).map((tb, i) => (tb.sep ? <span key={i} className="tool-sep" /> : textControl(c, tb.cmd!) ?? <ToolButton key={tb.cmd} c={c} cmd={tb.cmd!} />));
   // the drawing toolbar's colour controls only for shapes (they set the marked shapes' line and fill)
@@ -78,10 +78,12 @@ export function ToolBar({ c }: { c: Controller }) {
       <span className="tool-sep" />
       {/* the master view's toolbar in place of the slides' (DrawViewShell::ChangeEditMode) */}
       {c.isMasterView() ? <span role="group" aria-label={SdResId(STR_SLIDE_MASTER_MODE)} data-testid="master-view-bar" className="master-view-bar">{render(toolbars['masterviewtoolbar']!)}</span> : render(items('commontaskbar'))}
-      <div className="tool-break" role="group" aria-label={tooltip('.uno:InsertDraw')}>
+      {/* the outline has its own toolbar in place of the drawing one (OutlineViewShell), the slide sorter none */}
+      {c.outline && <div className="tool-break" role="group" aria-label={SdResId(STR_OUTLINE_MODE)} data-testid="outline-toolbar">{render(items('outlinetoolbar'))}</div>}
+      {!c.outline && c.mainView !== 'sorter' && <div className="tool-break" role="group" aria-label={tooltip('.uno:InsertDraw')}>
         {render(drawing.filter((tb) => tb.sep || !DRAW_CONTROLS.has(tb.cmd!)))}
         {marked.length > 0 && !bText && <><span className="tool-sep" />{render(items('drawingobjectbar'))}</>}
-      </div>
+      </div>}
       {bText && <div className="tool-break" role="group" aria-label={tooltip('.uno:FontDialog')} data-testid="text-formatting-bar">{renderText(textItems)}</div>}
     </div>
   );
@@ -89,16 +91,19 @@ export function ToolBar({ c }: { c: Controller }) {
 
 export function StatusBar({ c }: { c: Controller }) {
   const layout = c.currentLayout();
+  // the slide sorter's zoom is its slides in a row (its slider goes from many to few)
+  const bSorter = c.mainView === 'sorter';
   return (
     <div className="statusbar" role="status">
       <span data-testid="slide-status">{c.isMasterView() ? `${SdResId(STR_MASTERSLIDE_LABEL)} ${c.slide().GetName()}` : t('presentation.slideOf', { n: c.curPage + 1, count: c.slideCount() })}</span>
       {layout !== null && !c.isMasterView() && <span>{autoLayoutName(layout)}</span>}
-      {c.slide().IsExcluded() && <span>{t('presentation.hidden')}</span>}
+      {c.slide(c.curPage).IsExcluded() && <span>{t('presentation.hidden')}</span>}
       <span className="spacer" />
       <button aria-label={t('presentation.zoomOut')} onMouseDown={(e) => e.preventDefault()} onClick={() => dispatch(c, '.uno:ZoomMinus')}>−</button>
-      <input aria-label={t('presentation.zoom')} data-testid="zoom-slider" type="range" min={20} max={400} value={Math.round(c.viewZoom() * 100)} onChange={(e) => c.setZoom(Number(e.target.value) / 100)} />
+      {bSorter ? <input aria-label={t('presentation.slidesPerRow')} data-testid="zoom-slider" type="range" min={1} max={MAX_SLIDES_PER_ROW} value={MAX_SLIDES_PER_ROW + 1 - c.slidesPerRow} onChange={(e) => c.setSlidesPerRow(MAX_SLIDES_PER_ROW + 1 - Number(e.target.value))} />
+        : <input aria-label={t('presentation.zoom')} data-testid="zoom-slider" type="range" min={20} max={400} value={Math.round(c.viewZoom() * 100)} onChange={(e) => c.setZoom(Number(e.target.value) / 100)} />}
       <button aria-label={t('presentation.zoomIn')} onMouseDown={(e) => e.preventDefault()} onClick={() => dispatch(c, '.uno:ZoomPlus')}>+</button>
-      <span className="zoom-value">{Math.round(c.viewZoom() * 100)}%</span>
+      <span className="zoom-value">{bSorter ? t('presentation.perRow', { n: c.slidesPerRow }) : `${Math.round(c.viewZoom() * 100)}%`}</span>
     </div>
   );
 }
