@@ -11,6 +11,7 @@
 // formats are listed by their anchor paragraph (SwNode::m_aAnchoredFlys) with a content offset;
 // page anchored ones by the document. Contour wrap, anchoring at frames, and "anchor only" wrap
 // are not ported.
+import type { LineCap, LineJoint, SdrShadow, XDash, XFillBitmap, XHatch } from '../../svx/source/xoutdev/xattr.ts';
 import type { BGradient } from '../../basegfx/source/tools/gradienttools.ts';
 import type { SvxParaBox, SwCropGrf, SwFlyCnt, SwGrfAttr, SwMathObj } from './hintids.ts';
 import type { B2DPolygon, CustomShapeGeometry } from '../../svx/source/customshapes/EnhancedCustomShape2d.ts';
@@ -178,6 +179,25 @@ export interface SdrShape {
   m_bVerticalWriting?: boolean;
   /** XFillTransparenceItem, in percent: the whole shape is drawn this transparent. */
   m_nFillTransparence?: number;
+  /** XFillTransparenceItem's gradient (XFillFloatTransparenceItem): its colours' luminance is the transparence, white invisible. */
+  m_aFillTransparenceGradient?: BGradient;
+  /** XFillHatchItem for FillStyle_HATCH (m_aFill then holds the background's colour). */
+  m_aHatch?: XHatch;
+  /** XFillBackgroundItem: the hatch over the fill colour. */
+  m_bFillBackground?: boolean;
+  /** XFillBitmapItem and its position for FillStyle_BITMAP (m_aFill then holds a colour shown while the image cannot be). */
+  m_aFillBitmap?: XFillBitmap;
+  /** XLineDashItem for LineStyle_DASH. */
+  m_aLineDash?: XDash;
+  /** XLineTransparenceItem, percent. */
+  m_nLineTransparence?: number;
+  /** XLineJointItem and XLineCapItem; the application's defaults without them. */
+  m_eLineJoint?: LineJoint;
+  m_eLineCap?: LineCap;
+  /** The SDRATTR_SHADOW items, when the object has a shadow. */
+  m_aShadow?: SdrShadow;
+  /** The slant (GeoStat::m_nShearAngle) in degrees, positive leaning the top to the right; before the rotation, about the centre. */
+  m_nShear?: number;
   /**
    * CustomShapeGeometry's TextPath (Fontwork): the shape shows only its text, m_sText in the font
    * m_sFontName, filled with the fill colour and stretched to the shape.

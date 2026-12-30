@@ -5,8 +5,7 @@
 // BGradient with its colour stops, the texture transforms of the ODF gradient styles
 // (init1DGradientInfo, initEllipticalGradientInfo, initRectGradientInfo) and the decomposition into
 // solid steps that GeoTexSvxGradient*::appendTransformationsAndColors makes: from the outside in,
-// each step a smaller area in its colour. The steps of ellipsoid and rectangular gradients shrink
-// uniformly (upstream corrects them by the aspect ratio so that they keep equal distances).
+// each step a smaller area in its colour.
 import type { B2DPolygon } from '../../../svx/source/customshapes/EnhancedCustomShape2d.ts';
 
 /** css::awt::GradientStyle */
@@ -86,8 +85,8 @@ const rotateAround = (cx: number, cy: number, a: number): Mat => {
   return mul(mul(translate(-cx, -cy), [c, s, -s, c, 0, 0]), translate(cx, cy));
 };
 
-/** The ODFGradientInfo texture transform of a gradient in a w × h area at the origin. */
-function textureTransform(g: BGradient, w: number, h: number): Mat {
+/** The ODFGradientInfo of a gradient in a w × h area at the origin: its texture transform and aspect ratio. */
+function textureTransform(g: BGradient, w: number, h: number): { m: Mat; fAspectRatio: number } {
   const fAngle = -((g.nAngle / 10) * Math.PI) / 180;
   const fBorder = Math.min(1, Math.max(0, g.nBorder / 100));
   let sx = w, sy = h, ox = 0, oy = 0;
@@ -135,7 +134,7 @@ function textureTransform(g: BGradient, w: number, h: number): Mat {
     if (fAngle) m = mul(m, rotateAround(sx / 2, sy / 2, fAngle));
     offsets();
   }
-  return mul(m, translate(ox, oy));
+  return { m: mul(m, translate(ox, oy)), fAspectRatio: sy ? sx / sy : 1 };
 }
 
 /** The unit circle as four Bézier quarters. */
@@ -153,7 +152,9 @@ export interface GradientStep { poly: B2DPolygon; color: string }
  * colour) first; painting them in order clipped to the shape gives the gradient.
  */
 export function createGradientSteps(g: BGradient, w: number, h: number): GradientStep[] {
-  const m = textureTransform(g, w, h);
+  const { m, fAspectRatio: fAR } = textureTransform(g, w, h);
+  // the scale of a step in both directions: the areas keep equal distances from each other
+  const size = (t: number): [number, number] => [1 - (fAR > 1 ? t / fAR : t), 1 - (fAR > 1 ? t : t * fAR)];
   const n = calculateNumberOfSteps(g);
   const rect = (x0: number, y0: number, x1: number, y1: number): B2DPolygon => ({ pts: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([x, y]) => { const [px, py] = apply(m, x!, y!); return { x: px, y: py }; }), closed: true });
   const whole: B2DPolygon = { pts: [{ x: 0, y: 0 }, { x: w, y: 0 }, { x: w, y: h }, { x: 0, y: h }], closed: true };
@@ -169,12 +170,11 @@ export function createGradientSteps(g: BGradient, w: number, h: number): Gradien
       }
       case 'axial': poly = rect(-1, -(1 - t), 2, 1 - t); break;
       case 'radial': case 'ellipsoid': {
-        const r = 1 - t;
-        const q = unitCircle(r);
-        poly = { pts: q.map(([x, y, prev, next]) => { const [px, py] = apply(m, x, y); return { x: px, y: py, prev: apply(m, ...prev), next: apply(m, ...next) }; }), closed: true };
+        const [rx, ry] = size(t), at = (x: number, y: number) => apply(m, x * rx, y * ry);
+        poly = { pts: unitCircle(1).map(([x, y, prev, next]) => { const [px, py] = at(x, y); return { x: px, y: py, prev: at(...prev), next: at(...next) }; }), closed: true };
         break;
       }
-      default: { const r = 1 - t; poly = rect(-r, -r, r, r); }
+      default: { const [rx, ry] = size(t); poly = rect(-rx, -ry, rx, ry); }
     }
     steps.push({ poly, color });
   }

@@ -3,7 +3,10 @@
 // translations have the same English text (src/shell/generated/l10n, tools/upstream/gen-l10n.ts).
 import type { Catalogue } from '../i18n.ts';
 
+import { DRAWING_EN } from './drawing/en.ts';
+
 const en: Catalogue = {
+  ...DRAWING_EN,
   // Headers and footers: framework's HeaderMenuController, sw's SwHeaderFooterWin, svx's hdft.
   'hf.all': 'All',
   'hf.title.header': 'Header ({style})', 'hf.title.firstHeader': 'First Page Header ({style})', 'hf.title.leftHeader': 'Left Page Header ({style})', 'hf.title.rightHeader': 'Right Page Header ({style})',

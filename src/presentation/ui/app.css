@@ -130,3 +130,5 @@
   & canvas { border: 1px solid var(--line); background: #ffffff; }
 }
 .master-view-bar { display: contents; }
+/* the drawing bar has its own row: what it shows for marked objects must not move the slide under the mouse */
+.toolbar > .tool-break { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }

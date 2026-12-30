@@ -2,10 +2,10 @@
 // @upstream oox/source/drawingml/fillproperties.cxx partial
 // FillProperties::pushToPropMap for a:gradFill (the colour stops, a:lin's angle, a:path with its
 // fillToRect centre, tryToConvertToAxial), and DrawingML::WriteGradientFill for the way back.
-// Transparency stops are not read. Shape rotation and mirroring are not added to the angle: Writer
+// The colours' alpha is ImportGradFillTransparency's gradient, and ExportGradFill's third argument. Shape rotation and mirroring are not added to the angle: Writer
 // for the web turns and mirrors a shape's fill with the shape, as Word does.
 import { child, childElements, type XmlElement } from '../../../xmloff/source/core/xmlparse.ts';
-import { GetColor, type ThemeColors } from './color.ts';
+import { GetColor, GetTransparency, type ThemeColors } from './color.ts';
 import { getInterpolatedBColor, type BColorStop, type BGradient } from '../../../basegfx/source/tools/gradienttools.ts';
 
 const MAX_PERCENT = 100000;
@@ -52,10 +52,34 @@ export function ImportGradFill(gradFill: XmlElement, theme: ThemeColors): BGradi
   return g;
 }
 
-/** DrawingML::WriteGradientFill */
-export function ExportGradFill(g: BGradient): string {
-  const hex = (c: string) => c.replace('#', '').toUpperCase();
-  const gs = (stops: BColorStop[]) => `<a:gsLst>${stops.map((s) => `<a:gs pos="${Math.round(s.fStopOffset * MAX_PERCENT)}"><a:srgbClr val="${hex(s.aStopColor)}"/></a:gs>`).join('')}</a:gsLst>`;
+/**
+ * The transparence gradient of a:gradFill (FillProperties::pushToPropMap's aTransparencyStops): the
+ * colours' alpha as greys, white transparent; a number when all are the same percentage.
+ */
+export function ImportGradFillTransparency(gradFill: XmlElement): BGradient | number {
+  const aGrey = (n: number) => Math.round(n * 2.55).toString(16).padStart(2, '0').repeat(3);
+  const aStops = childElements(child(gradFill, 'a:gsLst') ?? gradFill).filter((e) => e.name === 'a:gs').map((e) => ({ e, n: GetTransparency(e) }));
+  if (aStops.every((s) => s.n === aStops[0]!.n)) return aStops[0]?.n ?? 0;
+  // the same gradient of the greys
+  const clr = (n: number): XmlElement => ({ name: 'a:srgbClr', attrs: new Map([['val', aGrey(n)]]), children: [] });
+  const lst: XmlElement = { name: 'a:gsLst', attrs: new Map(), children: aStops.map((s) => ({ ...s.e, children: [clr(s.n)] })) };
+  return ImportGradFill({ ...gradFill, children: [lst, ...childElements(gradFill).filter((e) => e.name !== 'a:gsLst')] }, {}) ?? 0;
+}
+
+/** DrawingML::WriteColor with its alpha: a colour with a transparence in percent. */
+export const WriteColor = (c: string, nTransparence = 0): string => `<a:srgbClr val="${c.replace('#', '').toUpperCase()}"${nTransparence ? `><a:alpha val="${(100 - nTransparence) * 1000}"/></a:srgbClr>` : '/>'}`;
+
+/** DrawingML::WriteGradientFill; pTransparence is the transparence gradient, or a percentage. */
+export function ExportGradFill(g: BGradient, pTransparence: BGradient | number = 0): string {
+  // (at the place of the written colour stops, which run from the centre outwards for a path gradient)
+  const transparence = (fPos: number): number => {
+    if (typeof pTransparence === 'number') return pTransparence;
+    const t = pTransparence, b = t.nBorder / 100, bPath = g.eStyle !== 'linear' && g.eStyle !== 'axial';
+    let f = bPath ? 1 - fPos : g.eStyle === 'axial' ? 1 - Math.abs(1 - 2 * fPos) : fPos;
+    f = b < 1 ? Math.max(0, (f - b) / (1 - b)) : 0;
+    return Math.round(parseInt(getInterpolatedBColor(t, f).slice(1, 3), 16) / 2.55);
+  };
+  const gs = (stops: BColorStop[]) => `<a:gsLst>${stops.map((s) => `<a:gs pos="${Math.round(s.fStopOffset * MAX_PERCENT)}">${WriteColor(s.aStopColor, transparence(s.fStopOffset))}</a:gs>`).join('')}</a:gsLst>`;
   // The intensities and the border are part of the colours DrawingML knows.
   const stops = g.aColorStops.map((s) => ({ ...s, aStopColor: getInterpolatedBColor(g, s.fStopOffset) }));
   if (g.nBorder > 0) {

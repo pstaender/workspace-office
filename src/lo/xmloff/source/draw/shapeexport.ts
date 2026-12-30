@@ -11,8 +11,10 @@ import { escapeXml } from '../core/xmlparse.ts';
 import { BytesToBase64, convertMm100ToMeasure } from '../core/xmluconv.ts';
 import { ExportEnhancedGeometry } from './ximpcustomshape.ts';
 import { GetCustomShapeContent } from '../../../svx/source/customshapes/EnhancedCustomShapeGeometry.ts';
-import type { Rectangle } from '../../../tools/source/generic/gen.ts';
-import { SdrObjKind, type SdrObject } from '../../../svx/source/svdraw/svdobj.ts';
+import { Rectangle } from '../../../tools/source/generic/gen.ts';
+import { SdrObjKind, type SdrGraphic, type SdrObject } from '../../../svx/source/svdraw/svdobj.ts';
+import { TRGetBaseGeometry } from '../../../svx/source/svdraw/svdtrans.ts';
+import { ExportGraphicProperties, type NamedStyleExport, type ShapeAttr } from './sdpropls.ts';
 
 /** What writing a shape needs from the export. */
 export interface XMLShapeExportContext {
@@ -26,7 +28,24 @@ export interface XMLShapeExportContext {
   text?: (pObj: SdrObject) => string;
   /** More graphic properties of an object (written into its automatic style). */
   graphicProps?: (pObj: SdrObject) => string[];
+  /** Writes a named style of office:styles, see NamedStyles. */
+  named: NamedStyleExport;
+  /** The package path a fill image is written to, or null to embed it (flat XML). */
+  fillImage: (g: SdrGraphic) => string | null;
 }
+
+/** ImpExportNewTrans: the size with the position, or for a turned or slanted object its draw:transform. */
+export function ExportTransformation(aRect: Rectangle, nShear: number, nRotate: number): string {
+  const len = convertMm100ToMeasure, sSize = ` svg:width="${len(aRect.GetWidth())}" svg:height="${len(aRect.GetHeight())}"`;
+  if (!nShear && !nRotate) return ` svg:x="${len(aRect.Left())}" svg:y="${len(aRect.Top())}"${sSize}`;
+  const m = TRGetBaseGeometry(aRect, nShear, nRotate), rad = (n: number) => Math.round(((n * Math.PI) / 180) * 1e6) / 1e6;
+  return `${sSize} draw:transform="${nShear ? `skewX (${rad(nShear)}) ` : ''}${nRotate ? `rotate (${rad(-nRotate)}) ` : ''}translate (${len(m.e)} ${len(m.f)})"`;
+}
+
+/** A fill image's data for draw:fill-image. */
+export const FillImageXml = (sPath: string | null, g: SdrGraphic): string => (sPath
+  ? `xlink:href="${escapeXml(sPath)}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>`
+  : `><office:binary-data>${BytesToBase64(g.maData)}</office:binary-data></draw:fill-image>`);
 
 /** The text of a shape as paragraphs (its maText, one paragraph per line). */
 export const PlainText = (pObj: SdrObject): string => (pObj.maText ? pObj.maText.split('\n').map((l) => `<text:p>${escapeXml(l)}</text:p>`).join('') : '');
@@ -39,7 +58,12 @@ export function ExportShape(rCxt: XMLShapeExportContext, pObj: SdrObject, aSnap:
   if (!pObj.IsVisible()) sAttrs += ' draw:display="none"';
   const titleDesc = (pObj.GetTitle() ? `<svg:title>${escapeXml(pObj.GetTitle())}</svg:title>` : '') + (pObj.GetDescription() ? `<svg:desc>${escapeXml(pObj.GetDescription())}</svg:desc>` : '');
   const text = (rCxt.text ?? PlainText)(pObj);
-  const sFramePos = ` svg:x="${convertMm100ToMeasure(aSnap.Left())}" svg:y="${convertMm100ToMeasure(aSnap.Top())}" svg:width="${convertMm100ToMeasure(aSnap.GetWidth())}" svg:height="${convertMm100ToMeasure(aSnap.GetHeight())}"`;
+  const nRotate = pObj.GetRotateAngle(), nShear = pObj.GetShearAngle();
+  // the unturned rectangle around the snap rectangle's centre
+  const r = pObj.GetLogicRect(), c = r.Center(), cs = aSnap.Center();
+  const sFramePos = ExportTransformation(nRotate || nShear ? new Rectangle(r.Left() + cs.X() - c.X(), r.Top() + cs.Y() - c.Y(), r.Right() + cs.X() - c.X(), r.Bottom() + cs.Y() - c.Y()) : aSnap, nShear, nRotate);
+  const attrProps = (sh: ShapeAttr) => ExportGraphicProperties(sh, rCxt.named, (g) => FillImageXml(rCxt.fillImage(g), g));
+  const it = pObj.GetMergedItemSet();
   const sObject = rCxt.object?.(pObj) ?? '';
   if (sObject) {
     const style = rCxt.graphicStyle(props.join(' '));
@@ -47,6 +71,11 @@ export function ExportShape(rCxt: XMLShapeExportContext, pObj: SdrObject, aSnap:
   }
   const g = pObj.mpGraphic;
   if (g) {
+    if (it.XATTR_RECT) props.push(...attrProps(it.XATTR_RECT)); else props.push('draw:stroke="none" draw:fill="none"');
+    const crop = it.SDRATTR_GRAFCROP, mir = it.SDRATTR_GRAFMIRROR;
+    if (crop) props.push(`fo:clip="rect(${[crop.nTop, crop.nRight, crop.nBottom, crop.nLeft].map(convertMm100ToMeasure).join(', ')})"`);
+    if (it.SDRATTR_GRAFTRANSPARENCE) props.push(`draw:image-opacity="${100 - it.SDRATTR_GRAFTRANSPARENCE}%"`);
+    if (mir) props.push(`style:mirror="${[mir.bVert ? 'vertical' : '', mir.bHori ? 'horizontal' : ''].filter(Boolean).join(' ') || 'none'}"`);
     const style = rCxt.graphicStyle(props.join(' '));
     const href = rCxt.picture(pObj);
     const image = href
@@ -57,35 +86,21 @@ export function ExportShape(rCxt: XMLShapeExportContext, pObj: SdrObject, aSnap:
   const sh = pObj.mpShape;
   if (pObj.GetObjIdentifier() === SdrObjKind.Text && !sh) {
     // ImpExportTextBoxShape: a frame growing with its text
-    props.push('draw:stroke="none" draw:fill="none" draw:auto-grow-height="true"');
+    props.push(...(it.XATTR_RECT ? attrProps(it.XATTR_RECT) : ['draw:stroke="none" draw:fill="none"']), `draw:auto-grow-height="${it.SDRATTR_TEXT_AUTOGROWHEIGHT !== false}"`);
     const style = rCxt.graphicStyle(props.join(' '));
     return `<draw:frame draw:style-name="${style}"${sAttrs}${sFramePos}><draw:text-box>${text || '<text:p/>'}</draw:text-box>${titleDesc}</draw:frame>`;
   }
   if (!sh) return '';
-  props.push(sh.m_aFill ? `draw:fill="solid" draw:fill-color="${sh.m_aFill}"` : 'draw:fill="none"');
-  // XLineWidthItem: twips to 1/100 mm
-  props.push(sh.m_aLine ? `draw:stroke="solid" svg:stroke-color="${sh.m_aLine.color}" svg:stroke-width="${convertMm100ToMeasure(Math.round((sh.m_aLine.width * 127) / 72))}"` : 'draw:stroke="none"');
+  props.push(...attrProps(sh));
   props.push(`draw:textarea-vertical-align="${sh.m_eTextVertAdjust === 'top' ? 'top' : sh.m_eTextVertAdjust === 'bottom' ? 'bottom' : 'middle'}"`);
-  if (sh.m_nFillTransparence) props.push(`draw:opacity="${100 - sh.m_nFillTransparence}%"`);
   const style = rCxt.graphicStyle(props.join(' '));
-  if (sh.m_sType === 'line' && !sh.m_nRotate) {
+  if (sh.m_sType === 'line' && !nRotate && !nShear) {
     // SdXMLLineShapeContext: from the first point to the second, the flips telling which diagonal
     const l = aSnap.Left(), t = aSnap.Top(), rr = aSnap.Left() + aSnap.GetWidth() - 1, b = aSnap.Top() + aSnap.GetHeight() - 1;
     const [x1, x2] = sh.m_bFlipH ? [rr, l] : [l, rr], [y1, y2] = sh.m_bFlipV ? [b, t] : [t, b];
     return `<draw:line draw:style-name="${style}"${sAttrs} svg:x1="${convertMm100ToMeasure(x1)}" svg:y1="${convertMm100ToMeasure(y1)}" svg:x2="${convertMm100ToMeasure(x2)}" svg:y2="${convertMm100ToMeasure(y2)}">${titleDesc}${text}</draw:line>`;
   }
-  // the unrotated rectangle around the snap rectangle's centre
-  const r = pObj.GetLogicRect();
-  const w = r.GetWidth(), h = r.GetHeight();
-  const cx = aSnap.Left() + aSnap.GetWidth() / 2, cy = aSnap.Top() + aSnap.GetHeight() / 2;
-  let pos: string;
-  if (sh.m_nRotate) {
-    // ODF rotates around the top left corner, then moves it: the corner the rotation takes it to
-    const a = (-sh.m_nRotate * Math.PI) / 180, b = -a;
-    const tx = cx - (w / 2) * Math.cos(b) + (h / 2) * Math.sin(b), ty = cy - (w / 2) * Math.sin(b) - (h / 2) * Math.cos(b);
-    pos = ` svg:width="${convertMm100ToMeasure(w)}" svg:height="${convertMm100ToMeasure(h)}" draw:transform="rotate (${Math.round(a * 1e6) / 1e6}) translate (${convertMm100ToMeasure(tx)} ${convertMm100ToMeasure(ty)})"`;
-  } else pos = sFramePos;
   const type = sh.m_sType === 'line' ? 'ooxml-line' : sh.m_sType;
   const geom = sh.m_aGeometry ?? GetCustomShapeContent(type) ?? GetCustomShapeContent('rectangle')!;
-  return `<draw:custom-shape draw:style-name="${style}"${sAttrs}${pos}>${titleDesc}${text}${ExportEnhancedGeometry(type, geom, sh.m_aAdjust, !!sh.m_bFlipH, !!sh.m_bFlipV, false)}</draw:custom-shape>`;
+  return `<draw:custom-shape draw:style-name="${style}"${sAttrs}${sFramePos}>${titleDesc}${text}${ExportEnhancedGeometry(type, geom, sh.m_aAdjust, !!sh.m_bFlipH, !!sh.m_bFlipV, false)}</draw:custom-shape>`;
 }

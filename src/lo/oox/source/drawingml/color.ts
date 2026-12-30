@@ -3,7 +3,7 @@
 // oox::drawingml::Color::getColor for the colour elements Word writes (a:srgbClr, a:schemeClr,
 // a:sysClr, a:prstClr, a:scrgbClr) and the lumMod, lumOff, shade and tint transformations, with
 // upstream's integer RGB, CRGB (gamma 2.3) and HSL conversions (toRgb, toCrgb, toHsl). Other
-// transformations and alpha are ignored.
+// transformations are ignored; the alpha is GetTransparency's.
 import { child, childElements, type XmlElement } from '../../../xmloff/source/core/xmlparse.ts';
 
 const MAX_PERCENT = 100000;
@@ -221,4 +221,18 @@ export function ReadThemeColors(theme: XmlElement | undefined): ThemeColors {
     if (c) out[e.name.replace(/^a:/, '')] = c;
   }
   return out;
+}
+
+/** Color::getTransparency of a colour element (or of an element holding one): percent, from its a:alpha, a:alphaMod and a:alphaOff. */
+export function GetTransparency(el: XmlElement | undefined): number {
+  if (!el) return 0;
+  const c = el.name.endsWith('Clr') ? el : childElements(el).find((e) => e.name.endsWith('Clr'));
+  let nAlpha = MAX_PERCENT;
+  for (const t of c ? childElements(c) : []) {
+    const v = parseInt(t.attrs.get('val') ?? '0', 10);
+    if (t.name === 'a:alpha') { if (0 <= v && v <= MAX_PERCENT) nAlpha = v; }
+    else if (t.name === 'a:alphaMod') nAlpha = lclModValue(nAlpha, v);
+    else if (t.name === 'a:alphaOff') nAlpha = lclOffValue(nAlpha, v);
+  }
+  return Math.round((MAX_PERCENT - nAlpha) / PER_PERCENT);
 }

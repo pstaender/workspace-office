@@ -1,5 +1,6 @@
 // Owns the open spreadsheet (ScDocShell) and its view (ScTabViewShell), and everything the React
 // tree renders from them: the cell being edited, the view options, the dialogs.
+import type { ShapeDialogId } from '@shell/drawcommands.ts';
 import { STR_DATAPILOT_SUBTOTAL, STR_ERR_DATAPILOTSOURCE, STR_PIVOT_ERROR, STR_PIVOT_NODATA, STR_PIVOT_NOTEMPTY, STR_PIVOT_NOTFOUND } from '@lo/sc/source/core/data/dpstrings.ts';
 import type { PivotLayout } from './pivotlayout.ts';
 import {
@@ -64,7 +65,7 @@ export type DialogId = ShellDialogId | 'formatcells' | 'insertcells' | 'deletece
   | 'fillseries' | 'definename' | 'managenames' | 'insertname' | 'createnames' | 'gotocell' | 'print' | 'exportpdf' | 'pagestyle' | 'headerfooter' | 'printranges'
   | 'standardfilter' | 'definedb' | 'selectdb' | 'subtotals' | 'validation' | 'condformat' | 'condformatmanager' | 'validityerror'
   | 'chart' | 'group' | 'ungroup' | 'appendsheet' | 'gototab' | 'filltable' | 'randomnumber' | 'insertsheetfile' | 'goalseek'
-  | 'protectsheet' | 'protectpassword' | 'spelling' | 'hyperlink' | 'pivotsource' | 'pivotlayout' | 'functionwizard';
+  | 'protectsheet' | 'protectpassword' | 'spelling' | 'hyperlink' | 'pivotsource' | 'pivotlayout' | 'functionwizard' | 'objname' | 'alttext' | ShapeDialogId;
 
 /** Where a spreadsheet was left: the shown sheet, and per sheet the cursor, scroll position, zoom and frozen panes. */
 export interface ViewPosition {

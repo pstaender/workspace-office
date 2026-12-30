@@ -3,7 +3,10 @@
 // The other texts are LibreOffice's translations of the same English text (src/shell/i18n.ts).
 import type { Catalogue } from '../i18n.ts';
 
+import { DRAWING_FR } from './drawing/fr.ts';
+
 const fr: Catalogue = {
+  ...DRAWING_FR,
   "hf.title.header": "En-tête ({style})", "hf.title.firstHeader": "En-tête de première page ({style})",
   "hf.title.leftHeader": "En-tête de page gauche ({style})", "hf.title.rightHeader": "En-tête de page droite ({style})",
   "hf.title.footer": "Pied de page ({style})", "hf.title.firstFooter": "Pied de première page ({style})",
