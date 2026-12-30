@@ -177,4 +177,24 @@ describe('PPTX slide masters', () => {
     expect(slide(sh, 0).TRG_GetMasterPage().GetName()).toBe('Agenda Light - Flow');
     expect(slide(sh, 0).getHeaderFooterSettings()).toMatchObject({ mbFooterVisible: true, maFooterText: 'Prislista' });
   });
+
+  test.skipIf(!existsSync(DATA))('colour maps, and a layout\'s other body placeholders', async () => {
+    // the master's bg1 is the theme's dk1
+    const { doc: sh } = await load('onemaster-twolayouts.pptx');
+    expect(slide(sh, 0).GetBackgroundFill()?.XATTR_FILLCOLOR).toBeDefined();
+    expect(slide(sh, 0).GetBackgroundFill()!.XATTR_FILLCOLOR).not.toBe('#ffffff');
+    // body placeholders of 10, 60 and 18 pt
+    const { doc: b } = await load('master-slides.pptx');
+    const sizes = [...slide(b, 0)].map((o) => o.GetOutlinerParaObject()?.GetParagraphs()[0]!.maCharAttribs?.[0]?.aItems.EE_CHAR_FONTHEIGHT);
+    expect(sizes).toContain(2117);
+    expect(sizes).toContain(635);
+  });
+
+  test.skipIf(!existsSync(DATA))('a slide number field in a text box', async () => {
+    const { doc: sh } = await load('slidenum_field.pptx');
+    const o = slide(sh, 0).GetObj(0)!;
+    // its size, alignment and colour are its own list style's
+    expect(o.GetMergedItemSet().EE_PARA_JUST).toBe(SvxAdjust.Right);
+    expect(o.GetOutlinerParaObject()!.GetParagraphs()[0]!.maCharAttribs![0]!.aItems).toMatchObject({ EE_FEATURE_FIELD: { eKind: 'page' }, EE_CHAR_FONTHEIGHT: 423 });
+  });
 });

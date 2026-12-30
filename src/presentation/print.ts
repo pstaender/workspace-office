@@ -12,6 +12,9 @@ import { paintSlide } from './render.ts';
 import { BrowserBlob } from '@lo/vcl/source/graphic/Manager.ts';
 import type { SdrGraphic } from '@lo/svx/source/svdraw/svdobj.ts';
 
+/** The pixel sizes of the background images, which tiling needs (an SVG image reference has none). */
+const aSizes = new WeakMap<SdrGraphic, { width: number; height: number }>();
+
 /** The presentation's graphics as blob: URLs for the SVG pages' images (revoke them after printing). */
 async function GraphicURLs(c: Controller): Promise<Map<SdrGraphic, string>> {
   const urls = new Map<SdrGraphic, string>();
@@ -22,7 +25,11 @@ async function GraphicURLs(c: Controller): Promise<Map<SdrGraphic, string>> {
   for (const p of [...pages, ...new Set(pages.map((x) => x.TRG_GetMasterPage()))]) {
     for (const g of [p.getSdrPageProperties().GetItemSet().XATTR_FILLBITMAP, ...[...p].map((o) => o.mpGraphic)]) {
       if (!g || urls.has(g)) continue;
-      try { urls.set(g, URL.createObjectURL(await BrowserBlob(g.maData, g.maMimeType))); } catch { /* an image the browser cannot read is left out */ }
+      try {
+        const blob = await BrowserBlob(g.maData, g.maMimeType);
+        urls.set(g, URL.createObjectURL(blob));
+        if (g === p.getSdrPageProperties().GetItemSet().XATTR_FILLBITMAP) { const b = await createImageBitmap(blob); aSizes.set(g, { width: b.width, height: b.height }); b.close(); }
+      } catch { /* an image the browser cannot read is left out */ }
     }
   }
   return urls;
@@ -34,7 +41,7 @@ const px = (n: number) => `${(n * 96) / 2540}px`;
 
 /** The slides as SVG pages. */
 export function RenderSlidePages(c: Controller, urls: Map<SdrGraphic, string> = new Map()): PrintPage[] {
-  const fnGraphic = (g: SdrGraphic) => { const href = urls.get(g); return href ? ({ svgHref: href } as unknown as CanvasImageSource) : null; };
+  const fnGraphic = (g: SdrGraphic) => { const href = urls.get(g); return href ? ({ svgHref: href, ...aSizes.get(g) } as unknown as CanvasImageSource) : null; };
   const env = SVGPrintEnvironment();
   const pages: PrintPage[] = [];
   const rDoc = c.doc;

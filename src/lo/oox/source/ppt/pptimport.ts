@@ -26,9 +26,9 @@
 // (p:transition) by slidetransition.ts. The layout's background, else the master's, is the master
 // page's.
 // Reduced: the import runs on parsed XML trees instead of SAX contexts, onto the ported sd model; the
-// notes master is LibreOffice's own, and masters' and layouts' colour maps are not applied. Not
-// imported, and reported through `lost`:
-// tables, charts, diagrams, OLE and media objects, groups, fills and lines of a master's placeholders, pattern backgrounds, transition sounds, sounds and media in animations,
+// notes master is LibreOffice's own. Not imported, and reported through `lost`:
+// tables, charts, diagrams, OLE and media objects, groups, fills and lines of a master's
+// placeholders, pattern backgrounds, transition sounds, sounds and media in animations,
 // comments, custom shows, macros, hyperlinks, fields of unknown types (their text is kept), the character formatting
 // the edit engine's items do not keep (superscript, highlighting, gradient fills) and the line
 // spacing the presentation styles do not give. A run's font, size, weight, posture, underline,
@@ -267,6 +267,12 @@ function styleItems(l: LevelProps): SdStyleItems {
   return s;
 }
 
+/** The levels of a master page's outline styles: the master's, its body placeholder's and those of the layout's first body placeholder. */
+function outlineLevelsOf(bodyLevels: LevelProps[], masterPhs: Placeholder[], layoutPhs: Placeholder[], fonts: ThemeFonts, theme: ThemeColors): LevelProps[] {
+  const lst = (p: Placeholder | undefined) => readListStyle(path(p?.sp, 'txBody', 'lstStyle'), fonts, theme);
+  return mergeLevels(bodyLevels, lst(masterPhs.find((p) => p.type === 'body')), lst(layoutPhs.find((p) => layoutKindOf(p.type) === PresObjKind.Outline)));
+}
+
 /** SlideMasterTextStylesContext and setTextMasterStyles: the master's text styles, and the slide layout's placeholders' over them, as the presentation styles of the layout sLayout. */
 function applyMasterStyles(rDoc: SdDrawDocument, sLayout: string, master: XmlElement, layoutPhs: Placeholder[], fonts: ThemeFonts, theme: ThemeColors): void {
   const pPool = rDoc.GetStyleSheetPool();
@@ -277,11 +283,11 @@ function applyMasterStyles(rDoc: SdDrawDocument, sLayout: string, master: XmlEle
   const titlePh = masterPhs.find((p) => isTitle(p.type));
   const bodyPh = masterPhs.find((p) => p.type === 'body');
   const titleLayoutPh = layoutPhs.find((p) => isTitle(p.type)), subtitleLayoutPh = layoutPhs.find((p) => p.type === 'subTitle');
-  const bodyLayoutPh = layoutPhs.find((p) => layoutKindOf(p.type) === PresObjKind.Outline);
   const lst = (p: Placeholder | undefined) => readListStyle(path(p?.sp, 'txBody', 'lstStyle'), fonts, theme);
   // the master placeholders' own list styles and text body properties apply over txStyles
   const title = mergeLevels(readListStyle(kid(tx, 'titleStyle'), fonts, theme), lst(titlePh), lst(titleLayoutPh));
-  const body = mergeLevels(readListStyle(kid(tx, 'bodyStyle'), fonts, theme), lst(bodyPh), lst(bodyLayoutPh));
+  const bodyLayoutPh = layoutPhs.find((p) => layoutKindOf(p.type) === PresObjKind.Outline);
+  const body = outlineLevelsOf(readListStyle(kid(tx, 'bodyStyle'), fonts, theme), masterPhs, layoutPhs, fonts, theme);
   const sub = mergeLevels(readListStyle(kid(tx, 'bodyStyle'), fonts, theme), lst(bodyPh), lst(subtitleLayoutPh));
   const anchorOf = (...aPhs: (Placeholder | undefined)[]): string | undefined => aPhs.map((p) => attr(path(p?.sp, 'txBody', 'bodyPr'), 'anchor')).find((v) => v !== undefined);
   const notes = readListStyle(kid(tx, 'otherStyle'), fonts, theme);
@@ -353,9 +359,10 @@ function runFormattingLost(r: XmlElement | undefined): boolean {
 /**
  * TextBody and TextParagraph: a text body's paragraphs, each a:br starting a new paragraph of the
  * same level (as the ODF import does with line breaks); in an outline, the level and whether
- * the paragraph has its bullet.
+ * the paragraph has its bullet. Where a level differs from the object's presentation style (rStyle:
+ * a layout's second body placeholder) the paragraphs carry the difference.
  */
-function readParagraphs(txBody: XmlElement | undefined, bOutline: boolean, levels: LevelProps[], fonts: ThemeFonts, theme: ThemeColors, lost: Set<string>): OutlinerParagraph[] {
+function readParagraphs(txBody: XmlElement | undefined, bOutline: boolean, levels: LevelProps[], fonts: ThemeFonts, theme: ThemeColors, lost: Set<string>, rStyle: LevelProps[] = levels): OutlinerParagraph[] {
   const out: OutlinerParagraph[] = [];
   for (const p of kids(txBody, 'p')) {
     const pPr = kid(p, 'pPr');
@@ -364,9 +371,17 @@ function readParagraphs(txBody: XmlElement | undefined, bOutline: boolean, level
     const own = readLevel(pPr, fonts, theme);
     const bBullet = own.bullet !== undefined ? own.bullet !== null : level.bullet !== null;
     // the paragraph's own adjustment where its level's differs
-    const maParaAttribs = own.algn !== undefined && own.algn !== (level.algn ?? SvxAdjust.Left) ? { EE_PARA_JUST: own.algn } : undefined;
+    const style = rStyle[nLvl] ?? {};
+    const algn = own.algn ?? level.algn;
+    const maParaAttribs = algn !== undefined && algn !== (style.algn ?? SvxAdjust.Left) ? { EE_PARA_JUST: algn } : undefined;
+    const base: EditCharItems = {
+      ...(level.sz !== undefined && level.sz !== style.sz ? { EE_CHAR_FONTHEIGHT: level.sz } : {}), ...(level.font && level.font !== style.font ? { EE_CHAR_FONTINFO: level.font } : {}),
+      ...(!!level.bold !== !!style.bold ? { EE_CHAR_WEIGHT: !!level.bold } : {}), ...(!!level.italic !== !!style.italic ? { EE_CHAR_ITALIC: !!level.italic } : {}),
+      ...(level.color && level.color !== style.color ? { EE_CHAR_COLOR: level.color.toLowerCase() } : {}),
+    };
     let runs: CharAttribList = [];
     const push = (aText: string) => {
+      if (Object.keys(base).length && aText) runs = runs.reduce((l, a) => SetAttribs(l, aText.length, a.nStart, a.nEnd, a.aItems), SetAttribs([], aText.length, 0, aText.length, base));
       out.push(CleanParagraph({ aText, nDepth: bOutline ? nLvl : -1, ...(bOutline && !bBullet ? { bBulletState: false } : {}), maCharAttribs: runs, maParaAttribs }));
       runs = [];
     };
@@ -451,7 +466,7 @@ interface SlideContext {
   masterPhs: Placeholder[];
   layoutRoot: XmlElement | undefined;
   masterRoot: XmlElement | undefined;
-  bodyLevels: LevelProps[];
+  bodyLevels: LevelProps[]; outlineLevels: LevelProps[];
   titleLevels: LevelProps[];
   fonts: ThemeFonts;
   theme: ThemeColors;
@@ -520,7 +535,7 @@ function createShapes(rPage: SdPage, root: XmlElement | undefined, cx: SlideCont
     const p0 = kid(kid(e, 'txBody'), 'p');
     const sz0 = num(kid(kids(p0).find((r) => localName(r) === 'r'), 'rPr'), 'sz');
     const nKeptSize = eKind !== PresObjKind.Outline && sz0 !== undefined ? convertPointToMm100(sz0) : undefined;
-    const aParas = readParagraphs(kid(e, 'txBody'), eKind === PresObjKind.Outline, nKeptSize === undefined ? levels : levels.map((l) => ({ ...l, sz: nKeptSize })), cx.fonts, cx.theme, lost);
+    const aParas = readParagraphs(kid(e, 'txBody'), eKind === PresObjKind.Outline, nKeptSize === undefined ? levels : levels.map((l) => ({ ...l, sz: nKeptSize })), cx.fonts, cx.theme, lost, eKind === PresObjKind.Outline ? cx.outlineLevels : undefined);
     if (aParas.every((p) => !p.aText)) {
       // an empty placeholder shows its prompt
       if (!pObj.IsEmptyPresObj()) rPage.RestoreDefaultText(pObj);
@@ -569,7 +584,7 @@ function ImportHeaderFooter(rPage: SdPage, e: XmlElement, sType: string, bNotes:
     const sPrst = attr(kid(spPr, 'prstGeom'), 'prst');
     if (kid(spPr, 'custGeom') || (sPrst !== undefined && sPrst !== 'rect') || ['solidFill', 'gradFill', 'blipFill', 'pattFill'].some((k) => kid(spPr, k)) || kid(kid(spPr, 'ln'), 'solidFill') || kid(e, 'style')) return false;
     if (['solidFill', 'gradFill', 'latin', 'highlight'].some((k) => kid(rPr, k)) || ['sz', 'b', 'i', 'u', 'strike'].some((k) => attr(rPr, k) !== undefined)) return false;
-    if (kids(kid(txBody, 'lstStyle')).length || (kid(aParagraphs[0], 'pPr') && attr(kid(aParagraphs[0], 'pPr'), 'algn') !== undefined)) return false;
+    if ((kid(aParagraphs[0], 'pPr') && attr(kid(aParagraphs[0], 'pPr'), 'algn') !== undefined)) return false;
   }
   const sText = aParagraphs.map((p) => kids(p).map((x) => textOf(kid(x, 't'))).join('')).join('\n');
   const sField = localName(aRuns[0]!) === 'fld' ? attr(aRuns[0], 'type') ?? '' : '';
@@ -638,9 +653,21 @@ interface MasterParts {
 }
 interface MasterPersist extends MasterParts { pPage: SdPage }
 
+/** ClrMap (clrmapcontext.cxx): the theme's colours by the names a p:clrMap or a:overrideClrMapping gives them (bg1, tx1 …). */
+function mapColors(theme: ThemeColors, rMap: XmlElement | undefined): ThemeColors {
+  const out: ThemeColors = { ...theme };
+  for (const k of ['bg1', 'tx1', 'bg2', 'tx2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6', 'hlink', 'folHlink']) {
+    const c = theme[attr(rMap, k) ?? ''];
+    if (c) out[k] = c;
+  }
+  return out;
+}
+
 /** PresentationFragmentHandler::importMasterSlide for one layout: the master page, its styles, background, shapes and placeholders. */
 function importMasterSlide(pDoc: SdDrawDocument, nIndex: number, m: MasterParts, shapeContext: (sPart: string, theme: ThemeColors) => ShapeImportContext, lost: Set<string>): SdPage {
-  const { masterRoot, layoutRoot, theme, fonts } = m;
+  const { masterRoot, layoutRoot, fonts } = m;
+  // (the layout's own colour map is the whole master page's)
+  const theme = mapColors(m.theme, path(layoutRoot, 'clrMapOvr', 'overrideClrMapping'));
   // the layout's name (LayoutFragmentHandler; a name that is taken gets a number)
   const sBase = attr(kid(layoutRoot, 'cSld'), 'name') || attr(kid(masterRoot, 'cSld'), 'name') || S.STR_LAYOUT_DEFAULT_NAME;
   const aNames = Array.from({ length: nIndex }, (_, i) => GetBaseLayoutName(pDoc.GetMasterSdPage(i, PageKind.Standard)!.GetLayoutName()));
@@ -667,7 +694,7 @@ function importMasterSlide(pDoc: SdDrawDocument, nIndex: number, m: MasterParts,
   const bHideMaster = ['0', 'false'].includes(attr(layoutRoot, 'showMasterSp') ?? '');
   for (const [root, shapes, bLayout] of [[masterRoot, aMasterCxt, !layoutRoot], [layoutRoot, aLayoutCxt, true]] as const) {
     if (!root || (root === masterRoot && bHideMaster)) continue;
-    const cx: SlideContext = { shapes, otherLevels: m.otherLevels, layoutPhs: layoutRoot ? layoutPhs : [], masterPhs: m.masterPhs, layoutRoot, masterRoot, bodyLevels: m.bodyLevels, titleLevels: m.titleLevels, fonts, theme };
+    const cx: SlideContext = { shapes, otherLevels: m.otherLevels, layoutPhs: layoutRoot ? layoutPhs : [], masterPhs: m.masterPhs, layoutRoot, masterRoot, bodyLevels: m.bodyLevels, outlineLevels: m.bodyLevels, titleLevels: m.titleLevels, fonts, theme };
     for (const e of treeChildren(path(root, 'cSld', 'spTree'))) {
       const n = localName(e);
       if (n === 'nvGrpSpPr' || n === 'grpSpPr' || n === 'extLst') continue;
@@ -718,10 +745,12 @@ function createDrawShape(e: XmlElement, cx: SlideContext): SdrObject | null {
   const txBody = kid(e, 'txBody');
   const bodyPr = kid(txBody, 'bodyPr');
   pObj.maText = '';
-  const aParas = readParagraphs(txBody, false, cx.otherLevels, cx.fonts, cx.theme, cx.shapes.lost);
+  // (what the shape's own list style gives, its paragraphs carry)
+  const levels = mergeLevels(cx.otherLevels, readListStyle(kid(txBody, 'lstStyle'), cx.fonts, cx.theme));
+  const aParas = readParagraphs(txBody, false, levels, cx.fonts, cx.theme, cx.shapes.lost, cx.otherLevels);
   if (aParas.some((p) => p.aText)) pObj.SetOutlinerParaObject(new OutlinerParaObject(aParas, OutlinerMode.TextObject));
   const items: SdrTextItems = {};
-  const algn = readLevel(path(txBody, 'p', 'pPr'), cx.fonts, cx.theme).algn ?? cx.otherLevels[0]?.algn;
+  const algn = readLevel(path(txBody, 'p', 'pPr'), cx.fonts, cx.theme).algn ?? levels[0]?.algn;
   if (algn !== undefined) items.EE_PARA_JUST = algn;
   items.SDRATTR_TEXT_VERTADJUST = ANCHOR[attr(bodyPr, 'anchor') ?? 't'] ?? SdrTextVertAdjust.SDRTEXTVERTADJUST_TOP;
   const bTxBox = attr(path(e, 'nvSpPr', 'cNvSpPr'), 'txBox') === '1' || attr(path(e, 'nvSpPr', 'cNvSpPr'), 'txBox') === 'true';
@@ -850,7 +879,7 @@ export async function ImportPPTX(bytes: Uint8Array, bRepairPackage = false): Pro
     const masterRoot = aMasterPath ? pkg.getRoot(aMasterPath) : undefined;
     if (!masterRoot) continue;
     const themeRoot = pkg.getRoot(pkg.getFragmentPathFromFirstType(aMasterPath, 'theme'));
-    const theme = ReadThemeColors(themeRoot), fonts = readThemeFonts(themeRoot);
+    const theme = mapColors(ReadThemeColors(themeRoot), kid(masterRoot, 'clrMap')), fonts = readThemeFonts(themeRoot);
     const tx = kid(masterRoot, 'txStyles');
     const aShared = {
       aMasterPath, masterRoot, themeRoot, theme, fonts, masterPhs: placeholdersOf(masterRoot),
@@ -879,7 +908,7 @@ export async function ImportPPTX(bytes: Uint8Array, bRepairPackage = false): Pro
     const aSlideMaster = aLayoutPath ? pkg.getFragmentPathFromFirstType(aLayoutPath, 'slideMaster') : '';
     const pMasterPersist = aMasterPages.find((m) => m.aMasterPath === aSlideMaster && m.aLayoutPath === aLayoutPath) ?? aMasterPages.find((m) => m.aMasterPath === aSlideMaster) ?? aMasterPages[0];
     const { masterRoot, themeRoot, masterPhs, titleLevels, bodyLevels, otherLevels } = pMasterPersist ?? { masterRoot: undefined, themeRoot: undefined, masterPhs: [], titleLevels: [], bodyLevels: [], otherLevels: [] };
-    const theme = pMasterPersist?.theme ?? ReadThemeColors(undefined), fonts = pMasterPersist?.fonts ?? readThemeFonts(undefined);
+    const theme = mapColors(pMasterPersist?.theme ?? {}, path(slide, 'clrMapOvr', 'overrideClrMapping') ?? path(layoutRoot, 'clrMapOvr', 'overrideClrMapping')), fonts = pMasterPersist?.fonts ?? readThemeFonts(undefined);
     // LayoutFragmentHandler: the layout's type (ST_SlideLayoutType, "cust" when not given)
     const eLayout = getLayoutFromValueToken(attr(layoutRoot, 'type') ?? 'cust');
     const pPage = nSlide === 0 ? pFirst : KeepMasterObjects(pDoc, () => pDoc.GetSdPage(pDoc.CreatePage(pPrev!, PageKind.Standard, '', '', eLayout, AutoLayout.AUTOLAYOUT_NOTES, true, true), PageKind.Standard)!);
@@ -919,7 +948,9 @@ export async function ImportPPTX(bytes: Uint8Array, bRepairPackage = false): Pro
     if (aFill) pPage.getSdrPageProperties().PutItemSet(aFill);
     if (pkg.hasRelationOfType(aSlidePath, 'comments')) lost.add('Comments');
 
-    const cxt: SlideContext = { shapes: shapeContext(aSlidePath, theme), otherLevels, layoutPhs: placeholdersOf(layoutRoot), masterPhs, layoutRoot, masterRoot, bodyLevels, titleLevels, fonts, theme, ids: new Map() };
+    const layoutPhs = placeholdersOf(layoutRoot);
+    const outlineLevels = outlineLevelsOf(bodyLevels, masterPhs, pMasterPersist?.layoutRoot ? placeholdersOf(pMasterPersist.layoutRoot) : [], fonts, theme);
+    const cxt: SlideContext = { shapes: shapeContext(aSlidePath, theme), otherLevels, layoutPhs, masterPhs, layoutRoot, masterRoot, bodyLevels, outlineLevels, titleLevels, fonts, theme, ids: new Map() };
     createShapes(pPage, slide, cxt, false, lost);
     // SlideTimingContext: the slide's custom animation, its targets the shapes read
     const timing = kid(slide, 'timing');

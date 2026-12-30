@@ -37,6 +37,13 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
   styles, undo), ODP and OTP import and export, the slide pane, slide commands (new, duplicate,
   delete, rename, hide, show, move, layout, navigate), editing the placeholders' text with outline
   levels, the slide show, printing, and its keyboard templates (PowerPoint for Windows and Mac)
+- Presentation: slide masters. Several master pages with their own presentation styles, backgrounds and
+  objects (`src/lo/sd/source/core/drawdoc3.ts`, `drawdoc4.ts`), painted behind the slides in the slide view, the
+  slide pane, the slide show and printing; the master view (View > Master Slide) with New, Rename and
+  Delete Master and Master Elements; Change Slide Master; date, footer and slide number placeholders with Insert > Header and
+  Footer, and Insert > Field; all of it kept in ODP and PPTX files. In a PowerPoint presentation every layout of
+  every slide master is a master. Theme colours and the masters' colour maps are now applied when a
+  PowerPoint presentation is opened, and tiled background images are printed
 - Document model: node array, paragraphs, character attributes, paragraph styles, page style
 - Editing: insert, delete, split and join paragraphs, undo and redo
 - Layout: line breaking, alignment, justification, tabs, line spacing, pagination with widow, orphan

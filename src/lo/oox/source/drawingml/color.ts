@@ -158,7 +158,7 @@ export function GetColor(el: XmlElement | undefined, theme: ThemeColors): string
     case 'a:srgbClr': hex = val; break;
     case 'a:sysClr': hex = c.attrs.get('lastClr') ?? (val === 'window' ? 'ffffff' : '000000'); break;
     case 'a:prstClr': hex = PRESET[val]; break;
-    case 'a:schemeClr': hex = theme[SCHEME_ALIAS[val] ?? val]?.replace('#', ''); break;
+    case 'a:schemeClr': hex = (theme[val] ?? theme[SCHEME_ALIAS[val] ?? val])?.replace('#', ''); break;
     case 'a:scrgbClr': {
       // setScrgbClr: the colour in CRGB
       const p = (k: string) => parseInt(c.attrs.get(k) ?? '0', 10);
@@ -212,9 +212,9 @@ export function GetColor(el: XmlElement | undefined, theme: ThemeColors): string
   return `#${[aColor.mnC1, aColor.mnC2, aColor.mnC3].map((n) => n.toString(16).padStart(2, '0')).join('')}`;
 }
 
-/** ThemeImport: the colour scheme of word/theme/theme1.xml (a:theme/a:themeElements/a:clrScheme). */
+/** ThemeImport: the colour scheme of word/theme/theme1.xml (a:theme/a:themeElements/a:clrScheme), given the document or its a:theme. */
 export function ReadThemeColors(theme: XmlElement | undefined): ThemeColors {
-  const scheme = child(child(child(theme, 'a:theme'), 'a:themeElements'), 'a:clrScheme');
+  const scheme = child(child(theme?.name === 'a:theme' ? theme : child(theme, 'a:theme'), 'a:themeElements'), 'a:clrScheme');
   const out: ThemeColors = {};
   for (const e of scheme ? childElements(scheme) : []) {
     const c = GetColor(e, {});
