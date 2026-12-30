@@ -34,8 +34,7 @@ export const convertHmmToEmu = (nValue: number): number => Math.round(nValue * 3
 /** oox::drawingml::toTextSpacingPoint: 1/100 mm in 1/100 pt. */
 export const toTextSpacingPoint = (nValue: number): number => Math.round((nValue * 72 * 100) / 2540);
 
-/** SdrTextObj's default text distances in 1/100 mm (mconstDefaultLeftRightInset and mconstDefaultTopBottomInset are 254 and 127). */
-export const TEXT_LEFTRIGHT_DIST: number = 250, TEXT_UPPERLOWER_DIST: number = 125;
+/** DrawingML's insets where a body gives none, 1/100 mm. */
 const mconstDefaultLeftRightInset: number = 254, mconstDefaultTopBottomInset: number = 127;
 
 /** A paragraph's properties (its XPropertySet as WriteParagraphProperties reads it). */
@@ -110,6 +109,20 @@ export interface DrawingMLTextBody {
   bAutoGrowHeight: boolean;
   /** IsPresentationObject: the insets are written even when they are the defaults (tdf#151134). */
   bRequireInset: boolean;
+  /** TextLeftDistance and so on, 1/100 mm. */
+  aInsets: TextInsets;
+}
+/** The insets of a text body: left, top, right, bottom (1/100 mm). */
+export type TextInsets = readonly [number, number, number, number];
+
+/** The inset attributes of a:bodyPr (DrawingML::WriteBodyProps): those that are not the defaults, or all with bRequireInset. */
+export function BodyPrInsets([nLeft, nTop, nRight, nBottom]: TextInsets, bRequireInset = false): string {
+  return attrs({
+    lIns: bRequireInset || nLeft !== mconstDefaultLeftRightInset ? convertHmmToEmu(nLeft) : undefined,
+    tIns: bRequireInset || nTop !== mconstDefaultTopBottomInset ? convertHmmToEmu(nTop) : undefined,
+    rIns: bRequireInset || nRight !== mconstDefaultLeftRightInset ? convertHmmToEmu(nRight) : undefined,
+    bIns: bRequireInset || nBottom !== mconstDefaultTopBottomInset ? convertHmmToEmu(nBottom) : undefined,
+  });
 }
 
 /** DrawingML::GetAlignment */
@@ -353,17 +366,12 @@ const ANCHOR: Record<SdrTextVertAdjust, string> = {
 };
 
 /**
- * DrawingML::WriteText for a presentation (DOCUMENT_PPTX): the body properties (the default
- * insets of a text object, the anchor, normAutofit for AUTOFIT, else spAutoFit or noAutofit),
+ * DrawingML::WriteText for a presentation (DOCUMENT_PPTX): the body properties (the
+ * insets, the anchor, normAutofit for AUTOFIT, else spAutoFit or noAutofit),
  * the list style (bWritePropertiesAsLstStyles) and the paragraphs, in a nXmlNamespace:txBody.
  */
 export function WriteText(b: DrawingMLTextBody, aParagraphs: readonly DrawingMLParagraph[], nXmlNamespace: string, aLstStyle: readonly DrawingMLParagraph[] = [], bPlaceholder = true): string {
-  const nLeft = TEXT_LEFTRIGHT_DIST, nRight = TEXT_LEFTRIGHT_DIST, nTop = TEXT_UPPERLOWER_DIST, nBottom = TEXT_UPPERLOWER_DIST;
-  const bodyPr = `<a:bodyPr${attrs({
-    lIns: b.bRequireInset || nLeft !== mconstDefaultLeftRightInset ? convertHmmToEmu(nLeft) : undefined,
-    tIns: b.bRequireInset || nTop !== mconstDefaultTopBottomInset ? convertHmmToEmu(nTop) : undefined,
-    rIns: b.bRequireInset || nRight !== mconstDefaultLeftRightInset ? convertHmmToEmu(nRight) : undefined,
-    bIns: b.bRequireInset || nBottom !== mconstDefaultTopBottomInset ? convertHmmToEmu(nBottom) : undefined,
+  const bodyPr = `<a:bodyPr${BodyPrInsets(b.aInsets, b.bRequireInset)}${attrs({
     anchor: ANCHOR[b.eVertAdjust] ?? 't',
   })}>${b.bAutoFit ? '<a:normAutofit/>' : b.bAutoGrowHeight ? '<a:spAutoFit/>' : '<a:noAutofit/>'}</a:bodyPr>`;
   const paras = aParagraphs.length ? aParagraphs : [];

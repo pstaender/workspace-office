@@ -46,13 +46,22 @@ export type SdrTextVertAdjust = (typeof SdrTextVertAdjust)[keyof typeof SdrTextV
 export const SvxAdjust = { Left: 0, Right: 1, Block: 2, Center: 3 } as const;
 export type SvxAdjust = (typeof SvxAdjust)[keyof typeof SvxAdjust];
 
+/** SdrTextLeftDistItem and so on (SDRATTR_TEXT_LEFTDIST …): the space between a text object's edges and its text, 1/100 mm; the pool's default is 0. */
+export interface SdrTextDistItems {
+  SDRATTR_TEXT_LEFTDIST?: number;
+  SDRATTR_TEXT_RIGHTDIST?: number;
+  SDRATTR_TEXT_UPPERDIST?: number;
+  SDRATTR_TEXT_LOWERDIST?: number;
+}
+export const SDR_TEXT_DIST_ITEMS = ['SDRATTR_TEXT_LEFTDIST', 'SDRATTR_TEXT_UPPERDIST', 'SDRATTR_TEXT_RIGHTDIST', 'SDRATTR_TEXT_LOWERDIST'] as const;
+
 /**
  * The items an application sets on a text object (SetMergedItemSet), as far as kept: the font
  * height (EE_CHAR_FONTHEIGHT, 1/100 mm), the paragraph adjustment (EE_PARA_JUST), the vertical
  * text anchor (SDRTEXTVERTADJUST), the minimum frame height, the automatic height growth, and the
  * other paragraph items of its text.
  */
-export interface SdrTextItems extends EditParaItems {
+export interface SdrTextItems extends EditParaItems, SdrTextDistItems {
   EE_CHAR_FONTHEIGHT?: number;
   EE_PARA_JUST?: SvxAdjust;
   SDRATTR_TEXT_VERTADJUST?: SdrTextVertAdjust;

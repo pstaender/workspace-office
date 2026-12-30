@@ -61,7 +61,7 @@ import { CreateTextFields, getLODateFormat, getLOTimeFormat } from '../drawingml
 import { SdMasterPagesAccess_insertNew } from '../../../sd/source/ui/unoidl/unomodel.ts';
 import { GetBaseLayoutName, KeepMasterObjects } from '../../../sd/source/core/drawdoc3.ts';
 import { RenameLayoutTemplate } from '../../../sd/source/core/drawdoc4.ts';
-import { FillStyle, SdrObject, SdrObjKind, SdrTextVertAdjust, SvxAdjust, type SdrPageFillItems, type SdrTextItems } from '../../../svx/source/svdraw/svdobj.ts';
+import { FillStyle, SDR_TEXT_DIST_ITEMS, SdrObject, SdrObjKind, SdrTextVertAdjust, SvxAdjust, type SdrPageFillItems, type SdrTextDistItems, type SdrTextItems } from '../../../svx/source/svdraw/svdobj.ts';
 import { findDeep, ImportShape as ImportDrawingMLShape, type ShapeImportContext } from '../drawingml/shape.ts';
 import { ImportGradFill } from '../drawingml/fillproperties.ts';
 import { MIME_BY_EXT } from '../../../xmloff/source/core/xmluconv.ts';
@@ -215,6 +215,21 @@ const resolveTypeface = (s: string | undefined, fonts: ThemeFonts): string | und
 const ADJUST: Record<string, SvxAdjust> = { l: SvxAdjust.Left, ctr: SvxAdjust.Center, r: SvxAdjust.Right, just: SvxAdjust.Block, dist: SvxAdjust.Block };
 const ANCHOR: Record<string, SdrTextVertAdjust> = { t: SdrTextVertAdjust.SDRTEXTVERTADJUST_TOP, ctr: SdrTextVertAdjust.SDRTEXTVERTADJUST_CENTER, b: SdrTextVertAdjust.SDRTEXTVERTADJUST_BOTTOM };
 
+/**
+ * TextBodyProperties::moInsets of the bodies a text takes its properties from (the first that
+ * gives an inset wins), PowerPoint's 0.1 and 0.05 inches where none does (91440 and 45720 EMU).
+ */
+function insetsOf(...aBodyPrs: (XmlElement | undefined)[]): Required<SdrTextDistItems> {
+  const ins = (k: string, d: number): number => convertEmuToHmm(aBodyPrs.map((b) => num(b, k)).find((v) => v !== undefined) ?? d);
+  return { SDRATTR_TEXT_LEFTDIST: ins('lIns', 91440), SDRATTR_TEXT_UPPERDIST: ins('tIns', 45720), SDRATTR_TEXT_RIGHTDIST: ins('rIns', 91440), SDRATTR_TEXT_LOWERDIST: ins('bIns', 45720) };
+}
+/** The insets of a text where they are not its style's. */
+function differingInsets(r: Required<SdrTextDistItems>, st: SdStyleItems): SdrTextDistItems {
+  const out: SdrTextDistItems = {};
+  for (const k of SDR_TEXT_DIST_ITEMS) if (r[k] !== (st[k] ?? 0)) out[k] = r[k];
+  return out;
+}
+
 /** A level of a list style (a:lvlNpPr), or a paragraph's a:pPr: its alignment, its paragraph and its character properties. */
 interface LevelProps { algn?: SvxAdjust; para?: TextParagraphProperties; chars?: EditCharItems }
 
@@ -285,13 +300,14 @@ function applyMasterStyles(rDoc: SdDrawDocument, sLayout: string, master: XmlEle
   const titleItems = styleItems(title[0]!);
   const titleAnchor = anchorOf(titleLayoutPh, titlePh);
   if (titleAnchor && ANCHOR[titleAnchor] !== undefined) titleItems.SDRATTR_TEXT_VERTADJUST = ANCHOR[titleAnchor];
-  put(S.STR_LAYOUT_TITLE, titleItems);
+  const bodyPrOf = (p: Placeholder | undefined) => path(p?.sp, 'txBody', 'bodyPr');
+  put(S.STR_LAYOUT_TITLE, { ...titleItems, ...insetsOf(bodyPrOf(titleLayoutPh), bodyPrOf(titlePh)) });
   // the subtitle takes the body's first level, centred as PowerPoint's title layouts place it
   const subtitle = styleItems(sub[0]!);
   delete subtitle.EE_PARA_ULSPACE_UPPER;
   const subtitleAnchor = anchorOf(subtitleLayoutPh, bodyPh);
   if (subtitleLayoutPh) subtitle.SDRATTR_TEXT_VERTADJUST = ANCHOR[subtitleAnchor ?? 't'] ?? SdrTextVertAdjust.SDRTEXTVERTADJUST_TOP;
-  put(S.STR_LAYOUT_SUBTITLE, subtitle);
+  put(S.STR_LAYOUT_SUBTITLE, { ...subtitle, ...insetsOf(bodyPrOf(subtitleLayoutPh), bodyPrOf(bodyPh)) });
 
   // the outline's levels, and their bullets on the first level's style (the SvxNumBulletItem)
   const bodyPr = path(bodyPh?.sp, 'txBody', 'bodyPr');
@@ -301,6 +317,7 @@ function applyMasterStyles(rDoc: SdDrawDocument, sLayout: string, master: XmlEle
   body.forEach((l, i) => {
     const items = styleItems(l);
     if (i === 0) {
+      Object.assign(items, insetsOf(bodyPrOf(bodyLayoutPh), bodyPr));
       const anchor = anchorOf(bodyLayoutPh, bodyPh);
       if (anchor && ANCHOR[anchor] !== undefined) items.SDRATTR_TEXT_VERTADJUST = ANCHOR[anchor];
       if (kid(path(bodyLayoutPh?.sp, 'txBody', 'bodyPr'), 'normAutofit') ?? kid(bodyPr, 'normAutofit')) items.SDRATTR_TEXT_FITTOSIZE_AUTOFIT = true;
@@ -615,6 +632,7 @@ function createShapes(rPage: SdPage, root: XmlElement | undefined, cx: SlideCont
       pObj.SetOutlinerParaObject(new OutlinerParaObject(aParas, eMode));
       pObj.SetEmptyPresObj(false);
     }
+    pObj.SetMergedItemSet(differingInsets(insetsOf(bodyPr, path(layoutPh?.sp, 'txBody', 'bodyPr'), path(masterPh?.sp, 'txBody', 'bodyPr')), presentationStyle(cx.pDoc, rPage, eKind, 0)));
     if (eKind === PresObjKind.Notes) continue;
 
     // the object's own items: the title's and subtitle's size and alignment (of the first
@@ -692,8 +710,9 @@ function headerFooterParagraphs(sp: XmlElement, rPage: SdPage | null, l: LevelPr
 }
 /** The object's own size, alignment and anchor of such a placeholder. */
 function headerFooterItems(ph: Placeholder, l: LevelProps, cx: SlideContext): SdrTextItems {
-  const anchor = [ph, cx.layoutPhs.find((p) => p.type === ph.type), cx.masterPhs.find((p) => p.type === ph.type)].map((p) => attr(path(p?.sp, 'txBody', 'bodyPr'), 'anchor')).find((v) => v !== undefined);
-  return { EE_CHAR_FONTHEIGHT: levelSize(l), EE_PARA_JUST: l.algn ?? SvxAdjust.Left, SDRATTR_TEXT_VERTADJUST: ANCHOR[anchor ?? 't'] ?? SdrTextVertAdjust.SDRTEXTVERTADJUST_TOP };
+  const aBodyPrs = [ph, cx.layoutPhs.find((p) => p.type === ph.type), cx.masterPhs.find((p) => p.type === ph.type)].map((p) => path(p?.sp, 'txBody', 'bodyPr'));
+  const anchor = aBodyPrs.map((b) => attr(b, 'anchor')).find((v) => v !== undefined);
+  return { ...insetsOf(...aBodyPrs), EE_CHAR_FONTHEIGHT: levelSize(l), EE_PARA_JUST: l.algn ?? SvxAdjust.Left, SDRATTR_TEXT_VERTADJUST: ANCHOR[anchor ?? 't'] ?? SdrTextVertAdjust.SDRTEXTVERTADJUST_TOP };
 }
 
 /** A slide's date, footer or slide number that is no setting of the page: a text frame where the slide, its layout or master has it. */
@@ -786,6 +805,7 @@ function importMasterSlide(pDoc: SdDrawDocument, nIndex: number, m: MasterParts,
       if (aRect) pObj.SetLogicRect(aRect);
       const spPr = kid(e, 'spPr') ?? undefined, masterSpPr = kid(masterPh?.sp, 'spPr');
       if ([spPr, masterSpPr].some((x) => ['solidFill', 'gradFill', 'blipFill', 'pattFill'].some((k) => kid(x, k)) || kid(kid(x, 'ln'), 'solidFill'))) lost.add('Fills and lines of placeholders');
+      pObj.SetMergedItemSet(differingInsets(insetsOf(path(e, 'txBody', 'bodyPr'), path(masterPh?.sp, 'txBody', 'bodyPr')), presentationStyle(pDoc, pPage, eKind, 0)));
       if (eKind !== PresObjKind.DateTime && eKind !== PresObjKind.Footer && eKind !== PresObjKind.SlideNumber) continue;
       const l = headerFooterLevel(ph, cx);
       pObj.SetMergedItemSet(headerFooterItems(ph, l, cx));
@@ -825,6 +845,7 @@ function createDrawShape(e: XmlElement, cx: SlideContext): SdrObject | null {
   const items: SdrTextItems = pObj.GetOutlinerParaObject() ? { SDRATTR_TEXT_USEFIXEDCELLHEIGHT: true } : {};
   if (algn !== undefined) items.EE_PARA_JUST = algn;
   items.SDRATTR_TEXT_VERTADJUST = ANCHOR[attr(bodyPr, 'anchor') ?? 't'] ?? SdrTextVertAdjust.SDRTEXTVERTADJUST_TOP;
+  Object.assign(items, insetsOf(bodyPr));
   const bTxBox = attr(path(e, 'nvSpPr', 'cNvSpPr'), 'txBox') === '1' || attr(path(e, 'nvSpPr', 'cNvSpPr'), 'txBox') === 'true';
   const sh = pObj.mpShape;
   if (bTxBox && sh && !sh.m_aFill && !sh.m_aLine && !sh.m_nRotate && (sh.m_sType === 'ooxml-rect' || sh.m_sType === 'rectangle')) {

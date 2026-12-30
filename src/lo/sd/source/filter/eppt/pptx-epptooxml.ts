@@ -30,11 +30,11 @@ import { writeZip, type ZipEntry } from '../../../../package/source/zipapi/zip.t
 import { writeAppProperties, writeCoreProperties, writeCustomProperties } from '../../../../oox/source/core/xmlfilterbase.ts';
 import {
   GetDatetimeTypeFromDateTime, GetFieldValue, WriteParagraph, WritePresetShape, WriteRunProperties, WriteShapeTransformation, WriteText,
-  type DrawingMLParagraph, type DrawingMLRunProps, type DrawingMLTextBody,
+  type DrawingMLParagraph, type DrawingMLRunProps, type DrawingMLTextBody, type TextInsets,
 } from '../../../../oox/source/export/drawingml.ts';
 import { LIBREOFFICE_COLOR_SET, THEME_CONTENT_TYPE, ThemeExport_write } from '../../../../oox/source/export/ThemeExport.ts';
 import { GetGeneratorString } from '../../../../unotools/source/config/docinfohelper.ts';
-import { FillStyle, SdrTextVertAdjust, SvxAdjust, type SdrObject, type SdrPageFillItems } from '../../../../svx/source/svdraw/svdobj.ts';
+import { FillStyle, SDR_TEXT_DIST_ITEMS, SdrTextVertAdjust, SvxAdjust, type SdrObject, type SdrPageFillItems } from '../../../../svx/source/svdraw/svdobj.ts';
 import { WriteShape as WriteDrawingShape, type ShapeExportMedia } from '../../../../oox/source/export/shapes.ts';
 import { EDIT_PARA_ITEMS, type EditParaItems, type OutlinerParagraph } from '../../../../editeng/source/outliner/outlobj.ts';
 import { GetNumberFormat } from '../../../../editeng/source/outliner/outliner.ts';
@@ -45,7 +45,7 @@ import { CalcFieldValue } from '../../ui/app/sdmod2.ts';
 import { AutoLayout } from '../../../../include/xmloff/autolayout.ts';
 import { PageKind, PresObjKind } from '../../../inc/pres.ts';
 import type { SdPage } from '../../core/sdpage.ts';
-import { SdStyleSheetPool, SfxStyleFamily, type SdStyleItems } from '../../core/stlpool.ts';
+import { SD_STANDARD_STYLESHEET_NAME, SdStyleSheetPool, SfxStyleFamily, type SdStyleItems } from '../../core/stlpool.ts';
 import type { DrawDocShell } from '../../ui/docshell/docshell.ts';
 import * as S from '../../../inc/strings.ts';
 import { PPTXAnimationExport } from './pptx-animations.ts';
@@ -357,6 +357,7 @@ class PowerPointExport {
       bAutoFit: !!st.SDRATTR_TEXT_FITTOSIZE_AUTOFIT,
       bAutoGrowHeight: (own.SDRATTR_TEXT_AUTOGROWHEIGHT ?? st.SDRATTR_TEXT_AUTOGROWHEIGHT) !== false,
       bRequireInset: true,
+      aInsets: SDR_TEXT_DIST_ITEMS.map((k) => own[k] ?? st[k] ?? 0) as unknown as TextInsets,
     };
   }
 
@@ -452,8 +453,10 @@ class PowerPointExport {
       pOut = pObj.CloneSdrObject();
       pOut.mpShape = { ...pObj.mpShape, m_eTextVertAdjust: sV === SdrTextVertAdjust.SDRTEXTVERTADJUST_CENTER ? 'center' : sV === SdrTextVertAdjust.SDRTEXTVERTADJUST_BOTTOM ? 'bottom' : 'top' };
     }
+    const aStandard = this.mpPool.GetResolvedItems(this.mpPool.Find(SD_STANDARD_STYLESHEET_NAME, SfxStyleFamily.Para));
     return WriteDrawingShape({
       ns: 'p',
+      insets: (o) => SDR_TEXT_DIST_ITEMS.map((k) => o.GetMergedItemSet()[k] ?? aStandard[k] ?? 0) as unknown as TextInsets,
       media: (m: ShapeExportMedia) => {
         let r = this.maMedia.get(m.aData);
         if (!r) { r = { sPath: `media/image${this.maMedia.size + 1}.${m.aExt}`, aExt: m.aExt }; this.maMedia.set(m.aData, r); }

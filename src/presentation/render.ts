@@ -11,7 +11,7 @@ import type { SdPage } from '@lo/sd/source/core/sdpage.ts';
 import type { SdDrawDocument } from '@lo/sd/source/core/drawdoc.ts';
 import { PageKind, PresObjKind } from '@lo/sd/inc/pres.ts';
 import { SD_STANDARD_STYLESHEET_NAME, SdStyleSheetPool, SfxStyleFamily, type SdStyleItems } from '@lo/sd/source/core/stlpool.ts';
-import { FillStyle, SdrObjKind, SdrTextVertAdjust, SvxAdjust, type SdrGraphic, type SdrObject } from '@lo/svx/source/svdraw/svdobj.ts';
+import { FillStyle, SDR_TEXT_DIST_ITEMS, SdrObjKind, SdrTextVertAdjust, SvxAdjust, type SdrGraphic, type SdrObject } from '@lo/svx/source/svdraw/svdobj.ts';
 import { createGradientSteps } from '@lo/basegfx/source/tools/gradienttools.ts';
 import { Rectangle } from '@lo/tools/source/generic/gen.ts';
 import { PaintShape } from '@lo/svx/source/sdr/primitive2d/sdrcustomshapeprimitive2d.ts';
@@ -27,8 +27,25 @@ import { paintPortion } from './textpaint.ts';
 import * as S from '@lo/sd/inc/strings.ts';
 import type { TextPos } from './textedit.ts';
 
-/** SdrTextObj's default text distances (SDRATTR_TEXT_LEFTDIST and so on), 1/100 mm. */
-export const TEXT_LEFT_DIST = 250, TEXT_RIGHT_DIST = 250, TEXT_UPPER_DIST = 125, TEXT_LOWER_DIST = 125;
+/** SdrTextObj's text distances (SDRATTR_TEXT_LEFTDIST and so on), 1/100 mm. */
+export interface TextDistances { left: number; upper: number; right: number; lower: number }
+
+/**
+ * The space around an object's text in its text area: its own items, else its style's (only the
+ * default drawing style has any), else none; distances wider than the area are reduced by half
+ * the excess each (getTextAnchorRange of sdrdecompositiontools.cxx).
+ */
+export function textDistances(rDoc: SdDrawDocument, rPage: SdPage, pObj: SdrObject, nWidth: number, nHeight: number): TextDistances {
+  const own = pObj.GetMergedItemSet(), st = paragraphStyle(rDoc, rPage, rPage.GetPresObjKind(pObj), 0);
+  const [left, upper, right, lower] = SDR_TEXT_DIST_ITEMS.map((k) => own[k] ?? st[k] ?? 0) as [number, number, number, number];
+  const fit = (a: number, b: number, n: number): [number, number] => {
+    if (n <= 0 || a + b < n) return [a, b];
+    const f = (a + b - n) / 2;
+    return [Math.max(a - f, 0), Math.max(b - f, 0)];
+  };
+  const [l, r] = fit(left, right, nWidth), [u, d] = fit(upper, lower, nHeight);
+  return { left: l, right: r, upper: u, lower: d };
+}
 
 export type { TextLayout, TextLine, TextPortion } from '@lo/editeng/source/editeng/impedit3.ts';
 
@@ -64,7 +81,7 @@ export function resolvedParaItems(st: SdStyleItems, own: EditParaItems, p: Outli
 }
 
 /** Lays out paragraphs in an object's text area, the fonts scaled by fScale (autofit). */
-function layoutParagraphs(m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: SdPage, pObj: SdrObject, r: Rectangle, paras: readonly OutlinerParagraph[], eKind: PresObjKind, fScale: number, pVisualized: SdPage): TextLayout {
+function layoutParagraphs(m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: SdPage, pObj: SdrObject, nWidth: number, paras: readonly OutlinerParagraph[], eKind: PresObjKind, fScale: number, pVisualized: SdPage): TextLayout {
   const own = pObj.GetMergedItemSet();
   const fnRule = styleNumRule(rDoc, rPage, eKind, own);
   return FormatDoc(m, paras.map((p, i): LayoutParagraph => {
@@ -77,7 +94,7 @@ function layoutParagraphs(m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: Sd
       aStyle: own.EE_CHAR_FONTHEIGHT !== undefined ? { ...st, EE_CHAR_FONTHEIGHT: own.EE_CHAR_FONTHEIGHT } : st,
       aItems: resolvedParaItems(st, own, p), pFmt, aBulletText: pFmt && p.bBulletState !== false ? ImplCalcBulletText(paras, i, pFmt, fnRule) : '',
     };
-  }), { nWidth: r.GetWidth() - TEXT_LEFT_DIST - TEXT_RIGHT_DIST, fScale, bULSpaceSummation: rDoc.IsSummationOfParagraphs(), nDefTab: rDoc.GetDefaultTabulator(), bFixedCellHeight: !!pObj.GetMergedItemSet().SDRATTR_TEXT_USEFIXEDCELLHEIGHT });
+  }), { nWidth, fScale, bULSpaceSummation: rDoc.IsSummationOfParagraphs(), nDefTab: rDoc.GetDefaultTabulator(), bFixedCellHeight: !!pObj.GetMergedItemSet().SDRATTR_TEXT_USEFIXEDCELLHEIGHT });
 }
 
 /** The text area of a shape (its geometry's text frame, EnhancedCustomShape2d::GetTextRect), else its rectangle. */
@@ -109,29 +126,32 @@ export function layoutText(m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: S
   const list = paras ?? opo?.GetParagraphs() ?? [];
   let r = shapeTextArea(pObj);
   const st = paragraphStyle(rDoc, rPage, eKind, 0);
-  let lay = layoutParagraphs(m, rDoc, rPage, pObj, r, list, eKind, 1, pVisualized);
+  // (the height of a frame growing with its text does not reduce the distances)
+  const aDist = textDistances(rDoc, rPage, pObj, r.GetWidth(), autoGrows(pObj) ? 0 : r.GetHeight());
+  const nWidth = r.GetWidth() - aDist.left - aDist.right;
+  let lay = layoutParagraphs(m, rDoc, rPage, pObj, nWidth, list, eKind, 1, pVisualized);
   if (autoGrows(pObj)) {
     const nMin = pObj.GetMergedItemSet().SDRATTR_TEXT_MINFRAMEHEIGHT ?? 0;
-    const lh = list.length ? lay.height : layoutParagraphs(m, rDoc, rPage, pObj, r, [{ aText: '', nDepth: eKind === PresObjKind.Outline ? 0 : -1 }], eKind, 1, pVisualized).height;
-    const h = Math.max(nMin, Math.round(lh) + TEXT_UPPER_DIST + TEXT_LOWER_DIST);
+    const lh = list.length ? lay.height : layoutParagraphs(m, rDoc, rPage, pObj, nWidth, [{ aText: '', nDepth: eKind === PresObjKind.Outline ? 0 : -1 }], eKind, 1, pVisualized).height;
+    const h = Math.max(nMin, Math.round(lh) + aDist.upper + aDist.lower);
     r = new Rectangle(r.Left(), r.Top(), r.Right(), r.Top() + h - 1);
   }
-  const nHeight = r.GetHeight() - TEXT_UPPER_DIST - TEXT_LOWER_DIST;
+  const nHeight = r.GetHeight() - aDist.upper - aDist.lower;
   if (st.SDRATTR_TEXT_FITTOSIZE_AUTOFIT && lay.height > nHeight) {
     // the largest scale (in steps) at which the text fits
     let lo = 0.25, hi = 1;
     for (let k = 0; k < 8; k++) {
       const mid = (lo + hi) / 2;
-      if (layoutParagraphs(m, rDoc, rPage, pObj, r, list, eKind, mid, pVisualized).height > nHeight) hi = mid; else lo = mid;
+      if (layoutParagraphs(m, rDoc, rPage, pObj, nWidth, list, eKind, mid, pVisualized).height > nHeight) hi = mid; else lo = mid;
     }
-    lay = layoutParagraphs(m, rDoc, rPage, pObj, r, list, eKind, lo, pVisualized);
+    lay = layoutParagraphs(m, rDoc, rPage, pObj, nWidth, list, eKind, lo, pVisualized);
   }
   const sv = pObj.mpShape?.m_eTextVertAdjust;
   const eShapeV = sv === 'top' ? SdrTextVertAdjust.SDRTEXTVERTADJUST_TOP : sv === 'bottom' ? SdrTextVertAdjust.SDRTEXTVERTADJUST_BOTTOM : pObj.mpShape ? SdrTextVertAdjust.SDRTEXTVERTADJUST_CENTER : undefined;
   const eV = pObj.GetMergedItemSet().SDRATTR_TEXT_VERTADJUST ?? eShapeV ?? st.SDRATTR_TEXT_VERTADJUST ?? SdrTextVertAdjust.SDRTEXTVERTADJUST_TOP;
   const free = nHeight - lay.height;
-  const dy = TEXT_UPPER_DIST + (eV === SdrTextVertAdjust.SDRTEXTVERTADJUST_CENTER ? free / 2 : eV === SdrTextVertAdjust.SDRTEXTVERTADJUST_BOTTOM ? free : 0);
-  return { frame: r, lines: lay.lines.map((l) => ({ ...l, x: l.x + TEXT_LEFT_DIST, y: l.y + dy, ...(l.bullet ? { bullet: { ...l.bullet, x: l.bullet.x + TEXT_LEFT_DIST } } : {}) })), height: lay.height };
+  const dy = aDist.upper + (eV === SdrTextVertAdjust.SDRTEXTVERTADJUST_CENTER ? free / 2 : eV === SdrTextVertAdjust.SDRTEXTVERTADJUST_BOTTOM ? free : 0);
+  return { frame: r, lines: lay.lines.map((l) => ({ ...l, x: l.x + aDist.left, y: l.y + dy, ...(l.bullet ? { bullet: { ...l.bullet, x: l.bullet.x + aDist.left } } : {}) })), height: lay.height };
 }
 
 /** The height a text frame growing with its text takes for its text (null for other objects). */

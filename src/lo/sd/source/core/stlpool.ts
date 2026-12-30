@@ -10,7 +10,7 @@
 // posture, colour, paragraph adjustment and upper spacing, the vertical anchor, the bullets of
 // each outline level, autofit); the CJK and CTL fonts, kerning, emphasis and relief are left out.
 // The default fonts are those of en-US (OutputDevice::GetDefaultFont: Liberation Sans).
-import { SdrTextVertAdjust, SvxAdjust } from '../../../svx/source/svdraw/svdobj.ts';
+import { SdrTextVertAdjust, SvxAdjust, type SdrTextDistItems } from '../../../svx/source/svdraw/svdobj.ts';
 import type { EditCharItems } from '../../../editeng/source/editeng/ContentNode.ts';
 import type { EditParaItems } from '../../../editeng/source/outliner/outlobj.ts';
 import type { SvxNumberFormat } from '../../../editeng/source/items/numitem.ts';
@@ -23,7 +23,7 @@ export type SfxStyleFamily = (typeof SfxStyleFamily)[keyof typeof SfxStyleFamily
 export type { SvxNumberFormat };
 
 /** The items of a style (or set on text) that the ported code reads. */
-export interface SdStyleItems extends EditCharItems, EditParaItems {
+export interface SdStyleItems extends EditCharItems, EditParaItems, SdrTextDistItems {
   EE_CHAR_FONTINFO?: string;
   /** 1/100 mm */
   EE_CHAR_FONTHEIGHT?: number;
@@ -263,13 +263,15 @@ export class SdStyleSheetPool {
 
   /**
    * SdDrawDocument::CreateLayoutTemplates, reduced to the default drawing style: the font and
-   * its 18 pt, black text, the default shape's blue fill.
+   * its 18 pt, black text, the default shape's blue fill, the text distances.
    */
   CreateLayoutTemplates(): void {
     if (this.Find(SD_STANDARD_STYLESHEET_NAME, SfxStyleFamily.Para)) return;
     this.Make(SD_STANDARD_STYLESHEET_NAME, SfxStyleFamily.Para).PutItems({
       EE_CHAR_FONTINFO: SdStyleSheetPool.GetDefaultFontName(), EE_CHAR_FONTHEIGHT: 635, EE_CHAR_WEIGHT: false, EE_CHAR_ITALIC: false,
       EE_CHAR_COLOR: null, XATTR_FILLCOLOR: '#729fcf', EE_PARA_NUMBULLET: null,
+      // (only the default drawing style has text distances: the presentation styles take the pool's defaults, 0)
+      SDRATTR_TEXT_LEFTDIST: 250, SDRATTR_TEXT_RIGHTDIST: 250, SDRATTR_TEXT_UPPERDIST: 125, SDRATTR_TEXT_LOWERDIST: 125,
     });
   }
 

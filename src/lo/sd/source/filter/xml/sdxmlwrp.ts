@@ -46,7 +46,7 @@ import { CH_LINEBR } from '../../../../editeng/source/editeng/impedit3.ts';
 import { ExportParagraphProperties, ExportTextProperties, ImportParagraphProperties, ImportTextProperties } from '../../../../xmloff/source/text/txtprmap.ts';
 import { ExportListStyle, ImportListStyle } from '../../../../xmloff/source/style/xmlnume.ts';
 import { Point, Rectangle, Size } from '../../../../tools/source/generic/gen.ts';
-import { FillStyle, SdrObject, SdrObjKind, SdrTextVertAdjust, SvxAdjust, type SdrGraphic, type SdrPageFillItems, type SdrTextItems } from '../../../../svx/source/svdraw/svdobj.ts';
+import { FillStyle, SDR_TEXT_DIST_ITEMS, SdrObject, SdrObjKind, SdrTextVertAdjust, SvxAdjust, type SdrGraphic, type SdrPageFillItems, type SdrTextDistItems, type SdrTextItems } from '../../../../svx/source/svdraw/svdobj.ts';
 import { ExportGradientStyle, ImportGradientStyle } from '../../../../xmloff/source/style/GradientStyle.ts';
 import type { BGradient } from '../../../../basegfx/source/tools/gradienttools.ts';
 import { ImportShape as ImportXMLShape } from '../../../../xmloff/source/draw/ximpshap.ts';
@@ -65,7 +65,7 @@ import { GetBaseLayoutName, KeepMasterObjects } from '../../core/drawdoc3.ts';
 import { RenameLayoutTemplate } from '../../core/drawdoc4.ts';
 import { DefaultHeaderFooterSettings, type HeaderFooterSettings, type SdPage } from '../../core/sdpage.ts';
 import { SdMasterPagesAccess_insertNew } from '../../ui/unoidl/unomodel.ts';
-import { SdStyleSheetPool, SfxStyleFamily, type SdStyleItems, type SdStyleSheet } from '../../core/stlpool.ts';
+import { SD_STANDARD_STYLESHEET_NAME, SdStyleSheetPool, SfxStyleFamily, type SdStyleItems, type SdStyleSheet } from '../../core/stlpool.ts';
 import { DrawDocShell } from '../../ui/docshell/docshell.ts';
 import * as S from '../../../inc/strings.ts';
 
@@ -126,6 +126,15 @@ const XML_TO_ADJUST: Record<string, SvxAdjust> = { start: SvxAdjust.Left, left: 
 const XML_TO_VERTADJUST: Record<string, SdrTextVertAdjust> = { top: SdrTextVertAdjust.SDRTEXTVERTADJUST_TOP, middle: SdrTextVertAdjust.SDRTEXTVERTADJUST_CENTER, bottom: SdrTextVertAdjust.SDRTEXTVERTADJUST_BOTTOM };
 const vertAdjustXml = (e: SdrTextVertAdjust): string => Object.entries(XML_TO_VERTADJUST).find(([, v]) => v === e)?.[0] ?? 'top';
 
+/** fo:padding-left and so on (XMLSDPropertiesMap's SDRATTR_TEXT_LEFTDIST …), or fo:padding for all. */
+const PADDING: [keyof SdrTextDistItems, string][] = [['SDRATTR_TEXT_UPPERDIST', 'fo:padding-top'], ['SDRATTR_TEXT_LOWERDIST', 'fo:padding-bottom'], ['SDRATTR_TEXT_LEFTDIST', 'fo:padding-left'], ['SDRATTR_TEXT_RIGHTDIST', 'fo:padding-right']];
+function ImportPadding(fnProp: (sKey: string) => string | undefined): SdrTextDistItems {
+  const r: SdrTextDistItems = {}, nAll = convertMeasureToMm100(fnProp('fo:padding'));
+  for (const [k, sKey] of PADDING) { const n = convertMeasureToMm100(fnProp(sKey)) ?? nAll; if (n !== undefined) r[k] = n; }
+  return r;
+}
+const ExportPadding = (r: SdrTextDistItems): string[] => PADDING.filter(([k]) => r[k] !== undefined).map(([k, sKey]) => `${sKey}="${mm100ToXml(r[k]!)}"`);
+
 /** The items of a style:style's properties the pool keeps. */
 function ImportStyleItems(e: XmlElement, lost?: Set<string>): SdStyleItems {
   const r: SdStyleItems = { ...ImportTextProperties(child(e, 'style:text-properties')), ...ImportParagraphProperties(child(e, 'style:paragraph-properties')) };
@@ -133,6 +142,7 @@ function ImportStyleItems(e: XmlElement, lost?: Set<string>): SdStyleItems {
   if (list && childElements(list).length) r.EE_PARA_NUMBULLET = ImportListStyle(list, SdStyleSheetPool.GetStandardNumRule(), lost);
   const v = attr(child(e, 'style:graphic-properties'), 'draw:textarea-vertical-align');
   if (v && XML_TO_VERTADJUST[v] !== undefined) r.SDRATTR_TEXT_VERTADJUST = XML_TO_VERTADJUST[v];
+  Object.assign(r, ImportPadding((k) => attr(child(e, 'style:graphic-properties'), k)));
   return r;
 }
 
@@ -146,6 +156,7 @@ function ExportStyle(rName: string, rParent: string | undefined, r: Readonly<SdS
   if (r.SDRATTR_TEXT_VERTADJUST !== undefined) g.push(`draw:textarea-vertical-align="${vertAdjustXml(r.SDRATTR_TEXT_VERTADJUST)}"`);
   if (r.SDRATTR_TEXT_AUTOGROWHEIGHT !== undefined) g.push(`draw:auto-grow-height="${r.SDRATTR_TEXT_AUTOGROWHEIGHT}"`);
   if (r.SDRATTR_TEXT_FITTOSIZE_AUTOFIT) g.push('style:shrink-to-fit="true"');
+  g.push(...ExportPadding(r));
   const list = r.EE_PARA_NUMBULLET ? ExportListStyle(rName, r.EE_PARA_NUMBULLET) : '';
   return `<style:style style:name="${escapeXml(rName)}" style:family="presentation"${rParent ? ` style:parent-style-name="${escapeXml(rParent)}"` : ''}>`
     + (g.length || list ? `<style:graphic-properties ${g.join(' ')}>${list}</style:graphic-properties>` : '')
@@ -638,7 +649,7 @@ interface ShapeImportContext {
   /** the numbering rule of a presentation object's style */
   rule: (rPage: SdPage, eKind: PresObjKind) => SvxNumRule;
   /** the text attributes of a frame's own (automatic) style, over the document's styles */
-  frameItems: (sFamily: string, sName: string | undefined) => Pick<TextDefaults, 'aParaItems' | 'aCharItems'>;
+  frameItems: (sFamily: string, sName: string | undefined) => Pick<TextDefaults, 'aParaItems' | 'aCharItems'> & { /** its graphic properties */ aGraphicProps: ReadonlyMap<string, string> };
 }
 
 /** The ids of a shape (draw:id, xml:id) and of its paragraphs, for the animations. */
@@ -664,6 +675,21 @@ function HasFontIndependentLineSpacing(rCxt: ShapeImportContext, box: XmlElement
   // (of the first paragraph, which may be in a list)
   while (p && p.name !== 'text:p' && p.name !== 'text:h') p = childElements(p)[0];
   return (styleProp(rCxt, 'paragraph', attr(p, 'text:style-name'), 'style:paragraph-properties', 'style:font-independent-line-spacing') ?? styleProp(rCxt, sFamily, sStyle, 'style:paragraph-properties', 'style:font-independent-line-spacing')) === 'true';
+}
+
+/** The text distances of the default drawing style (SdDrawDocument::CreateLayoutTemplates), 1/100 mm. */
+const STANDARD_DIST: Required<SdrTextDistItems> = { SDRATTR_TEXT_LEFTDIST: 250, SDRATTR_TEXT_UPPERDIST: 125, SDRATTR_TEXT_RIGHTDIST: 250, SDRATTR_TEXT_LOWERDIST: 125 };
+/**
+ * A drawing object's text distances where they are not the default drawing style's: a style that
+ * says none has none (the pool's default), but a file without the style "standard" leaves the
+ * document's own as it is.
+ */
+function ImportFramePadding(rCxt: ShapeImportContext, sFamily: string, sStyle: string | undefined): SdrTextDistItems {
+  const r = ImportPadding((k) => styleProp(rCxt, sFamily, sStyle, 'style:graphic-properties', k));
+  const bStandard = sFamily === 'graphic' && !rCxt.style('graphic', 'standard');
+  const out: SdrTextDistItems = {};
+  for (const k of SDR_TEXT_DIST_ITEMS) { const n = r[k] ?? (bStandard ? STANDARD_DIST[k] : 0); if (n !== STANDARD_DIST[k]) out[k] = n; }
+  return out;
 }
 
 /**
@@ -692,6 +718,7 @@ function ImportDrawShape(rCxt: ShapeImportContext, f: XmlElement): SdrObject | n
   });
   if (aText.some((p) => p.aText)) pObj.SetOutlinerParaObject(new OutlinerParaObject(aText, OutlinerMode.TextObject));
   if (eAdjust !== undefined) pObj.SetMergedItemSet({ EE_PARA_JUST: eAdjust });
+  pObj.SetMergedItemSet(ImportFramePadding(rCxt, sFamily, sStyle));
   if (HasFontIndependentLineSpacing(rCxt, box ?? f, sFamily, sStyle)) pObj.SetMergedItemSet({ SDRATTR_TEXT_USEFIXEDCELLHEIGHT: true });
   const sVert = styleProp(rCxt, sFamily, sStyle, 'style:graphic-properties', 'draw:textarea-vertical-align');
   if (pObj.mpShape) {
@@ -768,6 +795,7 @@ function ImportShapes(rPage: SdPage, e: XmlElement, rCxt: ShapeImportContext): v
       const { EE_PARA_JUST: _j, ...aParaItems } = aFrameItems.aParaItems ?? {}, { EE_CHAR_FONTHEIGHT: _h, ...aCharItems } = aFrameItems.aCharItems ?? {};
       Object.assign(aFrameItems, { aParaItems, aCharItems });
     }
+    pObj.SetMergedItemSet(ImportPadding((k) => aFrameItems.aGraphicProps.get(k)));
     const aParas = ImportParagraphs(box, eKind === PresObjKind.Outline, lost, rCxt.paraIds, rCxt.style, { aRule: rCxt.rule(rPage, eKind), ...aFrameItems });
     if (!bPlaceholder && HasFontIndependentLineSpacing(rCxt, box, 'presentation', attr(f, 'presentation:style-name'))) pObj.SetMergedItemSet({ SDRATTR_TEXT_USEFIXEDCELLHEIGHT: true });
     aOrder.push(pObj);
@@ -950,16 +978,17 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
       },
       frameItems: (sFamily, sName) => {
         // a presentation object's document styles are the pool's; of the graphic styles only the default one is
-        let aParaItems: EditParaItems = {}, aCharItems: EditCharItems = {};
+        let aParaItems: EditParaItems = {}, aCharItems: EditCharItems = {}, aGraphicProps = new Map<string, string>();
         for (let n = 0, s = sName; s && n < 20; n++) {
           const sKey = `${sFamily}/${s}`;
           const st = sFamily === 'presentation' ? aMaps.slice(0, -1).map((m) => m.get(sKey)).find((e) => e) : s === 'standard' ? undefined : style(sFamily, s);
           if (!st) break;
           aParaItems = { ...paragraphItems(st), ...aParaItems };
           aCharItems = { ...textItems(st), ...aCharItems };
+          aGraphicProps = new Map([...child(st, 'style:graphic-properties')?.attrs ?? [], ...aGraphicProps]);
           s = attr(st, 'style:parent-style-name');
         }
-        return { aParaItems, aCharItems };
+        return { aParaItems, aCharItems, aGraphicProps };
       },
     };
   };
@@ -1154,7 +1183,11 @@ function ExportFrame(rCxt: ShapeExportContext, pPage: SdPage, pObj: SdrObject): 
   if (bHeaderFooter) {
     // its alignment, font size and anchor as an automatic style of the presentation family
     const it = pObj.GetMergedItemSet();
-    sStyle = rCxt.presentationStyle(sStyle, `<style:graphic-properties draw:stroke="none" draw:fill="none" draw:textarea-vertical-align="${vertAdjustXml(it.SDRATTR_TEXT_VERTADJUST ?? SdrTextVertAdjust.SDRTEXTVERTADJUST_TOP)}" draw:auto-grow-height="false"/><style:paragraph-properties fo:text-align="${ADJUST_TO_XML[it.EE_PARA_JUST ?? SvxAdjust.Left] ?? 'start'}"/>${it.EE_CHAR_FONTHEIGHT !== undefined ? `<style:text-properties fo:font-size="${mm100ToPt(it.EE_CHAR_FONTHEIGHT)}"/>` : ''}`);
+    sStyle = rCxt.presentationStyle(sStyle, `<style:graphic-properties ${ExportPadding(it).map((x) => `${x} `).join('')}draw:stroke="none" draw:fill="none" draw:textarea-vertical-align="${vertAdjustXml(it.SDRATTR_TEXT_VERTADJUST ?? SdrTextVertAdjust.SDRTEXTVERTADJUST_TOP)}" draw:auto-grow-height="false"/><style:paragraph-properties fo:text-align="${ADJUST_TO_XML[it.EE_PARA_JUST ?? SvxAdjust.Left] ?? 'start'}"/>${it.EE_CHAR_FONTHEIGHT !== undefined ? `<style:text-properties fo:font-size="${mm100ToPt(it.EE_CHAR_FONTHEIGHT)}"/>` : ''}`);
+  } else {
+    // its own graphic properties as an automatic style
+    const g = ExportPadding(pObj.GetMergedItemSet());
+    if (g.length) sStyle = rCxt.presentationStyle(sStyle, `<style:graphic-properties ${g.join(' ')}/>`);
   }
   const bEmpty = pObj.IsEmptyPresObj();
   const sText = bEmpty ? '' : ExportParagraphs(pObj.GetOutlinerParaObject(), eKind === PresObjKind.Outline, rCxt.textStyles, bHeaderFooter ? {} : pObj.GetMergedItemSet(), rCxt.rule(pPage, pObj));
@@ -1192,7 +1225,7 @@ function ExportDrawShape(rCxt: ShapeExportContext, pObj: SdrObject, bMasterPage 
     graphicStyle: rCxt.graphicStyle,
     picture: rCxt.picture,
     text,
-    graphicProps: (o) => (o.mpGraphic && !o.mpShape ? ['draw:stroke="none" draw:fill="none"'] : o.GetObjIdentifier() === SdrObjKind.Text && !o.mpShape ? [`draw:textarea-vertical-align="${sV}"`] : []),
+    graphicProps: (o) => (o.mpGraphic && !o.mpShape ? ['draw:stroke="none" draw:fill="none"'] : [...ExportPadding(it), ...(o.GetObjIdentifier() === SdrObjKind.Text && !o.mpShape ? [`draw:textarea-vertical-align="${sV}"`] : [])]),
   }, pOut, r, ` draw:layer="${bMasterPage ? 'backgroundobjects' : 'layout'}"`);
 }
 
@@ -1411,7 +1444,7 @@ function ExportDocument(sh: DrawDocShell, bTemplate: boolean): { content: string
 
   // styles.xml: the presentation styles, page layouts and the master pages
   const aStyles: string[] = [];
-  const std = pPool.Find('standard', SfxStyleFamily.Frame);
+  const std = pPool.Find(SD_STANDARD_STYLESHEET_NAME, SfxStyleFamily.Para);
   if (std) aStyles.push(ExportStyle('standard', undefined, std.GetItemSet(), false).replace('style:family="presentation"', 'style:family="graphic"'));
   const aMasters = Array.from({ length: pDoc.GetMasterSdPageCount(PageKind.Standard) }, (_, i) => pDoc.GetMasterSdPage(i, PageKind.Standard)!);
   const layoutStyles: SdStyleSheet[] = aMasters.flatMap((p) => pPool.GetLayoutStyles(GetBaseLayoutName(p.GetLayoutName())));

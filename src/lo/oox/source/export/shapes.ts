@@ -11,6 +11,7 @@ import { SdrObjKind, SdrTextVertAdjust, type SdrObject } from '../../../svx/sour
 import { GetCustomShapeContent, GetOOXMLPresetGeometry } from '../../../svx/source/customshapes/EnhancedCustomShapeGeometry.ts';
 import { WriteCustGeom } from '../drawingml/customshapegeometry.ts';
 import { ShapePaths } from '../../../svx/source/sdr/primitive2d/sdrcustomshapeprimitive2d.ts';
+import { BodyPrInsets, type TextInsets } from './drawingml.ts';
 import { EXT_BY_MIME } from '../../../xmloff/source/core/xmluconv.ts';
 
 const emu = (nHmm: number) => Math.round(nHmm * 360);
@@ -29,6 +30,8 @@ export interface ShapeExportContext {
   text?: (pObj: SdrObject) => string;
   /** The attributes of sp, pic and cxnSp (Calc's macro=""). */
   attrs?: (kind: 'sp' | 'pic' | 'cxnSp') => string;
+  /** The insets of an object's text; none written by default. */
+  insets?: (pObj: SdrObject) => TextInsets;
 }
 
 /** A text frame's anchor (its SDRATTR_TEXT_VERTADJUST) as bodyPr's attribute; top is the default. */
@@ -64,10 +67,11 @@ export function WriteShape(rCxt: ShapeExportContext, pObj: SdrObject, nId: numbe
   const r = pObj.GetLogicRect();
   const w = r.GetWidth(), h = r.GetHeight();
   const body = (rCxt.text ?? ((p: SdrObject) => (p.maText ? p.maText.split('\n').map((l) => `<a:p><a:pPr algn="ctr"/>${l ? `<a:r><a:t>${escapeXml(l)}</a:t></a:r>` : ''}</a:p>`).join('') : '')))(pObj);
+  const sInsets = rCxt.insets ? BodyPrInsets(rCxt.insets(pObj)) : '';
   if (bTextFrame) {
     // WriteTextShape: a text box growing with its text
     return `<${ns}:sp${at('sp')}><${ns}:nvSpPr>${cNvPr}<${ns}:cNvSpPr txBox="1"/>${nvNv}</${ns}:nvSpPr><${ns}:spPr><a:xfrm><a:off x="${emu(r.Left())}" y="${emu(r.Top())}"/><a:ext cx="${emu(w)}" cy="${emu(h)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></${ns}:spPr>`
-      + `<${ns}:txBody><a:bodyPr wrap="square" rtlCol="0"${anchorOf(pObj)}>${pObj.GetMergedItemSet().SDRATTR_TEXT_AUTOGROWHEIGHT === false ? '<a:noAutofit/>' : '<a:spAutoFit/>'}</a:bodyPr><a:lstStyle/>${body || '<a:p><a:endParaRPr lang="en-US"/></a:p>'}</${ns}:txBody></${ns}:sp>`;
+      + `<${ns}:txBody><a:bodyPr wrap="square"${sInsets} rtlCol="0"${anchorOf(pObj)}>${pObj.GetMergedItemSet().SDRATTR_TEXT_AUTOGROWHEIGHT === false ? '<a:noAutofit/>' : '<a:spAutoFit/>'}</a:bodyPr><a:lstStyle/>${body || '<a:p><a:endParaRPr lang="en-US"/></a:p>'}</${ns}:txBody></${ns}:sp>`;
   }
   const bLine = sh!.m_sType === 'line';
   const prst = bLine ? 'line' : GetOOXMLPresetGeometry(sh!.m_sType);
@@ -80,7 +84,7 @@ export function WriteShape(rCxt: ShapeExportContext, pObj: SdrObject, nId: numbe
   const own = !bLine && (!!sh!.m_aGeometry || (prst === 'rect' && !['rectangle', 'ooxml-rect', 'rect'].includes(sh!.m_sType)));
   const geomXml = own ? WriteCustGeom(ShapePaths(sh!, emu(w), emu(h)), emu(w), emu(h)) : `<a:prstGeom prst="${prst}"><a:avLst>${av}</a:avLst></a:prstGeom>`;
   const anchor = sh!.m_eTextVertAdjust === 'top' ? 't' : sh!.m_eTextVertAdjust === 'bottom' ? 'b' : 'ctr';
-  const text = body ? `<${ns}:txBody><a:bodyPr vertOverflow="clip" wrap="square" anchor="${anchor}"/><a:lstStyle/>${body}</${ns}:txBody>` : '';
+  const text = body ? `<${ns}:txBody><a:bodyPr vertOverflow="clip" wrap="square"${sInsets} anchor="${anchor}"/><a:lstStyle/>${body}</${ns}:txBody>` : '';
   const xfrm = `<a:xfrm${xf}><a:off x="${emu(r.Left())}" y="${emu(r.Top())}"/><a:ext cx="${emu(w)}" cy="${emu(h)}"/></a:xfrm>`;
   return bLine
     ? `<${ns}:cxnSp${at('cxnSp')}><${ns}:nvCxnSpPr>${cNvPr}<${ns}:cNvCxnSpPr/>${nvNv}</${ns}:nvCxnSpPr><${ns}:spPr>${xfrm}${geomXml}${lnXml}</${ns}:spPr></${ns}:cxnSp>`
