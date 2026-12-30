@@ -22,18 +22,33 @@ export function isEnabled(c: Controller, cmd: string): boolean {
 
 const hasImplemented = (e: MenuEntry): boolean => (e.items ? e.items.some(hasImplemented) : !!e.cmd && isImplemented(e.cmd));
 
-export function MenuItems({ c, items, close, style, label, listRef }: { c: Controller; items: MenuEntry[]; close: () => void; style?: CSSProperties; label?: string; listRef?: Ref<HTMLUListElement> }) {
+/** An entry's name: its own, else its command's; a submenu opens no dialog, so without the ellipsis. */
+const entryLabel = (it: MenuEntry): string => {
+  const s = it.label ? t(it.label) : menuLabel(it.cmd!);
+  return it.items ? s.replace(/(\.\.\.|…)$/, '') : s;
+};
+
+/** The first column of a menu's entry: the check mark, or a context menu's icon (none without one). */
+function MenuMark({ cmd, icons, checked }: { cmd: string; icons?: boolean; checked?: boolean }) {
+  const url = icons ? iconUrl(cmd.split('?')[0]!) : null;
+  if (url) return <span className={`menu-check menu-icon${checked ? ' checked' : ''}`}><img src={url} alt="" className={iconClass(cmd.split('?')[0]!)} draggable={false} /></span>;
+  return <span className="menu-check">{checked ? '✓' : ''}</span>;
+}
+
+/** A menu's entries; `icons` shows their commands' icons, as context menus do. */
+export function MenuItems({ c, items, close, style, label, listRef, icons }: { c: Controller; items: MenuEntry[]; close: () => void; style?: CSSProperties; label?: string; listRef?: Ref<HTMLUListElement>; icons?: boolean }) {
   // A menu closing under the pointer takes its entry's preview back.
   useEffect(() => () => c.endCommandPreview(), [c]);
   return (
-    <ul className="menu-popup" role="menu" style={style} aria-label={label} ref={listRef}>
+    <ul className={`menu-popup${icons ? ' with-icons' : ''}`} role="menu" style={style} aria-label={label} ref={listRef}>
       {items.map((it, i) => {
         if (it.sep || !it.cmd) return <li key={i} className="menu-sep" role="separator" />;
         if (it.items) {
           return (
             <li key={i} className={`menu-item has-sub${hasImplemented(it) ? '' : ' disabled'}`} role="menuitem" aria-haspopup="menu" tabIndex={-1}>
-              <span className="menu-label">{menuLabel(it.cmd)}</span>
-              <MenuItems c={c} items={it.items} close={close} />
+              {icons && <MenuMark cmd={it.cmd} icons />}
+              <span className="menu-label">{entryLabel(it)}</span>
+              <MenuItems c={c} items={it.items} close={close} icons={icons} />
             </li>
           );
         }
@@ -43,6 +58,7 @@ export function MenuItems({ c, items, close, style, label, listRef }: { c: Contr
           const entries = popup(c);
           return (
             <li key={i} className={`menu-item has-sub${entries.length ? '' : ' disabled'}`} role="menuitem" aria-haspopup="menu" tabIndex={-1}>
+              {icons && <MenuMark cmd={it.cmd} icons />}
               <span className="menu-label">{menuLabel(it.cmd)}</span>
               <ul className="menu-popup" role="menu">
                 {entries.map((e, k) => e.sep ? <li key={k} className="menu-sep" role="separator" /> : (
@@ -67,8 +83,8 @@ export function MenuItems({ c, items, close, style, label, listRef }: { c: Contr
             title={isImplemented(cmd) ? undefined : 'Not ported yet'}
             onMouseEnter={preview} onFocus={preview} onMouseLeave={unpreview} onBlur={unpreview}
             onClick={() => { if (enabled) { c.endCommandPreview(); close(); dispatch(c, cmd); c.focusEditor(); } }}>
-            <span className="menu-check">{checked ? '✓' : ''}</span>
-            <span className="menu-label">{menuLabel(cmd)}</span>
+            <MenuMark cmd={cmd} icons={icons} checked={checked} />
+            <span className="menu-label">{entryLabel(it)}</span>
             <span className="menu-key">{shortcutText(cmd, c)}</span>
           </li>
         );
@@ -88,7 +104,7 @@ export function VisibleEntries(c: Controller, items: MenuEntry[]): MenuEntry[] {
     if (it.sep || !it.cmd) { if (out.length && !out[out.length - 1]!.sep) out.push({ sep: true }); continue; }
     if (it.items) {
       const sub = VisibleEntries(c, it.items);
-      if (sub.length) out.push({ cmd: it.cmd, items: sub });
+      if (sub.length) out.push({ ...it, items: sub });
     } else if (isImplemented(it.cmd) && isEnabled(c, it.cmd)) out.push(it);
   }
   while (out.length && out[out.length - 1]!.sep) out.pop();
@@ -138,7 +154,7 @@ export function ContextMenu({ c, name, x, y, close }: { c: Controller; name: str
     return () => { window.removeEventListener('mousedown', down, true); window.removeEventListener('keydown', key, true); window.removeEventListener('blur', close); };
   }, [c, close]);
   if (!items.length) return null;
-  return <div className="context-menu" onContextMenu={(e) => e.preventDefault()}><MenuItems c={c} items={items} close={close} listRef={ref} label={t('contextmenu.label')} style={{ position: 'fixed', left: pos.left, top: pos.top }} /></div>;
+  return <div className="context-menu" onContextMenu={(e) => e.preventDefault()}><MenuItems c={c} items={items} close={close} icons listRef={ref} label={t('contextmenu.label')} style={{ position: 'fixed', left: pos.left, top: pos.top }} /></div>;
 }
 
 /**

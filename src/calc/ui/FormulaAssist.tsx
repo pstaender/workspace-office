@@ -16,7 +16,7 @@ export interface FormulaAssist {
   update(text: string, caret: number): void;
   close(): void;
   /** The list's keys (arrows, Enter or Tab to insert, Escape); true when the key was the list's. */
-  onKeyDown(e: ReactKeyboardEvent<HTMLTextAreaElement>): boolean;
+  onKeyDown(e: ReactKeyboardEvent<HTMLElement>): boolean;
   /** The list or the argument tip, below the editor. */
   popup(anchor: HTMLElement | null): React.ReactNode;
 }

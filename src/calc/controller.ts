@@ -7,6 +7,7 @@ import {
 } from '@shell/appcontroller.ts';
 import { appKey, readSetting } from '@shell/settings.ts';
 import { t } from '@shell/i18n.ts';
+import { INPUT_LINE_HEIGHT, INPUT_LINE_SIZE } from './inputline.ts';
 import { ApplyRunAttribs, AttribsAt, EditTextOf, RemapRuns, RunsOf, type TextRun } from './richtext.ts';
 import type { EditCharAttribs } from '@lo/editeng/source/editeng/editobj.ts';
 import { userLanguage } from '@shell/spell.ts';
@@ -131,7 +132,7 @@ export interface EditState {
 }
 
 /** Options kept in this browser: view options (ScViewCfg), input options (ScInputCfg), app options. */
-const LS_VIEW = 'viewoptions', LS_INPUT = 'inputoptions', LS_APP = 'appoptions';
+const LS_VIEW = 'viewoptions', LS_INPUT = 'inputoptions', LS_APP = 'appoptions', LS_RICH_INPUT = 'richinputline';
 
 export class Controller extends AppController<ScDocShell, Exclude<DialogId, ShellDialogId>, ViewPosition> {
   readonly measurer = new CanvasTextMeasurer();
@@ -140,6 +141,8 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
   inputOptions: ScInputOptions;
   appOptions: ScAppOptions;
   viewOptions: ScViewOptions;
+  /** The formula bar's input line shows the text's formatting (its Aa button), else plain text in a fixed-width font. */
+  richInputLine = true;
   /** The cell input, while a cell is edited. */
   edit: EditState | null = null;
   /** The formula's references in their colours while a formula is edited. */
@@ -187,6 +190,7 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
     this.viewOptions = ScViewOptions.fromJSON(this.readSetting(LS_VIEW));
     this.inputOptions = Object.assign(new ScInputOptions(), this.readSetting(LS_INPUT) ?? {});
     this.appOptions = Object.assign(new ScAppOptions(), this.readSetting(LS_APP) ?? {});
+    this.richInputLine = this.readSetting<boolean>(LS_RICH_INPUT) ?? true;
     // the Text Import dialog's settings (ScLinkConfigItem) and strings
     SetCsvConfigStore({
       load: (rPath) => this.readSetting<Record<string, unknown>>(`config:${rPath}`),
@@ -806,6 +810,54 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
     this.edit = { nCol, nRow, nTab, text: s, selStart: c, selEnd: c, bByTyping, where, refSel: null, completion: null, runs, bRunsChanged: false };
     v.SetEditEngine(nCol, nRow);
     this.updateRangeFinder();
+    this.notify();
+  }
+
+  toggleRichInputLine(): void {
+    this.richInputLine = !this.richInputLine;
+    this.writeSetting(LS_RICH_INPUT, this.richInputLine);
+    this.notify();
+  }
+
+  /** The input line's cell: the one being edited, else the cursor's. */
+  private inputLinePos(): ScAddress {
+    const v = this.view.GetViewData();
+    return this.edit ? new ScAddress(this.edit.nCol, this.edit.nRow, this.edit.nTab) : new ScAddress(v.GetCurX(), v.GetCurY(), v.GetTabNo());
+  }
+
+  /** The input line's text with its formatting: the character attribute runs over the cell's. */
+  inputLineRich(): { text: string; runs: readonly TextRun[]; aCell: EditCharAttribs; rBackground: string | null } {
+    const aPos = this.inputLinePos();
+    const rDoc = this.sh.GetDocument();
+    const text = this.edit ? this.edit.text : this.inputLineText();
+    const pEdit = !this.edit && rDoc.GetCellType(aPos) === CELLTYPE_EDIT ? rDoc.GetEditText(aPos) : null;
+    const p = rDoc.GetPattern(aPos.Col(), aPos.Row(), aPos.Tab());
+    return {
+      text,
+      runs: this.edit ? this.edit.runs : pEdit && pEdit.GetString() === text ? RunsOf(pEdit) : [],
+      aCell: {
+        ATTR_FONT: p.GetItem('ATTR_FONT'), ATTR_FONT_WEIGHT: p.GetItem('ATTR_FONT_WEIGHT'), ATTR_FONT_POSTURE: p.GetItem('ATTR_FONT_POSTURE'),
+        ATTR_FONT_UNDERLINE: p.GetItem('ATTR_FONT_UNDERLINE'), ATTR_FONT_OVERLINE: p.GetItem('ATTR_FONT_OVERLINE'),
+        ATTR_FONT_CROSSEDOUT: p.GetItem('ATTR_FONT_CROSSEDOUT'), ATTR_FONT_COLOR: p.GetItem('ATTR_FONT_COLOR'),
+      },
+      rBackground: p.GetItem('ATTR_BACKGROUND'),
+    };
+  }
+
+  /** The cell's font at the input line's size, as CSS. */
+  inputLineFont(): string {
+    const aPos = this.inputLinePos();
+    const p = this.sh.GetDocument().GetPattern(aPos.Col(), aPos.Row(), aPos.Tab());
+    return cssFont({ family: p.GetItem('ATTR_FONT'), size: INPUT_LINE_SIZE, bold: p.GetItem('ATTR_FONT_WEIGHT'), italic: p.GetItem('ATTR_FONT_POSTURE') })
+      .replace('px ', `px/${INPUT_LINE_HEIGHT}px `);
+  }
+
+  /** The input as it was: the text and its formatting (the input line's undo). */
+  restoreEdit(text: string, runs: TextRun[], selStart: number, selEnd: number): void {
+    const e = this.edit;
+    if (!e) return;
+    this.setEditText(text, selStart, selEnd);
+    if (e.runs !== runs) { e.runs = runs; e.bRunsChanged = true; }
     this.notify();
   }
 

@@ -1,12 +1,34 @@
 // Calc's menus, toolbars, notebookbar and labels (the shell's createAppUi over Calc's
 // upstream-ui.json) and its keymap.
 import ui from '../generated/upstream-ui.json';
-import { createAppUi, isMac, type UpstreamUi } from '@shell/ui/labels.ts';
+import { createAppUi, isMac, type MenuEntry, type UpstreamUi } from '@shell/ui/labels.ts';
 import { KeymapStore } from '../keymaps.ts';
 
 export type { MenuEntry, RibbonTab, ToolEntry } from '@shell/ui/labels.ts';
 
-export const calcUi = createAppUi(ui as UpstreamUi, new KeymapStore((() => { try { return localStorage; } catch { return null; } })()), { module: 'calc' });
+/**
+ * The context menu's Insert... and Delete... as submenus with the choices of the Insert Cells and
+ * Delete Cells dialogs, which the Sheet menu and the shortcuts still open.
+ */
+const CELL_MENUS: Record<string, MenuEntry> = {
+  '.uno:InsertCell': {
+    cmd: '.uno:InsertCell',
+    items: [
+      { cmd: '.uno:InsertCellsDown', label: 'calc.shiftDown' }, { cmd: '.uno:InsertCellsRight', label: 'calc.shiftRight' }, { sep: true },
+      { cmd: '.uno:InsertRowsBefore', label: 'calc.entireRowAbove' }, { cmd: '.uno:InsertRowsAfter', label: 'calc.entireRowBelow' }, { sep: true },
+      { cmd: '.uno:InsertColumnsBefore', label: 'calc.entireColumnLeft' }, { cmd: '.uno:InsertColumnsAfter', label: 'calc.entireColumnRight' },
+    ],
+  },
+  '.uno:DeleteCell': {
+    cmd: '.uno:DeleteCell',
+    items: [
+      { cmd: 'app:DeleteCellsUp', label: 'calc.shiftUp' }, { cmd: 'app:DeleteCellsLeft', label: 'calc.shiftLeft' }, { sep: true },
+      { cmd: '.uno:DeleteRows', label: 'calc.entireRow' }, { cmd: '.uno:DeleteColumns', label: 'calc.entireColumn' },
+    ],
+  },
+};
+
+export const calcUi = createAppUi(ui as UpstreamUi, new KeymapStore((() => { try { return localStorage; } catch { return null; } })()), { module: 'calc', popupEntries: CELL_MENUS });
 
 export const { menubar, popupmenus, toolbars, notebookbar, menuLabel, buttonLabel, tooltip, keymap, commandForKeyEvent, shortcutText } = calcUi;
 

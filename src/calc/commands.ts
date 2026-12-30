@@ -50,6 +50,8 @@ export function charAttr<K extends keyof ScItems>(c: Controller, k: K): ScItems[
   const v = a?.[k as CharKey];
   return v !== undefined ? v as ScItems[K] : attr(c, k);
 }
+/** The commands of the keys that format the selected text while a cell is edited. */
+export const EDIT_SHELL_COMMANDS = new Set(['.uno:Bold', '.uno:Italic', '.uno:Underline', '.uno:UnderlineDouble', '.uno:Strikeout', '.uno:SuperScript', '.uno:SubScript', '.uno:Grow', '.uno:Shrink']);
 /** Sets font attributes: on the edited text's selection while editing one, else on the cells. */
 export function applyChar(c: Controller, aSet: Partial<ScItems>): void {
   const bChar = Object.keys(aSet).every((k) => CHAR_KEYS.has(k));
@@ -300,6 +302,11 @@ export const COMMANDS: CommandTable<Controller> = {
   '.uno:Delete': { exec: (c) => c.setDialog('deletecontents'), enabled: notEditing },
   '.uno:InsertCell': { exec: (c) => c.setDialog('insertcells'), enabled: (c) => notEditing(c) && notMulti(c) },
   '.uno:DeleteCell': { exec: (c) => c.setDialog('deletecells'), enabled: (c) => notEditing(c) && notMulti(c) },
+  // FID_INS_CELLSDOWN, FID_INS_CELLSRIGHT; upstream deletes with DeleteCell's Flags argument (U, L)
+  '.uno:InsertCellsDown': { exec: (c) => { c.view.InsertCells(InsCellCmd.INS_CELLSDOWN); }, enabled: (c) => notEditing(c) && notMulti(c) },
+  '.uno:InsertCellsRight': { exec: (c) => { c.view.InsertCells(InsCellCmd.INS_CELLSRIGHT); }, enabled: (c) => notEditing(c) && notMulti(c) },
+  'app:DeleteCellsUp': { exec: (c) => { c.view.DeleteCells(DelCellCmd.CellsUp); }, enabled: (c) => notEditing(c) && notMulti(c) },
+  'app:DeleteCellsLeft': { exec: (c) => { c.view.DeleteCells(DelCellCmd.CellsLeft); }, enabled: (c) => notEditing(c) && notMulti(c) },
   '.uno:RowHeight': { exec: (c) => c.setDialog('rowheight') },
   '.uno:ColumnWidth': { exec: (c) => c.setDialog('colwidth') },
   '.uno:SetOptimalRowHeight': { exec: (c) => c.setDialog('optimalrowheight') },

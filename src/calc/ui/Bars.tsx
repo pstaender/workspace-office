@@ -1,9 +1,9 @@
 // Calc's bars: the classic toolbars (standardbar and formatobjectbar, with their own controls),
 // the formula bar (ScInputWindow: the Name Box, the function buttons and the input line), and the
 // status bar (the sheet, the selection's functions, the zoom).
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import type { Controller } from '../controller.ts';
-import { applyChar, autoFunc, charAttr, dispatch, BORDER_PRESETS, LINE_WIDTHS } from '../commands.ts';
+import { EDIT_SHELL_COMMANDS, applyChar, autoFunc, charAttr, dispatch, BORDER_PRESETS, LINE_WIDTHS } from '../commands.ts';
 import { DRAW_CONTROLS, drawControl as sharedDrawControl } from '@shell/ui/DrawControls.tsx';
 import { ToolButton, ToolColor, ToolPopup, isEnabled, isImplemented } from '@shell/ui/Bars.tsx';
 import { FontNameBox as ShellFontNameBox, FontSizeBox as ShellFontSizeBox } from '@shell/ui/FontBoxes.tsx';
@@ -17,6 +17,8 @@ import { ScAddress, ScRange, ScRefFlags } from '@lo/sc/inc/address.ts';
 import { ScFollowMode } from '@lo/sc/source/ui/view/viewdata.ts';
 import { IsFormulaText } from '@lo/sc/source/ui/app/inputhdl.ts';
 import { useFormulaAssist } from './FormulaAssist.tsx';
+import { RichInputLine } from './RichInputLine.tsx';
+import { commandForKeyEvent } from '@shell/ui/registry.ts';
 import { GetStatusFunctionValues, STATUS_FUNCS } from '../status.ts';
 
 export { ContextMenu, DocTitle, MenuBar, MenuItems, ToolButton, VisibleEntries, isEnabled, isImplemented } from '@shell/ui/Bars.tsx';
@@ -176,12 +178,16 @@ const SUM_FUNCS: [string, string][] = [['SUM', 'Sum'], ['AVERAGE', 'Average'], [
  */
 export function FormulaBar({ c }: { c: Controller }) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const richRef = useRef<HTMLElement>(null);
+  const rich = c.richInputLine;
   const [expanded, setExpanded] = useState(false);
   const [sumOpen, setSumOpen] = useState(false);
   const assist = useFormulaAssist(c, 'bar');
   const e = c.edit;
   const shown = e ? e.text : c.inputLineText();
-  useEffect(() => { c.focusInputLine = () => inputRef.current?.focus(); }, [c]);
+  useEffect(() => { c.focusInputLine = () => (richRef.current ?? inputRef.current)?.focus(); }, [c]);
+  // The other editor has taken the place of the one with the focus.
+  useEffect(() => { if (c.edit?.where === 'bar') c.focusInputLine(); }, [c, rich]);
   useLayoutEffect(() => {
     const el = inputRef.current;
     if (!el) return;
@@ -192,6 +198,23 @@ export function FormulaBar({ c }: { c: Controller }) {
     setSumOpen(false);
     if (c.edit) c.commitEdit('none');
     autoFunc(c, name);
+  };
+  const onKeyDown = (ev: ReactKeyboardEvent<HTMLElement>) => {
+    if (assist.onKeyDown(ev)) return;
+    if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey) && ev.shiftKey && !ev.altKey) { ev.preventDefault(); c.commitEdit('none', 'matrix'); } // an array formula
+    else if (ev.key === 'Enter' && !ev.altKey && !ev.ctrlKey) { ev.preventDefault(); c.commitEdit(ev.shiftKey ? 'shift-enter' : 'enter'); }
+    else if (ev.key === 'Enter') {
+      ev.preventDefault();
+      const ed = c.edit;
+      if (ed) c.setEditText(ed.text.slice(0, ed.selStart) + '\n' + ed.text.slice(ed.selEnd), ed.selStart + 1);
+    } else if (ev.key === 'Tab') { ev.preventDefault(); c.commitEdit(ev.shiftKey ? 'shift-tab' : 'tab'); }
+    else if (ev.key === 'Escape') { ev.preventDefault(); c.cancelEdit(); }
+    else if (ev.key === 'F4' && c.edit && IsFormulaText(c.edit.text)) { ev.preventDefault(); dispatch(c, '.uno:ToggleRelative'); }
+    else if (ev.ctrlKey || ev.metaKey || ev.altKey) {
+      // the character formatting of the selected text, as in the cell
+      const cmd = commandForKeyEvent(ev.nativeEvent, c)?.cmd;
+      if (cmd && EDIT_SHELL_COMMANDS.has(cmd) && c.editAttribs() && dispatch(c, cmd)) ev.preventDefault();
+    }
   };
   return (
     <div className="formula-bar" role="toolbar" aria-label={t('calc.formulaBar')}>
@@ -220,7 +243,7 @@ export function FormulaBar({ c }: { c: Controller }) {
             onClick={() => { c.startEdit('=', 'bar'); c.focusInputLine(); }}>=</button>
         )}
       </div>
-      <textarea ref={inputRef} className={`input-line${expanded ? ' expanded' : ''}`} data-testid="input-line" aria-label={t('calc.inputLine')} spellCheck={false} rows={1}
+      {rich ? <RichInputLine c={c} lineRef={richRef} expanded={expanded} assist={assist} onKeyDown={onKeyDown} /> : <textarea ref={inputRef} className={`input-line${expanded ? ' expanded' : ''}`} data-testid="input-line" aria-label={t('calc.inputLine')} spellCheck={false} rows={1}
         onFocus={(ev) => { if (!c.edit) { c.startEdit(undefined, 'bar', ev.currentTarget.selectionStart); } else if (c.edit.where !== 'bar') { c.edit.where = 'bar'; c.notify(); } }}
         onInput={(ev) => {
           const el = ev.currentTarget;
@@ -229,20 +252,10 @@ export function FormulaBar({ c }: { c: Controller }) {
         }}
         onBlur={() => assist.close()}
         onSelect={(ev) => { const el = ev.currentTarget; if (c.edit && c.edit.where === 'bar' && el.value === c.edit.text) { c.edit.selStart = el.selectionStart; c.edit.selEnd = el.selectionEnd; c.edit.refSel = null; } }}
-        onKeyDown={(ev) => {
-          if (assist.onKeyDown(ev)) return;
-          if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey) && ev.shiftKey && !ev.altKey) { ev.preventDefault(); c.commitEdit('none', 'matrix'); } // an array formula
-          else if (ev.key === 'Enter' && !ev.altKey && !ev.ctrlKey) { ev.preventDefault(); c.commitEdit(ev.shiftKey ? 'shift-enter' : 'enter'); }
-          else if (ev.key === 'Enter') {
-            ev.preventDefault();
-            const el = ev.currentTarget;
-            const s = el.value.slice(0, el.selectionStart) + '\n' + el.value.slice(el.selectionEnd);
-            c.setEditText(s, el.selectionStart + 1);
-          } else if (ev.key === 'Tab') { ev.preventDefault(); c.commitEdit(ev.shiftKey ? 'shift-tab' : 'tab'); }
-          else if (ev.key === 'Escape') { ev.preventDefault(); c.cancelEdit(); }
-          else if (ev.key === 'F4' && c.edit && IsFormulaText(c.edit.text)) { ev.preventDefault(); dispatch(c, '.uno:ToggleRelative'); }
-        }} />
-      {assist.popup(inputRef.current)}
+        onKeyDown={onKeyDown} />}
+      {assist.popup(rich ? richRef.current : inputRef.current)}
+      <button className={`tool rich-toggle${rich ? ' on' : ''}`} data-testid="rich-input-line" title={t('calc.richInputLine')} aria-label={t('calc.richInputLine')} aria-pressed={rich}
+        onMouseDown={(ev) => ev.preventDefault()} onClick={() => c.toggleRichInputLine()}>Aa</button>
       <button className="tool expand" title={t('calc.expandInputLine')} aria-label={t('calc.expandInputLine')} aria-expanded={expanded} onMouseDown={(ev) => ev.preventDefault()} onClick={() => setExpanded(!expanded)}>{expanded ? '▴' : '▾'}</button>
     </div>
   );

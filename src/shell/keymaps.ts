@@ -55,6 +55,8 @@ const CHAR_KEYS: Record<string, string> = {
   '+': 'ADD', '-': 'SUBTRACT', '*': 'MULTIPLY', '/': 'DIVIDE', '.': 'POINT', ',': 'COMMA', '<': 'LESS', '>': 'GREATER',
   '=': 'EQUAL', '[': 'BRACKETLEFT', ']': 'BRACKETRIGHT', ';': 'SEMICOLON', ':': 'COLON', '#': 'NUMBERSIGN',
   '`': 'QUOTELEFT', "'": 'QUOTERIGHT', '~': 'TILDE',
+  // What Option makes of "-" and "+" on a Mac (a German keyboard's keys, elsewhere on a US one's places).
+  '–': 'SUBTRACT', '±': 'ADD',
 };
 /** The same keys by their place on a US keyboard, for when the character is another (Option on a Mac, Shift). */
 const CODE_KEYS: Record<string, string> = {
@@ -95,6 +97,8 @@ export function eventKeyNames(e: KeyEventLike, mac: boolean): string[] {
   if (byChar) names.push(byChar);
   const byCode = CODE_KEYS[code];
   if (byCode && !names.includes(byCode + mods(e, mac, true))) names.push(byCode + mods(e, mac, true));
+  // Ctrl+Alt is AltGr on Windows, which makes "~" of a German keyboard's "+" key.
+  if (!mac && e.key === '~' && code === 'BracketRight' && e.ctrlKey && e.altKey) names.push('ADD' + mods(e, mac, false));
   return names;
 }
 

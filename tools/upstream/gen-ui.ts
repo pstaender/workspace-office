@@ -167,7 +167,7 @@ function ribbon(file: string): RibbonTab[] {
   return tabs;
 }
 
-/** Writes the module's upstream-ui.json; returns the commands that want icons (toolbars, ribbon). */
+/** Writes the module's upstream-ui.json; returns the commands that want icons (toolbars, ribbon, context menus). */
 function generate(mod: Module): string[] {
   const commands: Record<string, Cmd> = {};
   // Later files win, mirroring how a module label (Writer's, Calc's) overrides a generic one.
@@ -264,7 +264,12 @@ function generate(mod: Module): string[] {
   writeFileSync(out, `${JSON.stringify({ menubar, popupmenus, toolbars, notebookbar, labels, shortcuts })}\n`);
   console.log(`${mod.out}: menubar roots: ${menubar.length}, referenced commands: ${used.size}, with labels: ${Object.keys(labels).length}, shortcuts: ${Object.keys(shortcuts).length}`);
 
-  return [...Object.values(toolbars).flatMap((bar) => bar.flatMap((i) => ('cmd' in i ? [i.cmd] : []))), ...notebookbar.flatMap((t) => t.groups.flat())];
+  return [...Object.values(toolbars).flatMap((bar) => bar.flatMap((i) => ('cmd' in i ? [i.cmd] : []))), ...notebookbar.flatMap((t) => t.groups.flat()), ...popupIcons(Object.values(popupmenus).flat())];
+}
+
+/** The commands of context menus and their submenus, which show icons. */
+function popupIcons(ns: MenuNode[]): string[] {
+  return ns.flatMap((n) => ('cmd' in n ? [n.cmd, ...popupIcons(n.items ?? [])] : []));
 }
 
 const iconCmdsByModule = MODULES.map(generate);
@@ -308,6 +313,8 @@ const addIcons = (iconCmds: string[]) => {
     + '<path d="m3 14h2v5h14v-5h2v6c0 .554-.446 1-1 1h-16c-.554 0-1-.446-1-1z" fill="#3a3a38"/>'
     + '<path d="m11 3h2v10.586l3.293-3.293 1.414 1.414-5.707 5.707-5.707-5.707 1.414-1.414 3.293 3.293z" fill="#1e8bcd"/></svg>';
   for (const iconCmds of iconCmdsByModule.slice(1)) addIcons(iconCmds);
+  // Calc's context menu's Insert and Delete submenus (src/calc/ui/labels.ts), whose commands upstream has in no menu.
+  addIcons(['.uno:InsertCellsDown', '.uno:InsertCellsRight']);
 }
 
 mkdirSync(join(ROOT, 'src/shell/generated'), { recursive: true });

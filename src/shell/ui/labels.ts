@@ -3,7 +3,8 @@
 import { t, uiTranslation } from '../i18n.ts';
 import { KeymapStore, commandForEvent, keyText, menuKeys } from '../keymaps.ts';
 
-export interface MenuEntry { sep?: boolean; cmd?: string; items?: MenuEntry[] }
+/** A menu's entry; `label` is a key of the shell's texts naming it differently from its command. */
+export interface MenuEntry { sep?: boolean; cmd?: string; items?: MenuEntry[]; label?: string }
 export interface ToolEntry { sep?: boolean; cmd?: string; visible?: boolean }
 /** An app's tabbed notebookbar (notebookbar.ui): tabs, the contexts they show for, command groups. */
 export interface RibbonTab { id: string; label: string; contexts: string[]; groups: string[][] }
@@ -75,6 +76,8 @@ export interface UiEdits {
   removed?: Record<string, string[]>;
   menus?: Record<string, MenuEntry>;
   menusAfter?: Record<string, MenuEntry[]>;
+  /** Context menu entries the app replaces, by their command. */
+  popupEntries?: Record<string, MenuEntry>;
   /** Further upstream commands the app names through t(), besides APP_LABELS. */
   labels?: readonly string[];
   /** The app whose own labels a translation has (its `modules` and `ribbon` entry: `writer`). */
@@ -122,6 +125,7 @@ export function createAppUi(ui: UpstreamUi, keymap: KeymapStore, edits: UiEdits 
     items = items.filter((i, k) => !i.sep || (k > 0 && k < items.length - 1 && !items[k - 1]!.sep));
     return { ...m, items };
   }
+  const popup = (items: MenuEntry[]): MenuEntry[] => items.map((i) => (i.cmd && edits.popupEntries?.[i.cmd]) || (i.items ? { ...i, items: popup(i.items) } : i));
   /** A command's labels: the translation's fields (Tools > Options > Languages), else upstream's English. */
   const labelsOf = (cmd: string): CommandLabel | undefined => {
     const tr = uiTranslation();
@@ -164,7 +168,7 @@ export function createAppUi(ui: UpstreamUi, keymap: KeymapStore, edits: UiEdits 
 
   return {
     menubar,
-    popupmenus: ui.popupmenus as Record<string, MenuEntry[]>,
+    popupmenus: Object.fromEntries(Object.entries(ui.popupmenus as Record<string, MenuEntry[]>).map(([name, items]) => [name, popup(items)])),
     toolbars: ui.toolbars as Record<string, ToolEntry[]>,
     // The tab labels are read when shown, in the language loaded by then.
     notebookbar: (ui.notebookbar as RibbonTab[]).map((tab) => ({

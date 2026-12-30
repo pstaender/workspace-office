@@ -94,6 +94,15 @@ Menus, toolbars and shortcuts come from upstream data. Register the command unde
 `.uno:` name in the app's `commands.ts` (`src/writer/commands.ts`); it then enables itself everywhere. Never register a no-op:
 coverage is measured from that table.
 
+Context menus show the icon of every command that has one, in every app; an entry without an icon has
+none (no placeholder). Open them with the shared `ContextMenu` (`src/shell/ui/Bars.tsx`), which does this.
+`upstream:gen` packs the icons of the commands in upstream's context menus; a command an app adds to one
+needs its icon added in `tools/upstream/gen-ui.ts` (`addIcons`).
+
+TODO: the menus not opened with `ContextMenu` have no icons yet: the spelling menus (`SpellMenu` in Calc's
+`GridWin.tsx`, `spell-menu` in Writer's `EditWin.tsx`), the template manager's (`Templates.tsx`) and the header and
+footer button's (`HeaderFooterControls.tsx`).
+
 ## Adding an app (Calc, Impress)
 
 1. Port its LibreOffice module into `src/lo/<module>/` (`sc`, `sd`) as the porting rules say.

@@ -1,0 +1,139 @@
+import { expect, test, type Page } from '@playwright/test';
+
+const model = <T,>(page: Page, f: string) => page.evaluate(`(() => { const c = globalThis.__calc; const d = c.sh.GetDocument(); return (${f}); })()`) as Promise<T>;
+const cell = (page: Page, col: number, row: number) => model<string>(page, `d.GetString(${col}, ${row}, 0)`);
+const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
+
+async function fresh(page: Page) {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.addInitScript(() => { if (localStorage.getItem('calc:ui-mode') === null) localStorage.setItem('calc:ui-mode', 'classic'); });
+  await page.goto('./');
+  await expect(page.locator('#splash')).toBeHidden();
+  await page.getByTestId('cell-input').focus();
+  return errors;
+}
+async function goTo(page: Page, ref: string) {
+  await page.getByTestId('name-box').fill(ref);
+  await page.keyboard.press('Enter');
+}
+async function typeDown(page: Page, entries: string[]) {
+  for (const s of entries) { await page.keyboard.type(s); await page.keyboard.press('Enter'); }
+}
+/** Opens the context menu on A1 and an entry of one of its submenus. */
+async function choose(page: Page, sub: string, entry: string) {
+  const box = (await page.getByTestId('grid-scroller').boundingBox())!;
+  await page.mouse.click(box.x + 40, box.y + 8, { button: 'right' });
+  const menu = page.getByRole('menu', { name: 'Context menu' });
+  const parent = menu.locator(':scope > .has-sub').filter({ has: page.locator(':scope > .menu-label', { hasText: new RegExp(`^${sub}$`) }) });
+  await parent.hover();
+  await parent.getByRole('menuitem', { name: entry, exact: true }).click();
+}
+
+test('the context menu inserts and deletes cells, rows and columns from submenus with icons', async ({ page }) => {
+  const errors = await fresh(page);
+  await typeDown(page, ['a', 'b']);
+  await choose(page, 'Insert', 'Shift cells down');
+  expect([await cell(page, 0, 0), await cell(page, 0, 1), await cell(page, 0, 2)]).toEqual(['', 'a', 'b']);
+  await choose(page, 'Delete', 'Shift cells up');
+  expect(await cell(page, 0, 0)).toBe('a');
+  await choose(page, 'Insert', 'Shift cells right');
+  expect([await cell(page, 1, 0), await cell(page, 0, 1)]).toEqual(['a', 'b']);
+  await choose(page, 'Delete', 'Shift cells left');
+  expect(await cell(page, 0, 0)).toBe('a');
+  await choose(page, 'Insert', 'Entire row above');
+  expect(await cell(page, 0, 1)).toBe('a');
+  await choose(page, 'Delete', 'Entire row');
+  await choose(page, 'Insert', 'Entire row below');
+  expect([await cell(page, 0, 0), await cell(page, 0, 2)]).toEqual(['a', 'b']);
+  await choose(page, 'Insert', 'Entire column to the right');
+  expect(await cell(page, 0, 0)).toBe('a');
+  await choose(page, 'Insert', 'Entire column to the left');
+  expect(await cell(page, 1, 0)).toBe('a');
+  await choose(page, 'Delete', 'Entire column');
+  expect(await cell(page, 0, 0)).toBe('a');
+
+  const box = (await page.getByTestId('grid-scroller').boundingBox())!;
+  await page.mouse.click(box.x + 40, box.y + 8, { button: 'right' });
+  const menu = page.getByRole('menu', { name: 'Context menu' });
+  for (const name of [/^Cut/, /^Paste Special/, /^Insert/, /^Clear Contents/]) {
+    await expect(menu.locator(':scope > .menu-item').filter({ hasText: name }).first().locator(':scope > .menu-icon img')).toBeVisible();
+  }
+  expect(errors).toEqual([]);
+});
+
+test('Ctrl+Alt with minus and plus open Delete Cells and Insert Cells', async ({ page }) => {
+  await fresh(page);
+  await page.keyboard.press(`${mod}+Alt+Minus`);
+  await expect(page.getByRole('dialog', { name: 'Delete Cells' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByTestId('cell-input').focus();
+  await page.keyboard.press(`${mod}+Alt+Equal`);
+  await expect(page.getByRole('dialog', { name: 'Insert Cells' })).toBeVisible();
+});
+
+test("the input line shows and edits the text's formatting", async ({ page }) => {
+  const errors = await fresh(page);
+  const line = page.getByTestId('input-line');
+  await typeDown(page, ['one two']);
+  await goTo(page, 'A1');
+  await model(page, "c.view.ApplyAttributes({ ATTR_FONT_POSTURE: true, ATTR_FONT_COLOR: '#c00000', ATTR_FONT_HEIGHT: 800 })");
+  await expect(line.locator('span')).toHaveCSS('font-style', 'italic');
+  await expect(line.locator('span')).toHaveCSS('color', 'rgb(192, 0, 0)');
+  await expect(line.locator('span')).toHaveCSS('font-size', '13px');
+
+  // Bold on a selection, by the keyboard, and typing after it extends it
+  await line.click();
+  await page.keyboard.press('End');
+  for (let i = 0; i < 3; i++) await page.keyboard.press('Shift+ArrowLeft');
+  await page.keyboard.press(`${mod}+b`);
+  await expect(line.locator('span')).toHaveText(['one ', 'two']);
+  await expect(line.locator('span').nth(1)).toHaveCSS('font-weight', '700');
+  await page.keyboard.press('End');
+  await page.keyboard.type('s!');
+  await expect(line.locator('span')).toHaveText(['one ', 'twos!']);
+  // undo and redo of the input
+  await page.keyboard.press(`${mod}+z`);
+  await expect(line).toHaveText('one two');
+  await page.keyboard.press(`${mod}+Shift+z`);
+  await expect(line).toHaveText('one twos!');
+  // a click places the caret
+  const b = (await line.boundingBox())!;
+  await page.mouse.click(b.x + 7, b.y + 13);
+  await page.keyboard.type('X');
+  await expect(line).toHaveText('Xone twos!');
+  await page.keyboard.press('Alt+Enter');
+  await page.keyboard.type('Y');
+  await page.keyboard.press('Enter');
+  expect(await model<string>(page, 'c.inputLineText(0, 0, 0)')).toBe('X\nYone twos!');
+  await goTo(page, 'A1');
+  await expect(line.locator('span').last()).toHaveCSS('font-weight', '700');
+  // Escape drops an input
+  await line.click();
+  await page.keyboard.type('zzz');
+  await page.keyboard.press('Escape');
+  expect(await model<string>(page, 'c.inputLineText(0, 0, 0)')).toBe('X\nYone twos!');
+  expect(errors).toEqual([]);
+});
+
+test('the Aa button switches to plain text and is remembered', async ({ page }) => {
+  await fresh(page);
+  const line = page.getByTestId('input-line');
+  await typeDown(page, ['text']);
+  await goTo(page, 'A1');
+  await line.click();
+  await page.keyboard.press('End');
+  await page.keyboard.type('1');
+  // the input goes on in the other editor
+  await page.getByTestId('rich-input-line').click();
+  await expect(line).toHaveValue('text1');
+  await expect(line).toHaveCSS('font-family', /monospace/);
+  await page.keyboard.type('2');
+  await page.keyboard.press('Enter');
+  expect(await cell(page, 0, 0)).toBe('text12');
+  await page.reload();
+  await expect(page.locator('#splash')).toBeHidden();
+  await expect(page.getByTestId('rich-input-line')).toHaveAttribute('aria-pressed', 'false');
+  await page.getByTestId('rich-input-line').click();
+  await expect(line).not.toHaveJSProperty('tagName', 'TEXTAREA');
+});
