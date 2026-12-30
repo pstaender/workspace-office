@@ -3,6 +3,9 @@ import { GetLineEnd } from '@lo/svx/source/xoutdev/xtablend.ts';
 import { LINE_END_NAMES } from '../commands.ts';
 import { ShareDialog } from '@shell/ui/Collab.tsx';
 import { HyperlinkDialog } from '@shell/ui/HyperlinkDialog.tsx';
+import { CharFields as ShellCharFields, ParaFields as ShellParaFields, readCharFields as readShellCharFields, readParaFields as readShellParaFields } from '@shell/ui/CharParaFields.tsx';
+import { NumBulletDialog, NUM_TYPES } from '@shell/ui/NumBulletDialog.tsx';
+import { FindReplaceBar } from '@shell/ui/FindReplaceBar.tsx';
 import { ImportBitmap } from '@lo/vcl/source/graphic/Manager.ts';
 import { SmDocShell } from '@lo/starmath/source/document.ts';
 import { CreateAutoContour } from '@lo/svx/source/dialog/_contdlg.ts';
@@ -22,7 +25,7 @@ import { COL_DEFAULT_SHAPE_FILLING, COL_DEFAULT_SHAPE_STROKE, HoriOrientation, R
 import { GetGrfFilterParams, GrfFilterTable, type GrfFilterParam } from '@lo/svx/source/dialog/grfflt.ts';
 import { MAXLEVEL, SwNumRule, type SvxNumLabelFollowedBy, type SwNumFormat } from '@lo/sw/inc/numrule.ts';
 import { NumberingType, makeNumberingString } from '@lo/i18npool/source/defaultnumberingprovider/defaultnumberingprovider.ts';
-import { ALL_LEVELS, BulletPick, FirstLevel, OutlinePick, OutlineSettings, SameForLevels, SetAlignAt, SetBullet, SetIncludeUpperLevels, SetIndentAt, SetLabelFollowedBy, SetListtabPos, SetNumAdjust, SetNumberType, SetPrefixSuffix, SetStart, SingleNumPick, SingleNumSettings, StandardPositions, m_aBulletSymbols } from '@lo/cui/source/tabpages/numpages.ts';
+import { ALL_LEVELS, BulletPick } from '@lo/cui/source/tabpages/numpages.ts';
 import { SwTitlePageDlgInit, SwTitlePageDlgOK, type SwTitlePageSettings } from '@lo/sw/source/ui/misc/titlepage.ts';
 import { SignatureLineDialogApply, SignatureLineDialogInit, type SignatureLineDialog } from '@lo/cui/source/dialogs/SignatureLineDialog.ts';
 import { MakeDocInfoField, SwDocInfoFieldType, SwDocInfoSubType, SwDocStatSubType } from '@lo/sw/source/core/fields/docufld.ts';
@@ -69,35 +72,26 @@ type Get = <K extends keyof SwAttrs>(k: K) => SwAttrs[K];
 /** cui's character tabs (Font, Font Effects), reduced: shared by the Character and style dialogs. */
 function CharFields({ c, get }: { c: Controller; get: Get }) {
   return (
-    <>
-      <Field label="Font"><FontNameField c={c} name="font" label="Font" value={get('RES_CHRATR_FONT')} /></Field>
-      <Field label="Size (pt)"><FontSizeCombo name="size" label="Size (pt)" value={get('RES_CHRATR_FONTSIZE') / 20} /></Field>
-      <Field label="Underline"><select name="underline" defaultValue={get('RES_CHRATR_UNDERLINE')}><option value="none">None</option><option value="single">Single</option><option value="double">Double</option><option value="dotted">Dotted</option><option value="dash">Dash</option></select></Field>
-      <Field label="Overline"><select name="overline" defaultValue={get('RES_CHRATR_OVERLINE')}><option value="none">None</option><option value="single">Single</option><option value="double">Double</option><option value="dotted">Dotted</option><option value="dash">Dash</option></select></Field>
-      <Field label="Case"><select name="casemap" defaultValue={get('RES_CHRATR_CASEMAP')}><option value="none">As typed</option><option value="uppercase">UPPERCASE</option><option value="lowercase">lowercase</option><option value="capitalize">Capitalize Every Word</option><option value="smallcaps">Small capitals</option></select></Field>
-      <Field label="Color"><input name="color" type="color" defaultValue={get('RES_CHRATR_COLOR') ?? '#000000'} /></Field>
-      <label className="check"><input name="auto" type="checkbox" defaultChecked={get('RES_CHRATR_COLOR') === null} /> Automatic color</label>
-      <label className="check"><input name="bold" type="checkbox" defaultChecked={get('RES_CHRATR_WEIGHT')} /> Bold</label>
-      <label className="check"><input name="italic" type="checkbox" defaultChecked={get('RES_CHRATR_POSTURE')} /> Italic</label>
-      <label className="check"><input name="strike" type="checkbox" defaultChecked={get('RES_CHRATR_CROSSEDOUT')} /> Strikethrough</label>
-      <label className="check"><input name="outline" type="checkbox" defaultChecked={get('RES_CHRATR_CONTOUR')} /> Outline</label>
-      <label className="check"><input name="shadow" type="checkbox" defaultChecked={get('RES_CHRATR_SHADOWED')} /> Shadow</label>
+    <ShellCharFields c={c} value={{
+      font: get('RES_CHRATR_FONT'), size: get('RES_CHRATR_FONTSIZE') / 20, underline: get('RES_CHRATR_UNDERLINE'), overline: get('RES_CHRATR_OVERLINE'),
+      casemap: get('RES_CHRATR_CASEMAP'), color: get('RES_CHRATR_COLOR'), bold: get('RES_CHRATR_WEIGHT'), italic: get('RES_CHRATR_POSTURE'),
+      strike: get('RES_CHRATR_CROSSEDOUT'), outline: get('RES_CHRATR_CONTOUR'), shadow: get('RES_CHRATR_SHADOWED'),
+    }}>
       <label className="check"><input name="hidden" type="checkbox" defaultChecked={get('RES_CHRATR_HIDDEN')} /> {t('char.hidden')}</label>
-    </>
+    </ShellCharFields>
   );
 }
 
-// The size box takes a decimal comma too; a size out of FontSizeBox's range is not applied.
-const readSize = (f: FormData) => { const v = parseFloat(String(f.get('size')).replace(',', '.')); return v >= 1 && v <= 999.9 ? { RES_CHRATR_FONTSIZE: Math.round(v * 20) } : {}; };
-const readCharFields = (f: FormData): SwCharAttrSet => ({
-  RES_CHRATR_FONT: String(f.get('font')).trim(), ...readSize(f),
-  RES_CHRATR_WEIGHT: !!f.get('bold'), RES_CHRATR_POSTURE: !!f.get('italic'),
-  RES_CHRATR_UNDERLINE: String(f.get('underline')) as FontLineStyle, RES_CHRATR_CROSSEDOUT: !!f.get('strike'),
-  RES_CHRATR_COLOR: f.get('auto') ? null : String(f.get('color')),
-  RES_CHRATR_CASEMAP: String(f.get('casemap')) as SvxCaseMap,
-  RES_CHRATR_OVERLINE: String(f.get('overline')) as FontLineStyle,
-  RES_CHRATR_CONTOUR: !!f.get('outline'), RES_CHRATR_SHADOWED: !!f.get('shadow'), RES_CHRATR_HIDDEN: !!f.get('hidden'),
-});
+const readCharFields = (f: FormData): SwCharAttrSet => {
+  const r = readShellCharFields(f);
+  return {
+    RES_CHRATR_FONT: r.font, ...(r.size !== undefined ? { RES_CHRATR_FONTSIZE: Math.round(r.size * 20) } : {}),
+    RES_CHRATR_WEIGHT: r.bold, RES_CHRATR_POSTURE: r.italic,
+    RES_CHRATR_UNDERLINE: r.underline as FontLineStyle, RES_CHRATR_CROSSEDOUT: r.strike,
+    RES_CHRATR_COLOR: r.color, RES_CHRATR_CASEMAP: r.casemap, RES_CHRATR_OVERLINE: r.overline as FontLineStyle,
+    RES_CHRATR_CONTOUR: r.outline, RES_CHRATR_SHADOWED: r.shadow, RES_CHRATR_HIDDEN: !!f.get('hidden'),
+  };
+};
 
 /**
  * Format > Paragraph > Drop Caps (SwDropCapsPage, dropcapspage.ui), without its preview and the
@@ -144,20 +138,15 @@ function readDropCapsFields(c: Controller, f: FormData): SwAttrSet {
 function ParaFields({ get }: { get: Get }) {
   const lr = get('RES_LR_SPACE'), ul = get('RES_UL_SPACE'), ls = get('RES_PARATR_LINESPACING');
   return (
-    <>
-      <Field label="Alignment"><select name="adjust" defaultValue={get('RES_PARATR_ADJUST')}><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option><option value="block">Justified</option></select></Field>
-      <Field label="Before text (cm)"><input name="left" type="number" step="any" defaultValue={toCm(lr.left)} /></Field>
-      <Field label="After text (cm)"><input name="right" type="number" step="any" defaultValue={toCm(lr.right)} /></Field>
-      <Field label="First line (cm)"><input name="first" type="number" step="any" defaultValue={toCm(lr.firstLine)} /></Field>
-      <Field label="Above paragraph (cm)"><input name="upper" type="number" step="any" min="0" defaultValue={toCm(ul.upper)} /></Field>
-      <Field label="Below paragraph (cm)"><input name="lower" type="number" step="any" min="0" defaultValue={toCm(ul.lower)} /></Field>
-      <Field label="Line spacing"><select name="rule" defaultValue={ls.rule}><option value="proportional">Proportional (%)</option><option value="min">At least (cm)</option><option value="fix">Fixed (cm)</option></select></Field>
-      <Field label="Line spacing value"><input name="lsvalue" type="number" step="any" min="0" defaultValue={ls.rule === 'proportional' ? ls.value : toCm(ls.value)} /></Field>
+    <ShellParaFields value={{
+      adjust: get('RES_PARATR_ADJUST'), left: toCm(lr.left), right: toCm(lr.right), first: toCm(lr.firstLine), upper: toCm(ul.upper), lower: toCm(ul.lower),
+      rule: ls.rule, lsvalue: ls.rule === 'proportional' ? ls.value : toCm(ls.value),
+    }}>
       <Field label="Orphan lines"><input name="orphans" type="number" min="0" max="9" defaultValue={get('RES_PARATR_ORPHANS')} /></Field>
       <Field label="Widow lines"><input name="widows" type="number" min="0" max="9" defaultValue={get('RES_PARATR_WIDOWS')} /></Field>
       <Field label="Page break"><select name="break" defaultValue={get('RES_BREAK')}><option value="none">None</option><option value="page-before">Before</option><option value="page-after">After</option></select></Field>
       <label className="check"><input name="keep" type="checkbox" defaultChecked={get('RES_KEEP')} /> Keep with next paragraph</label>
-    </>
+    </ShellParaFields>
   );
 }
 
@@ -197,13 +186,13 @@ function readHyphenationFields(f: FormData, get: Get): SwAttrSet {
 
 function readParaFields(f: FormData): SwAttrSet {
   const g = (k: string) => String(f.get(k));
-  const rule = g('rule') as SvxLineSpacing['rule'];
-  const value = rule === 'proportional' ? parseFloat(g('lsvalue')) : Math.round(parseFloat(g('lsvalue')) * CM);
+  const r = readShellParaFields(f);
+  const tw = (n: number) => Math.round(n * CM);
   return {
-    RES_PARATR_ADJUST: g('adjust') as SvxAdjust,
-    RES_LR_SPACE: { left: fromCm(g('left')), right: fromCm(g('right')), firstLine: fromCm(g('first')) },
-    RES_UL_SPACE: { upper: fromCm(g('upper')), lower: fromCm(g('lower')) },
-    RES_PARATR_LINESPACING: { rule, value } as SvxLineSpacing,
+    RES_PARATR_ADJUST: r.adjust as SvxAdjust,
+    RES_LR_SPACE: { left: tw(r.left), right: tw(r.right), firstLine: tw(r.first) },
+    RES_UL_SPACE: { upper: tw(r.upper), lower: tw(r.lower) },
+    RES_PARATR_LINESPACING: { rule: r.rule, value: r.rule === 'proportional' ? r.lsvalue : tw(r.lsvalue) } as SvxLineSpacing,
     RES_KEEP: !!f.get('keep'),
     RES_PARATR_WIDOWS: parseInt(g('widows'), 10), RES_PARATR_ORPHANS: parseInt(g('orphans'), 10),
     RES_BREAK: g('break') as SvxBreak,
@@ -502,32 +491,19 @@ function InsertBreak({ c }: { c: Controller }) {
 }
 
 function Find({ c }: { c: Controller }) {
-  const [q, setQ] = useState(c.sh.GetSelText().includes('\n') ? '' : c.sh.GetSelText());
-  const [r, setR] = useState('');
-  const [matchCase, setMatchCase] = useState(false);
-  const [status, setStatus] = useState('');
-  const find = (backward: boolean) => {
+  const selected = (q: string, matchCase: boolean) => (matchCase ? c.sh.GetSelText() === q : c.sh.GetSelText().toLowerCase() === q.toLowerCase());
+  const find = (q: string, matchCase: boolean, backward: boolean) => {
     const ok = c.sh.Find(q, { matchCase, backward });
-    setStatus(ok ? '' : 'Not found');
     c.onEdit();
     c.notify();
+    return ok;
   };
-  const selected = () => (matchCase ? c.sh.GetSelText() === q : c.sh.GetSelText().toLowerCase() === q.toLowerCase());
   return (
-    <div className="findbar" role="dialog" aria-label="Find and Replace">
-      <input aria-label="Find" placeholder="Find" autoFocus value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => {
-        if (e.key === 'Enter') find(e.shiftKey);
-        if (e.key === 'Escape') { c.setDialog(null); c.focusEditor(); }
-      }} />
-      <input aria-label="Replace with" placeholder="Replace with" value={r} onChange={(e) => setR(e.target.value)} />
-      <label className="check"><input type="checkbox" checked={matchCase} onChange={(e) => setMatchCase(e.target.checked)} /> Match case</label>
-      <button onClick={() => find(true)}>Previous</button>
-      <button onClick={() => find(false)}>Next</button>
-      <button onClick={() => { if (q && selected()) c.sh.Insert(r); find(false); }}>Replace</button>
-      <button onClick={() => setStatus(`${c.sh.ReplaceAll(q, r, matchCase)} replaced`)}>Replace All</button>
-      <span className="muted" role="status">{status}</span>
-      <button aria-label="Close" onClick={() => { c.setDialog(null); c.focusEditor(); }}>×</button>
-    </div>
+    <FindReplaceBar initial={c.sh.GetSelText().includes('\n') ? '' : c.sh.GetSelText()}
+      onFind={(q, o, backward) => find(q, o.matchCase, backward)}
+      onReplace={(q, r, o) => { if (q && selected(q, o.matchCase)) c.sh.Insert(r); return find(q, o.matchCase, false); }}
+      onReplaceAll={(q, r, o) => c.sh.ReplaceAll(q, r, o.matchCase)}
+      onClose={() => { c.setDialog(null); c.focusEditor(); }} />
   );
 }
 
@@ -1112,27 +1088,9 @@ function ObjectTitleDesc({ c }: { c: Controller }) {
   );
 }
 
-/** The numbering types of the Customize page (RID_SVXSTRARY_NUMBERINGTYPE, those the provider has). */
-const NUM_TYPES: [number, string][] = [
-  [NumberingType.NUMBER_NONE, 'num.type.none'], [NumberingType.CHAR_SPECIAL, 'num.type.bullet'], [NumberingType.ARABIC, '1, 2, 3, ...'],
-  [NumberingType.CHARS_UPPER_LETTER, 'A, B, C, ...'], [NumberingType.CHARS_LOWER_LETTER, 'a, b, c, ...'], [NumberingType.ROMAN_UPPER, 'I, II, III, ...'],
-  [NumberingType.ROMAN_LOWER, 'i, ii, iii, ...'], [NumberingType.CHARS_UPPER_LETTER_N, 'A, .., AA, .., AAA, ...'], [NumberingType.CHARS_LOWER_LETTER_N, 'a, .., aa, .., aaa, ...'],
-];
-
-/** A list label as the layout makes it: the bullet, or the number string of the counters. */
-const labelOf = (r: SwNumRule, counters: number[]): string => {
-  const f = r.Get(counters.length - 1);
-  return f.IsItemize() ? f.GetBulletChar() : r.MakeNumString(counters);
-};
-const sameFormat = (a: SwNumRule, b: SwNumRule, lvl: number): boolean => {
-  const x = a.Get(lvl), y = b.Get(lvl);
-  return x.GetNumberingType() === y.GetNumberingType() && x.GetListFormat() === y.GetListFormat() && (!x.IsItemize() || (x.GetBulletChar() === y.GetBulletChar() && x.GetBulletFont() === y.GetBulletFont()));
-};
-
 /**
  * Format > Bullets and Numbering (SwTextShell::ExecEnterNum's FN_NUMBER_BULLETS and
- * SwSvxNumBulletTabDialog): the pick pages, Position and Customize, on a copy of the selection's
- * list rule or a new one. The Image page and the preview are not ported.
+ * SwSvxNumBulletTabDialog): the shared dialog on a copy of the selection's list rule or a new one.
  */
 function NumBullet({ c }: { c: Controller }) {
   const init = useMemo(() => {
@@ -1147,109 +1105,15 @@ function NumBullet({ c }: { c: Controller }) {
     // ActivatePage: no level is set yet, so the first example is chosen (bPreset).
     return { existing: undefined, rule: BulletPick(aRule, ALL_LEVELS, 0), mask: ALL_LEVELS };
   }, [c]);
-  const [rule, setRule] = useState(init.rule);
-  const [mask, setMask] = useState(init.mask);
-  const [modified, setModified] = useState(false);
-  const [page, setPage] = useState('bullets');
-  const change = (r: SwNumRule) => { setRule(r); setModified(true); };
-  const lvl = FirstLevel(mask);
-  const fmt = rule.Get(lvl);
-  const same = <T,>(get: (f: SwNumFormat) => T) => SameForLevels(rule, mask, get);
-
-  const submit = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (modified || !init.existing) {
-      const aSetRule = rule.Clone(init.existing ? init.existing.GetName() : c.sh.m_pDoc.GetUniqueNumRuleName());
-      aSetRule.SetAutoRule(true);
-      // No start of new list, if an existing list style is edited. Otherwise start a new list.
-      c.sh.SetCurNumRule(aSetRule, !init.existing);
-    }
-    c.setDialog(null);
-    c.notify();
-  };
-  const remove = () => { c.sh.DelNumRules(); c.setDialog(null); c.notify(); };
-
-  const examples = (n: number, pick: (r: SwNumRule, i: number) => SwNumRule, sample: (r: SwNumRule) => string[], label: string, indent = false) => (
-    <div className="num-examples" role="group" aria-label={label}>
-      {Array.from({ length: n }, (_, i) => {
-        const r = pick(rule, i);
-        const selected = Array.from({ length: MAXLEVEL }, (_, l) => l).filter((l) => mask & (1 << l)).every((l) => sameFormat(r, rule, l));
-        return (
-          <button key={i} type="button" aria-pressed={selected} onClick={() => change(r)} onDoubleClick={(e) => { change(r); e.currentTarget.form?.requestSubmit(); }}>
-            {sample(r).map((l, k) => <span key={k} style={indent ? { paddingLeft: `${k * 0.8}em` } : undefined}>{l || ' '}<i /></span>)}
-          </button>
-        );
-      })}
-    </div>
-  );
-  const pages = ['bullets', 'singlenum', 'outlinenum', 'position', 'customize'];
-  const labels = { bullets: t('num.unordered'), singlenum: t('num.ordered'), outlinenum: t('num.outline'), position: t('num.position'), customize: t('num.customize') };
-  const levelSelect = (
-    <Field label={t('num.level')}>
-      <select value={mask} onChange={(e) => setMask(Number(e.target.value))}>
-        {Array.from({ length: MAXLEVEL }, (_, l) => <option key={l} value={1 << l}>{l + 1}</option>)}
-        <option value={ALL_LEVELS}>1 - {MAXLEVEL}</option>
-      </select>
-    </Field>
-  );
-  const cm = (v: number) => String(toCm(v));
   return (
-    <Modal c={c} title={t('num.title')} wide>
-      <form method="dialog" onSubmit={submit} className="numbullet">
-        <Tabs ids={pages} labels={labels} current={page} onChange={setPage} label={t('num.title')} />
-        <Panel id="bullets" current={page}>
-          {examples(m_aBulletSymbols.length, (r, i) => BulletPick(r, mask, i), (r) => [labelOf(r, [1]), labelOf(r, [2]), labelOf(r, [3])], t('num.unordered'))}
-        </Panel>
-        <Panel id="singlenum" current={page}>
-          {examples(SingleNumSettings().length, (r, i) => SingleNumPick(r, mask, i), (r) => [1, 2, 3].map((n) => labelOf(r, [...Array(lvl).fill(1), n])), t('num.ordered'))}
-        </Panel>
-        <Panel id="outlinenum" current={page}>
-          {examples(OutlineSettings().length, (r, i) => OutlinePick(r, i), (r) => [labelOf(r, [1]), labelOf(r, [1, 1]), labelOf(r, [1, 1, 1])], t('num.outline'), true)}
-        </Panel>
-        <Panel id="position" current={page}>
-          {levelSelect}
-          <Field label={t('num.followedBy')}>
-            <select value={same((f) => f.GetLabelFollowedBy()) ? fmt.GetLabelFollowedBy() : ''} onChange={(e) => change(SetLabelFollowedBy(rule, mask, e.target.value as SvxNumLabelFollowedBy))}>
-              {!same((f) => f.GetLabelFollowedBy()) && <option value="" />}
-              <option value="listtab">{t('num.tab')}</option><option value="space">{t('num.space')}</option><option value="nothing">{t('num.nothing')}</option><option value="newline">{t('num.newline')}</option>
-            </select>
-          </Field>
-          <Field label={t('num.tabAt')}><input key={`tab${mask}${fmt.GetListtabPos()}`} type="number" step="0.01" disabled={!same((f) => f.GetLabelFollowedBy()) || fmt.GetLabelFollowedBy() !== 'listtab'} defaultValue={same((f) => f.GetListtabPos()) ? cm(fmt.GetListtabPos()) : ''} onChange={(e) => e.target.value !== '' && change(SetListtabPos(rule, mask, fromCm(e.target.value)))} /></Field>
-          <Field label={t('num.alignment')}>
-            <select value={same((f) => f.GetNumAdjust()) ? fmt.GetNumAdjust() : ''} onChange={(e) => change(SetNumAdjust(rule, mask, e.target.value as SvxAdjust))}>
-              {!same((f) => f.GetNumAdjust()) && <option value="" />}
-              <option value="left">{t('num.left')}</option><option value="center">{t('num.centered')}</option><option value="right">{t('num.right')}</option>
-            </select>
-          </Field>
-          <Field label={t('num.alignedAt')}><input key={`al${mask}${fmt.GetIndentAt() + fmt.GetFirstLineIndent()}`} type="number" step="0.01" defaultValue={same((f) => f.GetIndentAt() + f.GetFirstLineIndent()) ? cm(fmt.GetIndentAt() + fmt.GetFirstLineIndent()) : ''} onChange={(e) => e.target.value !== '' && change(SetAlignAt(rule, mask, fromCm(e.target.value)))} /></Field>
-          <Field label={t('num.indentAt')}><input key={`in${mask}${fmt.GetIndentAt()}`} type="number" step="0.01" defaultValue={same((f) => f.GetIndentAt()) ? cm(fmt.GetIndentAt()) : ''} onChange={(e) => e.target.value !== '' && change(SetIndentAt(rule, mask, fromCm(e.target.value)))} /></Field>
-          <p><button type="button" onClick={() => change(StandardPositions(rule, mask))}>{t('num.default')}</button></p>
-        </Panel>
-        <Panel id="customize" current={page}>
-          {levelSelect}
-          <Field label={t('num.number')}>
-            <select value={same((f) => f.GetNumberingType()) ? fmt.GetNumberingType() : ''} onChange={(e) => change(SetNumberType(rule, mask, Number(e.target.value) as NumberingType, fmt.GetPrefix(), fmt.GetSuffix()))}>
-              {!same((f) => f.GetNumberingType()) && <option value="" />}
-              {NUM_TYPES.map(([v, l]) => <option key={v} value={v}>{l.startsWith('num.') ? t(l as 'num.type.none') : l}</option>)}
-            </select>
-          </Field>
-          {fmt.IsItemize() ? (
-            <Field label={t('num.character')}><input key={`ch${mask}${fmt.GetBulletChar()}`} maxLength={2} defaultValue={same((f) => f.GetBulletChar()) ? fmt.GetBulletChar() : ''} onChange={(e) => { const ch = [...e.target.value][0]; if (ch) change(SetBullet(rule, mask, ch, null)); }} /></Field>
-          ) : (<>
-            <Field label={t('num.start')}><input key={`st${mask}`} type="number" min={fmt.GetNumberingType() < NumberingType.ARABIC ? 1 : 0} defaultValue={same((f) => f.GetStart()) ? fmt.GetStart() : ''} onChange={(e) => e.target.value !== '' && change(SetStart(rule, mask, Number(e.target.value)))} /></Field>
-            <Field label={t('num.before')}><input key={`pre${mask}`} defaultValue={same((f) => f.GetPrefix()) ? fmt.GetPrefix() : ''} onChange={(e) => change(SetPrefixSuffix(rule, mask, e.target.value, rule.Get(lvl).GetSuffix()))} /></Field>
-            <Field label={t('num.after')}><input key={`suf${mask}`} defaultValue={same((f) => f.GetSuffix()) ? fmt.GetSuffix() : ''} onChange={(e) => change(SetPrefixSuffix(rule, mask, rule.Get(lvl).GetPrefix(), e.target.value))} /></Field>
-            <Field label={t('num.sublevels')}><input key={`sub${mask}`} type="number" min="1" max={lvl + 1} disabled={lvl === 0} defaultValue={fmt.GetIncludeUpperLevels()} onChange={(e) => e.target.value !== '' && change(SetIncludeUpperLevels(rule, mask, Number(e.target.value)))} /></Field>
-          </>)}
-        </Panel>
-        <footer>
-          <button type="button" onClick={remove} disabled={!init.existing}>{t('num.remove')}</button>
-          <button type="button" onClick={() => { setRule(init.rule); setModified(false); }}>{t('num.reset')}</button>
-          <button type="button" onClick={() => c.setDialog(null)}>{t('common.cancel')}</button>
-          <button type="submit" className="primary">{t('common.ok')}</button>
-        </footer>
-      </form>
-    </Modal>
+    <NumBulletDialog c={c} init={init.rule} initMask={init.mask} bExisting={!!init.existing}
+      onApply={(rule) => {
+        const aSetRule = rule.Clone(init.existing ? init.existing.GetName() : c.sh.m_pDoc.GetUniqueNumRuleName());
+        aSetRule.SetAutoRule(true);
+        // No start of new list, if an existing list style is edited. Otherwise start a new list.
+        c.sh.SetCurNumRule(aSetRule, !init.existing);
+      }}
+      onRemove={() => c.sh.DelNumRules()} />
   );
 }
 
