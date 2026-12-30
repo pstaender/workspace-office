@@ -26,8 +26,8 @@ export function App({ c }: { c: Controller }) {
       <div className="workspace">
         {c.slidePane && !c.fullScreen && <SlidePane c={c} version={version} />}
         <SlideView c={c} version={version} />
-        {c.animationPane && !c.fullScreen && <AnimationPane c={c} version={version} />}
-        {c.transitionPane && !c.fullScreen && <TransitionPane c={c} version={version} />}
+        {c.animationPane && !c.isMasterView() && !c.fullScreen && <AnimationPane c={c} version={version} />}
+        {c.transitionPane && !c.isMasterView() && !c.fullScreen && <TransitionPane c={c} version={version} />}
       </div>
       {!c.fullScreen && <StatusBar c={c} />}
       <OpeningIndicator c={c} />

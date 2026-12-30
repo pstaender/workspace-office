@@ -15,6 +15,8 @@ import type { ReactNode } from 'react';
 import { DRAW_CONTROLS, drawControl } from '@shell/ui/DrawControls.tsx';
 import { t } from '@shell/i18n.ts';
 import { autoLayoutName } from './layouts.ts';
+import { SdResId } from '@lo/sd/source/ui/app/sdmod.ts';
+import { STR_MASTERSLIDE_LABEL, STR_SLIDE_MASTER_MODE } from '@lo/sd/inc/strings.ts';
 
 export { MenuBar } from '@shell/ui/Bars.tsx';
 
@@ -69,7 +71,8 @@ export function ToolBar({ c }: { c: Controller }) {
     <div className="toolbar" role="toolbar" aria-label={t('presentation.toolbar')}>
       {render(items('standardbar'))}
       <span className="tool-sep" />
-      {render(items('commontaskbar'))}
+      {/* the master view's toolbar in place of the slides' (DrawViewShell::ChangeEditMode) */}
+      {c.isMasterView() ? <span role="group" aria-label={SdResId(STR_SLIDE_MASTER_MODE)} data-testid="master-view-bar" className="master-view-bar">{render(toolbars['masterviewtoolbar']!)}</span> : render(items('commontaskbar'))}
       <div className="tool-break" role="group" aria-label={tooltip('.uno:InsertDraw')}>
         {render(drawing.filter((tb) => tb.sep || !DRAW_CONTROLS.has(tb.cmd!)))}
         {marked.length > 0 && !bText && <><span className="tool-sep" />{render(items('drawingobjectbar'))}</>}
@@ -83,8 +86,8 @@ export function StatusBar({ c }: { c: Controller }) {
   const layout = c.currentLayout();
   return (
     <div className="statusbar" role="status">
-      <span data-testid="slide-status">{t('presentation.slideOf', { n: c.curPage + 1, count: c.slideCount() })}</span>
-      {layout !== null && <span>{autoLayoutName(layout)}</span>}
+      <span data-testid="slide-status">{c.isMasterView() ? `${SdResId(STR_MASTERSLIDE_LABEL)} ${c.slide().GetName()}` : t('presentation.slideOf', { n: c.curPage + 1, count: c.slideCount() })}</span>
+      {layout !== null && !c.isMasterView() && <span>{autoLayoutName(layout)}</span>}
       {c.slide().IsExcluded() && <span>{t('presentation.hidden')}</span>}
       <span className="spacer" />
       <button aria-label={t('presentation.zoomOut')} onMouseDown={(e) => e.preventDefault()} onClick={() => dispatch(c, '.uno:ZoomMinus')}>−</button>

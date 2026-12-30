@@ -108,6 +108,10 @@
       "editeng/source/editeng/editview.cxx": "7e0cfa2819c3287cb2e9d5708ed42fb49b3ca23e",
       "svtools/source/control/ctrltool.cxx": "f8a4e7249229b9671a3c8c37c298e1c42f5975cc"
     },
+    "src/lo/editeng/source/items/flditem.ts": {
+      "editeng/source/items/flditem.cxx": "f9189173e427d61f5162e2a1b9e24dc551247bff",
+      "include/editeng/flditem.hxx": "85cdc2a5da378f070fdff8ce15c21298ae9b8eb5"
+    },
     "src/lo/editeng/source/misc/acorrcfg.ts": {
       "editeng/source/misc/acorrcfg.cxx": "049affe6fa6979b8e8ce9c3c8c990bbecc9ebd32",
       "include/editeng/acorrcfg.hxx": "900cc2601c54c4bd6eb68d6fd3cc90c40cb288db"
@@ -1285,6 +1289,12 @@
       "sd/source/core/drawdoc3.cxx": "7177d64045572b276dafa9c1845e45772b44c2fe",
       "svx/source/svdraw/svdmodel.cxx": "3d62edd23b44387ee108c0cb999b5af9d123f224"
     },
+    "src/lo/sd/source/core/drawdoc3.ts": {
+      "sd/source/core/drawdoc3.cxx": "7177d64045572b276dafa9c1845e45772b44c2fe"
+    },
+    "src/lo/sd/source/core/drawdoc4.ts": {
+      "sd/source/core/drawdoc4.cxx": "ac683dcc951a5625cd57c794983ae4045dcbd3cf"
+    },
     "src/lo/sd/source/core/EffectMigration.ts": {
       "sd/source/core/EffectMigration.cxx": "0520455f8bf66b0e2d6ac5f058dceb50f88fcb36"
     },
@@ -1326,14 +1336,32 @@
       "sd/inc/sdresid.hxx": "2ed8cd42cf201e5ba79c06eba9aabc9b01c6f299",
       "sd/source/ui/app/sdmod.cxx": "8b2ff650f6b3b517679e6e5a3ac377a13a584a51"
     },
+    "src/lo/sd/source/ui/app/sdmod2.ts": {
+      "sd/source/ui/app/sdmod2.cxx": "3677d26bbac351558b6aa9b1a55979909d63c543"
+    },
+    "src/lo/sd/source/ui/dlg/headerfooterdlg.ts": {
+      "sd/source/ui/dlg/headerfooterdlg.cxx": "4ee751f37c247bed086ddd899028010a2bb85eb7"
+    },
+    "src/lo/sd/source/ui/dlg/masterlayoutdlg.ts": {
+      "sd/source/ui/dlg/masterlayoutdlg.cxx": "c03e84eb6601d673f978ed309d22bc2c8917c711"
+    },
     "src/lo/sd/source/ui/docshell/docshell.ts": {
       "sd/source/ui/docshell/docshel4.cxx": "c8661de0dca5f46bb0d0599acf91ccc6a453ee1f",
       "sd/source/ui/docshell/docshell.cxx": "958dd7dd984f7d4c9d37f94809f6b47e3792b255",
       "sd/source/ui/inc/DrawDocShell.hxx": "2c3bb5eb3f797d20e4993b3322ae0c1b7e87f2b8",
       "sfx2/source/doc/objxtor.cxx": "cbc612284a44b2919f50e401cf01342bc1b74e77"
     },
+    "src/lo/sd/source/ui/sidebar/DocumentHelper.ts": {
+      "sd/source/ui/sidebar/DocumentHelper.cxx": "334c1372c40778db9d26f92eab52ebe6446f3216"
+    },
     "src/lo/sd/source/ui/slidesorter/controller/SlsSlotManager.ts": {
       "sd/source/ui/slidesorter/controller/SlsSlotManager.cxx": "5d6f8b1dd796915816bd58f1b4d3844ac0c4e8bb"
+    },
+    "src/lo/sd/source/ui/unoidl/unomodel.ts": {
+      "sd/source/ui/unoidl/unomodel.cxx": "40fa46d51eac77f3895007b1406fbca2acaacbcc"
+    },
+    "src/lo/sd/source/ui/view/drawview.ts": {
+      "sd/source/ui/view/drawview.cxx": "f76a1f39cdd21ba0a015a765ff3fb3dd3fc8266f"
     },
     "src/lo/sd/source/ui/view/drviews4.ts": {
       "sd/source/ui/unoidl/unomodel.cxx": "40fa46d51eac77f3895007b1406fbca2acaacbcc",

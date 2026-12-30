@@ -13,10 +13,13 @@
 // CalcAutoLayoutRectangles (layoutlist.xml), findAutoLayoutShapesImpl, InsertAutoLayoutShape and
 // convertPresentationObjectImpl, SetObjText, RestoreDefaultText, GetPresObjText, the page names
 // and the selection and exclusion (hidden slide) flags of sdpage2.cxx, and the slide's transition
-// and change settings (sdpage2.cxx; the transition type and sub type by their ODF names).
+// and change settings (sdpage2.cxx; the transition type and sub type by their ODF names), the header
+// and footer settings, checkVisibility (as the filter of a master page's objects shown on a slide)
+// and SetPresentationLayout (its style replacement lists are not needed: the text's styles follow
+// from the page's layout name).
 // Left out: undo inside these functions (SdDrawDocument's undo keeps snapshots of the pages
 // instead), custom prompt texts, the handout's page objects (CalculateHandoutAreas), the master
-// page background's style sheet (the background is the pages' SdrPageProperties), vertical text, header and footer settings, transition sounds,
+// page background's style sheet (the background is the pages' SdrPageProperties), vertical text, transition sounds,
 // annotations, links and the UNO page. Text objects keep a reduced OutlinerParaObject; the item sets
 // CreatePresObj puts are the reduced SdrTextItems.
 import { AnimationNode } from '../../../animations/source/animcore/animcore.ts';
@@ -24,6 +27,8 @@ import { CreateTimingRoot, MainSequence } from './CustomAnimationEffect.ts';
 import { Point, Rectangle, Size } from '../../../tools/source/generic/gen.ts';
 import { SdrObject, SdrObjKind, SdrPage, SdrTextVertAdjust, SvxAdjust, type SdrPageFillItems } from '../../../svx/source/svdraw/svdobj.ts';
 import { OutlinerMode, OutlinerParaObject } from '../../../editeng/source/outliner/outlobj.ts';
+import { InsertField } from '../../../editeng/source/editeng/ContentNode.ts';
+import { CH_FEATURE, SvxDateFormat, SvxTimeFormat, type SvxFieldData } from '../../../editeng/source/items/flditem.ts';
 import { AutoLayout } from '../../../include/xmloff/autolayout.ts';
 import { DocumentType, PageKind, PresObjKind } from '../../inc/pres.ts';
 import { PresChange } from '../../inc/diadef.ts';
@@ -196,6 +201,25 @@ function enumtoString(aut: AutoLayout): string {
   }
 }
 
+/** sd::HeaderFooterSettings: what a page shows of its master's header, footer, date/time and slide number. */
+export interface HeaderFooterSettings {
+  readonly mbHeaderVisible: boolean;
+  readonly maHeaderText: string;
+  readonly mbFooterVisible: boolean;
+  readonly maFooterText: string;
+  readonly mbSlideNumberVisible: boolean;
+  readonly mbDateTimeVisible: boolean;
+  readonly mbDateTimeIsFixed: boolean;
+  readonly maDateTimeText: string;
+  readonly meDateFormat: SvxDateFormat;
+  readonly meTimeFormat: SvxTimeFormat;
+}
+/** HeaderFooterSettings::HeaderFooterSettings() */
+export const DefaultHeaderFooterSettings: HeaderFooterSettings = {
+  mbHeaderVisible: true, maHeaderText: '', mbFooterVisible: true, maFooterText: '', mbSlideNumberVisible: false,
+  mbDateTimeVisible: true, mbDateTimeIsFixed: true, maDateTimeText: '', meDateFormat: SvxDateFormat.A, meTimeFormat: SvxTimeFormat.AppDefault,
+};
+
 /** Rectangle(Point, Size) */
 const RectFromPosSize = (p: Point, s: Size): Rectangle => Rectangle.FromPointSize(p, s);
 
@@ -232,6 +256,11 @@ export class SdPage extends SdrPage {
   private mbTransitionDirection = true;
   private mnTransitionFadeColor = 0;
   private mfTransitionDuration = 2.0;
+
+  /** maHeaderFooterSettings (replaced, never changed) */
+  private maHeaderFooterSettings: HeaderFooterSettings = DefaultHeaderFooterSettings;
+  /** mbPrecious: an unused master page that is kept (RemoveUnnecessaryMasterPages) */
+  private mbPrecious = true;
 
   constructor(rNewDoc: SdDrawDocument, bMasterPage: boolean) {
     super();
@@ -275,6 +304,10 @@ export class SdPage extends SdrPage {
   private mbMasterBackgroundVisible = true;
   IsMasterBackgroundVisible(): boolean { return this.mbMasterBackgroundVisible; }
   SetMasterBackgroundVisible(b: boolean): void { this.mbMasterBackgroundVisible = b; }
+  /** Whether the master page's objects show (its "background objects" layer; Slide > Master Objects). */
+  private mbMasterObjectsVisible = true;
+  IsMasterObjectsVisible(): boolean { return this.mbMasterObjectsVisible; }
+  SetMasterObjectsVisible(b: boolean): void { this.mbMasterObjectsVisible = b; }
   /**
    * The fill the page shows behind its objects (ViewContactOfMasterPageDescriptor's background):
    * its own, else its master page's where the master's background layer is visible; null for none.
@@ -351,6 +384,89 @@ export class SdPage extends SdrPage {
     }
   }
   GetLayoutName(): string { return this.maLayoutName; }
+
+  SetPrecious(bPrecious: boolean): void { this.mbPrecious = bPrecious; }
+  IsPrecious(): boolean { return this.mbPrecious; }
+
+  // --- header and footer settings ---
+
+  getHeaderFooterSettings(): HeaderFooterSettings {
+    if (this.mePageKind === PageKind.Handout && !this.mbMaster && this.mpMasterPage) return this.mpMasterPage.maHeaderFooterSettings;
+    return this.maHeaderFooterSettings;
+  }
+  setHeaderFooterSettings(rNewSettings: HeaderFooterSettings): void {
+    if (this.mePageKind === PageKind.Handout && !this.mbMaster && this.mpMasterPage) this.mpMasterPage.maHeaderFooterSettings = rNewSettings;
+    else this.maHeaderFooterSettings = rNewSettings;
+    this.mpModel.SetChanged();
+  }
+
+  /**
+   * checkVisibility for an object of this master page while the page pVisualizedPage is shown: the
+   * header, footer, date/time and slide number as that page's settings say, never the other
+   * presentation objects.
+   */
+  checkVisibility(pObj: SdrObject, pVisualizedPage: SdPage): boolean {
+    // empty presentation objects only visible during edit mode
+    if (pObj.IsEmptyPresObj()) return false;
+    if (pObj.IsNotVisibleAsMaster()) return false;
+    const eKind = this.GetPresObjKind(pObj);
+    // if we are not on a masterpage, see if we have to draw this header&footer object at all
+    const rSettings = pVisualizedPage.getHeaderFooterSettings();
+    switch (eKind) {
+      case PresObjKind.Footer: return rSettings.mbFooterVisible;
+      case PresObjKind.Header: return rSettings.mbHeaderVisible;
+      case PresObjKind.DateTime: return rSettings.mbDateTimeVisible;
+      case PresObjKind.SlideNumber: return rSettings.mbSlideNumberVisible;
+      // presentation objects on master slide are always invisible if slide is shown.
+      default: return eKind === PresObjKind.NONE;
+    }
+  }
+
+  /** The master page's objects this page shows behind its own (ViewObjectContactOfMasterPage). */
+  GetVisibleMasterObjects(): SdrObject[] {
+    const pMaster = this.mbMaster ? null : this.mpMasterPage;
+    if (!pMaster || !this.mbMasterObjectsVisible) return [];
+    return [...pMaster].filter((o) => o.IsVisible() && pMaster.checkVisibility(o, this));
+  }
+
+  /**
+   * SdPage::SetPresentationLayout: the page takes the layout (master page) named rLayoutName; its
+   * presentation objects take the layout's styles.
+   */
+  SetPresentationLayout(rLayoutName: string, bSetMasterPage = true): void {
+    this.maLayoutName = rLayoutName + S.SD_LT_SEPARATOR + S.STR_LAYOUT_OUTLINE;
+    /*********************************************************************
+    |* search and replace master page if necessary
+    \********************************************************************/
+    if (bSetMasterPage && !this.mbMaster) {
+      let pFoundMaster: SdPage | null = null;
+      const nMasterCount = this.mpModel.GetMasterPageCount();
+      for (let nMaster = 0; nMaster < nMasterCount; nMaster++) {
+        const pMaster = this.mpModel.GetMasterPage(nMaster)!;
+        if (pMaster.GetPageKind() === this.mePageKind && pMaster.GetLayoutName() === this.maLayoutName) {
+          pFoundMaster = pMaster;
+          break;
+        }
+      }
+      if (pFoundMaster) this.TRG_SetMasterPage(pFoundMaster);
+    }
+    /*********************************************************************
+    |* templates for presentation objects
+    \********************************************************************/
+    for (const pObj of this) {
+      const eKind = pObj.GetObjIdentifier() === SdrObjKind.TitleText ? PresObjKind.Title
+        : pObj.GetObjIdentifier() === SdrObjKind.OutlineText ? PresObjKind.Outline : this.GetPresObjKind(pObj);
+      if (eKind === PresObjKind.NONE) continue;
+      const pSheet = this.GetStyleSheetForPresObj(eKind);
+      if (pSheet) pObj.SetStyleSheet(pSheet.GetName());
+    }
+  }
+
+  /** SdPage::DestroyDefaultPresObj */
+  DestroyDefaultPresObj(eObjKind: PresObjKind): void {
+    const pObject = this.GetPresObj(eObjKind);
+    if (pObject) this.RemoveObject(this.GetOrdNum(pObject));
+  }
 
   // --- objects ---
 
@@ -823,6 +939,7 @@ export class SdPage extends SdrPage {
   SetObjText(pObj: SdrObject, eObjKind: PresObjKind, rString: string): void {
     let aString = '';
     let eMode: OutlinerMode;
+    let pData: SvxFieldData | null = null;
     switch (eObjKind) {
       case PresObjKind.Outline:
         eMode = OutlinerMode.OutlineObject;
@@ -843,17 +960,18 @@ export class SdPage extends SdrPage {
       default:
         eMode = OutlinerMode.TextObject;
         aString += rString;
-        // check if we need to add a text field (shown as LibreOffice shows them on the master)
+        // check if we need to add a text field
         switch (eObjKind) {
-          case PresObjKind.Header: aString += '<header>'; break;
-          case PresObjKind.Footer: aString += '<footer>'; break;
-          case PresObjKind.SlideNumber: aString += '<number>'; break;
-          case PresObjKind.DateTime: aString += '<date/time>'; break;
+          case PresObjKind.Header: pData = { eKind: 'header' }; break;
+          case PresObjKind.Footer: pData = { eKind: 'footer' }; break;
+          case PresObjKind.SlideNumber: pData = { eKind: 'page' }; break;
+          case PresObjKind.DateTime: pData = { eKind: 'datetime' }; break;
           default: break;
         }
         break;
     }
-    pObj.SetOutlinerParaObject(OutlinerParaObject.FromText(aString, eMode));
+    if (pData) pObj.SetOutlinerParaObject(new OutlinerParaObject([{ aText: CH_FEATURE + aString, nDepth: -1, maCharAttribs: InsertField([], aString.length, 0, pData) }], eMode));
+    else pObj.SetOutlinerParaObject(OutlinerParaObject.FromText(aString, eMode));
   }
 
   /** The prompt text of a presentation object of a kind. */
@@ -924,6 +1042,9 @@ export class SdPage extends SdrPage {
     p.mfTime = this.mfTime;
     p.getSdrPageProperties().PutItemSet(this.getSdrPageProperties().GetItemSet());
     p.mbMasterBackgroundVisible = this.mbMasterBackgroundVisible;
+    p.mbMasterObjectsVisible = this.mbMasterObjectsVisible;
+    p.maHeaderFooterSettings = this.maHeaderFooterSettings;
+    p.mbPrecious = this.mbPrecious;
     const aMap = new Map<SdrObject, SdrObject>();
     for (const pObj of this) {
       const pNew = pObj.CloneSdrObject();

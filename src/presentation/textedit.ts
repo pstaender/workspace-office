@@ -8,9 +8,10 @@
 // engine's empty attributes at the cursor), until the caret moves.
 import { CleanParagraph, type EditParaItems, type OutlinerParagraph } from '@lo/editeng/source/outliner/outlobj.ts';
 import {
-  AppendAttribs, CollapseAttribs, ExpandAttribs, GetCharItems, GetInsertItems, GetRangeItems, RemoveCharAttribs, SetAttribs, SplitAttribs,
+  AppendAttribs, CollapseAttribs, ExpandAttribs, GetCharItems, GetField, GetInsertItems, InsertField, GetRangeItems, RemoveCharAttribs, SetAttribs, SplitAttribs,
   EDIT_CHAR_ITEMS, type CharAttribList, type EditCharItems,
 } from '@lo/editeng/source/editeng/ContentNode.ts';
+import { CH_FEATURE, type SvxFieldData } from '@lo/editeng/source/items/flditem.ts';
 
 /** A position in the text: a paragraph and the index of a character in it. */
 export interface TextPos { nPara: number; nIndex: number }
@@ -38,6 +39,10 @@ function wordStarts(text: string): { starts: number[]; ends: number[] } {
 
 export class SlideTextEdit {
   paras: OutlinerParagraph[];
+  /** A master page's title or outline: its text does not change (maMasterViewFilter), only its formatting. */
+  bReadOnly = false;
+  /** What a field of the text shows (for copying it). */
+  fnField: (rField: SvxFieldData) => string = () => '';
   /** An outline object: paragraphs have levels and bullets. */
   readonly bOutline: boolean;
   caret: TextPos = { nPara: 0, nIndex: 0 };
@@ -76,10 +81,17 @@ export class SlideTextEdit {
   }
   selectedText(): string {
     const [a, b] = this.selection();
-    if (a.nPara === b.nPara) return this.paras[a.nPara]!.aText.slice(a.nIndex, b.nIndex);
-    const out = [this.paras[a.nPara]!.aText.slice(a.nIndex)];
-    for (let i = a.nPara + 1; i < b.nPara; i++) out.push(this.paras[i]!.aText);
-    out.push(this.paras[b.nPara]!.aText.slice(0, b.nIndex));
+    // a field is copied as the text it shows
+    const text = (n: number, s: number, e?: number): string => {
+      const p = this.paras[n]!, end = e ?? p.aText.length;
+      let r = '';
+      for (let i = s; i < end; i++) { const f = GetField(p.maCharAttribs, p.aText, i); r += f ? this.fnField(f) : p.aText[i]!; }
+      return r;
+    };
+    if (a.nPara === b.nPara) return text(a.nPara, a.nIndex, b.nIndex);
+    const out = [text(a.nPara, a.nIndex)];
+    for (let i = a.nPara + 1; i < b.nPara; i++) out.push(text(i, 0));
+    out.push(text(b.nPara, 0, b.nIndex));
     return out.join('\n');
   }
 
@@ -199,8 +211,8 @@ export class SlideTextEdit {
 
   /** Types a text at the caret, replacing the selection; a line break in it starts a new paragraph (a paste). */
   insertText(text: string): void {
-    text = text.replace(/\r\n?/g, '\n');
-    if (!text) return;
+    text = text.replace(/\r\n?/g, '\n').replaceAll(CH_FEATURE, '');
+    if (!text || this.bReadOnly) return;
     const bLines = text.includes('\n');
     this.snapshot(bLines || this.hasSelection() ? 'other' : 'type');
     this.removeSelection();
@@ -231,11 +243,25 @@ export class SlideTextEdit {
     if (!(parts.length > 1 && !after && !last)) this.typing = null;
   }
 
+  /** Inserts a field at the caret, replacing the selection (OutlinerView::InsertField). */
+  insertField(rField: SvxFieldData): void {
+    if (this.bReadOnly) return;
+    this.snapshot('other');
+    this.removeSelection();
+    const c = this.caret, p = this.paras[c.nPara]!;
+    const runs = InsertField(p.maCharAttribs, p.aText.length, c.nIndex, rField, this.typing ?? undefined);
+    this.paras = this.paras.map((x, i) => (i === c.nPara ? withText(p, p.aText.slice(0, c.nIndex) + CH_FEATURE + p.aText.slice(c.nIndex), runs) : x));
+    this.caret = this.anchor = { nPara: c.nPara, nIndex: c.nIndex + 1 };
+    this.preferredX = null;
+    this.typing = null;
+  }
+
   /** Enter: a new paragraph at the caret, of the same level. */
   insertParagraph(): void { this.insertText('\n'); }
 
   /** Backspace (or with bWord, the word before the caret). */
   deleteBackward(bWord = false): void {
+    if (this.bReadOnly) return;
     if (!this.hasSelection()) {
       const to = bWord ? this.prevWord() : this.left();
       if (cmp(to, this.caret) === 0) return;
@@ -247,6 +273,7 @@ export class SlideTextEdit {
   }
   /** Delete (or with bWord, to the start of the next word). */
   deleteForward(bWord = false): void {
+    if (this.bReadOnly) return;
     if (!this.hasSelection()) {
       const to = bWord ? this.nextWord() : this.right();
       if (cmp(to, this.caret) === 0) return;
@@ -259,7 +286,7 @@ export class SlideTextEdit {
 
   /** Promote (-1) or demote (+1) the selected paragraphs, between the first and the ninth level. */
   changeLevel(nDelta: number): void {
-    if (!this.bOutline) return;
+    if (!this.bOutline || this.bReadOnly) return;
     this.snapshot('other');
     const [a, b] = this.selection();
     this.paras = this.paras.map((p, i) => {

@@ -97,12 +97,13 @@ const MODULES: Module[] = [
     // The ResourceMenuControllers of Controller.xcu for any module whose popupmenu file sd has.
     popupControllers: { '.uno:ObjectAlign': 'objectalign' },
     // The context menus sd's shells show (DrawViewShell::Command's popup names): the slide pane's
-    // (pagepane, pagepanenosel), the slide's (page), text and drawing objects, tables, graphics, media,
+    // (pagepane, pagepanenosel, and the master view's), the slide's (page), text and drawing objects, tables, graphics, media,
     // OLE objects, comments and the sheet-like page tabs.
-    popupMenus: ['pagepane', 'pagepanenosel', 'page', 'outline', 'textbox', 'drawtext', 'draw', 'graphic', 'table', 'media', 'oleobject', 'multiselect', 'annotation', 'pagetab'],
+    popupMenus: ['pagepane', 'pagepanenosel', 'pagepanemaster', 'pagepanenoselmaster', 'page', 'outline', 'textbox', 'drawtext', 'draw', 'graphic', 'table', 'media', 'oleobject', 'multiselect', 'annotation', 'pagetab'],
     // ImpressWindowState.xcu's visible docked toolbars of Normal view (standard, presentation,
-    // drawing, line and filling, text formatting), the colour bar and the quick access toolbox.
-    toolbars: ['standardbar', 'commontaskbar', 'toolbar', 'drawingobjectbar', 'textobjectbar', 'outlinetoolbar', 'colorbar', 'notebookbarshortcuts'],
+    // drawing, line and filling, text formatting), the colour bar, the quick access toolbox
+    // and the master view's bar.
+    toolbars: ['standardbar', 'commontaskbar', 'masterviewtoolbar', 'toolbar', 'drawingobjectbar', 'textobjectbar', 'outlinetoolbar', 'colorbar', 'notebookbarshortcuts'],
     out: 'src/presentation/generated/upstream-ui.json',
   },
 ];

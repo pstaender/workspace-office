@@ -1,7 +1,8 @@
 // Paints a slide on a canvas: its objects in their order, the presentation objects with their
 // text laid out from the presentation styles (the outline's levels with their bullets, the title
 // and subtitle centred), pictures, shapes (svx's custom shape primitives) and text boxes with their
-// text in the default drawing style, as Impress's edit view, slide sorter and slide show show them.
+// text in the default drawing style, as Impress's edit view, slide sorter and slide show show them;
+// behind them the master page's objects, their fields as the slide's header and footer settings say.
 // Lengths are the model's 1/100 mm throughout: text is measured with the font size in 1/100 mm, so
 // lines break the same at every zoom, and the canvas is scaled once.
 import type { CanvasTextMeasurer, FontDesc } from '@lo/vcl/source/outdev/text.ts';
@@ -17,7 +18,8 @@ import { PaintShape } from '@lo/svx/source/sdr/primitive2d/sdrcustomshapeprimiti
 import { EnhancedCustomShape2d } from '@lo/svx/source/customshapes/EnhancedCustomShape2d.ts';
 import { GetCustomShapeContent } from '@lo/svx/source/customshapes/EnhancedCustomShapeGeometry.ts';
 import type { OutlinerParagraph } from '@lo/editeng/source/outliner/outlobj.ts';
-import { GetCharItems, type EditCharItems } from '@lo/editeng/source/editeng/ContentNode.ts';
+import { GetCharItems, GetField, type EditCharItems } from '@lo/editeng/source/editeng/ContentNode.ts';
+import { CalcFieldValue } from '@lo/sd/source/ui/app/sdmod2.ts';
 import * as S from '@lo/sd/inc/strings.ts';
 import type { TextPos } from './textedit.ts';
 
@@ -28,7 +30,7 @@ export const TEXT_LEFT_DIST = 250, TEXT_RIGHT_DIST = 250, TEXT_UPPER_DIST = 125,
  * A part of a line in one font (editeng's TextPortion): its characters [nStart, nEnd) of the
  * paragraph, its x from the line's start, its width, font, colour and lines.
  */
-export interface TextPortion { nStart: number; nEnd: number; x: number; width: number; font: FontDesc; color: string; bUnderline: boolean; bStrikeout: boolean }
+export interface TextPortion { nStart: number; nEnd: number; x: number; width: number; font: FontDesc; color: string; bUnderline: boolean; bStrikeout: boolean; /** The text a field shows (the portion is its one character). */ sField?: string }
 
 /**
  * A laid out line: where it starts, its baseline, its text and the paragraph's font; its portions
@@ -110,7 +112,7 @@ function runFont(st: SdStyleItems, r: Readonly<EditCharItems>, nSize: number, fS
 }
 
 /** Lays out paragraphs in an object's text area, the fonts scaled by fScale (autofit). */
-function layoutParagraphs(m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: SdPage, pObj: SdrObject, r: Rectangle, paras: readonly OutlinerParagraph[], eKind: PresObjKind, fScale: number): TextLayout {
+function layoutParagraphs(m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: SdPage, pObj: SdrObject, r: Rectangle, paras: readonly OutlinerParagraph[], eKind: PresObjKind, fScale: number, pVisualized: SdPage): TextLayout {
   const own = pObj.GetMergedItemSet();
   const nWidth = r.GetWidth() - TEXT_LEFT_DIST - TEXT_RIGHT_DIST;
   const lines: TextLine[] = [];
@@ -126,10 +128,11 @@ function layoutParagraphs(m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: Sd
     const cuts = new Set([0, p.aText.length]);
     for (const a of p.maCharAttribs ?? []) { cuts.add(Math.min(a.nStart, p.aText.length)); cuts.add(Math.min(a.nEnd, p.aText.length)); }
     const bounds = [...cuts].sort((a, b) => a - b);
-    const parts = bounds.slice(0, -1).map((s, k) => ({ s, e: bounds[k + 1]!, ...runFont(st, GetCharItems(p.maCharAttribs, s), size, fScale) })).filter((q) => q.e > q.s);
+    const fieldAt = (n: number): string | undefined => { const f = GetField(p.maCharAttribs, p.aText, n); return f && CalcFieldValue(rDoc, f, pVisualized); };
+    const parts = bounds.slice(0, -1).map((s, k) => ({ s, e: bounds[k + 1]!, sField: fieldAt(s), ...runFont(st, GetCharItems(p.maCharAttribs, s), size, fScale) })).filter((q) => q.e > q.s);
     const width = (s: number, e: number): number => {
       let w = 0;
-      for (const q of parts) if (q.e > s && q.s < e) w += m.GetTextWidth(q.font, shownText(p.aText.slice(Math.max(s, q.s), Math.min(e, q.e))));
+      for (const q of parts) if (q.e > s && q.s < e) w += m.GetTextWidth(q.font, q.sField ?? shownText(p.aText.slice(Math.max(s, q.s), Math.min(e, q.e))));
       return w;
     };
     // the outline's bullet and indent (SvxNumberFormat's absolute indent and first line offset), in the first character's size
@@ -159,9 +162,9 @@ function layoutParagraphs(m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: Sd
         cut.push(Math.min(nEnd, q.e));
         for (let k = 0; k < cut.length - 1; k++) {
           const s = cut[k]!, e = cut[k + 1]!;
-          let w = m.GetTextWidth(q.font, shownText(p.aText.slice(s, e)));
+          let w = m.GetTextWidth(q.font, q.sField ?? shownText(p.aText.slice(s, e)));
           if (extra && p.aText[e - 1] === ' ' && e - 1 < nTrim) w += extra;
-          portions.push({ nStart: s, nEnd: e, x, width: w, font: q.font, color: q.color, bUnderline: q.bUnderline, bStrikeout: q.bStrikeout });
+          portions.push({ nStart: s, nEnd: e, x, width: w, font: q.font, color: q.color, bUnderline: q.bUnderline, bStrikeout: q.bStrikeout, ...(q.sField !== undefined ? { sField: q.sField } : {}) });
           x += w;
         }
       }
@@ -202,18 +205,19 @@ export interface TextFrame extends TextLayout { frame: Rectangle }
  * The text of an object laid out in its frame: the lines' positions relative to the frame's top
  * left, after the vertical adjustment; the outline shrinks to fit (SdrTextFitToSizeTypeItem
  * AUTOFIT); a text frame growing with its text is as high as its text
- * (SdrTextObj::AdjustTextFrameWidthAndHeight).
+ * (SdrTextObj::AdjustTextFrameWidthAndHeight). Fields show their value on the page pVisualized (the
+ * slide behind whose objects a master page's object is painted).
  */
-export function layoutText(m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: SdPage, pObj: SdrObject, paras?: readonly OutlinerParagraph[]): TextFrame {
+export function layoutText(m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: SdPage, pObj: SdrObject, paras?: readonly OutlinerParagraph[], pVisualized: SdPage = rPage): TextFrame {
   const eKind = rPage.GetPresObjKind(pObj);
   const opo = pObj.GetOutlinerParaObject();
   const list = paras ?? opo?.GetParagraphs() ?? [];
   let r = shapeTextArea(pObj);
   const st = paragraphStyle(rDoc, rPage, eKind, 0);
-  let lay = layoutParagraphs(m, rDoc, rPage, pObj, r, list, eKind, 1);
+  let lay = layoutParagraphs(m, rDoc, rPage, pObj, r, list, eKind, 1, pVisualized);
   if (autoGrows(pObj)) {
     const nMin = pObj.GetMergedItemSet().SDRATTR_TEXT_MINFRAMEHEIGHT ?? 0;
-    const lh = list.length ? lay.height : layoutParagraphs(m, rDoc, rPage, pObj, r, [{ aText: '', nDepth: 0 }], eKind, 1).height;
+    const lh = list.length ? lay.height : layoutParagraphs(m, rDoc, rPage, pObj, r, [{ aText: '', nDepth: 0 }], eKind, 1, pVisualized).height;
     const h = Math.max(nMin, Math.round(lh) + TEXT_UPPER_DIST + TEXT_LOWER_DIST);
     r = new Rectangle(r.Left(), r.Top(), r.Right(), r.Top() + h - 1);
   }
@@ -223,9 +227,9 @@ export function layoutText(m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: S
     let lo = 0.25, hi = 1;
     for (let k = 0; k < 8; k++) {
       const mid = (lo + hi) / 2;
-      if (layoutParagraphs(m, rDoc, rPage, pObj, r, list, eKind, mid).height > nHeight) hi = mid; else lo = mid;
+      if (layoutParagraphs(m, rDoc, rPage, pObj, r, list, eKind, mid, pVisualized).height > nHeight) hi = mid; else lo = mid;
     }
-    lay = layoutParagraphs(m, rDoc, rPage, pObj, r, list, eKind, lo);
+    lay = layoutParagraphs(m, rDoc, rPage, pObj, r, list, eKind, lo, pVisualized);
   }
   const sv = pObj.mpShape?.m_eTextVertAdjust;
   const eShapeV = sv === 'top' ? SdrTextVertAdjust.SDRTEXTVERTADJUST_TOP : sv === 'bottom' ? SdrTextVertAdjust.SDRTEXTVERTADJUST_BOTTOM : pObj.mpShape ? SdrTextVertAdjust.SDRTEXTVERTADJUST_CENTER : undefined;
@@ -248,6 +252,8 @@ export interface PaintOptions {
   edit?: { paras: readonly OutlinerParagraph[]; caret: TextPos; anchor: TextPos; bCaret: boolean } | null;
   /** The decoded image of a graphic (null while it is not ready: a grey placeholder is painted). */
   fnGraphic?: (g: SdrGraphic) => CanvasImageSource | null;
+  /** The slide an object of its master page is painted on (its fields show the slide's values). */
+  pVisualizedPage?: SdPage;
   /** Whether an object is painted (the slide show's animation hides objects not shown yet); all by default. */
   fnVisible?: (pObj: SdrObject) => boolean;
   /** Paints an object in another state (the slide show's running effects): it calls fnPaint inside the changes it makes. */
@@ -361,9 +367,10 @@ function paintGraphic(ctx: CanvasRenderingContext2D, pObj: SdrObject, o: PaintOp
 /** The text of an object (or the text being edited), and in the edit view the edit's selection, caret and frame. */
 function paintText(ctx: CanvasRenderingContext2D, m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: SdPage, pObj: SdrObject, o: PaintOptions): void {
   const bEmpty = pObj.IsEmptyPresObj();
-  if (bEmpty && !o.bEditView) return;
+  // (the slide pane shows a master page's prompts, which show its styles)
+  if (bEmpty && !o.bEditView && !rPage.IsMasterPage()) return;
   const r0 = pObj.GetLogicRect();
-  if (bEmpty) {
+  if (bEmpty && o.bEditView) {
     // the placeholder's outline (Impress's dashed frame of an empty presentation object)
     ctx.save();
     ctx.strokeStyle = '#a0a0a0';
@@ -375,7 +382,7 @@ function paintText(ctx: CanvasRenderingContext2D, m: CanvasTextMeasurer, rDoc: S
   const e = pObj === o.pEdited ? o.edit : null;
   if (pObj === o.pEdited && !e) return;
   if (!e && !pObj.HasText()) return;
-  const lay = layoutText(m, rDoc, rPage, pObj, e?.paras);
+  const lay = layoutText(m, rDoc, rPage, pObj, e?.paras, o.pVisualizedPage);
   const r = lay.frame;
   // a rotated shape's text turns with it (around the shape's centre)
   const nRotate = !e ? pObj.mpShape?.m_nRotate ?? 0 : 0;
@@ -403,7 +410,7 @@ function paintText(ctx: CanvasRenderingContext2D, m: CanvasTextMeasurer, rDoc: S
         // the line's trailing spaces are not shown
         let nEnd = q.nEnd;
         if (q === l.portions.at(-1)) while (nEnd > q.nStart && text[nEnd - 1] === ' ') nEnd--;
-        const s = shownText(text.slice(q.nStart, nEnd));
+        const s = q.sField ?? shownText(text.slice(q.nStart, nEnd));
         if (!s) continue;
         const x = r.Left() + l.x + q.x, y = r.Top() + l.y;
         ctx.font = cssFont(q.font);
@@ -490,6 +497,12 @@ export function paintBackground(ctx: CanvasRenderingContext2D, rPage: SdPage, o:
 /** Paints a slide into a canvas context whose transform maps the slide's 1/100 mm. */
 export function paintSlide(ctx: CanvasRenderingContext2D, m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: SdPage, o: PaintOptions): void {
   paintBackground(ctx, rPage, o);
+  // the master page's objects behind the slide's own (ViewObjectContactOfMasterPage)
+  const aMasterObjects = rPage.GetVisibleMasterObjects();
+  if (aMasterObjects.length) {
+    const pMaster = rPage.TRG_GetMasterPage();
+    for (const pObj of aMasterObjects) paintObject(ctx, m, rDoc, pMaster, pObj, { bEditView: false, fnGraphic: o.fnGraphic, pVisualizedPage: rPage });
+  }
   for (const pObj of rPage) {
     if (!pObj.IsVisible() || (o.fnVisible && !o.fnVisible(pObj))) continue;
     const paint = () => paintObject(ctx, m, rDoc, rPage, pObj, o);

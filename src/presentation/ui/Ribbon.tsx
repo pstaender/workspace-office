@@ -11,7 +11,7 @@ import { PresObjKind } from '@lo/sd/inc/pres.ts';
  */
 const shellContext = (c: Controller): string => {
   const o = c.editedObject();
-  if (!o) return 'DrawPage';
+  if (!o) return c.isMasterView() ? 'MasterPage' : 'DrawPage';
   return c.slide().GetPresObjKind(o) === PresObjKind.Outline ? 'OutlineText' : 'DrawText';
 };
 

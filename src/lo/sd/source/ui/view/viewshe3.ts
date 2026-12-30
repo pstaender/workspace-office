@@ -3,8 +3,8 @@
 // ViewShell::CreateOrDuplicatePage, reduced to its argument forms without a request (Slide >
 // New Slide, Duplicate Slide) and to the standard pages: the new slide takes the layout of the
 // slide it follows (a title slide's follower gets Title, Content) or the layout given, and is
-// inserted after it with undo. The view's current function, the layer visibility arguments and
-// the master pages are left out.
+// inserted after it with undo. The view's current function and the layer visibility arguments
+// are left out; new master pages are made by SdMasterPagesAccess (unomodel.ts).
 import { AutoLayout } from '../../../../include/xmloff/autolayout.ts';
 import { PageKind } from '../../../inc/pres.ts';
 import type { SdDrawDocument } from '../../core/drawdoc.ts';
@@ -26,8 +26,8 @@ export function CreateOrDuplicatePage(pDocument: SdDrawDocument, pPage: SdPage |
   const aNotesPageName = '';
   let eStandardLayout: AutoLayout = AutoLayout.AUTOLAYOUT_NONE;
   let eNotesLayout: AutoLayout = AutoLayout.AUTOLAYOUT_NOTES;
-  const bIsPageBack = true;
-  const bIsPageObj = true;
+  const bIsPageBack = pTemplatePage?.IsMasterBackgroundVisible() ?? true;
+  const bIsPageObj = pTemplatePage?.IsMasterObjectsVisible() ?? true;
 
   // 1. Process the arguments.
   // AutoLayouts must be ready

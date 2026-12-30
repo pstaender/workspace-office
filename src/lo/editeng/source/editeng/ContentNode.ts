@@ -7,7 +7,10 @@
 // (InsertAttrib, ImpEditEngine::SetAttribs) do to them.
 // Reduced: an attribute list holds one item set per run instead of one EditCharAttrib per item,
 // the runs not overlapping and joined where they are equal; an empty attribute at the cursor (the
-// attributes typed text gets) is the edit view's own; features (fields, tabs) are not attributes.
+// attributes typed text gets) is the edit view's own. A field is the item EE_FEATURE_FIELD of its
+// placeholder character (CH_FEATURE), always a run of its own: it is no character attribute
+// (EDIT_CHAR_ITEMS), so typing next to it does not get it and clearing attributes keeps it.
+import { CH_FEATURE, EqualField, type SvxFieldData } from '../items/flditem.ts';
 
 /**
  * The character items a portion of text carries (the EE_CHAR_* items of the edit engine's pool);
@@ -28,8 +31,10 @@ export interface EditCharItems {
   EE_CHAR_STRIKEOUT?: boolean;
   /** SvxColorItem (#rrggbb); null is COL_AUTO */
   EE_CHAR_COLOR?: string | null;
+  /** SvxFieldItem: the field a CH_FEATURE character stands for */
+  EE_FEATURE_FIELD?: SvxFieldData;
 }
-export type EditCharItemId = keyof EditCharItems;
+export type EditCharItemId = Exclude<keyof EditCharItems, 'EE_FEATURE_FIELD'>;
 export const EDIT_CHAR_ITEMS: readonly EditCharItemId[] = ['EE_CHAR_FONTINFO', 'EE_CHAR_FONTHEIGHT', 'EE_CHAR_WEIGHT', 'EE_CHAR_ITALIC', 'EE_CHAR_UNDERLINE', 'EE_CHAR_STRIKEOUT', 'EE_CHAR_COLOR'];
 
 /** A run of characters [nStart, nEnd) with its items. */
@@ -39,14 +44,22 @@ export type CharAttribList = readonly EditCharAttrib[];
 const NONE: Readonly<EditCharItems> = Object.freeze({});
 
 /** Whether an item set has no item. */
-export const IsEmptyItems = (r: Readonly<EditCharItems>): boolean => EDIT_CHAR_ITEMS.every((k) => r[k] === undefined);
+export const IsEmptyItems = (r: Readonly<EditCharItems>): boolean => r.EE_FEATURE_FIELD === undefined && EDIT_CHAR_ITEMS.every((k) => r[k] === undefined);
 /** Whether two item sets are equal. */
-export const EqualItems = (a: Readonly<EditCharItems>, b: Readonly<EditCharItems>): boolean => EDIT_CHAR_ITEMS.every((k) => a[k] === b[k]);
+export const EqualItems = (a: Readonly<EditCharItems>, b: Readonly<EditCharItems>): boolean => EDIT_CHAR_ITEMS.every((k) => a[k] === b[k]) && EqualField(a.EE_FEATURE_FIELD, b.EE_FEATURE_FIELD);
 /** The items of a set without those undefined. */
 function cleanItems(r: Readonly<EditCharItems>): Readonly<EditCharItems> {
   const out: Record<string, unknown> = {};
   for (const k of EDIT_CHAR_ITEMS) if (r[k] !== undefined) out[k] = r[k];
+  if (r.EE_FEATURE_FIELD) out['EE_FEATURE_FIELD'] = r.EE_FEATURE_FIELD;
   return IsEmptyItems(out as EditCharItems) ? NONE : out as EditCharItems;
+}
+
+/** The items without a field (what text next to the field's character takes). */
+export function WithoutField(r: Readonly<EditCharItems>): Readonly<EditCharItems> {
+  if (!r.EE_FEATURE_FIELD) return r;
+  const { EE_FEATURE_FIELD: _, ...rest } = r;
+  return rest;
 }
 
 /** The items of each character of a text of nLen characters. */
@@ -61,7 +74,7 @@ function fromChars(aChars: readonly Readonly<EditCharItems>[]): CharAttribList {
   const out: EditCharAttrib[] = [];
   let nStart = 0;
   for (let i = 1; i <= aChars.length; i++) {
-    if (i < aChars.length && EqualItems(aChars[i]!, aChars[nStart]!)) continue;
+    if (i < aChars.length && !aChars[i]!.EE_FEATURE_FIELD && EqualItems(aChars[i]!, aChars[nStart]!)) continue;
     const r = aChars[nStart]!;
     if (!IsEmptyItems(r)) out.push({ nStart, nEnd: i, aItems: r });
     nStart = i;
@@ -82,14 +95,14 @@ export function GetCharItems(rList: CharAttribList | undefined, nIndex: number):
  * going past it, expands; one starting there moves on, unless it starts the paragraph.
  */
 export function GetInsertItems(rList: CharAttribList | undefined, nIndex: number): Readonly<EditCharItems> {
-  return nIndex > 0 ? GetCharItems(rList, nIndex - 1) : GetCharItems(rList, 0);
+  return WithoutField(nIndex > 0 ? GetCharItems(rList, nIndex - 1) : GetCharItems(rList, 0));
 }
 
 /** ContentNode::ExpandAttribs: nNew characters inserted at nIndex, with the items they get (by default those of GetInsertItems). */
 export function ExpandAttribs(rList: CharAttribList | undefined, nLen: number, nIndex: number, nNew: number, rItems?: Readonly<EditCharItems>): CharAttribList {
   if (!nNew) return rList ?? [];
   const aChars = toChars(rList, nLen);
-  const r = rItems ? cleanItems(rItems) : GetInsertItems(rList, nIndex);
+  const r = rItems ? cleanItems(WithoutField(rItems)) : GetInsertItems(rList, nIndex);
   aChars.splice(nIndex, 0, ...new Array<Readonly<EditCharItems>>(nNew).fill(r));
   return fromChars(aChars);
 }
@@ -143,7 +156,22 @@ export function CopyAttribs(rList: CharAttribList | undefined, nLen: number, nSt
 export function GetRangeItems(rList: CharAttribList | undefined, nStart: number, nEnd: number): Readonly<EditCharItems> {
   if (nEnd <= nStart) return GetInsertItems(rList, nStart);
   const aChars = toChars(rList, nEnd).slice(nStart, nEnd);
-  const out: Record<string, unknown> = { ...aChars[0] };
+  const out: Record<string, unknown> = { ...WithoutField(aChars[0]!) };
   for (const r of aChars) for (const k of EDIT_CHAR_ITEMS) if (out[k] !== r[k]) delete out[k];
   return out as EditCharItems;
+}
+
+/**
+ * ImpEditEngine::InsertField: the runs of a paragraph of nLen characters with a field's character
+ * (CH_FEATURE) inserted at nIndex, with the attributes text typed there gets.
+ */
+export function InsertField(rList: CharAttribList | undefined, nLen: number, nIndex: number, rField: SvxFieldData, rItems?: Readonly<EditCharItems>): CharAttribList {
+  const aChars = toChars(rList, nLen);
+  aChars.splice(nIndex, 0, cleanItems({ ...WithoutField(rItems ?? GetInsertItems(rList, nIndex)), EE_FEATURE_FIELD: rField }));
+  return fromChars(aChars);
+}
+
+/** The field a character of a paragraph stands for (EditEngine::GetFieldInfo), or undefined. */
+export function GetField(rList: CharAttribList | undefined, rText: string, nIndex: number): SvxFieldData | undefined {
+  return rText[nIndex] === CH_FEATURE ? GetCharItems(rList, nIndex).EE_FEATURE_FIELD : undefined;
 }

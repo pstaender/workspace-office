@@ -34,6 +34,25 @@ export const STR_PRESOBJ_CHART = 'Double-click to add a Chart';
 export const STR_PRESOBJ_ORGCHART = 'Double-click to add an Organization Chart';
 export const STR_PRESOBJ_TABLE = 'Double-click to add a Spreadsheet';
 export const STR_LAYOUT_DEFAULT_NAME = 'Default';
+export const STR_SLIDE_MASTER_MODE = 'Master Slide';
+export const STR_MASTERSLIDE_LABEL = 'Master Slide:';
+export const STR_LEFT_PANE_IMPRESS_TITLE_MASTER = 'Master Slides';
+export const STR_AVAILABLE_MASTERSLIDE = 'Available Master Slides';
+export const STR_TITLE_RENAMEMASTERSLIDE = 'Rename Master Slide';
+export const STR_UNDO_SET_PRESLAYOUT = 'Apply presentation layout';
+export const STR_UNDO_CHANGE_PRES_OBJECT = "Modify presentation object '$'";
+export const STR_PSEUDOSHEET_TITLE = 'Title';
+export const STR_PSEUDOSHEET_OUTLINE = 'Outline';
+export const STR_PSEUDOSHEET_NOTES = 'Notes';
+export const STR_FIELD_PLACEHOLDER_HEADER = '<header>';
+export const STR_FIELD_PLACEHOLDER_FOOTER = '<footer>';
+export const STR_FIELD_PLACEHOLDER_DATETIME = '<date/time>';
+export const STR_FIELD_PLACEHOLDER_NUMBER = '<number>';
+export const STR_FIELD_PLACEHOLDER_COUNT = '<count>';
+export const STR_FIELD_PLACEHOLDER_SLIDENAME = '<slide-name>';
+/** headerfooterdialog.ui and masterlayoutdlg.ui: the dialogs' titles, their undo actions' names */
+export const STR_HEADER_AND_FOOTER = 'Header and Footer';
+export const STR_MASTER_ELEMENTS = 'Master Elements';
 
 export const STR_AUTOLAYOUT_NONE = 'Blank Slide';
 export const STR_AUTOLAYOUT_ONLY_TITLE = 'Title Only';

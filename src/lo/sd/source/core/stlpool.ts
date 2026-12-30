@@ -71,6 +71,12 @@ export class SdStyleSheet {
   GetItemSet(): Readonly<SdStyleItems> { return this.maItems; }
   /** Puts items into the style's own set. */
   PutItems(rSet: SdStyleItems): void { this.maItems = { ...this.maItems, ...rSet }; }
+  /** SfxItemSet::ClearItem for some items: they come from the parent again. */
+  ClearItems(aWhich: readonly (keyof SdStyleItems)[]): void {
+    const aItems = { ...this.maItems };
+    for (const k of aWhich) delete aItems[k];
+    this.maItems = aItems;
+  }
 }
 
 /** convertPointToMm100 */
@@ -270,6 +276,27 @@ export class SdStyleSheetPool {
     const aPrefix = rLayoutName + SD_LT_SEPARATOR;
     return this.GetStyles().filter((s) => s.GetFamily() === SfxStyleFamily.Page && s.GetName().startsWith(aPrefix));
   }
+
+  /**
+   * SdStyleSheetPool::CopyLayoutSheets: the styles of a layout of another pool (or this one) copied,
+   * as those of the layout rNewName; styles that exist stay as they are.
+   */
+  CopyLayoutSheets(rLayoutName: string, rSourcePool: SdStyleSheetPool, rNewName = rLayoutName): SdStyleSheet[] {
+    const aCreated: SdStyleSheet[] = [];
+    const map = (s: string): string => (s.startsWith(rLayoutName + SD_LT_SEPARATOR) ? rNewName + s.slice(rLayoutName.length) : s);
+    for (const pSheet of rSourcePool.GetLayoutStyles(rLayoutName)) {
+      const aName = map(pSheet.GetName());
+      if (this.Find(aName, pSheet.GetFamily())) continue;
+      const pNew = this.Make(aName, pSheet.GetFamily());
+      pNew.PutItems(pSheet.GetItemSet());
+      pNew.SetParent(map(pSheet.GetParent()));
+      aCreated.push(pNew);
+    }
+    return aCreated;
+  }
+
+  /** SfxStyleSheetPool::Remove */
+  Remove(pSheet: SdStyleSheet): void { this.maStyles.delete(this.key(pSheet.GetName(), pSheet.GetFamily())); }
 
   /** A copy of the pool (the undo's snapshot): styles are copied, their items shared (replaced, not changed). */
   Clone(): SdStyleSheetPool {

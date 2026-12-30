@@ -5,7 +5,7 @@
 import {
   AppController, newId, type AppDescription, type AppFileType, type FileHandle, type PackageImport, type ShellDialogId,
 } from '@shell/appcontroller.ts';
-import { t } from '@shell/i18n.ts';
+import { t, uiLanguage } from '@shell/i18n.ts';
 import type { ZipEntry } from '@lo/package/source/zipapi/zip.ts';
 import { DateTimeNow } from '@lo/sfx2/source/doc/SfxDocumentMetaData.ts';
 import { ResetFromTemplate } from '@lo/sfx2/source/doc/objcont.ts';
@@ -14,7 +14,7 @@ import { DrawDocShell } from '@lo/sd/source/ui/docshell/docshell.ts';
 import { ExportODP, ImportODP, MIME_ODP, MIME_OTP } from '@lo/sd/source/filter/xml/sdxmlwrp.ts';
 import { ImportPPTX } from '@lo/oox/source/ppt/pptimport.ts';
 import { ExportPPTX, MIME_PPTX } from '@lo/sd/source/filter/eppt/pptx-epptooxml.ts';
-import { PageKind, PresObjKind } from '@lo/sd/inc/pres.ts';
+import { EditMode, PageKind, PresObjKind } from '@lo/sd/inc/pres.ts';
 import type { SdPage } from '@lo/sd/source/core/sdpage.ts';
 import type { SdDrawDocument } from '@lo/sd/source/core/drawdoc.ts';
 import { AutoLayout } from '@lo/include/xmloff/autolayout.ts';
@@ -25,6 +25,8 @@ import { IsValidSlideName, RenameSlide } from '@lo/sd/source/ui/view/drviewsb.ts
 import { ChangeSlideExclusionState } from '@lo/sd/source/ui/slidesorter/controller/SlsSlotManager.ts';
 import { SdrEndTextEdit } from '@lo/sd/source/ui/view/sdview.ts';
 import { SlideTextEdit } from './textedit.ts';
+import { isStylePlaceholder } from './masterview.ts';
+import { CalcFieldValue } from '@lo/sd/source/ui/app/sdmod2.ts';
 import { SetSdResIdTranslator } from '@lo/sd/source/ui/app/sdmod.ts';
 import { OutlinerMode, OutlinerParaObject } from '@lo/editeng/source/outliner/outlobj.ts';
 import { SdrObjKind, type SdrObject } from '@lo/svx/source/svdraw/svdobj.ts';
@@ -38,7 +40,7 @@ import { SlideAnimations } from '@lo/slideshow/source/engine/slide/slideanimatio
 import { createSlideTransition, type SlideChange } from '@lo/slideshow/source/engine/transitions/slidetransitionfactory.ts';
 import { PresChange } from '@lo/sd/inc/diadef.ts';
 
-export type DialogId = ShellDialogId | 'renameslide' | 'gotoslide' | 'slidesetup';
+export type DialogId = ShellDialogId | 'renameslide' | 'gotoslide' | 'slidesetup' | 'headerfooter' | 'renamemaster' | 'masterlayouts' | 'presentationlayout';
 
 /** Where a presentation was left: the current slide. */
 export interface ViewPosition { slide: number }
@@ -79,13 +81,17 @@ export interface SlideShowState {
 }
 
 /** The text being edited: the object (by page and position, as undo replaces objects), and its text, caret and selection. */
-export interface TextEdit { nPage: number; ePageKind: PageKind; nObj: number; edit: SlideTextEdit; bNewObj?: boolean }
+export interface TextEdit { nPage: number; ePageKind: PageKind; nObj: number; edit: SlideTextEdit; bNewObj?: boolean; /** The page is a master page. */ bMaster?: boolean }
 
 export class Controller extends AppController<DrawDocShell, Exclude<DialogId, ShellDialogId>, ViewPosition> {
   readonly measurer = new CanvasTextMeasurer();
   sh: DrawDocShell;
-  /** The current slide (DrawViewShell's current page), among the standard pages. */
+  /** The current page (DrawViewShell's current page): among the slides, or in the master view among the slide masters. */
   curPage = 0;
+  /** meEditMode: the slides, or in the master view (View > Master Slide) the slide masters are shown and edited. */
+  editMode: EditMode = EditMode.Page;
+  /** The current slide while the master view is shown. */
+  private nLeftSlide = 0;
   /** The text being edited. */
   textEdit: TextEdit | null = null;
   /** The slide show while it runs: the slide shown, and the end screen after the last. */
@@ -115,7 +121,7 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
     super(PRESENTATION);
     SetSdResIdTranslator(sdTranslate);
     this.sh = this.newDoc();
-    this.view = new SdrEditView({ BegUndo: (c) => this.doc.BegUndo(c), EndUndo: () => this.doc.EndUndo(), SetChanged: () => this.doc.SetChanged() }, () => this.doc.GetSdPage(this.curPage, PageKind.Standard));
+    this.view = new SdrEditView({ BegUndo: (c) => this.doc.BegUndo(c), EndUndo: () => this.doc.EndUndo(), SetChanged: () => this.doc.SetChanged() }, () => this.slide());
     this.attach();
     // The text being edited goes into the slide when the page is left, so autosave keeps it
     // (autosave itself does not end an edit in progress).
@@ -140,7 +146,9 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
     this.drawTool = null;
     this.sh = doc;
     this.view.UnmarkAll();
-    this.curPage = 0;
+    this.editMode = EditMode.Page;
+    this.curPage = this.nLeftSlide = 0;
+    this.updateFieldInfo();
     this.selectOnly(0);
   }
 
@@ -216,7 +224,7 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
     return null;
   }
 
-  protected currentViewPosition(): ViewPosition | null { return { slide: this.curPage }; }
+  protected currentViewPosition(): ViewPosition | null { return { slide: this.isMasterView() ? this.nLeftSlide : this.curPage }; }
   protected documentViewPosition(): ViewPosition | null { return null; }
 
   // --- zoom: 100% is the slide's real size ---
@@ -252,8 +260,9 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
   override documentFonts(): Set<string> {
     const out = new Set<string>();
     for (const s of this.doc.GetStyleSheetPool().GetStyles()) { const f = s.GetItemSet().EE_CHAR_FONTINFO; if (f) out.add(f); }
-    for (let i = 0; i < this.slideCount(); i++) {
-      for (const o of this.slide(i)) {
+    const pages = Array.from({ length: this.showSlideCount() }, (_, i) => this.showSlide(i));
+    for (const pPage of [...pages, ...new Set(pages.map((p) => p.TRG_GetMasterPage()))]) {
+      for (const o of pPage) {
         for (const p of o.GetOutlinerParaObject()?.GetParagraphs() ?? []) for (const a of p.maCharAttribs ?? []) if (a.aItems.EE_CHAR_FONTINFO) out.add(a.aItems.EE_CHAR_FONTINFO);
       }
     }
@@ -262,13 +271,48 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
 
   // --- slides ---
 
-  slideCount(): number { return this.doc.GetSdPageCount(PageKind.Standard); }
-  slide(n = this.curPage): SdPage { return this.doc.GetSdPage(n, PageKind.Standard)!; }
+  /** The pages of the edit view and the slide pane: the slides, in the master view the slide masters. */
+  slideCount(): number { return this.isMasterView() ? this.doc.GetMasterSdPageCount(PageKind.Standard) : this.showSlideCount(); }
+  slide(n = this.curPage): SdPage { return this.isMasterView() ? this.doc.GetMasterSdPage(n, PageKind.Standard)! : this.showSlide(n); }
+  /** The slides (of the slide show and printing), whatever view is shown. */
+  showSlideCount(): number { return this.doc.GetSdPageCount(PageKind.Standard); }
+  showSlide(n: number): SdPage { return this.doc.GetSdPage(n, PageKind.Standard)!; }
+
+  isMasterView(): boolean { return this.editMode === EditMode.MasterPage; }
+  /**
+   * DrawViewShell::ChangeEditMode: View > Master Slide shows the master of the current slide,
+   * View > Normal and Close Master View the slide shown before.
+   */
+  setEditMode(e: EditMode): void {
+    if (e === this.editMode) return;
+    this.endTextEdit();
+    this.view.UnmarkAll();
+    this.drawTool = null;
+    this.animEffect = -1;
+    if (e === EditMode.MasterPage) {
+      const pMaster = this.slide().TRG_GetMasterPage();
+      this.nLeftSlide = this.curPage;
+      this.editMode = e;
+      this.curPage = Math.max(0, Array.from({ length: this.slideCount() }, (_, i) => this.slide(i)).indexOf(pMaster));
+      this.selectOnly(this.curPage);
+    } else {
+      this.editMode = e;
+      this.curPage = Math.min(this.nLeftSlide, this.slideCount() - 1);
+      if (!this.slide().IsSelected()) this.selectOnly(this.curPage);
+    }
+    this.notify();
+  }
+
+  /** What the texts' fields show of the application: the language, the user's name, the file's name. */
+  private updateFieldInfo(): void {
+    this.doc.maFieldInfo = { eLanguage: uiLanguage(), aAuthor: this.userFullName, aFileName: this.name };
+  }
 
   /** Selects exactly one slide (the slide sorter's click). */
   selectOnly(n: number): void {
-    this.doc.UnselectAllPages();
-    const p = this.doc.GetSdPage(n, PageKind.Standard);
+    if (this.isMasterView()) for (let i = 0; i < this.slideCount(); i++) this.slide(i).SetSelected(false);
+    else this.doc.UnselectAllPages();
+    const p = n < this.slideCount() ? this.slide(n) : null;
     if (p) this.doc.SetSelected(p, true);
   }
   selectedSlides(): number[] {
@@ -432,7 +476,10 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
   editedObject(): SdrObject | null {
     const e = this.textEdit;
     if (!e) return null;
-    return this.doc.GetSdPage(e.nPage, e.ePageKind)?.GetObj(e.nObj) ?? null;
+    return this.editedPage(e)?.GetObj(e.nObj) ?? null;
+  }
+  private editedPage(e: TextEdit): SdPage | null {
+    return e.bMaster ? this.doc.GetMasterSdPage(e.nPage, e.ePageKind) : this.doc.GetSdPage(e.nPage, e.ePageKind);
   }
 
   /** SdrBeginTextEdit on an object of the current slide. */
@@ -444,9 +491,13 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
     this.drawTool = null;
     const opo = pObj.GetOutlinerParaObject();
     // an empty placeholder starts empty: its prompt goes (as Impress's does)
-    const paras = pObj.IsEmptyPresObj() || !opo ? [] : opo.GetParagraphs();
+    // (a master page's title and outline keep theirs: it shows their styles, which formatting it changes)
+    const bPrompt = isStylePlaceholder(p, pObj);
+    const paras = (pObj.IsEmptyPresObj() && !bPrompt) || !opo ? [] : opo.GetParagraphs();
     const edit = new SlideTextEdit(paras, p.GetPresObjKind(pObj) === PresObjKind.Outline);
-    this.textEdit = { nPage: this.curPage, ePageKind: PageKind.Standard, nObj: p.GetOrdNum(pObj), edit, ...(bNewObj ? { bNewObj } : {}) };
+    edit.bReadOnly = bPrompt;
+    edit.fnField = (f) => CalcFieldValue(this.doc, f, p);
+    this.textEdit = { nPage: this.curPage, ePageKind: PageKind.Standard, nObj: p.GetOrdNum(pObj), edit, ...(bNewObj ? { bNewObj } : {}), ...(this.isMasterView() ? { bMaster: true } : {}) };
     this.notify();
   }
 
@@ -457,7 +508,9 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
     const paras = e.edit.paras;
     const pObj = this.editedObject();
     this.textEdit = null;
-    const pPage = this.doc.GetSdPage(e.nPage, e.ePageKind);
+    const pPage = this.editedPage(e);
+    // a master page's title or outline: its text does not change
+    if (e.edit.bReadOnly) { this.notify(); return; }
     // a text frame just drawn that got no text goes again (SdrObjEditView::SdrEndTextEdit's bDelObj)
     if (e.bNewObj && pObj && pObj.GetObjIdentifier() === SdrObjKind.Text && !pObj.mpShape && !paras.some((p) => p.aText)) {
       this.sh.GetUndoManager().Undo();
@@ -485,7 +538,7 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
   /** The slides the show shows (not hidden). */
   private shownSlides(): number[] {
     const out: number[] = [];
-    for (let i = 0; i < this.slideCount(); i++) if (!this.slide(i).IsExcluded()) out.push(i);
+    for (let i = 0; i < this.showSlideCount(); i++) if (!this.showSlide(i).IsExcluded()) out.push(i);
     return out;
   }
   /** Slide Show > Start from First Slide (F5) or from Current Slide (Shift+F5). */
@@ -493,7 +546,8 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
     this.endTextEdit();
     const shown = this.shownSlides();
     if (!shown.length) { this.setMessage(t('presentation.noSlidesToShow')); return; }
-    const n = bFromCurrent ? (shown.find((i) => i >= this.curPage) ?? shown[shown.length - 1]!) : shown[0]!;
+    const nCur = this.isMasterView() ? this.nLeftSlide : this.curPage;
+    const n = bFromCurrent ? (shown.find((i) => i >= nCur) ?? shown[shown.length - 1]!) : shown[0]!;
     this.showAnimations = null;
     this.slideShow = this.enterSlide(n, -1);
     this.notify();
@@ -503,7 +557,7 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
    * slide before (or from black) runs first (createSlideTransition), its effects start after it.
    */
   private enterSlide(nPage: number, nFrom: number): SlideShowState {
-    const p = this.slide(nPage);
+    const p = this.showSlide(nPage);
     const now = performance.now();
     const change = createSlideTransition(p.getTransitionType(), p.getTransitionSubtype(), p.getTransitionDirection(), p.getTransitionFadeColor(), p.GetWidth(), p.GetHeight());
     const fDuration = p.getTransitionDuration();
@@ -522,13 +576,13 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
   showAutomaticNext(): number | null {
     const s = this.slideShow;
     if (!s || s.bEnd || !s.bForward) return null;
-    const p = this.slide(s.nPage);
+    const p = this.showSlide(s.nPage);
     if (p.GetPresChange() !== PresChange.Auto || s.nClicks < this.slideAnimations(s.nPage).getClickCount()) return null;
     return p.GetTime();
   }
   /** The slide show engine's animations of a slide. */
   slideAnimations(nPage: number): SlideAnimations {
-    const pPage = this.slide(nPage);
+    const pPage = this.showSlide(nPage);
     const a = this.showAnimations;
     if (a && a.pPage === pPage) return a.anim;
     const anim = new SlideAnimations(pPage.hasAnimationNode() ? pPage.getAnimationNode() : null, {
@@ -589,7 +643,9 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
     if (!s) return;
     this.slideShow = null;
     if (document.fullscreenElement?.classList.contains('slide-show')) void document.exitFullscreen().catch(() => {});
-    this.setCurrentSlide(s.nPage);
+    // (from the master view the show goes back to it)
+    if (this.isMasterView()) this.nLeftSlide = s.nPage; else this.setCurrentSlide(s.nPage);
+    this.notify();
     setTimeout(() => this.focusEditor(), 0);
   }
 

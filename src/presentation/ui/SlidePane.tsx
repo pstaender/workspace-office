@@ -12,6 +12,8 @@ import { commandForKeyEvent } from '@shell/ui/registry.ts';
 import { paintSlide } from '../render.ts';
 import type { SdPage } from '@lo/sd/source/core/sdpage.ts';
 import { t } from '@shell/i18n.ts';
+import { SdResId } from '@lo/sd/source/ui/app/sdmod.ts';
+import { STR_LEFT_PANE_IMPRESS_TITLE_MASTER } from '@lo/sd/inc/strings.ts';
 
 /** The pane's padding, the space between two slides, a slide's frame and the width of its number. */
 const PAD_X = 6, PAD_Y = 8, GAP = 10, FRAME = 3, NUMBER_W = 16, NUMBER_GAP = 4;
@@ -207,6 +209,8 @@ export function SlidePane({ c, version }: { c: Controller; version: number }) {
     let bDrag = false;
     const onMove = (ev: MouseEvent) => {
       if (!bDrag && Math.abs(ev.clientY - y0) < DRAG_START) return;
+      // master slides have no order to change
+      if (c.isMasterView()) return;
       bDrag = bDrag || c.selectedSlides().length > 0;
       if (!bDrag) return;
       drop.current = dropIndex(ev.clientY);
@@ -239,7 +243,7 @@ export function SlidePane({ c, version }: { c: Controller; version: number }) {
       const to = e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? c.curPage - 1 : e.key === 'ArrowDown' || e.key === 'ArrowRight' ? c.curPage + 1
         : e.key === 'Home' ? 0 : e.key === 'End' ? count - 1 : null;
       if (to !== null) { e.preventDefault(); c.setCurrentSlide(to, e.shiftKey ? 'extend' : 'only'); return; }
-      if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); dispatch(c, '.uno:DeleteSlide'); return; }
+      if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); dispatch(c, c.isMasterView() ? '.uno:DeleteMasterPage' : '.uno:DeleteSlide'); return; }
       if (e.key === 'Enter') { e.preventDefault(); c.focusEditor(); return; }
     }
     if (mod && !e.altKey && ['KeyC', 'KeyX', 'KeyV'].includes(e.code)) return;
@@ -249,7 +253,7 @@ export function SlidePane({ c, version }: { c: Controller; version: number }) {
   };
 
   return (
-    <nav className="slide-pane" aria-label={t('presentation.slidePane')} data-testid="slide-pane" ref={pane} data-row-top={g.top(0)} data-row-step={g.rowH + GAP} data-row-height={g.rowH} tabIndex={0} onKeyDown={onKeyDown}
+    <nav className="slide-pane" aria-label={c.isMasterView() ? SdResId(STR_LEFT_PANE_IMPRESS_TITLE_MASTER) : t('presentation.slidePane')} data-testid="slide-pane" ref={pane} data-row-top={g.top(0)} data-row-step={g.rowH + GAP} data-row-height={g.rowH} tabIndex={0} onKeyDown={onKeyDown}
       onScroll={paint} onFocus={paint} onBlur={paint} onMouseDown={onMouseDown}
       onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY }); }}>
       {/* the slides' extent, which the pane scrolls; the canvas stays in view at its top */}
@@ -257,7 +261,7 @@ export function SlidePane({ c, version }: { c: Controller; version: number }) {
         <canvas ref={canvas} className="slide-pane-canvas" data-testid="slide-pane-canvas" />
       </div>
       <div ref={status} className="sr-only" role="status" aria-live="polite" aria-atomic />
-      {menu && <ContextMenu c={c} name={c.selectedSlides().length ? 'pagepane' : 'pagepanenosel'} x={menu.x} y={menu.y} close={() => setMenu(null)} />}
+      {menu && <ContextMenu c={c} name={(c.selectedSlides().length ? 'pagepane' : 'pagepanenosel') + (c.isMasterView() ? 'master' : '')} x={menu.x} y={menu.y} close={() => setMenu(null)} />}
     </nav>
   );
 }

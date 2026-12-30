@@ -11,6 +11,7 @@ import { GetCharItems, GetRangeItems, RemoveCharAttribs, SetAttribs, EDIT_CHAR_I
 import { ChangeFontSize } from '@lo/editeng/source/editeng/editview.ts';
 import { Rectangle } from '@lo/tools/source/generic/gen.ts';
 import { grownHeight, paragraphStyle } from './render.ts';
+import { isStylePlaceholder, setMasterStyles } from './masterview.ts';
 
 /** An item the characters differ in. */
 const MIXED = Symbol('mixed');
@@ -19,7 +20,7 @@ type CharFn = (r: Readonly<EditCharItems>, nPara: number, pObj: SdrObject) => Ed
 
 /** The text objects of the marked ones that have text (an empty placeholder's prompt is not its text). */
 function markedTextObjects(c: Controller): SdrObject[] {
-  return c.view.GetMarkedObjectList().filter((o) => o.IsTextObj() && !o.IsEmptyPresObj() && !!o.GetOutlinerParaObject());
+  return c.view.GetMarkedObjectList().filter((o) => o.IsTextObj() && (!o.IsEmptyPresObj() || isStylePlaceholder(c.slide(), o)) && !!o.GetOutlinerParaObject());
 }
 
 /** Whether text formatting applies: a text is edited, or text objects are marked. */
@@ -50,7 +51,7 @@ function mapRuns(p: OutlinerParagraph, nStart: number, nEnd: number, fn: (r: Rea
 
 /** A change of the marked text objects' paragraphs, as one undo action; a frame growing with its text takes its new height. */
 function changeMarked(c: Controller, fn: (p: OutlinerParagraph, i: number, pObj: SdrObject) => OutlinerParagraph): void {
-  const objs = markedTextObjects(c);
+  const objs = markedTextObjects(c).filter((o) => !isStylePlaceholder(c.slide(), o));
   if (!objs.length) return;
   const pPage = c.slide();
   c.view.SetAttrToMarked((o) => {
@@ -66,7 +67,10 @@ function changeMarked(c: Controller, fn: (p: OutlinerParagraph, i: number, pObj:
 
 /** Character items set (or mapped run by run) on the edit's selection or the marked objects' text. */
 export function applyCharItems(c: Controller, r: Readonly<EditCharItems> | CharFn): void {
+  // a master page's title and outline: their presentation styles (DrawView::SetAttributes)
+  setMasterStyles(c, r);
   const e = c.textEdit;
+  if (e?.edit.bReadOnly) { c.notify(); return; }
   if (e) {
     const pObj = c.editedObject()!;
     e.edit.setCharItems(typeof r === 'function' ? (x, nPara) => r(x, nPara, pObj) : r);
@@ -78,6 +82,8 @@ export function applyCharItems(c: Controller, r: Readonly<EditCharItems> | CharF
 
 /** Paragraph items set on the edit's selected paragraphs or all paragraphs of the marked objects. */
 export function applyParaItems(c: Controller, r: EditParaItems): void {
+  setMasterStyles(c, r);
+  if (c.textEdit?.edit.bReadOnly) { c.notify(); return; }
   if (c.textEdit) c.textEdit.edit.setParaItems(r);
   else changeMarked(c, (p) => CleanParagraph({ ...p, maParaAttribs: { ...p.maParaAttribs, ...r } }));
   c.notify();
@@ -85,6 +91,7 @@ export function applyParaItems(c: Controller, r: EditParaItems): void {
 
 /** Format > Clear Direct Formatting (SID_SET_DEFAULT): the attributes of the selection, or of the marked objects' text, removed. */
 export function clearDirectFormatting(c: Controller): void {
+  if (c.textEdit?.edit.bReadOnly) return;
   if (c.textEdit) c.textEdit.edit.clearAttribs();
   else changeMarked(c, (p) => CleanParagraph({ ...p, maCharAttribs: undefined, maParaAttribs: undefined }));
   c.notify();
@@ -109,7 +116,8 @@ export function charAttribs(c: Controller): Readonly<EditCharItems> {
   const objs = markedTextObjects(c);
   let out: Record<string, unknown> | null = null;
   for (const o of objs) {
-    for (const p of o.GetOutlinerParaObject()!.GetParagraphs()) {
+    // (a master page's outline shows its first level's style, which formatting it changes)
+    for (const p of o.GetOutlinerParaObject()!.GetParagraphs().slice(0, isStylePlaceholder(c.slide(), o) ? 1 : undefined)) {
       const st = styleItems(c, o, p.nDepth);
       const own = p.aText ? GetRangeItems(p.maCharAttribs, 0, p.aText.length) : {};
       const r: Record<string, unknown> = {};

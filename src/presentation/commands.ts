@@ -3,9 +3,11 @@
 // DrawViewShell's and the slide sorter's slots (drviews2.cxx, SlsSlotManager.cxx), calling the
 // sd ports the way those slots do.
 import { SHELL_COMMANDS, dispatchCommand, type Command as ShellCommand, type CommandTable } from '@shell/commands.ts';
-import type { Controller } from './controller.ts';
+import type { Controller, DialogId } from './controller.ts';
 import { AutoLayout } from '@lo/include/xmloff/autolayout.ts';
-import { PresObjKind } from '@lo/sd/inc/pres.ts';
+import { EditMode, PresObjKind } from '@lo/sd/inc/pres.ts';
+import { SvxDateFormat, SvxTimeFormat, ToFieldTime, type SvxFieldData } from '@lo/editeng/source/items/flditem.ts';
+import { canDeleteMasterPages, deleteMasterPages, insertField, insertMasterPage, toggleMasterObjects } from './masterview.ts';
 import { printSlides } from './print.ts';
 import { shapeAttributeCommands } from '@shell/drawcommands.ts';
 import { GetCustomShapeContent } from '@lo/svx/source/customshapes/EnhancedCustomShapeGeometry.ts';
@@ -19,9 +21,12 @@ import upstreamUi from './generated/upstream-ui.json';
 export type Command = ShellCommand<Controller>;
 
 const notShowing = (c: Controller) => !c.slideShow;
-const hasUndo = (c: Controller) => !!c.textEdit || c.sh.GetUndoManager().GetUndoActionCount() > 0;
-const hasRedo = (c: Controller) => (c.textEdit ? c.textEdit.edit.canRedo() : c.sh.GetUndoManager().GetRedoActionCount() > 0);
-const editingOutline = (c: Controller) => { const o = c.editedObject(); return !!o && c.slide().GetPresObjKind(o) === PresObjKind.Outline; };
+/** The slides are shown, not the master view. */
+const onSlides = (c: Controller) => !c.slideShow && !c.isMasterView();
+const onMasters = (c: Controller) => !c.slideShow && c.isMasterView();
+const hasUndo = (c: Controller) => (!!c.textEdit && !c.textEdit.edit.bReadOnly) || c.sh.GetUndoManager().GetUndoActionCount() > 0;
+const hasRedo = (c: Controller) => (c.textEdit && !c.textEdit.edit.bReadOnly ? c.textEdit.edit.canRedo() : c.sh.GetUndoManager().GetRedoActionCount() > 0);
+const editingOutline = (c: Controller) => { const o = c.editedObject(); return !!o && !c.textEdit!.edit.bReadOnly && c.slide().GetPresObjKind(o) === PresObjKind.Outline; };
 
 /** Set by the slide view: changes the outline level of the edited paragraphs (+1 demotes). */
 /** Promote or demote the paragraphs of the edited outline's selection. */
@@ -29,7 +34,7 @@ const changeLevel = (c: Controller, nDelta: number) => { c.textEdit?.edit.change
 
 const move = (where: 'first' | 'up' | 'down' | 'last'): Command => ({
   exec: (c) => c.moveSlides(where),
-  enabled: (c) => notShowing(c) && c.canMove(where),
+  enabled: (c) => onSlides(c) && c.canMove(where),
 });
 const go = (to: (c: Controller) => number): Command => ({
   exec: (c) => c.setCurrentSlide(to(c)),
@@ -73,30 +78,59 @@ const adjust = (e: SvxAdjust): Command => ({
   enabled: canFormatText,
 });
 
+/** A command that opens a dialog. */
+const dialog = (id: DialogId, enabled: (c: Controller) => boolean): Command => ({ exec: (c) => { c.endTextEdit(); c.setDialog(id); }, enabled });
+/** Insert > Field: a field at the caret of the edited text. */
+const field = (fn: (c: Controller) => SvxFieldData): Command => ({
+  exec: (c) => insertField(c, fn(c)),
+  enabled: (c) => notShowing(c) && !!c.textEdit && !c.textEdit.edit.bReadOnly,
+});
+
 const PRESENTATION_COMMANDS: CommandTable<Controller> = {
   // File
   '.uno:Print': { exec: (c) => printSlides(c) },
   // Edit
   // while editing, the edit's own undo steps back through its changes, then leaves it unchanged
-  '.uno:Undo': { exec: (c) => { if (!c.textEdit) c.undo(); else if (c.textEdit.edit.undo()) c.notify(); else c.cancelTextEdit(); }, enabled: hasUndo },
-  '.uno:Redo': { exec: (c) => { if (!c.textEdit) c.redo(); else if (c.textEdit.edit.redo()) c.notify(); }, enabled: hasRedo },
+  '.uno:Undo': { exec: (c) => { if (!c.textEdit || c.textEdit.edit.bReadOnly) c.undo(); else if (c.textEdit.edit.undo()) c.notify(); else c.cancelTextEdit(); }, enabled: hasUndo },
+  '.uno:Redo': { exec: (c) => { if (!c.textEdit || c.textEdit.edit.bReadOnly) c.redo(); else if (c.textEdit.edit.redo()) c.notify(); }, enabled: hasRedo },
   // Slide: new, duplicate, delete, rename, hide and show (DrawViewShell's SID_INSERTPAGE …)
-  '.uno:InsertSlide': { exec: (c) => c.insertSlide(), enabled: notShowing },
-  '.uno:InsertPage': { exec: (c) => c.insertSlide(), enabled: notShowing },
-  '.uno:DuplicateSlide': { exec: (c) => c.duplicateSlide(), enabled: notShowing },
-  '.uno:DeleteSlide': { exec: (c) => c.deleteSlides(), enabled: (c) => notShowing(c) && c.canDeleteSlides() },
-  '.uno:RenameSlide': { exec: (c) => { c.endTextEdit(); c.setDialog('renameslide'); }, enabled: notShowing },
+  '.uno:InsertSlide': { exec: (c) => c.insertSlide(), enabled: onSlides },
+  '.uno:InsertPage': { exec: (c) => c.insertSlide(), enabled: onSlides },
+  '.uno:DuplicateSlide': { exec: (c) => c.duplicateSlide(), enabled: onSlides },
+  '.uno:DeleteSlide': { exec: (c) => c.deleteSlides(), enabled: (c) => onSlides(c) && c.canDeleteSlides() },
+  '.uno:RenameSlide': { exec: (c) => { c.endTextEdit(); c.setDialog('renameslide'); }, enabled: onSlides },
   // the slide's background (FuPage, SID_DISPLAY_MASTER_BACKGROUND)
   '.uno:SlideSetup': { exec: (c) => { c.endTextEdit(); c.setDialog('slidesetup'); }, enabled: notShowing },
   '.uno:SelectBackground': { exec: (c) => selectBackground(c), enabled: notShowing },
   '.uno:SaveBackground': { exec: (c) => saveBackground(c), enabled: (c) => notShowing(c) && hasBackgroundImage(c) },
-  '.uno:DisplayMasterBackground': { exec: (c) => toggleMasterBackground(c), enabled: notShowing, checked: (c) => c.slide().IsMasterBackgroundVisible() },
-  '.uno:HideSlide': { exec: (c) => c.setSlidesHidden(true), enabled: (c) => notShowing(c) && c.selectionHas(false) },
-  '.uno:ShowSlide': { exec: (c) => c.setSlidesHidden(false), enabled: (c) => notShowing(c) && c.selectionHas(true) },
+  '.uno:DisplayMasterBackground': { exec: (c) => toggleMasterBackground(c), enabled: onSlides, checked: (c) => !c.isMasterView() && c.slide().IsMasterBackgroundVisible() },
+  '.uno:DisplayMasterObjects': { exec: (c) => toggleMasterObjects(c), enabled: onSlides, checked: (c) => !c.isMasterView() && c.slide().IsMasterObjectsVisible() },
+  // the master view (DrawViewShell::ChangeEditMode) and the slide masters
+  '.uno:NormalMultiPaneGUI': { exec: (c) => c.setEditMode(EditMode.Page), enabled: notShowing, checked: (c) => !c.isMasterView() },
+  '.uno:SlideMasterPage': { exec: (c) => c.setEditMode(EditMode.MasterPage), enabled: notShowing, checked: (c) => c.isMasterView() },
+  '.uno:CloseMasterView': { exec: (c) => c.setEditMode(EditMode.Page), enabled: onMasters },
+  '.uno:InsertMasterPage': { exec: insertMasterPage, enabled: onMasters },
+  '.uno:DeleteMasterPage': { exec: deleteMasterPages, enabled: (c) => notShowing(c) && canDeleteMasterPages(c) },
+  '.uno:RenameMasterPage': dialog('renamemaster', onMasters),
+  '.uno:MasterLayouts': dialog('masterlayouts', onMasters),
+  '.uno:PresentationLayout': dialog('presentationlayout', onSlides),
+  // Insert > Header and Footer, and the fields of the edited text
+  '.uno:HeaderAndFooter': dialog('headerfooter', onSlides),
+  '.uno:InsertDateFieldFix': field(() => ({ eKind: 'date', eFormat: SvxDateFormat.StdSmall, nFixDate: ToFieldTime(new Date()) })),
+  '.uno:InsertDateFieldVar': field(() => ({ eKind: 'date', eFormat: SvxDateFormat.StdSmall })),
+  '.uno:InsertTimeFieldFix': field(() => ({ eKind: 'time', eFormat: SvxTimeFormat.Standard, nFixTime: ToFieldTime(new Date()) })),
+  '.uno:InsertTimeFieldVar': field(() => ({ eKind: 'time', eFormat: SvxTimeFormat.Standard })),
+  '.uno:InsertAuthorField': field((c) => ({ eKind: 'author', aFix: c.userFullName })),
+  '.uno:InsertSlideField': field(() => ({ eKind: 'page' })),
+  '.uno:InsertSlideTitleField': field(() => ({ eKind: 'pagetitle' })),
+  '.uno:InsertSlidesField': field(() => ({ eKind: 'pages' })),
+  '.uno:InsertFileField': field((c) => ({ eKind: 'file', aFix: c.name })),
+  '.uno:HideSlide': { exec: (c) => c.setSlidesHidden(true), enabled: (c) => onSlides(c) && c.selectionHas(false) },
+  '.uno:ShowSlide': { exec: (c) => c.setSlidesHidden(false), enabled: (c) => onSlides(c) && c.selectionHas(true) },
   // Slide > Layout (SID_ASSIGN_LAYOUT with ID_VAL_WHATLAYOUT); without one, the slide's own layout again
   '.uno:AssignLayout': {
     exec: (c, args) => c.assignLayout((args?.WhatLayout ?? c.slide().GetAutoLayout()) as AutoLayout),
-    enabled: notShowing,
+    enabled: onSlides,
   },
   // Slide > Move
   '.uno:MoveSlideFirst': move('first'), '.uno:MoveSlideUp': move('up'), '.uno:MoveSlideDown': move('down'), '.uno:MoveSlideLast': move('last'),
@@ -116,9 +150,9 @@ const PRESENTATION_COMMANDS: CommandTable<Controller> = {
   '.uno:LeftPaneImpress': { exec: (c) => { c.slidePane = !c.slidePane; c.notify(); }, checked: (c) => c.slidePane },
   // View > Animation (the Animation pane), and Format's (and the context menu's) Animation, which shows it
   '.uno:CustomAnimation': { exec: (c) => { c.animationPane = !c.animationPane; if (c.animationPane) c.transitionPane = false; c.notify(); }, checked: (c) => c.animationPane },
-  '.uno:AnimationEffects': { exec: (c) => { c.animationPane = true; c.transitionPane = false; c.notify(); }, enabled: notShowing },
+  '.uno:AnimationEffects': { exec: (c) => { c.animationPane = true; c.transitionPane = false; c.notify(); }, enabled: onSlides },
   // Slide > Slide Transition (the Slide Transition pane)
-  '.uno:SlideChangeWindow': { exec: (c) => { c.transitionPane = !c.transitionPane; if (c.transitionPane) c.animationPane = false; c.notify(); }, checked: (c) => c.transitionPane, enabled: notShowing },
+  '.uno:SlideChangeWindow': { exec: (c) => { c.transitionPane = !c.transitionPane; if (c.transitionPane) c.animationPane = false; c.notify(); }, checked: (c) => c.transitionPane, enabled: onSlides },
   // Insert > Image, Text Box and the shapes; the select tool
   '.uno:InsertGraphic': { exec: (c) => insertImageFromDisk(c), enabled: notShowing },
   '.uno:Text': drawTool('text'),

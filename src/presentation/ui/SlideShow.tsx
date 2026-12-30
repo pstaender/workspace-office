@@ -62,12 +62,12 @@ export function SlideShow({ c, version }: { c: Controller; version: number }) {
       ctx.fillText(SdResId(STR_PRES_SOFTEND), 12, 12);
       return;
     }
-    const p = c.slide(s.nPage);
+    const p = c.showSlide(s.nPage);
     const scale = Math.min(size.w / p.GetWidth(), size.h / p.GetHeight());
     const ctx = size2(Math.floor(p.GetWidth() * scale), Math.floor(p.GetHeight() * scale));
     /** A slide at its clicks' effects at a time, painted into a context. */
     const paintPage = (x: CanvasRenderingContext2D, nPage: number, nClicks: number, fTime: number): void => {
-      const pPage = c.slide(nPage);
+      const pPage = c.showSlide(nPage);
       const anim = c.slideAnimations(nPage);
       const nGroup = anim.getGroupAfterClicks(nClicks);
       x.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0);
@@ -152,7 +152,7 @@ export function SlideShow({ c, version }: { c: Controller; version: number }) {
       onKeyDown={onKeyDown} onClick={() => c.showNext()} onContextMenu={(e) => { e.preventDefault(); c.showPrevious(); }}>
       <canvas ref={canvas} data-testid="show-canvas" data-end={s.bEnd || undefined} />
       {/* what the canvas shows, for a screen reader */}
-      <div className="sr-only" role="status" aria-live="polite">{s.bEnd ? SdResId(STR_PRES_SOFTEND) : t('presentation.slideOf', { n: s.nPage + 1, count: c.slideCount() })}</div>
+      <div className="sr-only" role="status" aria-live="polite">{s.bEnd ? SdResId(STR_PRES_SOFTEND) : t('presentation.slideOf', { n: s.nPage + 1, count: c.showSlideCount() })}</div>
     </div>
   );
 }

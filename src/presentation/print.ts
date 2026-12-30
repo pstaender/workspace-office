@@ -5,6 +5,7 @@
 import { SVGContext } from '@lo/filter/source/svg/svgwriter.ts';
 import { PrintSVGPages, SVGPrintEnvironment, type PrintPage } from '@shell/print.ts';
 import { PageKind } from '@lo/sd/inc/pres.ts';
+import type { SdPage } from '@lo/sd/source/core/sdpage.ts';
 import { t } from '@shell/i18n.ts';
 import type { Controller } from './controller.ts';
 import { paintSlide } from './render.ts';
@@ -15,9 +16,11 @@ import type { SdrGraphic } from '@lo/svx/source/svdraw/svdobj.ts';
 async function GraphicURLs(c: Controller): Promise<Map<SdrGraphic, string>> {
   const urls = new Map<SdrGraphic, string>();
   const rDoc = c.doc;
-  for (let i = 0; i < rDoc.GetSdPageCount(PageKind.Standard); i++) {
-    for (const o of rDoc.GetSdPage(i, PageKind.Standard)!) {
-      const g = o.mpGraphic;
+  // the slides' pictures, their masters', and the background images
+  const pages: SdPage[] = [];
+  for (let i = 0; i < rDoc.GetSdPageCount(PageKind.Standard); i++) pages.push(rDoc.GetSdPage(i, PageKind.Standard)!);
+  for (const p of [...pages, ...new Set(pages.map((x) => x.TRG_GetMasterPage()))]) {
+    for (const g of [p.getSdrPageProperties().GetItemSet().XATTR_FILLBITMAP, ...[...p].map((o) => o.mpGraphic)]) {
       if (!g || urls.has(g)) continue;
       try { urls.set(g, URL.createObjectURL(await BrowserBlob(g.maData, g.maMimeType))); } catch { /* an image the browser cannot read is left out */ }
     }
