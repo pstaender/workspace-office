@@ -2446,6 +2446,11 @@ test('the colour window sets a custom colour at once, offers it again, and remov
   win = await open('Character Highlighting Color');
   await win.getByRole('button', { name: 'No Highlighting' }).click();
   expect(await at('RES_CHRATR_BACKGROUND')).toBeNull();
+  // The default palette.
+  win = await open('Font Color');
+  await expect(win.getByRole('region', { name: 'Default Colors' }).getByRole('button')).toHaveCount(26);
+  await win.getByRole('button', { name: 'blue (#2b7fff)' }).click();
+  expect(await at('RES_CHRATR_COLOR')).toBe('#2b7fff');
   // The selection stays for the next command.
   expect(await model<boolean>(page, 'sh.HasSelection()')).toBe(true);
   expect(errors).toEqual([]);

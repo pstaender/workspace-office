@@ -7,6 +7,8 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
 
 ### Added
 
+- The colour window of the font colour and highlighting buttons shows a default palette, the 500
+  shades of Tailwind CSS's colours, below the recent and the document's colours, in every app
 - Context menus show their commands' icons, in every app; the icons of upstream's context menus are
   packed by `npm run upstream:gen`
 - Calc: Insert and Delete in the cells' context menu are submenus (shift cells, entire rows above or

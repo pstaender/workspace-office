@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { AnyController as Controller } from '../appcontroller.ts';
-import { lastColor, recentColors, toColorInt, type ColorKind } from '../colors.ts';
+import { DEFAULT_PALETTE, lastColor, recentColors, toColorInt, type ColorKind } from '../colors.ts';
 import { t } from '../i18n.ts';
 import { dispatch, tooltip } from './registry.ts';
 import { iconClass, iconColorAreaUrl, iconUrl } from '../icons.ts';
@@ -18,8 +18,8 @@ export const COLOR_COMMANDS: Record<ColorKind, { cmd: string; arg: string }> = {
 /**
  * The font colour or character highlighting control (svx SvxColorToolBoxControl): the button shows
  * the colour at the cursor and opens the colour window (ColorWindow), reduced to what a browser
- * needs: Automatic or No Highlighting, the recent colours, the colours the document uses, and a
- * custom colour from the browser's picker. A choice applies at once and closes the window.
+ * needs: Automatic or No Highlighting, the recent colours, the colours the document uses, the
+ * default palette, and a custom colour from the browser's picker. A choice applies at once and closes the window.
  * `value` is the colour at the cursor, `used` gives the colours the document uses.
  */
 export function ColorControl({ c, kind, value, used, command }: { c: Controller; kind: ColorKind; value: string | null; used: () => string[]; command?: { cmd: string; arg: string } }) {
@@ -65,7 +65,7 @@ function ColorWindow({ c, kind, anchor, value, used: usedColors, command, close 
     const el = ref.current;
     if (!el) return;
     const r = anchor.getBoundingClientRect(), w = el.getBoundingClientRect();
-    setPos({ left: Math.max(4, Math.min(r.left, window.innerWidth - w.width - 4)), top: Math.min(r.bottom + 4, window.innerHeight - w.height - 4) });
+    setPos({ left: Math.max(4, Math.min(r.left, window.innerWidth - w.width - 4)), top: Math.max(4, Math.min(r.bottom + 4, window.innerHeight - w.height - 4)) });
   }, [anchor]);
   useEffect(() => {
     const down = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node) && !anchor.contains(e.target as Node)) close(); };
@@ -84,12 +84,12 @@ function ColorWindow({ c, kind, anchor, value, used: usedColors, command, close 
     return () => el.removeEventListener('change', change);
   });
 
-  const swatches = (title: string, colors: string[]) => colors.length > 0 && (
+  const swatches = (title: string, colors: readonly string[], names?: readonly string[]) => colors.length > 0 && (
     <section aria-label={title}>
       <h4>{title}</h4>
       <div className="color-swatches">
-        {colors.map((col) => (
-          <button key={col} className={`color-swatch${value && value.toLowerCase() === col ? ' on' : ''}`} style={{ background: col }} title={col} aria-label={col}
+        {colors.map((col, i) => (
+          <button key={col} className={`color-swatch${value && value.toLowerCase() === col ? ' on' : ''}`} style={{ background: col }} title={names ? `${names[i]} (${col})` : col} aria-label={names ? `${names[i]} (${col})` : col}
             onMouseDown={(e) => e.preventDefault()} onClick={() => apply(col)} />
         ))}
       </div>
@@ -103,9 +103,10 @@ function ColorWindow({ c, kind, anchor, value, used: usedColors, command, close 
         <Icon cmd="app:ColorRemove" />
         {t(kind === 'font' ? 'color.automatic' : 'color.noHighlight')}
       </button>
-      {(recentPart || usedPart) && <hr />}
+      <hr />
       {recentPart}
       {usedPart}
+      {swatches(t('color.palette'), DEFAULT_PALETTE.map(([, col]) => col), DEFAULT_PALETTE.map(([name]) => name))}
       <hr />
       <button className="color-item" onClick={() => { const el = picker.current; if (!el) return; try { el.showPicker(); } catch { el.click(); } }}>
         <Icon cmd="app:ColorCustom" />

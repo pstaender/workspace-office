@@ -149,6 +149,7 @@ const fr: Catalogue = {
   "iconTheme.colibre": "Colibre", "iconTheme.line-md": "Material Line Icons", "iconTheme.keyline-icons": "Keyline Icons",
   "iconTheme.fluent": "Fluent UI System Icons", "iconTheme.fluent-color": "Fluent UI System Icons (couleur)",
   "color.noHighlight": "Pas de surlignage",
+  "color.palette": "Couleurs par défaut",
   "autosave.on": "L'enregistrement automatique est activé : chaque modification est stockée immédiatement dans ce navigateur.",
   "autosave.off": "L'enregistrement automatique est désactivé : les modifications sont stockées dans ce navigateur avec Fichier > Enregistrer.",
   "querysave.text": "Enregistrer les modifications du document « {doc} » avant de fermer ?",
