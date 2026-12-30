@@ -51,8 +51,12 @@ const angle = (page: Page) => model<number>(page, 'o.GetRotateAngle()');
 test('a second click turns objects: the corners about the pivot, the sides slant, and turned objects are resized and edited', async ({ page }) => {
   const errors = await fresh(page);
   const s = await slide(page);
+  const slideTop = async () => (await page.getByTestId('slide-canvas').boundingBox())!.y;
+  const y0 = await slideTop();
   await s.draw('.uno:Rect', [8000, 8000], [14000, 11000]);
   const r0 = await rect(page);
+  // the bar's controls for marked objects do not move the slide under the mouse
+  expect(await slideTop()).toBe(y0);
   expect(await model(page, 'c.handleMode()')).toBeNull();
 
   // a click on the marked shape shows the rotation handles, another one the size handles

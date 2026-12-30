@@ -7,6 +7,17 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
 
 ### Added
 
+- Presentation: drawing objects. The Line, Area (with Shadow and Transparency), Position and Size,
+  Text, Crop, Name and Alt Text dialogs; turning and slanting with the mouse about a movable pivot;
+  cropping images with the mouse; Align Objects and Distribute Selection; gradient, hatch, pattern
+  and image fills, dashes, line ends' widths, corners and caps, transparency (also as a gradient) and
+  shadows with blur, painted alike in the slide view, the slide pane, the sorter, the slide show, the
+  notes and in print, on shapes, text boxes, images and placeholders, and read from and written to ODP
+  and PPTX (`src/lo/svx/source/svdraw/svddrgmt.ts`, `svdtrans.ts`, `src/lo/svx/source/xoutdev`,
+  `src/lo/oox/source/drawingml/shapepropertiescontext.ts`). Placeholder text sits where LibreOffice has it
+- Calc: the Line, Area, Name and Alt Text dialogs for shapes; dashes, transparency, shadows, line ends
+  and gradient, hatch and image fills of shapes are kept in ODS and XLSX files, shown and printed
+- Rectangular and ellipsoid gradients follow the shape's proportions as in LibreOffice (all apps)
 - Presentation opens PowerPoint presentations (PPTX, PPTM, PPSX, POTX, POTM) as copies kept as ODP:
   a reduced port of oox's PowerPoint import (`src/lo/oox/source/ppt/pptimport.ts`, with the package
   relations in `src/lo/oox/source/core/relations.ts`) bringing the slides with their layouts, the
