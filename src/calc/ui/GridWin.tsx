@@ -24,6 +24,7 @@ import { useFormulaAssist } from './FormulaAssist.tsx';
 import { isMac } from './labels.ts';
 import { commandForKeyEvent } from '@shell/ui/registry.ts';
 import { EDIT_SHELL_COMMANDS, dispatch } from '../commands.ts';
+import { TextParts } from '../inputline.ts';
 import { ContextMenu } from '@shell/ui/Bars.tsx';
 import { t } from '@shell/i18n.ts';
 import { copySelection, pasteClipboard } from '../clipboard.ts';
@@ -110,6 +111,7 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const spacerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const editViewRef = useRef<HTMLDivElement>(null);
   const frame = useRef(0);
   const geo = useRef<Geometry>({ olW: 0, olH: 0, hdrW: 40, hdrH: HEADER_HEIGHT, gx: 40, gy: HEADER_HEIGHT, gw: 0, gh: 0, splitX: 0, splitY: 0, bH: false, bV: false });
   const scrollScale = useRef({ x: 1, y: 1, baseX: 0, baseY: 0 });
@@ -259,6 +261,7 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     }
     updateScroller();
     placeEditor();
+    placeEditView();
   };
   const schedule = () => { if (!frame.current) frame.current = requestAnimationFrame(paint); };
 
@@ -362,6 +365,34 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
       el.style.textAlign = pat.GetItem('ATTR_HOR_JUSTIFY') === 'Right' ? 'right' : pat.GetItem('ATTR_HOR_JUSTIFY') === 'Center' ? 'center' : 'left';
       el.style.background = pat.GetItem('ATTR_BACKGROUND') ?? '';
     } else el.classList.remove('editing');
+  };
+
+  /** The cell being edited in the formula bar: the grid leaves out its old value, so the input shows there as it is typed. */
+  const placeEditView = () => {
+    const el = editViewRef.current;
+    if (!el) return;
+    const vd = v();
+    const e = c.edit;
+    el.style.display = 'none';
+    if (!e || e.where !== 'bar' || e.nTab !== vd.GetTabNo()) return;
+    const ePos = vd.GetActivePart();
+    const r = paneRect(ePos);
+    const q = GetCellPixelRect(vd, e.nCol, e.nRow, ePos);
+    if (q.x < 0 || q.y < 0 || q.x >= r.w || q.y >= r.h) return; // scrolled out of view
+    const sz = vd.GetMergeSizePixel(e.nCol, e.nRow);
+    const { runs, aCell, rBackground } = c.inputLineRich();
+    const pat = c.sh.GetDocument().GetPattern(e.nCol, e.nRow, e.nTab);
+    const eJust = pat.GetItem('ATTR_HOR_JUSTIFY');
+    el.style.cssText = `display:block;left:${r.x + q.x}px;top:${r.y + q.y}px;min-width:${Math.max(0, sz.rSizeXPix - 1)}px;min-height:${Math.max(0, sz.rSizeYPix - 1)}px;`
+      + `max-width:${Math.max(sz.rSizeXPix, r.w - q.x)}px;max-height:${Math.max(sz.rSizeYPix, r.h - q.y)}px;text-align:${eJust === 'Right' ? 'right' : eJust === 'Center' ? 'center' : 'left'};`;
+    if (rBackground) el.style.background = rBackground;
+    // an AutoInput completion is part of what Enter will put into the cell
+    el.replaceChildren(...TextParts(e.text + (e.completion ?? ''), runs, aCell, rBackground, vd.GetPPTY()).map((p) => {
+      const s = document.createElement('span');
+      s.style.cssText = p.css;
+      s.textContent = p.text;
+      return s;
+    }));
   };
 
   // the editor's text follows the input (a change in the formula bar, a reference pointed at)
@@ -1172,6 +1203,7 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
         style={{ cursor: cursorStyle }}>
         <div ref={spacerRef} className="calc-spacer" />
       </div>
+      <div ref={editViewRef} className="cell-edit-view" data-testid="cell-edit-view" aria-hidden="true" />
       <textarea
         ref={inputRef}
         className="cell-editor"

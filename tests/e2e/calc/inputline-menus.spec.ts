@@ -137,3 +137,45 @@ test('the Aa button switches to plain text and is remembered', async ({ page }) 
   await page.getByTestId('rich-input-line').click();
   await expect(line).not.toHaveJSProperty('tagName', 'TEXTAREA');
 });
+
+test('a cell edited in the input line shows what is typed at once', async ({ page }) => {
+  const errors = await fresh(page);
+  const line = page.getByTestId('input-line'), view = page.getByTestId('cell-edit-view');
+  await typeDown(page, ['one two']);
+  await goTo(page, 'A1');
+  await expect(view).toBeHidden();
+  await line.click();
+  await expect(view).toBeVisible();
+  await expect(view).toHaveText('one two');
+  await page.keyboard.press('End');
+  await page.keyboard.type('3');
+  await expect(view).toHaveText('one two3');
+  // over the cell, and its formatting as it changes
+  const g = (await page.getByTestId('grid-scroller').boundingBox())!, b = (await view.boundingBox())!;
+  expect(Math.abs(b.x - g.x)).toBeLessThan(3);
+  expect(Math.abs(b.y - g.y)).toBeLessThan(3);
+  await page.keyboard.press('Shift+ArrowLeft');
+  await page.keyboard.press(`${mod}+b`);
+  await expect(view.locator('span').last()).toHaveText('3');
+  await expect(view.locator('span').last()).toHaveCSS('font-weight', '700');
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+  await page.keyboard.press('Escape');
+  await expect(view).toBeHidden();
+  expect(await cell(page, 0, 0)).toBe('one two');
+  // also with plain text in the line
+  await page.getByTestId('rich-input-line').click();
+  await line.click();
+  await page.keyboard.press('End');
+  await page.keyboard.type('4');
+  await expect(view).toHaveText('one two4');
+  await page.keyboard.press('Enter');
+  await expect(view).toBeHidden();
+  expect(await cell(page, 0, 0)).toBe('one two4');
+  // in the cell itself, its own editor shows the text
+  await goTo(page, 'A1');
+  await page.keyboard.press('F2');
+  await page.keyboard.type('5');
+  await expect(page.getByTestId('cell-input')).toHaveValue('one two45');
+  await expect(view).toBeHidden();
+  expect(errors).toEqual([]);
+});

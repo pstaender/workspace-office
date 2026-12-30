@@ -167,6 +167,8 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
 
 ### Fixed
 
+- Calc: a cell edited in the formula bar shows what is typed there, with its formatting; it was empty
+  until Enter
 - Presentation: text typed in Firefox no longer splits into one paragraph per character. The edit
   view's text, its caret and selection, the slide pane and the slide show's end screen are now
   painted on canvases, as Writer and Calc paint theirs, the keyboard going to a hidden input at the

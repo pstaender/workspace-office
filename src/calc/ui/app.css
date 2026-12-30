@@ -22,6 +22,11 @@
     }
   }
   .cell-editor.editing { width: auto; height: auto; }
+  /* The cell while it is edited in the formula bar: what is typed there, as the cell's editor would show it. */
+  .cell-edit-view {
+    display: none; position: absolute; z-index: 3; padding: 1px 2px; overflow: hidden; white-space: pre; pointer-events: none; line-height: 1.25;
+    color: light-dark(#000, #f0f0f0); background: light-dark(#fff, #1e1f22); box-shadow: 0 0 0 2px light-dark(#000, #e8e8e8);
+  }
   /* The function list and the selected function's syntax and description, side by side. */
   .func-assist {
     position: fixed; z-index: 30; display: flex; align-items: flex-start; max-width: min(560px, calc(100vw - 16px));
