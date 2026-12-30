@@ -30,9 +30,7 @@ for (const app of APPS) {
   icon.alt = '';
   const name = document.createElement('strong');
   name.textContent = t(`app.${app.id}`);
-  const desc = document.createElement('span');
-  desc.textContent = t(`app.${app.id}.description`);
-  a.append(icon, name, desc);
+  a.append(icon, name);
   const li = document.createElement('li');
   li.append(a);
   list.append(li);

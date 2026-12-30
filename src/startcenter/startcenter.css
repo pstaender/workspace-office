@@ -48,5 +48,4 @@ a:hover, a:focus-visible {
 a:focus-visible { outline: 2px solid var(--app-color); outline-offset: 2px; }
 a img { width: 88px; height: 88px; margin-bottom: 12px; filter: drop-shadow(0 4px 8px oklch(0% 0 0 / 0.15)); }
 a strong { font-size: 17px; font-weight: 600; }
-a span { color: var(--muted); font-size: 13px; }
 @media (prefers-reduced-motion: reduce) { a { transition: none; } a:hover, a:focus-visible { transform: none; } }

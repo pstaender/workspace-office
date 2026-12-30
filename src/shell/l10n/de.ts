@@ -994,8 +994,8 @@ const de: Catalogue = {
   'authtype.21': 'Benutzerdefiniert5', 'authtarget.0': 'Anzeige-URL öffnen', 'authtarget.1': 'Ziel-URL öffnen', 'authtarget.2': 'Keins',
   'authtarget.3': 'Zur Zeile im Literaturverzeichnis springen',
   'startcenter.title': 'Workspace Office', 'startcenter.create': 'Erstellen:',
-  'app.writer': 'Writer-Dokument', 'app.writer.description': 'Briefe, Berichte, Bücher: ODT, Word und Markdown',
-  'app.calc': 'Calc-Tabelle', 'app.calc.description': 'Tabellen, Berechnungen, Listen: ODS, Excel und CSV',
+  'app.writer': 'Writer-Dokument',
+  'app.calc': 'Calc-Tabelle',
   // Calc
   "ribbon.newSpreadsheet": "Neue Tabelle",
   "calc.entireRowAbove": "Ganze Zeile oberhalb",
@@ -1859,7 +1859,6 @@ const de: Catalogue = {
   "calc.pivotCustomSort": "Benutzerdefinierte Sortierung",
   // Presentation
   "app.presentation": "Präsentation",
-  "app.presentation.description": "Folien und Bildschirmpräsentationen: ODP",
   "ribbon.newPresentation": "Neue Präsentation",
   "presentation.cantOpen": "{name}: dieser Dateityp kann noch nicht geöffnet werden.",
   "presentation.image.unreadable": "Dieses Bild konnte nicht gelesen werden. Präsentation kann PNG-, JPEG-, GIF-, WebP-, AVIF-, SVG-, BMP-, TIFF-, WMF- und EMF-Bilder einfügen.",
