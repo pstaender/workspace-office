@@ -394,6 +394,16 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
     for (const f of this.listeners) f();
   }
 
+  /** The document takes the focus once a dialog is gone, unless the user is in another field by then. */
+  protected focusAfterDialog(): void {
+    const before = typeof document === 'undefined' ? null : document.activeElement;
+    setTimeout(() => {
+      const el = typeof document === 'undefined' ? null : document.activeElement;
+      if (el !== before && el?.matches('input, textarea, select, [contenteditable]') && !el.closest('dialog')) return;
+      this.focusEditor();
+    }, 0);
+  }
+
   /** Whether the open document has changes not saved (the title's dot). */
   isModified(): boolean { return this.document.IsModified(); }
   get title(): string { return `${this.isModified() ? '● ' : ''}${this.name}`; }
@@ -407,7 +417,7 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
     this.dialog = d;
     this.notify();
     // A dialog unmounted by state skips its close event: return focus once it has gone.
-    if (d === null) setTimeout(() => this.focusEditor(), 0);
+    if (d === null) this.focusAfterDialog();
   }
   /** Buttons of the current message (an info bar's actions). */
   messageActions: { label: string; run: () => void }[] = [];
@@ -599,7 +609,7 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
   answerQuery(yes: boolean): void {
     const q = this.messageQuery;
     this.messageQuery = null;
-    if (this.dialog === 'query') { this.dialog = null; this.notify(); setTimeout(() => this.focusEditor(), 0); }
+    if (this.dialog === 'query') { this.dialog = null; this.notify(); this.focusAfterDialog(); }
     q?.resolve(yes);
   }
 
@@ -615,7 +625,7 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
   answerSetPassword(password: string | null): void {
     const q = this.setPasswordQuery;
     this.setPasswordQuery = null;
-    if (this.dialog === 'setpassword') { this.dialog = null; setTimeout(() => this.focusEditor(), 0); }
+    if (this.dialog === 'setpassword') { this.dialog = null; this.focusAfterDialog(); }
     this.notify();
     q?.resolve(password);
   }

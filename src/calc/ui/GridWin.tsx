@@ -24,7 +24,7 @@ import { useFormulaAssist } from './FormulaAssist.tsx';
 import { isMac } from './labels.ts';
 import { commandForKeyEvent } from '@shell/ui/registry.ts';
 import { EDIT_SHELL_COMMANDS, dispatch } from '../commands.ts';
-import { TextParts } from '../inputline.ts';
+import { SyncField, TextParts, type SyncedSelection } from '../inputline.ts';
 import { ContextMenu } from '@shell/ui/Bars.tsx';
 import { t } from '@shell/i18n.ts';
 import { copySelection, pasteClipboard } from '../clipboard.ts';
@@ -112,6 +112,7 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
   const spacerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const editViewRef = useRef<HTMLDivElement>(null);
+  const synced = useRef<SyncedSelection | null>(null);
   const frame = useRef(0);
   const geo = useRef<Geometry>({ olW: 0, olH: 0, hdrW: 40, hdrH: HEADER_HEIGHT, gx: 40, gy: HEADER_HEIGHT, gw: 0, gh: 0, splitX: 0, splitY: 0, bH: false, bV: false });
   const scrollScale = useRef({ x: 1, y: 1, baseX: 0, baseY: 0 });
@@ -402,11 +403,11 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     const e = c.edit;
     if (e && e.where === 'cell') {
       const full = e.text + (e.completion ?? '');
-      if (el.value !== full) el.value = full;
-      if (document.activeElement === el && (el.selectionStart !== e.selStart || el.selectionEnd !== (e.completion ? full.length : e.selEnd))) {
-        el.setSelectionRange(e.selStart, e.completion ? full.length : e.selEnd);
-      }
-    } else if (!e && el.value) el.value = '';
+      synced.current = SyncField(el, full, { edit: e, nStart: e.selStart, nEnd: e.completion ? full.length : e.selEnd }, synced.current);
+    } else {
+      synced.current = null;
+      if (!e && el.value) el.value = '';
+    }
   });
 
   useLayoutEffect(paint);
@@ -1189,6 +1190,7 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
       ed.selStart = Math.min(el.selectionStart, ed.text.length);
       ed.selEnd = Math.min(el.selectionEnd, ed.text.length);
       ed.refSel = null;
+      synced.current = { edit: ed, nStart: ed.selStart, nEnd: ed.selEnd };
       if (vd().IsRefMode()) c.view.DoneRefMode();
       c.notify();
     }

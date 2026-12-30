@@ -6,6 +6,7 @@ import type { Controller } from '../controller.ts';
 import { EDIT_SHELL_COMMANDS, applyChar, autoFunc, charAttr, dispatch, BORDER_PRESETS, LINE_WIDTHS } from '../commands.ts';
 import { DRAW_CONTROLS, drawControl as sharedDrawControl } from '@shell/ui/DrawControls.tsx';
 import { ToolButton, ToolColor, ToolPopup, isEnabled, isImplemented } from '@shell/ui/Bars.tsx';
+import { SyncField, type SyncedSelection } from '../inputline.ts';
 import { FontNameBox as ShellFontNameBox, FontSizeBox as ShellFontSizeBox } from '@shell/ui/FontBoxes.tsx';
 import { ColorControl as ShellColorControl } from '@shell/ui/ColorWindow.tsx';
 import { StyleBox } from '@shell/ui/StyleBox.tsx';
@@ -177,6 +178,7 @@ const SUM_FUNCS: [string, string][] = [['SUM', 'Sum'], ['AVERAGE', 'Average'], [
  * editor (both show the same text).
  */
 export function FormulaBar({ c }: { c: Controller }) {
+  const synced = useRef<SyncedSelection | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const richRef = useRef<HTMLElement>(null);
   const rich = c.richInputLine;
@@ -191,8 +193,11 @@ export function FormulaBar({ c }: { c: Controller }) {
   useLayoutEffect(() => {
     const el = inputRef.current;
     if (!el) return;
-    if (el.value !== shown) el.value = shown;
-    if (e && e.where === 'bar' && document.activeElement === el && (el.selectionStart !== e.selStart || el.selectionEnd !== e.selEnd)) el.setSelectionRange(e.selStart, e.selEnd);
+    if (e?.where === 'bar') synced.current = SyncField(el, shown, { edit: e, nStart: e.selStart, nEnd: e.selEnd }, synced.current);
+    else {
+      synced.current = null;
+      if (el.value !== shown) el.value = shown;
+    }
   });
   const sum = (name: string) => {
     setSumOpen(false);
@@ -251,7 +256,7 @@ export function FormulaBar({ c }: { c: Controller }) {
           if (IsFormulaText(el.value)) assist.update(el.value, el.selectionStart); else assist.close();
         }}
         onBlur={() => assist.close()}
-        onSelect={(ev) => { const el = ev.currentTarget; if (c.edit && c.edit.where === 'bar' && el.value === c.edit.text) { c.edit.selStart = el.selectionStart; c.edit.selEnd = el.selectionEnd; c.edit.refSel = null; } }}
+        onSelect={(ev) => { const el = ev.currentTarget; if (c.edit && c.edit.where === 'bar' && el.value === c.edit.text) { c.edit.selStart = el.selectionStart; c.edit.selEnd = el.selectionEnd; c.edit.refSel = null; synced.current = { edit: c.edit, nStart: c.edit.selStart, nEnd: c.edit.selEnd }; } }}
         onKeyDown={onKeyDown} />}
       {assist.popup(rich ? richRef.current : inputRef.current)}
       <button className={`tool rich-toggle${rich ? ' on' : ''}`} data-testid="rich-input-line" title={t('calc.richInputLine')} aria-label={t('calc.richInputLine')} aria-pressed={rich}
