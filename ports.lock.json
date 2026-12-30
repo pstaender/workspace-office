@@ -1360,6 +1360,10 @@
     "src/lo/sd/source/ui/slidesorter/controller/SlsSlotManager.ts": {
       "sd/source/ui/slidesorter/controller/SlsSlotManager.cxx": "5d6f8b1dd796915816bd58f1b4d3844ac0c4e8bb"
     },
+    "src/lo/sd/source/ui/table/tablefunction.ts": {
+      "sd/source/ui/table/tablefunction.cxx": "008055f9ef045cda5077950e47845d24bc69fa2c",
+      "sd/source/ui/view/sdview5.cxx": "dcd9d93c77696e85e7f8a5eeb210f29a85057af5"
+    },
     "src/lo/sd/source/ui/unoidl/unomodel.ts": {
       "sd/source/ui/unoidl/unomodel.cxx": "40fa46d51eac77f3895007b1406fbca2acaacbcc"
     },
@@ -1562,7 +1566,8 @@
       "svx/source/svdraw/svdedtv1.cxx": "94bfea69508a47ba67a8dd7eb0eb359f559cb155",
       "svx/source/svdraw/svdedtv2.cxx": "5dc8998e9c87c9fcb04703992eedaeb833980add",
       "svx/source/svdraw/svdhdl.cxx": "432a12fa0b93b487ab071c51576a59e14a19f425",
-      "svx/source/svdraw/svdmrkv.cxx": "4af1bb8dc7ee3c579e44eb0339d70f0b15bb854b"
+      "svx/source/svdraw/svdmrkv.cxx": "4af1bb8dc7ee3c579e44eb0339d70f0b15bb854b",
+      "svx/source/svdraw/svdpagv.cxx": "dd809885df98066c4ff2ab84737644adc7b11ef8"
     },
     "src/lo/svx/source/svdraw/svdobj.ts": {
       "include/svx/svdobj.hxx": "4c249b8a1048c4bcbbafe398c23292d9f210f1c4",
@@ -1571,6 +1576,39 @@
       "svx/source/svdraw/svdoole2.cxx": "466b6eeb9ccc72ab2298aa08b81efc5be9899df2",
       "svx/source/svdraw/svdotext.cxx": "31fe9103a92d9b86b240169fc7be52964ddb9359",
       "svx/source/svdraw/svdpage.cxx": "7dae19930b48022e376f313fb4047a0017617352"
+    },
+    "src/lo/svx/source/svdraw/svdogrp.ts": {
+      "include/svx/svdogrp.hxx": "32a7750e90d4184d0d1a36627d3862612c1615f3",
+      "svx/source/svdraw/svdogrp.cxx": "849a0f106053c7cb2dbfeead1ee6aab65d9a327a"
+    },
+    "src/lo/svx/source/table/cell.ts": {
+      "svx/source/table/cell.cxx": "0d4bf97d3bb2466a802bea8f8141ea61376329ff"
+    },
+    "src/lo/svx/source/table/cellcursor.ts": {
+      "svx/source/table/cellcursor.cxx": "b4d9ce8128690584cfc098f511d3e738387ce830"
+    },
+    "src/lo/svx/source/table/svdotable.ts": {
+      "include/svx/svdotable.hxx": "e175185b94c94e6836f790215c672c3fe08b7146",
+      "svx/source/table/svdotable.cxx": "87af9075a75b6f49ac6fae600629ab37d79c11fb"
+    },
+    "src/lo/svx/source/table/tablecontroller.ts": {
+      "include/svx/sdr/table/tablecontroller.hxx": "d5c737bda53df2a94a761ed6b238a78e40919df6",
+      "svx/source/table/tablecontroller.cxx": "6e39738ef04ee9925500091f0198fc944098b17c"
+    },
+    "src/lo/svx/source/table/tabledesign.ts": {
+      "include/editeng/borderline.hxx": "851c16156deeff1280f504da0644c993716bb21d",
+      "sd/xml/styles.xml": "3b16d5ec7b2f084f0720d4bd13bb962560917649",
+      "svx/source/table/tabledesign.cxx": "e110827e6995f11f278fca401314e2e43b55a441"
+    },
+    "src/lo/svx/source/table/tablelayouter.ts": {
+      "svx/source/table/tablelayouter.cxx": "e165f5219480873e36266f9a153b1835fd4d619a",
+      "svx/source/table/tablelayouter.hxx": "ef6837b2c6b0ecaef494c159cdf25bba20347a7e"
+    },
+    "src/lo/svx/source/table/tablemodel.ts": {
+      "svx/source/table/tablecolumn.cxx": "10e9fbb630a78f7c6ee931ca7a8dafe39585cb37",
+      "svx/source/table/tablelayouter.cxx": "e165f5219480873e36266f9a153b1835fd4d619a",
+      "svx/source/table/tablemodel.cxx": "7fb11fd7a48200d323d0716a909157b5e82877a7",
+      "svx/source/table/tablerow.cxx": "d755f587af209dba08987db8be334029575f36a6"
     },
     "src/lo/svx/source/xoutdev/xtablend.ts": {
       "svx/source/svdraw/constructhelper.cxx": "dfa170a717c5b21a2444445b58ce72b98d07672f",

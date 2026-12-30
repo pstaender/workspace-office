@@ -8,6 +8,7 @@ import { IMAGE_ACCEPT } from '@shell/graphics.ts';
 import { readGraphic, setSlideBackground, slideBackground } from '../background.ts';
 import type { Controller } from '../controller.ts';
 import { MasterDialog } from './MasterDialogs.tsx';
+import { TableDialog } from './TableDialogs.tsx';
 import { Actions, Field, Modal, ShellDialogs } from '@shell/ui/Dialogs.tsx';
 import { SdResId } from '@lo/sd/source/ui/app/sdmod.ts';
 import { STR_DESC_RENAMESLIDE, STR_GOTO_SLIDE_DLG_TITLE, STR_TITLE_RENAMESLIDE, STR_WARN_PAGE_EXISTS } from '@lo/sd/inc/strings.ts';
@@ -137,6 +138,7 @@ export function Dialogs({ c }: { c: Controller }) {
     case 'renameslide': return <RenameSlide c={c} />;
     case 'gotoslide': return <GotoSlide c={c} />;
     case 'headerfooter': case 'masterlayouts': case 'presentationlayout': case 'renamemaster': return <MasterDialog c={c} />;
+    case 'inserttable': case 'insertrows': case 'insertcolumns': case 'splitcell': case 'tableproperties': case 'tabledesign': return <TableDialog c={c} />;
     default: return <ShellDialogs c={c} />;
   }
 }

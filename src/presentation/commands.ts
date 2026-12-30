@@ -11,6 +11,8 @@ import { canDeleteMasterPages, deleteMasterPages, insertField, insertMasterPage,
 import { printSlides } from './print.ts';
 import { shapeAttributeCommands } from '@shell/drawcommands.ts';
 import { GetCustomShapeContent } from '@lo/svx/source/customshapes/EnhancedCustomShapeGeometry.ts';
+import { TABLE_COMMANDS } from './tables.ts';
+import { GROUP_COMMANDS } from './groups.ts';
 import { copyCommand, insertImageFromDisk, originalSize, pasteCommand } from './drawing.ts';
 import { hasBackgroundImage, saveBackground, selectBackground, toggleMasterBackground } from './background.ts';
 import { applyCharItems, applyParaItems, canFormatText, changeFontSize, charAttribs, clearDirectFormatting, paraAdjust, toggleChar } from './textformat.ts';
@@ -87,6 +89,8 @@ const field = (fn: (c: Controller) => SvxFieldData): Command => ({
 });
 
 const PRESENTATION_COMMANDS: CommandTable<Controller> = {
+  ...TABLE_COMMANDS,
+  ...GROUP_COMMANDS,
   // File
   '.uno:Print': { exec: (c) => printSlides(c) },
   // Edit
@@ -162,10 +166,10 @@ const PRESENTATION_COMMANDS: CommandTable<Controller> = {
   '.uno:SelectObject': { exec: (c) => c.setDrawTool(null), checked: (c) => !c.drawTool, enabled: notShowing },
   // Edit: the marked objects or the edited text
   '.uno:SelectAll': {
-    exec: (c) => { if (c.textEdit) { c.textEdit.edit.selectAll(); c.notify(); } else { c.view.MarkAllObj(); c.notify(); } },
+    exec: (c) => { if (c.textEdit) { c.textEdit.edit.selectAll(); c.notify(); } else if (c.tables.GetTable()) { c.tables.controller.selectAll(); c.notify(); } else { c.view.MarkAllObj(); c.notify(); } },
     enabled: notShowing,
   },
-  '.uno:Delete': { exec: (c) => { c.view.DeleteMarked(); done(c); }, enabled: marked },
+  '.uno:Delete': { exec: (c) => { if (!c.tables.controller.DeleteMarked()) c.view.DeleteMarked(); done(c); }, enabled: marked },
   // Clipboard from the menus (the keys stay native)
   '.uno:Cut': { exec: (c) => copyCommand(c, true), enabled: marked },
   '.uno:Copy': { exec: (c) => copyCommand(c, false), enabled: marked },

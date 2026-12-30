@@ -15,6 +15,8 @@ import { OutlinerMode, OutlinerParaObject } from '@lo/editeng/source/outliner/ou
 import { STR_ExchangePaste } from '@lo/include/svx/strings.ts';
 import type { Controller } from './controller.ts';
 import { grownHeight } from './render.ts';
+import { IterNoGroups } from '@lo/svx/source/svdraw/svdogrp.ts';
+import { SdrTableObj } from '@lo/svx/source/table/svdotable.ts';
 
 /** twips to 1/100 mm */
 const twipsToMm100 = (n: number) => Math.round((n * 127) / 72);
@@ -121,6 +123,7 @@ const CLIP_META = 'lo-presentation-objects';
 
 /** Copies (or cuts) the marked objects: the objects stay in the tab, the clipboard gets their text and a marker. */
 export function copyObjects(c: Controller, d: DataTransfer, bCut: boolean): boolean {
+  if (c.tables.copyCells(d, bCut)) return true;
   const objs = c.view.GetMarkedObjectList();
   if (!objs.length) return false;
   const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -143,7 +146,7 @@ export function pasteClipboard(c: Controller, d: DataTransfer): void {
     c.endTextEdit();
     const pPage = c.slide();
     c.doc.BegUndo(STR_ExchangePaste);
-    const added = lastClip.objs.map((o) => { const n = o.CloneSdrObject(); n.SetUserCall(null); pPage.InsertObject(n); return n; });
+    const added = lastClip.objs.map((o) => { const n = o.CloneSdrObject(); n.SetUserCall(null); for (const x of IterNoGroups([n])) if (x instanceof SdrTableObj) x.SetSdrModel(c.doc); (c.view.GetObjList() ?? pPage).InsertObject(n); return n; });
     c.doc.SetChanged();
     c.doc.EndUndo();
     c.view.UnmarkAll();
@@ -155,6 +158,7 @@ export function pasteClipboard(c: Controller, d: DataTransfer): void {
   if (file) { void insertImageFile(c, file); return; }
   const text = d.getData('text/plain');
   if (!text) return;
+  if (c.tables.pasteCells(text)) return;
   // a text object made of the text (SdrTextObj from the clipboard's string)
   const pPage = c.slide();
   const w = Math.round(pPage.GetWidth() / 2), x = Math.round((pPage.GetWidth() - w) / 2), y = Math.round(pPage.GetHeight() / 3);

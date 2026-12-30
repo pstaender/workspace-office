@@ -77,6 +77,7 @@ export function ToolBar({ c }: { c: Controller }) {
         {render(drawing.filter((tb) => tb.sep || !DRAW_CONTROLS.has(tb.cmd!)))}
         {marked.length > 0 && !bText && <><span className="tool-sep" />{render(items('drawingobjectbar'))}</>}
       </div>
+      {!c.slideShow && c.tables.GetTable() && <div className="tool-break" role="group" aria-label={tooltip('.uno:TableMenu')} data-testid="table-bar">{render(items('tableobjectbar').filter((tb) => tb.cmd !== '.uno:InsertTable' && !DRAW_CONTROLS.has(tb.cmd ?? '')))}</div>}
       {bText && <div className="tool-break" role="group" aria-label={tooltip('.uno:FontDialog')} data-testid="text-formatting-bar">{renderText(textItems)}</div>}
     </div>
   );

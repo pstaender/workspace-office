@@ -11,6 +11,8 @@ import { GetCharItems, GetRangeItems, RemoveCharAttribs, SetAttribs, EDIT_CHAR_I
 import { ChangeFontSize } from '@lo/editeng/source/editeng/editview.ts';
 import { Rectangle } from '@lo/tools/source/generic/gen.ts';
 import { grownHeight, paragraphStyle } from './render.ts';
+import { IterNoGroups } from '@lo/svx/source/svdraw/svdogrp.ts';
+import { SdrTableObj } from '@lo/svx/source/table/svdotable.ts';
 import { isStylePlaceholder, setMasterStyles } from './masterview.ts';
 
 /** An item the characters differ in. */
@@ -18,9 +20,15 @@ const MIXED = Symbol('mixed');
 
 type CharFn = (r: Readonly<EditCharItems>, nPara: number, pObj: SdrObject) => EditCharItems;
 
+/** The marked objects, those of a group and the cells of a table (the selected ones) in their place. */
+function textObjects(c: Controller): SdrObject[] {
+  if (c.tables.GetTable()) return c.tables.controller.selectedCells();
+  return [...IterNoGroups(c.view.GetMarkedObjectList())].flatMap((o) => (o instanceof SdrTableObj ? o.getTable().getRows().flatMap((r) => r.maCells) : [o]));
+}
+
 /** The text objects of the marked ones that have text (an empty placeholder's prompt is not its text). */
 function markedTextObjects(c: Controller): SdrObject[] {
-  return c.view.GetMarkedObjectList().filter((o) => o.IsTextObj() && (!o.IsEmptyPresObj() || isStylePlaceholder(c.slide(), o)) && !!o.GetOutlinerParaObject());
+  return textObjects(c).filter((o) => o.IsTextObj() && (!o.IsEmptyPresObj() || isStylePlaceholder(c.slide(), o)) && !!o.GetOutlinerParaObject());
 }
 
 /** Whether text formatting applies: a text is edited, or text objects are marked. */
@@ -31,7 +39,7 @@ export function canFormatText(c: Controller): boolean {
 /** The paragraph's style's items (its presentation style by level, or the default drawing style). */
 function styleItems(c: Controller, pObj: SdrObject, nDepth: number): Readonly<EditCharItems> & EditParaItems {
   const p = c.slide();
-  const st = paragraphStyle(c.doc, p, p.GetPresObjKind(pObj), nDepth);
+  const st = paragraphStyle(c.doc, p, p.GetPresObjKind(pObj), nDepth, pObj);
   const own = pObj.GetMergedItemSet();
   return { ...st, ...(own.EE_CHAR_FONTHEIGHT !== undefined ? { EE_CHAR_FONTHEIGHT: own.EE_CHAR_FONTHEIGHT } : {}), ...(own.EE_PARA_JUST !== undefined ? { EE_PARA_JUST: own.EE_PARA_JUST } : {}) };
 }
@@ -54,15 +62,17 @@ function changeMarked(c: Controller, fn: (p: OutlinerParagraph, i: number, pObj:
   const objs = markedTextObjects(c).filter((o) => !isStylePlaceholder(c.slide(), o));
   if (!objs.length) return;
   const pPage = c.slide();
-  c.view.SetAttrToMarked((o) => {
+  c.view.SetAttrToMarked((pMarked) => { for (const o of new Set([pMarked, ...objs])) change(o); });
+  function change(o: SdrObject): void {
     if (!objs.includes(o)) return;
+    objs.splice(objs.indexOf(o), 1);
     const opo = o.GetOutlinerParaObject()!;
     o.SetOutlinerParaObject(new OutlinerParaObject(opo.GetParagraphs().map((p, i) => fn(p, i, o)), opo.GetOutlinerMode()));
     if (o.GetObjIdentifier() === SdrObjKind.Text) {
       const h = grownHeight(c.measurer, c.doc, pPage, o);
       if (h !== null && h !== o.GetLogicRect().GetHeight()) { const r = o.GetLogicRect(); o.SetLogicRect(new Rectangle(r.Left(), r.Top(), r.Right(), r.Top() + h - 1)); }
     }
-  });
+  }
 }
 
 /** Character items set (or mapped run by run) on the edit's selection or the marked objects' text. */
@@ -74,6 +84,9 @@ export function applyCharItems(c: Controller, r: Readonly<EditCharItems> | CharF
   if (e) {
     const pObj = c.editedObject()!;
     e.edit.setCharItems(typeof r === 'function' ? (x, nPara) => r(x, nPara, pObj) : r);
+  } else if (c.tables.GetTable() && typeof r !== 'function') {
+    // the selected cells' own items, for empty cells too (SvxTableController::SetAttributes)
+    c.tables.controller.SetAttrToSelectedCells(r);
   } else {
     changeMarked(c, (p, i, o) => mapRuns(p, 0, p.aText.length, (x) => (typeof r === 'function' ? r(x, i, o) : { ...x, ...r })));
   }
@@ -85,6 +98,7 @@ export function applyParaItems(c: Controller, r: EditParaItems): void {
   setMasterStyles(c, r);
   if (c.textEdit?.edit.bReadOnly) { c.notify(); return; }
   if (c.textEdit) c.textEdit.edit.setParaItems(r);
+  else if (c.tables.GetTable() && Object.keys(r).every((k) => k === 'EE_PARA_JUST')) c.tables.controller.SetAttrToSelectedCells(r);
   else changeMarked(c, (p) => CleanParagraph({ ...p, maParaAttribs: { ...p.maParaAttribs, ...r } }));
   c.notify();
 }
