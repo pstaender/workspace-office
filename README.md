@@ -127,7 +127,13 @@ the mouse, selected (by clicking, Tab, a rectangle dragged around them, Select A
 mouse or the arrow keys, resized at their handles, deleted, copied and pasted, arranged (Bring to
 Front, Forward, Backward, Send to Back), flipped, protected, an image set to its original size,
 their line and fill set from the drawing object bar, and the text of shapes and text boxes edited
-as the placeholders' is; custom animations (View > Animation, the Animation pane: effects of
+as the placeholders' is; groups (Format > Group: Group, Ungroup, Enter and Exit Group, moved, resized
+and flipped as one; `src/lo/svx/source/svdraw/svdogrp.ts`); tables (Insert > Table, `src/presentation/tables.ts` on
+`src/lo/svx/source/table`: cell text edited in place with Tab going through the cells, cells, rows and columns
+selected and deleted or inserted, cells merged and split, column widths and row heights dragged, the table designs,
+borders, backgrounds and padding, optimal and equal sizes); charts (Insert > Chart, a double click edits one:
+its type, data table, title, legend and labels; `src/presentation/charts.ts`, the chart model, its painting and the dialog
+shared with Calc); custom animations (View > Animation, the Animation pane: effects of
 Impress's Entrance, Emphasis, Exit, Motion Paths and Misc categories added to the marked objects,
 their effect, direction, start, duration and delay changed, removed and reordered, previewed in the
 pane; `src/lo/sd/source/core/CustomAnimation*.ts`, `src/lo/animations`); slide transitions (Slide >
@@ -149,18 +155,20 @@ the shapes' and paragraphs' visibility, position, size, rotation, opacity, colou
 transition filters' wipes), the slides' transitions (wipes, fades, cuts, push, cover, uncover, comb, random)
 and their automatic advance; printing the slides; zoom; ODP and OTP open and save (slides, their names,
 layouts, hidden state, the placeholders' text and paragraph levels, the slide size, the presentation
-styles, notes text and the text's formatting, the drawing objects with their pictures, the animations, the transitions, the slide masters with their styles, objects, backgrounds, fields and the header and footer declarations), autosave and versions as in Writer; PowerPoint presentations (PPTX, PPTM, PPSX,
+styles, notes text and the text's formatting, the drawing objects with their pictures, the groups, tables and charts, the animations, the transitions, the slide masters with their styles, objects, backgrounds, fields and the header and footer declarations), autosave and versions as in Writer; PowerPoint presentations (PPTX, PPTM, PPSX,
 and the templates POTX and POTM) open as copies kept as ODP (`src/lo/oox/source/ppt`: the slides
 with their layouts, the placeholders' text, its formatting and levels where the slide, its layout or master place
 them, every layout of every slide master as a master of its own with its text styles, the theme's fonts and colours, its shapes, pictures, date, footer and slide number, the notes, hidden
-slides, pictures, shapes, connectors (as lines) and text boxes, the animations, the transitions and their advance times, the backgrounds (colour, gradient and picture), the slide size and the document properties; what is left out is listed when the file opens),
+slides, pictures, shapes, connectors (as lines) and text boxes, groups, tables, charts, the animations, the transitions and their advance times, the backgrounds (colour, gradient and picture), the slide size and the document properties; what is left out is listed when the file opens),
 and Download As writes PowerPoint (.pptx) with the same content (`src/lo/sd/source/filter/eppt`).
 
 | Presentation: not ported yet | |
 | --- | --- |
 | Views | The Outline, Notes, Handout and Slide Sorter views, the notes and handout masters, the Navigator, the sidebar (Layouts, Master Slides; the Animation and Slide Transition panes are there, see below) |
-| Content | Tables, charts, media, groups and connectors on slides (an ODP with them opens as a copy listing what was left out); fills and lines of placeholders, loading masters from other files (Load... in Change Slide Master), headers and footers of notes and handouts, hatch and pattern backgrounds, the Slide tab of Slide Properties (slide size and orientation) |
+| Content | Media, connectors and embedded objects other than charts (an ODP with them opens as a copy listing what was left out); SmartArt; fills and lines of placeholders, loading masters from other files (Load... in Change Slide Master), headers and footers of notes and handouts, hatch and pattern backgrounds, the Slide tab of Slide Properties (slide size and orientation) |
 | Drawing objects | Rotating with the mouse, point editing, the Position and Size, Line, Area and Text dialogs, dashes, line ends' widths, gradient, hatch and bitmap fills, shadows, cropping images, the Image filters, alt text (Format > Name/Description) |
+| Tables | Rotated tables, cells with gradient, pattern or picture fills, diagonal borders and stacked text (reported when a file has them), defining own table styles, the table designs of a PowerPoint file as designs (their look becomes the cells' own formatting) |
+| Charts | The chart edit mode with its element dialogs, and the types and features Calc's charts lack too (see there); one text colour and typeface per chart, exploded pie slices, slanted axis labels; error bars and hierarchical categories in the data table; the embedded workbook of a PowerPoint chart (PowerPoint shows a chart written here, but cannot edit its data); replacement images of charts in ODP |
 | Text | The Character and Paragraph dialogs, superscript and subscript, shadowed and outline fonts, highlighting, line spacing, paragraph spacing and indents, the Styles dialogs of the presentation styles, hyperlinks, numbered lists, spelling while editing in the edit view, find and replace |
 | Slide show | The OpenGL transitions (3D, Fall, Vortex …: not offered, shown as a cut when a file has them), transition sounds, custom slide shows, rehearse timings, the presenter console, the slide show settings |
 | Animations | Effects on events (a shape's click: interactive sequences are kept but not played), sounds and media in effects, physics effects, text animated by word or letter (it is animated as a whole), changes of character attributes (colour, size, weight, posture, underline are kept but not shown), formulas of values, the effect options dialog (sound, after-effect dimming, text grouping, repeat), motion path editing, automatic preview |

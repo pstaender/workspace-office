@@ -61,6 +61,8 @@ export interface ChartViewEnvironment {
   pMeasurer: TextMeasurer;
   /** A value in a number format code (null: the standard format; "percent": 0%). */
   fnFormat(fValue: number, sFormat: string | null | 'percent'): string;
+  /** The chart's text colour (set from the model by PaintChart). */
+  sTextColor?: string;
 }
 
 /** constPageLayoutDistancePercentage, constPageLayoutFixedDistance */
@@ -156,7 +158,7 @@ function PaintSymbol(ctx: ChartRenderContext, nSymbol: number, x: number, y: num
 }
 
 /** Text drawn with its top left at x, y. */
-function DrawText(ctx: ChartRenderContext, env: ChartViewEnvironment, f: FontDesc, s: string, x: number, y: number, sColor = '#000000'): void {
+function DrawText(ctx: ChartRenderContext, env: ChartViewEnvironment, f: FontDesc, s: string, x: number, y: number, sColor = env.sTextColor ?? '#000000'): void {
   const m = env.pMeasurer.GetFontMetric(f);
   ctx.font = cssFont(f);
   ctx.fillStyle = sColor;
@@ -354,7 +356,7 @@ export function PaintChart(ctx: ChartRenderContext, rModel: ChartModel, x: numbe
   ctx.rect(0, 0, nW, nH);
   ctx.clip();
   try {
-    createShapes2D(ctx, rModel, { Width: nW, Height: nH }, env);
+    createShapes2D(ctx, rModel, { Width: nW, Height: nH }, rModel.maTextColor ? { ...env, sTextColor: rModel.maTextColor } : env);
   } finally {
     ctx.restore();
   }

@@ -27,9 +27,10 @@
 // page's.
 // Reduced: the import runs on parsed XML trees instead of SAX contexts, onto the ported sd model; the
 // notes master is LibreOffice's own. Tables are table objects (drawingml/table), a table placeholder's
-// the page's table object; groups are group objects (drawingml/shapegroupcontext.ts). An empty picture,
+// the page's table object; groups are group objects (drawingml/shapegroupcontext.ts); charts are
+// chart objects with the data cached in their parts (drawingml/chart). An empty picture,
 // chart or table placeholder is an empty presentation object. Not imported, and reported through `lost`:
-// charts, diagrams, OLE and media objects, fills and lines of a master's
+// diagrams, OLE and media objects, fills and lines of a master's
 // placeholders, pattern backgrounds, transition sounds, sounds and media in animations,
 // comments, custom shows, macros, hyperlinks, fields of unknown types (their text is kept), the character formatting
 // the edit engine's items do not keep (superscript, highlighting, gradient fills) and the line
@@ -62,6 +63,7 @@ import { RenameLayoutTemplate } from '../../../sd/source/core/drawdoc4.ts';
 import { FillStyle, SdrObject, SdrObjKind, SdrTextVertAdjust, SvxAdjust, type SdrPageFillItems, type SdrTextItems } from '../../../svx/source/svdraw/svdobj.ts';
 import { findDeep, ImportShape as ImportDrawingMLShape, type ShapeImportContext } from '../drawingml/shape.ts';
 import { ImportGradFill } from '../drawingml/fillproperties.ts';
+import { ImportGraphicFrameChart } from '../drawingml/chart/chartspacefragment.ts';
 import { ImportTable, type TableImportContext } from '../drawingml/table/tableproperties.ts';
 import { SdrTableObj } from '../../../svx/source/table/svdotable.ts';
 import type { CellItems } from '../../../svx/source/table/tabledesign.ts';
@@ -528,7 +530,8 @@ function createShapes(rPage: SdPage, root: XmlElement | undefined, cx: SlideCont
       const pObj = createDrawShape(e, cx);
       if (pObj) {
         rPage.InsertObject(pObj);
-        // a table in the place of a placeholder is the page's presentation object
+        // a table or chart in the place of a placeholder is the page's presentation object
+        if (n === 'graphicFrame' && pObj.mpChart && placeholderOf(e)) rPage.InsertPresObj(pObj, PresObjKind.Chart);
         if (n === 'graphicFrame' && pObj instanceof SdrTableObj && placeholderOf(e)) rPage.InsertPresObj(pObj, PresObjKind.Table);
         const id = shapeIdOf(e); if (id) cx.ids?.set(id, pObj);
       }
@@ -761,6 +764,13 @@ function importMasterSlide(pDoc: SdDrawDocument, nIndex: number, m: MasterParts,
 
 /** GraphicalObjectFrameContext: a graphic frame's table; null for what is not read. */
 function createGraphicFrame(e: XmlElement, aRect: Rectangle, cx: SlideContext): SdrObject | null {
+  // ChartGraphicDataContext: a chart has the data cached in its part
+  const pChart = ImportGraphicFrameChart({ ...cx.shapes, theme: cx.theme, bPresentation: true, createDataSequence: () => null }, e);
+  if (pChart) {
+    const pObj = new SdrObject(SdrObjKind.OLE2, aRect);
+    pObj.mpChart = pChart;
+    return pObj;
+  }
   const tbl = path(e, 'graphic', 'graphicData', 'tbl');
   if (!tbl) return null;
   if (num(kid(e, 'xfrm'), 'rot')) cx.shapes.lost.add('Rotated tables (shown unrotated)');
@@ -805,7 +815,7 @@ function createGraphicFrame(e: XmlElement, aRect: Rectangle, cx: SlideContext): 
  */
 function createDrawShape(e: XmlElement, cx: SlideContext): SdrObject | null {
   const pObj = ImportDrawingMLShape({ ...cx.shapes, graphicFrame: (f, r) => createGraphicFrame(f, r, cx), groupChild: (c) => createDrawShape(c, cx) }, e);
-  if (!pObj || pObj.mpGraphic || pObj.IsGroupObject() || pObj instanceof SdrTableObj || pObj.GetObjIdentifier() === SdrObjKind.Line) return pObj;
+  if (!pObj || pObj.mpGraphic || pObj.mpChart || pObj.IsGroupObject() || pObj instanceof SdrTableObj || pObj.GetObjIdentifier() === SdrObjKind.Line) return pObj;
   const txBody = kid(e, 'txBody');
   const bodyPr = kid(txBody, 'bodyPr');
   pObj.maText = '';

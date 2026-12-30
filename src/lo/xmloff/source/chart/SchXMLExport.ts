@@ -43,7 +43,7 @@ export function ExportChart(m: ChartModel, pConv: SchXMLRangeConversion | null):
   };
   const fill = (c: string | null) => (c ? `draw:fill="solid" draw:fill-color="${c}"` : 'draw:fill="none"');
   const line = (l: ChartLine | null) => (l ? `draw:stroke="solid" svg:stroke-color="${l.maColor}"${l.mnWidth ? ` svg:stroke-width="${cm(l.mnWidth)}"` : ''}` : 'draw:stroke="none"');
-  const text = (pt: number, bBold = false) => `<style:text-properties fo:font-size="${pt}pt" style:font-size-asian="${pt}pt" style:font-size-complex="${pt}pt"${bBold ? ' fo:font-weight="bold" style:font-weight-asian="bold" style:font-weight-complex="bold"' : ''}/>`;
+  const text = (pt: number, bBold = false) => `<style:text-properties fo:font-size="${pt}pt" style:font-size-asian="${pt}pt" style:font-size-complex="${pt}pt"${m.maTextColor ? ` fo:color="${m.maTextColor}"` : ''}${bBold ? ' fo:font-weight="bold" style:font-weight-asian="bold" style:font-weight-complex="bold"' : ''}/>`;
   const title = (sElement: string, t: Title | null) => (t ? `<${sElement} chart:style-name="${style(text(t.mfCharHeight, t.mbBold))}">${t.maText.split('\n').map((l) => `<text:p>${escapeXml(l)}</text:p>`).join('')}</${sElement}>` : '');
 
   const d = m.mxDiagram;
@@ -58,6 +58,9 @@ export function ExportChart(m: ChartModel, pConv: SchXMLRangeConversion | null):
     const q = s.GetSequence('values-y');
     return { label: q?.mxLabel ?? null, values: q?.mxValues ?? null };
   });
+  // the X values of series with their own ones, in columns behind the series'
+  const aOwnX = new Map<XDataSequence, number>();
+  if (bXY) for (const s of d.maSeries) { const x = s.GetSequence('values-x')?.mxValues; if (x && x !== xFirst && !aOwnX.has(x)) { aOwnX.set(x, aColumns.length + 1); aColumns.push({ label: null, values: x }); } }
   const aFirst = xFirst ? (bXY ? xFirst.getNumericalData().map((v, i) => (Number.isNaN(v) ? xFirst.getTextualData()[i] ?? '' : v)) : xFirst.getTextualData()) : [];
   const aData = aColumns.map((c) => c.values?.getNumericalData() ?? []);
   const nRows = Math.max(aFirst.length, ...aData.map((v) => v.length), 0);
@@ -128,7 +131,7 @@ export function ExportChart(m: ChartModel, pConv: SchXMLRangeConversion | null):
     if (q?.mxLabel) sSeries += ` chart:label-cell-address="${escapeXml(range(q.mxLabel, `local-table.$${ColName(i + 1)}$1`))}"`;
     sSeries += ` chart:class="chart:${sClass}">`;
     const x = s.GetSequence('values-x');
-    if (bXY && x?.mxValues) sSeries += `<chart:domain table:cell-range-address="${escapeXml(range(x.mxValues, localCol(0)))}"/>`;
+    if (bXY && x?.mxValues) sSeries += `<chart:domain table:cell-range-address="${escapeXml(range(x.mxValues, localCol(aOwnX.get(x.mxValues) ?? 0)))}"/>`;
     // the data points: those with their own colour get a style, the others are repeated
     const nPoints = q?.mxValues?.getNumericalData().length ?? 0;
     const aPointStyles = new Map<string, string>();

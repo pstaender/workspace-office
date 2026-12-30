@@ -23,9 +23,11 @@
 // The slides' custom animations (the anim: timing tree) are read and written by xmloff's
 // animation import and export, their targets the shapes and paragraphs of the ids
 // (draw:id/xml:id) the shapes and text:p elements are written with.
+// Charts are embedded objects of the package (draw:object, "Object 1/content.xml"), with their data in
+// the chart's own table, read and written by xmloff's chart import and export.
 // Tables (table:table in a draw:frame, with the document's table designs) are read and written by
 // xmloff's table import and export, groups (draw:g) as SdrObjGroup.
-// Not supported and reported in `lost`: other shapes (charts, media and what the
+// Not supported and reported in `lost`: other shapes (media, embedded objects other than charts and what the
 // shape contexts leave out), text formatting (spans with a style), slide backgrounds,
 // transitions, animations of objects not imported, custom slide shows and macros. A
 // text:line-break becomes a new paragraph of the same depth.
@@ -46,6 +48,8 @@ import { FillStyle, SdrObject, SdrObjKind, SdrTextVertAdjust, SvxAdjust, type Sd
 import { ExportGradientStyle, ImportGradientStyle } from '../../../../xmloff/source/style/GradientStyle.ts';
 import type { BGradient } from '../../../../basegfx/source/tools/gradienttools.ts';
 import { ImportShape as ImportXMLShape } from '../../../../xmloff/source/draw/ximpshap.ts';
+import { ImportChartObject } from '../../../../xmloff/source/chart/SchXMLImport.ts';
+import { CHART_MEDIA_TYPE, ExportChartStreams } from '../../../../xmloff/source/chart/SchXMLExport.ts';
 import { ExportShape as ExportXMLShape } from '../../../../xmloff/source/draw/shapeexport.ts';
 import { SdrTableObj } from '../../../../svx/source/table/svdotable.ts';
 import type { CellItems, TableDesignStyle } from '../../../../svx/source/table/tabledesign.ts';
@@ -689,10 +693,19 @@ function ImportDrawShape(rCxt: ShapeImportContext, f: XmlElement): SdrObject | n
   const sStyle = attr(f, 'draw:style-name');
   const pObj = ImportXMLShape({ graphicProp: (st, k) => styleProp(rCxt, sFamily, st, 'style:graphic-properties', k), picture: rCxt.picture, lost: rCxt.lost, bTextFrames: true,
     table: (pTable, pFrame, aRect) => (rCxt.table ? ImportTable(rCxt.table, null, pFrame, pTable, aRect) : null),
+    object: (pObject, aRect) => {
+      const r = ImportChartObject(pObject, rCxt.picture, null);
+      if (!r) return null;
+      for (const s of r.aLost) rCxt.lost.add(s);
+      const p = new SdrObject(SdrObjKind.OLE2, aRect);
+      p.mpChart = r.pModel;
+      p.maPersistName = attr(pObject, 'xlink:href')?.replace(/^\.\//, '').replace(/\/$/, '') ?? '';
+      return p;
+    },
     // (the ids of a group's shapes are no targets of the animations)
     groupChild: (k) => ImportDrawShape({ ...rCxt, ids: undefined, paraIds: undefined }, k),
   }, f);
-  if (!pObj || pObj.mpGraphic || pObj instanceof SdrTableObj || pObj.IsGroupObject() || pObj.GetObjIdentifier() === SdrObjKind.Line) return pObj;
+  if (!pObj || pObj.mpGraphic || pObj.mpChart || pObj instanceof SdrTableObj || pObj.IsGroupObject() || pObj.GetObjIdentifier() === SdrObjKind.Line) return pObj;
   const box = child(f, 'draw:text-box');
   const aParas = ImportParagraphs(box ?? f, false, rCxt.lost, rCxt.paraIds, rCxt.style);
   pObj.maText = '';
@@ -759,6 +772,7 @@ function ImportShapes(rPage: SdPage, e: XmlElement, rCxt: ShapeImportContext): v
       const pObj = ImportDrawShape(rCxt, f);
       if (pObj && bMaster) pObj.SetLayer(rPage.getSdrModelFromSdrPage().GetLayerIDBackgroundObjects());
       if (pObj) { rPage.InsertObject(pObj); aOrder.push(pObj); RegisterIds(rCxt, f, pObj); }
+      if (pObj?.mpChart && sClass === 'chart' && !bMaster) rPage.InsertPresObj(pObj, PresObjKind.Chart);
       if (pObj instanceof SdrTableObj) {
         pObj.SetSdrModel(rPage.getSdrModelFromSdrPage());
         if (sClass === 'table' && !bMaster) rPage.InsertPresObj(pObj, PresObjKind.Table);
@@ -1164,6 +1178,8 @@ interface ShapeExportContext {
   textStyles: TextStyleContext;
   /** The package path a graphic is written to. */
   picture: (pObj: SdrObject) => string;
+  /** The package directory a chart is written to ("Object 1"). */
+  chart: (pObj: SdrObject) => string;
   /** Writing the tables (their designs are noted as in use). */
   table: XMLTableExportCxt;
   designs: Set<TableDesignStyle>;
@@ -1191,6 +1207,7 @@ function ExportDrawShape(rCxt: ShapeExportContext, pObj: SdrObject, bMasterPage 
     graphicStyle: rCxt.graphicStyle,
     picture: rCxt.picture,
     text,
+    object: (o) => (o.mpChart ? `<draw:object xlink:href="./${escapeXml(rCxt.chart(o))}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>` : ''),
     table: (o) => {
       if (!(o instanceof SdrTableObj)) return '';
       const pDesign = o.getTableStyle();
@@ -1198,7 +1215,7 @@ function ExportDrawShape(rCxt: ShapeExportContext, pObj: SdrObject, bMasterPage 
       return ExportTable(rCxt.table, o);
     },
     groupChild: (o) => ExportDrawShape(rCxt, o, bMasterPage),
-    graphicProps: (o) => (o.mpGraphic && !o.mpShape ? ['draw:stroke="none" draw:fill="none"'] : o.GetObjIdentifier() === SdrObjKind.Text && !o.mpShape ? [`draw:textarea-vertical-align="${sV}"`] : []),
+    graphicProps: (o) => ((o.mpGraphic || o.mpChart) && !o.mpShape ? ['draw:stroke="none" draw:fill="none"'] : o.GetObjIdentifier() === SdrObjKind.Text && !o.mpShape ? [`draw:textarea-vertical-align="${sV}"`] : []),
   }, pOut, r, ` draw:layer="${bMasterPage ? 'backgroundobjects' : 'layout'}"${sAttrs}`);
 }
 
@@ -1216,7 +1233,7 @@ const pageLayoutXml = (sName: string, p: SdPage): string =>
 function configItem(sName: string, b: boolean): string { return `<config:config-item config:name="${sName}" config:type="boolean">${b}</config:config-item>`; }
 
 /** SdXMLExport: the streams of the document. */
-function ExportDocument(sh: DrawDocShell, bTemplate: boolean): { content: string; styles: string; meta: string; settings: string; mime: string; pictures: ZipEntry[] } {
+function ExportDocument(sh: DrawDocShell, bTemplate: boolean): { content: string; styles: string; meta: string; settings: string; mime: string; pictures: ZipEntry[]; objects: string[] } {
   const pDoc = sh.GetDoc();
   const pPool = pDoc.GetStyleSheetPool();
   const pMaster = pDoc.GetMasterSdPage(0, PageKind.Standard)!;
@@ -1250,6 +1267,19 @@ function ExportDocument(sh: DrawDocShell, bTemplate: boolean): { content: string
       pictures.push({ name: sPath, data: g.maData, store: true });
     }
     return sPath;
+  };
+  // the charts: objects of the package, laid out for their size on the slide
+  const objects: string[] = [];
+  const chartPath = (pObj: SdrObject): string => {
+    let sName = pObj.maPersistName;
+    for (let n = objects.length + 1; !/^[^/\\:*?"<>|.][^/\\:*?"<>|]*$/.test(sName) || objects.includes(sName); n++) sName = `Object ${n}`;
+    objects.push(sName);
+    const m = pObj.mpChart!.Clone(), r = pObj.GetLogicRect();
+    m.maVisualAreaSize = { Width: r.GetWidth(), Height: r.GetHeight() };
+    const { content, styles } = ExportChartStreams(m, null);
+    const enc = new TextEncoder();
+    pictures.push({ name: `${sName}/content.xml`, data: enc.encode(content) }, { name: `${sName}/styles.xml`, data: enc.encode(styles) });
+    return sName;
   };
   // the backgrounds' gradients and fill images (named styles of office:styles)
   const aFillStyles: string[] = [];
@@ -1287,6 +1317,7 @@ function ExportDocument(sh: DrawDocShell, bTemplate: boolean): { content: string
           text: (p) => ExportParagraphs(p, false, 'L1', textStyles),
         },
         picture: (pObj) => picturePath(pObj.mpGraphic!),
+        chart: chartPath,
       },
       Xml: () => [...aDataStyles].map(exportDateStyle).join('')
         + style(aGraphicStyles, (sProps, n) => `<style:style style:name="${n}" style:family="graphic" style:parent-style-name="standard"><style:graphic-properties ${sProps}/></style:style>`)
@@ -1302,7 +1333,7 @@ function ExportDocument(sh: DrawDocShell, bTemplate: boolean): { content: string
   let aIds = new Map<SdrObject, Map<number, string>>();
   let nIds = 0;
   const exportObject = (p: SdPage, o: SdrObject): string => {
-    let x = IsPresFrame(p, o) ? ExportFrame(rShapes, p, o) : ExportDrawShape(rShapes, o, false, p.GetPresObjKind(o) === PresObjKind.Table ? ' presentation:class="table"' : '');
+    let x = IsPresFrame(p, o) ? ExportFrame(rShapes, p, o) : ExportDrawShape(rShapes, o, false, p.GetPresObjKind(o) === PresObjKind.Table ? ' presentation:class="table"' : o.mpChart && p.GetPresObjKind(o) === PresObjKind.Chart ? ' presentation:class="chart"' : '');
     const ids = aIds.get(o);
     if (!ids || !x) return x;
     const id = ids.get(-1);
@@ -1457,11 +1488,11 @@ function ExportDocument(sh: DrawDocShell, bTemplate: boolean): { content: string
   sh.m_xDocProps.setGenerator(GetGeneratorString());
   const meta = `${HEAD}<office:document-meta ${NS}>${sh.m_xDocProps.Write()}</office:document-meta>`;
   const settings = `${HEAD}<office:document-settings ${NS}><office:settings><config:config-item-set config:name="ooo:configuration-settings">${configItem('ApplyUserData', sh.m_bUseUserData)}${configItem('SaveVersionOnClose', sh.m_bSaveVersionOnClose)}</config:config-item-set></office:settings></office:document-settings>`;
-  return { content, styles, meta, settings, mime: bTemplate ? MIME_OTP : MIME_ODP, pictures };
+  return { content, styles, meta, settings, mime: bTemplate ? MIME_OTP : MIME_ODP, pictures, objects };
 }
 
 /** A picture's media type by its extension. */
-const MimeOfPicture = (sName: string): string => Object.entries(EXT_BY_MIME).find(([, e]) => sName.endsWith(`.${e}`))?.[0] ?? '';
+const MimeOfPicture = (sName: string): string => (sName.endsWith('.xml') ? 'text/xml' : undefined) ?? Object.entries(EXT_BY_MIME).find(([, e]) => sName.endsWith(`.${e}`))?.[0] ?? '';
 
 /**
  * SdXMLFilter::Export: the document as an ODF package. `extra` are further streams of the
@@ -1470,7 +1501,7 @@ const MimeOfPicture = (sName: string): string => Object.entries(EXT_BY_MIME).fin
 export async function ExportODP(sh: DrawDocShell, extra: readonly ZipEntry[] = [], bTemplate = false): Promise<Uint8Array> {
   const p = ExportDocument(sh, bTemplate);
   const enc = new TextEncoder();
-  const manifest = `${HEAD}<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:version="1.3" manifest:media-type="${p.mime}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="settings.xml" manifest:media-type="text/xml"/>${p.pictures.map((e) => `<manifest:file-entry manifest:full-path="${escapeXml(e.name)}" manifest:media-type="${MimeOfPicture(e.name)}"/>`).join('')}${extra.map((e) => `<manifest:file-entry manifest:full-path="${escapeXml(e.name)}" manifest:media-type="${e.name.endsWith('.xml') ? 'text/xml' : ''}"/>`).join('')}</manifest:manifest>`;
+  const manifest = `${HEAD}<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:version="1.3" manifest:media-type="${p.mime}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="settings.xml" manifest:media-type="text/xml"/>${p.objects.map((o) => `<manifest:file-entry manifest:full-path="${escapeXml(o)}/" manifest:version="1.3" manifest:media-type="${CHART_MEDIA_TYPE}"/>`).join('')}${p.pictures.map((e) => `<manifest:file-entry manifest:full-path="${escapeXml(e.name)}" manifest:media-type="${MimeOfPicture(e.name)}"/>`).join('')}${extra.map((e) => `<manifest:file-entry manifest:full-path="${escapeXml(e.name)}" manifest:media-type="${e.name.endsWith('.xml') ? 'text/xml' : ''}"/>`).join('')}</manifest:manifest>`;
   return writeZip([
     { name: 'mimetype', data: enc.encode(p.mime), store: true }, // ODF requires it first and uncompressed
     { name: 'content.xml', data: enc.encode(p.content) },

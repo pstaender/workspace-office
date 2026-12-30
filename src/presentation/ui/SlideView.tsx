@@ -27,6 +27,7 @@ import { copyObjects, createObject, insertImageFile, pasteClipboard } from '../d
 import type { SlideTextEdit, TextPos } from '../textedit.ts';
 import { t } from '@shell/i18n.ts';
 import { Cell } from '@lo/svx/source/table/cell.ts';
+import { editChart } from '../charts.ts';
 import { SdrTableObj } from '@lo/svx/source/table/svdotable.ts';
 
 /** The slide's scale (CSS pixels per 1/100 mm) and its position in the window. */
@@ -441,6 +442,8 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
       const cmd = EMPTY_OBJECT_COMMANDS[pPage.GetPresObjKind(o)];
       if (cmd) { dispatch(c, cmd); return; }
     }
+    // a double click on a chart opens its dialog (the OLE object's activation)
+    if (k.n === 2 && o.mpChart && !e.shiftKey) { editChart(c, o); return; }
     // the edited object, a placeholder's or text frame's inside, a shape by a double click: its text
     if (o === c.editedObject() || (!e.shiftKey && editsOnClick(pPage, o) && !c.view.IsObjMarked(o) && !onBorder(o, pt, tol)) || (k.n === 2 && o.IsTextObj() && !o.mpGraphic && c.view.IsObjMarked(o))) {
       editAt(o, e, o === c.editedObject() ? k.n : 1);
@@ -627,6 +630,7 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
     }
     // Enter or F2 edits the marked object's text, else the slide's first text object (the title)
     if ((e.key === 'Enter' || e.key === 'F2') && !mod && !e.altKey) {
+      if (single?.mpChart) { e.preventDefault(); editChart(c, single); return; }
       const o = single && single.IsTextObj() && !single.mpGraphic ? single : marked.length ? null : [...c.slide()].find((x) => x.IsTextObj() && !x.mpShape);
       if (o) { e.preventDefault(); c.beginTextEdit(o); }
       return;
@@ -690,7 +694,7 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
         if (o && !c.view.IsObjMarked(o)) c.markObject(o);
         if (!o && !c.textEdit && c.view.AreObjectsMarked()) c.markObject(null);
         const l = c.view.GetMarkedObjectList();
-        const name = c.textEdit ? (c.slide().IsPresObj(c.editedObject()) ? 'outline' : 'drawtext') : l.length > 1 ? 'multiselect' : l[0]?.mpGraphic ? 'graphic' : l[0] && (l[0].mpShape || l[0].IsGroupObject() || l[0].mpChart || l[0].GetObjIdentifier() === SdrObjKind.Text) ? 'draw' : l[0] ? 'textbox' : 'page';
+        const name = c.textEdit ? (c.slide().IsPresObj(c.editedObject()) ? 'outline' : 'drawtext') : l.length > 1 ? 'multiselect' : l[0]?.mpGraphic ? 'graphic' : l[0]?.mpChart ? 'oleobject' : l[0] && (l[0].mpShape || l[0].IsGroupObject() || l[0].GetObjIdentifier() === SdrObjKind.Text) ? 'draw' : l[0] ? 'textbox' : 'page';
         setMenu({ x: e.clientX, y: e.clientY, name });
       }}
       onCopy={(e) => { if (c.textEdit) return; if (copyObjects(c, e.clipboardData, false)) e.preventDefault(); }}

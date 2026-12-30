@@ -25,6 +25,8 @@ import type { TextPos } from './textedit.ts';
 import { Cell } from '@lo/svx/source/table/cell.ts';
 import { SdrTableObj } from '@lo/svx/source/table/svdotable.ts';
 import { paintTable } from './tablepaint.ts';
+import { PaintChart, type ChartRenderContext } from '@lo/chart2/source/view/main/ChartView.ts';
+import { GetOutputString } from '@lo/svl/source/numbers/zforlist.ts';
 
 /** SdrTextObj's default text distances (SDRATTR_TEXT_LEFTDIST and so on), 1/100 mm. */
 export const TEXT_LEFT_DIST = 250, TEXT_RIGHT_DIST = 250, TEXT_UPPER_DIST = 125, TEXT_LOWER_DIST = 125;
@@ -500,12 +502,21 @@ function ghosted(ctx: CanvasRenderingContext2D, pObj: SdrObject, o: PaintOptions
   ctx.restore();
 }
 
+/** A chart (SdrOle2Obj::IsChart), laid out for the object's size, its numbers in the document's language. */
+function paintChart(ctx: CanvasRenderingContext2D, m: CanvasTextMeasurer, rDoc: SdDrawDocument, pObj: SdrObject): void {
+  const r = pObj.GetLogicRect(), aSize = { Width: r.GetWidth(), Height: r.GetHeight() };
+  PaintChart(ctx as unknown as ChartRenderContext, pObj.mpChart!, r.Left(), r.Top(), aSize.Width, aSize.Height, aSize, {
+    pMeasurer: m, fnFormat: (v, sFormat) => GetOutputString(v, sFormat === 'percent' ? '0%' : sFormat || 'General', rDoc.maFieldInfo.eLanguage).text,
+  });
+}
+
 /** One object of a slide. */
 export function paintObject(ctx: CanvasRenderingContext2D, m: CanvasTextMeasurer, rDoc: SdDrawDocument, rPage: SdPage, pObj: SdrObject, o: PaintOptions): void {
   // a group: its objects
   const pSub = pObj.GetSubList();
   if (pSub) { for (const p of pSub) if (p.IsVisible()) ghosted(ctx, p, o, () => paintObject(ctx, m, rDoc, rPage, p, o)); return; }
   if (pObj instanceof SdrTableObj) { paintTable(ctx, pObj, (pCell) => paintText(ctx, m, rDoc, rPage, pCell, o)); return; }
+  if (pObj.mpChart) { paintChart(ctx, m, rDoc, pObj); return; }
   if (pObj.IsEmptyPresObj() && !pObj.IsTextObj() && !pObj.mpGraphic) { if (o.bEditView) paintEmptyObject(ctx, rPage, pObj); return; }
   if (pObj.mpGraphic) paintGraphic(ctx, pObj, o);
   else if (pObj.mpShape) paintShape(ctx, pObj);

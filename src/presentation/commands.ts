@@ -13,6 +13,7 @@ import { shapeAttributeCommands } from '@shell/drawcommands.ts';
 import { GetCustomShapeContent } from '@lo/svx/source/customshapes/EnhancedCustomShapeGeometry.ts';
 import { TABLE_COMMANDS } from './tables.ts';
 import { GROUP_COMMANDS } from './groups.ts';
+import { CHART_COMMANDS } from './charts.ts';
 import { copyCommand, insertImageFromDisk, originalSize, pasteCommand } from './drawing.ts';
 import { hasBackgroundImage, saveBackground, selectBackground, toggleMasterBackground } from './background.ts';
 import { applyCharItems, applyParaItems, canFormatText, changeFontSize, charAttribs, clearDirectFormatting, paraAdjust, toggleChar } from './textformat.ts';
@@ -91,6 +92,7 @@ const field = (fn: (c: Controller) => SvxFieldData): Command => ({
 const PRESENTATION_COMMANDS: CommandTable<Controller> = {
   ...TABLE_COMMANDS,
   ...GROUP_COMMANDS,
+  ...CHART_COMMANDS,
   // File
   '.uno:Print': { exec: (c) => printSlides(c) },
   // Edit

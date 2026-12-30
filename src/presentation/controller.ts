@@ -47,7 +47,7 @@ import { createSlideTransition, type SlideChange } from '@lo/slideshow/source/en
 import { PresChange } from '@lo/sd/inc/diadef.ts';
 
 export type DialogId = ShellDialogId | 'renameslide' | 'gotoslide' | 'slidesetup' | 'headerfooter' | 'renamemaster' | 'masterlayouts' | 'presentationlayout'
-  | 'inserttable' | 'insertrows' | 'insertcolumns' | 'splitcell' | 'tableproperties' | 'tabledesign';
+  | 'inserttable' | 'insertrows' | 'insertcolumns' | 'splitcell' | 'tableproperties' | 'tabledesign' | 'chart';
 
 /** Where a presentation was left: the current slide. */
 export interface ViewPosition { slide: number }
@@ -120,6 +120,8 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
   readonly view: SdrEditView;
   /** The table worked on: its cell selection and commands (SvxTableController). */
   readonly tables: SlideTables;
+  /** The chart the chart dialog inserts or edits. */
+  chartEdit: import('./charts.ts').SlideChartEdit | null = null;
   /** The drawing tool chosen (FuConstruct): a shape type, "line", or "text" for a text box; null to select. */
   drawTool: string | null = null;
   /** The centre of the slide's visible part (1/100 mm), where Insert > Image puts an image (set by the view). */

@@ -26,6 +26,12 @@
       "basegfx/source/tools/gradienttools.cxx": "bf5060708eaff648c9b95d0f0059024fb4063743",
       "drawinglayer/source/texture/texture.cxx": "48f60738677c627cb8faa75a0b82abf16f7e7d86"
     },
+    "src/lo/chart2/source/controller/dialogs/DataBrowserModel.ts": {
+      "chart2/source/controller/dialogs/DataBrowserModel.cxx": "86c835ecda90a8e330cb84fb3eda9606797f3589"
+    },
+    "src/lo/chart2/source/model/main/ChartModel_Persistence.ts": {
+      "chart2/source/model/main/ChartModel_Persistence.cxx": "db66318834fffd1c99e54bf26f11819575efaa7f"
+    },
     "src/lo/chart2/source/model/main/ChartModel.ts": {
       "chart2/inc/ChartModel.hxx": "88f208e70bec204ec99f5837c02bc44e64737f3d",
       "chart2/source/model/main/Axis.cxx": "f8f0068fb1fe41966d94f8120d16901febca164f",
@@ -44,6 +50,9 @@
     },
     "src/lo/chart2/source/tools/ConfigColorScheme.ts": {
       "chart2/source/tools/ConfigColorScheme.cxx": "e060f4be189ef61237c0c4536e50e0700dba9b2d"
+    },
+    "src/lo/chart2/source/tools/InternalData.ts": {
+      "chart2/source/tools/InternalData.cxx": "a0f5f087d09c7c240e16fd185b193c8c5cc66ce2"
     },
     "src/lo/chart2/source/tools/InternalDataProvider.ts": {
       "chart2/source/tools/CachedDataSequence.cxx": "5aa39175c32723547a326f1ad308b8386b32ea35",
@@ -300,6 +309,10 @@
       "oox/source/drawingml/chart/seriesconverter.cxx": "4b8674ece6463b0e737c203207dc211e10653b49",
       "oox/source/drawingml/chart/titleconverter.cxx": "f26cc75a966e419eaebc7846a590831d86dc6506",
       "oox/source/drawingml/chart/typegroupconverter.cxx": "2e2868ef1bbd45b7daffdfa5e5f6ba0e1b4dbc8d"
+    },
+    "src/lo/oox/source/drawingml/chart/chartspacefragment.ts": {
+      "oox/source/drawingml/chart/chartspacefragment.cxx": "07420c2098f3b84e6a6dc74da80269ffacb6fd54",
+      "oox/source/drawingml/graphicshapecontext.cxx": "da7b40603cdf4f591c0a1f6896c0437dc3633659"
     },
     "src/lo/oox/source/drawingml/color.ts": {
       "oox/source/drawingml/color.cxx": "c8af21a88ded04aa5e7dbdc0b54ff94db1f1857a"

@@ -12,16 +12,16 @@
 // the text, its outline levels and bullets and the presentation styles' formatting written on
 // every paragraph and run) and the notes slides (ImplWriteNotes), and presProps.xml.
 // The slides' drawing objects (pictures with their media in ppt/media, shapes, lines and text
-// boxes with their paragraphs' alignment and anchor, tables (tableexport.ts), groups) go through oox's ShapeExport (shapes.ts), their
+// boxes with their paragraphs' alignment and anchor, tables (tableexport.ts), charts (chartexport.ts, in ppt/charts), groups) go through oox's ShapeExport (shapes.ts), their
 // custom animations through PPTXAnimationExport (pptx-animations.ts), their transitions through
 // WriteTransition (with PPTWriterBase::GetTransition and EffectMigration's FadeEffects), the master's
 // and slides' backgrounds through ImplWriteBackground (solid, gradient and picture fills).
 // Every master page is a slide master with its drawing objects, its own theme and the layouts of the
 // slides that use it; a slide's footer, slide number and date are the placeholders referring to its
 // master's (WritePlaceholderReferenceShapes), its hidden master objects showMasterSp. An empty image,
-// chart or table placeholder, and a table in the place of one, keep their p:ph (upstream drops it).
+// chart or table placeholder, and a table or chart in the place of one, keep their p:ph (upstream drops it).
 // Reduced: there are no equivalent masters (the master pages made of one master's layouts are
-// written as a master each), transition sounds, comments, custom shows,
+// written as a master each), embedded workbooks of the charts, transition sounds, comments, custom shows,
 // embedded fonts, VBA or modify verifier to write; the theme is the "LibreOffice" colour set with
 // the title's and outline's fonts; a placeholder's fill and line are none; notes pages' headers and footers are not written.
 import { escapeXml } from '../../../../xmloff/source/core/xmlparse.ts';
@@ -37,6 +37,7 @@ import { LIBREOFFICE_COLOR_SET, THEME_CONTENT_TYPE, ThemeExport_write } from '..
 import { GetGeneratorString } from '../../../../unotools/source/config/docinfohelper.ts';
 import { FillStyle, SdrObject, SdrObjKind, SdrTextVertAdjust, SvxAdjust, type SdrPageFillItems } from '../../../../svx/source/svdraw/svdobj.ts';
 import { WriteNonVisualDrawingProperties, WriteShape as WriteDrawingShape, type ShapeExportContext, type ShapeExportMedia } from '../../../../oox/source/export/shapes.ts';
+import { CHART_CONTENT_TYPE, ExportChartSpace } from '../../../../oox/source/export/chartexport.ts';
 import { WriteTableShape } from '../../../../oox/source/export/tableexport.ts';
 import { SdrTableObj } from '../../../../svx/source/table/svdotable.ts';
 import type { Cell } from '../../../../svx/source/table/cell.ts';
@@ -199,6 +200,7 @@ class PowerPointExport {
   private mnPlaceholderIndexMax = 1;
   /** mLayoutInfo's file ids, by the master's number and the AutoLayout. */
   private readonly mLayoutInfo = new Map<string, number>();
+  private mnChartIdMax = 0;
   private mbCreateNotes = false;
   /** The part whose shape tree is written (the relations of its pictures go there). */
   private mpCurFS: Fragment | null = null;
@@ -386,6 +388,7 @@ class PowerPointExport {
     if (!pFS) return '';
     if (pObj.IsGroupObject()) return this.WriteGroupShape(rPage, pObj);
     const nId = ++this.mnShapeIdMax;
+    if (pObj.mpChart) return this.WriteChartObj(rPage, pFS, pObj, nId);
     if (pObj instanceof SdrTableObj) return WriteTableShape('p', pObj, nId, nId - 1, (pCell) => this.WriteCellText(rPage, pFS, pCell), rPage.GetPresObjKind(pObj) === PresObjKind.Table ? '<p:ph type="tbl"/>' : '');
     const sV = pObj.GetMergedItemSet().SDRATTR_TEXT_VERTADJUST;
     // the shape's text anchor is its items' (as the ODF filter writes it)
@@ -395,6 +398,18 @@ class PowerPointExport {
       pOut.mpShape = { ...pObj.mpShape, m_eTextVertAdjust: sV === SdrTextVertAdjust.SDRTEXTVERTADJUST_CENTER ? 'center' : sV === SdrTextVertAdjust.SDRTEXTVERTADJUST_BOTTOM ? 'bottom' : 'top' };
     }
     return WriteDrawingShape(this.shapeExportContext(rPage, pFS), pOut, nId, nId - 1);
+  }
+
+  /** ShapeExport::WriteOLE2Shape and ChartExport::WriteChartObj: the graphic frame of a chart, its part with the data as literals. */
+  private WriteChartObj(rPage: SdPage, pFS: Fragment, pObj: SdrObject, nId: number): string {
+    const nChart = ++this.mnChartIdMax;
+    this.openFragment(`ppt/charts/chart${nChart}.xml`, CHART_CONTENT_TYPE).data = ExportChartSpace(pObj.mpChart!, () => null);
+    const sRelId = pFS.addRelation(`${NS_REL}/chart`, `../charts/chart${nChart}.xml`);
+    const r = pObj.GetLogicRect(), emu = (n: number) => Math.round(n * 360);
+    const NS_CHART = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
+    return `<p:graphicFrame><p:nvGraphicFramePr>${WriteNonVisualDrawingProperties('p', pObj, nId, `Object ${nId - 1}`)}<p:cNvGraphicFramePr/>${rPage.GetPresObjKind(pObj) === PresObjKind.Chart ? '<p:nvPr><p:ph type="chart"/></p:nvPr>' : '<p:nvPr/>'}</p:nvGraphicFramePr>`
+      + `<p:xfrm><a:off x="${emu(r.Left())}" y="${emu(r.Top())}"/><a:ext cx="${emu(r.GetWidth())}" cy="${emu(r.GetHeight())}"/></p:xfrm>`
+      + `<a:graphic><a:graphicData uri="${NS_CHART}"><c:chart xmlns:c="${NS_CHART}" r:id="${sRelId}"/></a:graphicData></a:graphic></p:graphicFrame>`;
   }
 
   /** ShapeExport::WriteGroupShape: a group's objects, in the page's coordinates (chOff and chExt are off and ext). */

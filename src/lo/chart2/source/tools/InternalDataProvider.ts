@@ -12,11 +12,12 @@ import type { XDataSequence } from '../model/main/ChartModel.ts';
 export class CachedDataSequence implements XDataSequence {
   private readonly maValues: readonly (number | string)[];
   private readonly maRange: string;
-  constructor(aValues: readonly (number | string)[], sRange = '') { this.maValues = aValues; this.maRange = sRange; }
+  private readonly maNumberFormat: string;
+  constructor(aValues: readonly (number | string)[], sRange = '', sNumberFormat = 'General') { this.maValues = aValues; this.maRange = sRange; this.maNumberFormat = sNumberFormat; }
   getSourceRangeRepresentation(): string { return this.maRange; }
   getNumericalData(): number[] { return this.maValues.map((v) => (typeof v === 'number' ? v : NaN)); }
   getTextualData(): string[] { return this.maValues.map((v) => (typeof v === 'number' ? FormatValue(v) : v)); }
-  getNumberFormatByIndex(): string { return 'General'; }
+  getNumberFormatByIndex(): string { return this.maNumberFormat; }
   /** The values (for writing the cache). */
   getData(): readonly (number | string)[] { return this.maValues; }
 }
