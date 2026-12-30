@@ -997,8 +997,8 @@ const en: Catalogue = {
   'authtarget.3': 'Jump to Bibliography Table Row',
   // The suite's Start Center (src/startcenter) and its apps (src/shell/apps.ts).
   'startcenter.title': 'Workspace Office', 'startcenter.create': 'Create:',
-  'app.writer': 'Writer Document', 'app.writer.description': 'Letters, reports, books: ODT, Word and Markdown',
-  'app.calc': 'Calc Spreadsheet', 'app.calc.description': 'Tables, calculations, lists: ODS, Excel and CSV',
+  'app.writer': 'Writer Document',
+  'app.calc': 'Calc Spreadsheet',
   // Calc
   "ribbon.newSpreadsheet": "New Spreadsheet",
   "calc.entireRowAbove": "Entire row above",
@@ -1862,7 +1862,6 @@ const en: Catalogue = {
   "calc.pivotCustomSort": "Custom Sort",
   // Presentation
   "app.presentation": "Presentation",
-  "app.presentation.description": "Slides and slide shows: ODP",
   "ribbon.newPresentation": "New Presentation",
   "presentation.cantOpen": "{name}: this file type cannot be opened yet.",
   "presentation.image.unreadable": "This image could not be read. Presentation can insert PNG, JPEG, GIF, WebP, AVIF, SVG, BMP, TIFF, WMF and EMF images.",

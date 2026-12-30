@@ -123,7 +123,7 @@ footer button's (`HeaderFooterControls.tsx`).
    ones `<app>:<name>`. Writer-only code stays in `src/writer/`; move code to `src/shell/` once
    another app needs it.
 3. Register it in `src/shell/apps.ts` (the build, the Start Center and Playwright's projects follow), add
-   `app.<id>` and `app.<id>.description` to the i18n catalogues (see Translations below), add the app to
+   `app.<id>` to the i18n catalogues (see Translations below), add the app to
    `MODULES` in `tools/upstream/gen-l10n.ts` (its commands `.xcu`, `messages.po` and notebookbar), and `public/<app>/manifest.webmanifest`.
 4. Put its browser tests in `tests/e2e/<app>/` and its reference documents in `specs/<app>/`.
 

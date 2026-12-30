@@ -207,8 +207,6 @@ const es: Catalogue = {
   "versions.opened": "Una versión de «{doc}» del {date}, abierta como copia: cambiarla deja el documento y sus versiones como están.",
   "versions.back": "Volver al documento", "versions.saved": "Guardado como versión nueva.", "versions.list": "Mostrar versiones",
   "startcenter.title": "Workspace Office",
-  "app.writer.description": "Cartas, informes, libros: ODT, Word y Markdown",
-  "app.calc.description": "Tablas, cálculos, listas: ODS, Excel y CSV",
   "calc.entireRowAbove": "Fila entera encima",
   "calc.entireRowBelow": "Fila entera debajo",
   "calc.entireColumnLeft": "Columna entera a la izquierda",
@@ -409,7 +407,6 @@ const es: Catalogue = {
   "calc.pivotCustomSort": "Ordenación personalizada",
   // Presentation
   "app.presentation": "Presentación",
-  "app.presentation.description": "Diapositivas y presentaciones: ODP",
   "ribbon.newPresentation": "Nueva presentación",
   "presentation.cantOpen": "{name}: este tipo de archivo aún no se puede abrir.",
   "presentation.image.unreadable": "No se pudo leer esta imagen. Presentación puede insertar imágenes PNG, JPEG, GIF, WebP, AVIF, SVG, BMP, TIFF, WMF y EMF.",

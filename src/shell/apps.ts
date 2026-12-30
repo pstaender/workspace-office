@@ -1,7 +1,7 @@
 // The apps of the suite. Each is a directory of its own under src/ (src/writer/) with its own
 // index.html, built to the same directory of dist/; the Start Center (src/startcenter) lists them.
-// To add an app: create src/<id>/index.html, add it here, and add `app.<id>` and
-// `app.<id>.description` to every catalogue in i18n.ts. vite.config.ts builds every app listed here.
+// To add an app: create src/<id>/index.html, add it here, and add `app.<id>` to
+// every catalogue in i18n.ts. vite.config.ts builds every app listed here.
 
 export interface SuiteApp {
   /** The app's directory, under src/ and in dist/ (and its i18n keys, `app.<id>`). */
