@@ -53,9 +53,11 @@ describe('PPTX', () => {
     const notes = d.GetSdPage(1, PageKind.Notes)!.GetPresObj(PresObjKind.Notes)!;
     expect(notes.GetOutlinerParaObject()!.GetParagraphs().map((p) => p.aText)).toEqual(['Start with the agenda.']);
 
-    // the master's text styles and the theme's fonts are the presentation styles
+    // each layout is a master page of its name; the master's text styles and the theme's fonts are its presentation styles
+    expect([0, 1, 2].map((i) => page(sh, i).TRG_GetMasterPage().GetName())).toEqual(['Title Slide', 'Title and Content', 'Two Content']);
+    expect(d.GetMasterSdPageCount(PageKind.Standard)).toBe(3);
     const pool = d.GetStyleSheetPool();
-    const items = (n: string) => pool.GetResolvedItems(pool.Find(`${S.STR_LAYOUT_DEFAULT_NAME}${S.SD_LT_SEPARATOR}${n}`, SfxStyleFamily.Page));
+    const items = (n: string) => pool.GetResolvedItems(pool.Find(`Title and Content${S.SD_LT_SEPARATOR}${n}`, SfxStyleFamily.Page));
     expect(items(S.STR_LAYOUT_TITLE).EE_CHAR_FONTINFO).toBe('Calibri Light');
     expect(items(S.STR_LAYOUT_TITLE).EE_CHAR_FONTHEIGHT).toBe(1552); // 44 pt
     expect(items(`${S.STR_LAYOUT_OUTLINE} 1`).EE_CHAR_FONTINFO).toBe('Calibri');
@@ -144,7 +146,7 @@ describe('PPTX export', () => {
     // the title's size and alignment, the presentation styles with their fonts and bullets
     expect(page(back, 0).GetPresObj(PresObjKind.Title)!.GetMergedItemSet()).toMatchObject({ EE_PARA_JUST: SvxAdjust.Center, EE_CHAR_FONTHEIGHT: 2117 });
     const pool = back.GetDoc().GetStyleSheetPool();
-    const items = (n: string) => pool.GetResolvedItems(pool.Find(`${S.STR_LAYOUT_DEFAULT_NAME}${S.SD_LT_SEPARATOR}${n}`, SfxStyleFamily.Page));
+    const items = (n: string) => pool.GetResolvedItems(pool.Find(`Title and Content${S.SD_LT_SEPARATOR}${n}`, SfxStyleFamily.Page));
     expect(items(S.STR_LAYOUT_TITLE)).toMatchObject({ EE_CHAR_FONTINFO: 'Calibri Light', EE_CHAR_FONTHEIGHT: 1552 });
     expect(items(`${S.STR_LAYOUT_OUTLINE} 2`)).toMatchObject({ EE_CHAR_FONTINFO: 'Calibri', EE_CHAR_FONTHEIGHT: 847 });
     expect(items(`${S.STR_LAYOUT_OUTLINE} 1`).EE_PARA_NUMBULLET![1]).toMatchObject({ cBullet: '•', nAbsLSpace: 1905, nFirstLineOffset: -635 });
@@ -169,7 +171,9 @@ describe('PPTX export', () => {
     // the master's placeholders carry the presentation styles as their list styles
     const master = await partOf(bytes, 'ppt/slideMasters/slideMaster1.xml');
     expect(master).toMatch(/<p:ph type="title"\/>.*<a:lstStyle><a:lvl1pPr/);
-    expect(master).toContain('<p:ph type="sldNum" idx="3"/>');
+    expect([...files.keys()].filter((n) => /^ppt\/slideMasters\/slideMaster\d+\.xml$/.test(n))).toHaveLength(3);
+    expect(await partOf(bytes, 'ppt/slideMasters/slideMaster2.xml')).toContain('<p:ph type="body"/>');
+    expect(await partOf(bytes, 'ppt/slideLayouts/_rels/slideLayout2.xml.rels')).toContain('../slideMasters/slideMaster2.xml');
     expect(await partOf(bytes, 'ppt/theme/theme1.xml')).toContain('<a:latin typeface="Calibri Light"');
   });
 

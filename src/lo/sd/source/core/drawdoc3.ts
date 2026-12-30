@@ -70,6 +70,18 @@ export function RemoveUnnecessaryMasterPages(rDoc: SdDrawDocument, pMasterPage: 
 }
 
 // #i121863# factored out functionality
+/**
+ * Runs an importer's step that sets a page's layout, which may add title and outline objects to the
+ * page's master, and removes those again (as PresentationFragmentHandler::importSlide does: a
+ * master has the objects its file has).
+ */
+export function KeepMasterObjects<T>(rDoc: SdDrawDocument, fn: () => T): T {
+  const aCounts = Array.from({ length: rDoc.GetMasterPageCount() }, (_, i) => rDoc.GetMasterPage(i)!.GetObjCount());
+  const aResult = fn();
+  aCounts.forEach((nCount, i) => { const p = rDoc.GetMasterPage(i)!; while (p.GetObjCount() > nCount) p.RemoveObject(p.GetObjCount() - 1); });
+  return aResult;
+}
+
 export function isMasterPageLayoutNameUnique(rDoc: SdDrawDocument, rCandidate: string): boolean {
   if (!rCandidate) return false;
   const nPageCount = rDoc.GetMasterPageCount();

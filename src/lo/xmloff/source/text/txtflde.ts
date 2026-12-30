@@ -9,7 +9,7 @@ export function ExportTextField(f: SvxFieldData, fnDataStyle: (nFormat: number) 
   switch (f.eKind) {
     case 'page': return '<text:page-number>&lt;number&gt;</text:page-number>';
     case 'pages': return '<text:page-count>&lt;count&gt;</text:page-count>';
-    case 'pagetitle': return '<text:page-name>&lt;slide-name&gt;</text:page-name>';
+    case 'pagetitle': return '<loext:page-name>&lt;slide-name&gt;</loext:page-name>';
     case 'header': return '<presentation:header/>';
     case 'footer': return '<presentation:footer/>';
     case 'datetime': return '<presentation:date-time/>';

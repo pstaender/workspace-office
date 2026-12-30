@@ -55,7 +55,7 @@ import { AutoLayout } from '../../../../include/xmloff/autolayout.ts';
 import { PageKind, PresObjKind } from '../../../inc/pres.ts';
 import { PresChange } from '../../../inc/diadef.ts';
 import { SdDrawDocument } from '../../core/drawdoc.ts';
-import { GetBaseLayoutName } from '../../core/drawdoc3.ts';
+import { GetBaseLayoutName, KeepMasterObjects } from '../../core/drawdoc3.ts';
 import { RenameLayoutTemplate } from '../../core/drawdoc4.ts';
 import { DefaultHeaderFooterSettings, type HeaderFooterSettings, type SdPage } from '../../core/sdpage.ts';
 import { SdMasterPagesAccess_insertNew } from '../../ui/unoidl/unomodel.ts';
@@ -699,6 +699,8 @@ function ImportHeaderFooterItems(rCxt: ShapeImportContext, f: XmlElement, box: X
   const pSpan = pPara && childElements(pPara).find((k) => k.name === 'text:span');
   const prop = (sProps: string, sKey: string): string | undefined => (sProps === 'style:text-properties' ? styleProp(rCxt, 'text', attr(pSpan, 'text:style-name'), sProps, sKey) : undefined)
     ?? styleProp(rCxt, 'paragraph', attr(pPara, 'text:style-name'), sProps, sKey) ?? styleProp(rCxt, sFamily, sStyle, sProps, sKey);
+  // (a presentation object keeps no fill and line of its own)
+  if (['draw:fill', 'draw:stroke'].some((k) => (styleProp(rCxt, sFamily, sStyle, 'style:graphic-properties', k) ?? 'none') !== 'none')) rCxt.lost.add('Fills and lines of placeholders');
   pObj.SetMergedItemSet({
     EE_CHAR_FONTHEIGHT: ptToMm100(prop('style:text-properties', 'fo:font-size')) ?? 635,
     EE_PARA_JUST: XML_TO_ADJUST[prop('style:paragraph-properties', 'fo:text-align') ?? 'start'] ?? SvxAdjust.Left,
@@ -1005,20 +1007,21 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
   pages.forEach((page, i) => {
     const eLayout = presLayouts.get(attr(page, 'presentation:presentation-page-layout-name') ?? '') ?? AutoLayout.AUTOLAYOUT_NONE;
     const sLayout = aLayoutOf.get(attr(page, 'draw:master-page-name') ?? '');
-    let pPage: SdPage;
-    if (i === 0) {
-      pPage = pSlide;
-      if (sLayout !== undefined) pPage.SetPresentationLayout(sLayout);
-      pPage.SetAutoLayout(eLayout, true);
-    } else {
-      const n = pDoc.CreatePage(pPrev!, PageKind.Standard, '', '', eLayout, AutoLayout.AUTOLAYOUT_NOTES, true, true);
-      pPage = pDoc.GetSdPage(n, PageKind.Standard)!;
-      if (sLayout !== undefined && sLayout !== GetBaseLayoutName(pPage.GetLayoutName())) {
-        pPage.SetPresentationLayout(sLayout);
-        // (the empty placeholders stand where this master has them)
-        pPage.SetAutoLayout(eLayout, true);
+    const pPage = KeepMasterObjects(pDoc, () => {
+      if (i === 0) {
+        if (sLayout !== undefined) pSlide.SetPresentationLayout(sLayout);
+        pSlide.SetAutoLayout(eLayout, true);
+        return pSlide;
       }
-    }
+      const n = pDoc.CreatePage(pPrev!, PageKind.Standard, '', '', eLayout, AutoLayout.AUTOLAYOUT_NOTES, true, true);
+      const p = pDoc.GetSdPage(n, PageKind.Standard)!;
+      if (sLayout !== undefined && sLayout !== GetBaseLayoutName(p.GetLayoutName())) {
+        p.SetPresentationLayout(sLayout);
+        // (the empty placeholders stand where this master has them)
+        p.SetAutoLayout(eLayout, true);
+      }
+      return p;
+    });
     if (sLayout !== undefined) pDoc.GetSdPage(i, PageKind.Notes)?.SetPresentationLayout(sLayout);
     const sName = attr(page, 'draw:name') ?? '';
     // xmloff writes "page<n>" for a slide without a name of its own
@@ -1140,7 +1143,7 @@ function ExportDrawShape(rCxt: ShapeExportContext, pObj: SdrObject, bMasterPage 
     graphicStyle: rCxt.graphicStyle,
     picture: rCxt.picture,
     text,
-    graphicProps: (o) => (o.GetObjIdentifier() === SdrObjKind.Text && !o.mpShape ? [`draw:textarea-vertical-align="${sV}"`] : []),
+    graphicProps: (o) => (o.mpGraphic && !o.mpShape ? ['draw:stroke="none" draw:fill="none"'] : o.GetObjIdentifier() === SdrObjKind.Text && !o.mpShape ? [`draw:textarea-vertical-align="${sV}"`] : []),
   }, pOut, r, ` draw:layer="${bMasterPage ? 'backgroundobjects' : 'layout'}"`);
 }
 

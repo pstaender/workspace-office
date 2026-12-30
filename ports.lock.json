@@ -320,6 +320,9 @@
       "oox/source/drawingml/shape.cxx": "9a5c729f91bb6ea8803816d9ddcd952f65dac7af",
       "oox/source/drawingml/shapecontext.cxx": "91983e9d5413bb466fceb5c5540df0d66bfc8bff"
     },
+    "src/lo/oox/source/drawingml/textfield.ts": {
+      "oox/source/drawingml/textfield.cxx": "1c9641996cddc1fdb0b793b80bf91d238f1ff77a"
+    },
     "src/lo/oox/source/export/chartexport.ts": {
       "oox/source/export/chartexport.cxx": "3947280295817269f6c5459fb243a7d77fa9ef0a"
     },

@@ -23,7 +23,8 @@ export function ImportTextField(e: XmlElement, fnDataStyle: (sName: string | und
   switch (e.name) {
     case 'text:page-number': return { eKind: 'page' };
     case 'text:page-count': return { eKind: 'pages' };
-    case 'text:page-name': return { eKind: 'pagetitle' };
+    case 'text:page-name':
+    case 'loext:page-name': return { eKind: 'pagetitle' };
     case 'presentation:header': return { eKind: 'header' };
     case 'presentation:footer': return { eKind: 'footer' };
     case 'presentation:date-time': return { eKind: 'datetime' };

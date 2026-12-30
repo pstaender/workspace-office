@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { ExportODP, ImportODP } from '../../src/lo/sd/source/filter/xml/sdxmlwrp.ts';
+import { ExportPPTX } from '../../src/lo/sd/source/filter/eppt/pptx-epptooxml.ts';
+import { ImportPPTX } from '../../src/lo/oox/source/ppt/pptimport.ts';
 import { exportDateStyle, getDateStyleName, importDateStyle } from '../../src/lo/xmloff/source/draw/XMLNumberStyles.ts';
 import { parseXml, childElements } from '../../src/lo/xmloff/source/core/xmlparse.ts';
 import { DrawDocShell } from '../../src/lo/sd/source/ui/docshell/docshell.ts';
@@ -132,5 +134,47 @@ describe('ODP master pages', () => {
     expect(slide(sh, 1).TRG_GetMasterPage().GetName()).toBe('file:///tmp/Alizarin.otp');
     expect(slide(sh, 0).getHeaderFooterSettings()).toMatchObject({ maFooterText: 'フッターテスト', mbFooterVisible: false, mbDateTimeIsFixed: false, meDateFormat: SvxDateFormat.E });
     expect(slide(sh, 1).GetVisibleMasterObjects().filter((o) => o.mpShape)).toHaveLength(4);
+  });
+});
+
+describe('PPTX slide masters', () => {
+  test('two masters with their layouts, styles, backgrounds, objects and fields are kept', async () => {
+    const bytes = await ExportPPTX(document());
+    const files = await readZip(bytes);
+    const part = (n: string) => new TextDecoder().decode(files.get(n));
+    expect(part('ppt/presentation.xml').match(/<p:sldMasterId /g)).toHaveLength(2);
+    expect(part('ppt/slides/_rels/slide2.xml.rels')).toContain('slideLayout2.xml');
+    expect(part('ppt/slideLayouts/_rels/slideLayout2.xml.rels')).toContain('slideMaster2.xml');
+    expect(part('ppt/slideMasters/slideMaster2.xml')).toMatch(/<p:ph type="dt" idx="\d+"\/>.*&lt;date\/time&gt;/);
+    expect(part('ppt/slideMasters/slideMaster2.xml')).toMatch(/type="slidecount"/);
+    const { doc: sh, lost } = await ImportPPTX(bytes);
+    expect(lost).toEqual([]);
+    checkMasters(sh);
+    expect(slide(sh, 1).TRG_GetMasterPage().GetName()).toBe('Blue & 2nd');
+    // the footers are shown through the master's placeholders
+    expect(slide(sh, 0).getHeaderFooterSettings()).toMatchObject({ maFooterText: 'Kept & shown', mbFooterVisible: true, mbSlideNumberVisible: true, mbDateTimeVisible: true, mbDateTimeIsFixed: false });
+    expect(slide(sh, 1).getHeaderFooterSettings()).toMatchObject({ mbFooterVisible: false, mbSlideNumberVisible: false, mbDateTimeVisible: true, mbDateTimeIsFixed: true, maDateTimeText: 'Some day' });
+    expect(slide(sh, 0).GetObjCount()).toBe(slide(document(), 0).GetObjCount());
+    // and written the same again
+    const { doc: again } = await ImportPPTX(await ExportPPTX(sh));
+    checkMasters(again);
+  });
+
+  test('a slide without its master\'s objects', async () => {
+    const src = document();
+    slide(src, 1).SetMasterObjectsVisible(false);
+    const { doc: sh } = await ImportPPTX(await ExportPPTX(src));
+    expect([0, 1].map((n) => slide(sh, n).IsMasterObjectsVisible())).toEqual([true, false]);
+    expect(slide(sh, 1).GetVisibleMasterObjects()).toEqual([]);
+  });
+
+  const DATA = 'upstream/core/sd/qa/unit/data/pptx/';
+  const load = async (sName: string) => ImportPPTX(new Uint8Array(readFileSync(DATA + sName)));
+  test.skipIf(!existsSync(DATA))('LibreOffice\'s documents: footers as settings, layouts as masters', async () => {
+    const { doc: sh, lost } = await load('multiplelayoutfooter.pptx');
+    expect(lost).toEqual([]);
+    expect(sh.GetDoc().GetMasterSdPageCount(PageKind.Standard)).toBe(2);
+    expect(slide(sh, 0).TRG_GetMasterPage().GetName()).toBe('Agenda Light - Flow');
+    expect(slide(sh, 0).getHeaderFooterSettings()).toMatchObject({ mbFooterVisible: true, maFooterText: 'Prislista' });
   });
 });

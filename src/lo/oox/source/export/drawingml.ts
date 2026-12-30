@@ -12,6 +12,7 @@
 // rotation and vertical writing, the font scale of autofit (left to the reading application).
 // Unlike upstream, a list style's level without a paragraph margin writes its numbering's indent
 // (marL and indent), so that a master's list styles keep the outline's indents.
+import { SvxDateFormat, SvxTimeFormat, type SvxFieldData } from '../../../editeng/source/items/flditem.ts';
 import { escapeXml } from '../../../xmloff/source/core/xmlparse.ts';
 import { encodeXString } from '../helper/attributelist.ts';
 import { StarSymbolToMSMultiFont_ConvertChar } from '../../../unotools/source/misc/fontcvt.ts';
@@ -58,7 +59,7 @@ export interface DrawingMLParagraph {
   /** The paragraph's character properties. */
   aRun: DrawingMLRunProps;
   /** The paragraph's text portions with their own character properties (the whole text in aRun's where absent). */
-  aPortions?: { sText: string; aRun: DrawingMLRunProps }[];
+  aPortions?: { sText: string; aRun: DrawingMLRunProps; aField?: { sType: string; sId: string } }[];
   /** A text field the paragraph's text is (GetFieldValue): its type and id (a:fld). */
   aField?: { sType: string; sId: string };
 }
@@ -230,7 +231,7 @@ export function WriteRun(sText: string, r: DrawingMLRunProps, aField?: DrawingML
 
 /** DrawingML::WriteParagraph: properties, a run for each of its text portions, the end paragraph run properties. */
 export function WriteParagraph(p: DrawingMLParagraph, bPlaceholder: boolean): string {
-  const runs = !p.aText ? '' : p.aPortions && !p.aField ? p.aPortions.map((r) => WriteRun(r.sText, r.aRun)).join('') : WriteRun(p.aText, p.aRun, p.aField);
+  const runs = !p.aText ? '' : p.aPortions && !p.aField ? p.aPortions.map((r) => WriteRun(r.sText, r.aRun, r.aField)).join('') : WriteRun(p.aText, p.aRun, p.aField);
   return `<a:p>${WriteParagraphProperties(p, 'pPr', bPlaceholder)}${runs}${WriteRunProperties(p.aRun, 'endParaRPr')}</a:p>`;
 }
 
@@ -270,3 +271,45 @@ export function WriteShapeTransformation(rRect: Rectangle): string {
 
 /** DrawingML::WritePresetShape for a shape without adjustments. */
 export const WritePresetShape = (sShape: string): string => `<a:prstGeom prst="${sShape}"><a:avLst/></a:prstGeom>`;
+
+/** DrawingML::GetDatetimeTypeFromDateTime: the field type of a date and time format. */
+export function GetDatetimeTypeFromDateTime(eDate: SvxDateFormat, eTime: SvxTimeFormat): string {
+  let aDateField = '';
+  switch (eDate) {
+    case SvxDateFormat.StdSmall:
+    case SvxDateFormat.A: aDateField = 'datetime'; break;
+    case SvxDateFormat.B: aDateField = 'datetime1'; break; // 13/02/1996
+    case SvxDateFormat.C: aDateField = 'datetime5'; break;
+    case SvxDateFormat.D: aDateField = 'datetime3'; break; // 13 February 1996
+    case SvxDateFormat.StdBig:
+    case SvxDateFormat.E:
+    case SvxDateFormat.F: aDateField = 'datetime2'; break;
+  }
+  let aTimeField = '';
+  switch (eTime) {
+    case SvxTimeFormat.Standard:
+    case SvxTimeFormat.HH24_MM_SS:
+    case SvxTimeFormat.HH24_MM_SS_00: aTimeField = 'datetime11'; break; // 13:49:38
+    case SvxTimeFormat.HH24_MM: aTimeField = 'datetime10'; break; // 13:49
+    case SvxTimeFormat.HH12_MM: aTimeField = 'datetime12'; break; // 01:49 PM
+    case SvxTimeFormat.HH12_MM_SS:
+    case SvxTimeFormat.HH12_MM_SS_00: aTimeField = 'datetime13'; break; // 01:49:38 PM
+  }
+  if (!aDateField || !aTimeField) return aDateField || aTimeField;
+  // only datetime formats that have Date and HH:MM:SS, or Date and HH:MM
+  return aTimeField === 'datetime11' || aTimeField === 'datetime13' ? 'datetime9' : 'datetime8';
+}
+
+/** DrawingML::GetFieldValue: the type a field is written with; '' for one that is written as its text. */
+export function GetFieldValue(pField: SvxFieldData): string {
+  switch (pField.eKind) {
+    case 'page': return 'slidenum';
+    case 'pages': return 'slidecount';
+    case 'pagetitle': return 'slidename';
+    case 'date': return pField.nFixDate === undefined ? GetDatetimeTypeFromDateTime(pField.eFormat, SvxTimeFormat.AppDefault) : '';
+    case 'time': return pField.nFixTime === undefined ? GetDatetimeTypeFromDateTime(SvxDateFormat.AppDefault, pField.eFormat) : '';
+    case 'file': return pField.aFix === undefined ? 'file' : '';
+    case 'author': return pField.aFix === undefined ? 'author' : '';
+    default: return '';
+  }
+}
