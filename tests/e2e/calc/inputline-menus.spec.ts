@@ -179,3 +179,54 @@ test('a cell edited in the input line shows what is typed at once', async ({ pag
   await expect(view).toBeHidden();
   expect(errors).toEqual([]);
 });
+
+test('a rendering keeps the caret just moved, in the cell and in the plain input line', async ({ page }) => {
+  const errors = await fresh(page);
+  await typeDown(page, ['abc']);
+  // the caret moves and the page renders before the browser reports the move
+  const moveAndRender = (id: string) => page.evaluate(async (id) => {
+    const el = document.querySelector<HTMLTextAreaElement>(`[data-testid="${id}"]`)!;
+    el.setSelectionRange(0, 0);
+    (globalThis as unknown as { __calc: { notify(): void } }).__calc.notify();
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    return el.selectionStart;
+  }, id);
+  await goTo(page, 'A1');
+  await page.keyboard.press('F2');
+  await expect(page.getByTestId('cell-input')).toHaveValue('abc');
+  expect(await moveAndRender('cell-input')).toBe(0);
+  await page.keyboard.type('1');
+  await page.keyboard.press('Enter');
+  expect(await cell(page, 0, 0)).toBe('1abc');
+
+  await page.getByTestId('rich-input-line').click();
+  await goTo(page, 'A1');
+  await page.getByTestId('input-line').click();
+  await page.keyboard.press('End');
+  expect(await moveAndRender('input-line')).toBe(0);
+  await page.keyboard.type('2');
+  await page.keyboard.press('Enter');
+  expect(await cell(page, 0, 0)).toBe('21abc');
+  expect(errors).toEqual([]);
+});
+
+test('a closed dialog gives the focus to the sheet, but not when the user is in another field', async ({ page }) => {
+  const errors = await fresh(page);
+  const close = (then: string) => page.evaluate(async (then) => {
+    (globalThis as unknown as { __calc: { setDialog(d: null): void } }).__calc.setDialog(null);
+    for (let i = 0; i < 20 && document.querySelector('dialog'); i++) await Promise.resolve(); // rendered, before the timers
+    if (document.querySelector('dialog')) return 'dialog still open';
+    if (then) document.querySelector<HTMLElement>(`[data-testid="${then}"]`)!.focus();
+    await new Promise((r) => setTimeout(r, 100));
+    return (document.activeElement as HTMLElement).dataset.testid;
+  }, then);
+  const open = async () => {
+    await page.evaluate(() => (globalThis as unknown as { __dispatch(c: string): boolean }).__dispatch('.uno:DefineName'));
+    await expect(page.getByRole('dialog')).toBeVisible();
+  };
+  await open();
+  expect(await close('')).toBe('cell-input');
+  await open();
+  expect(await close('name-box')).toBe('name-box');
+  expect(errors).toEqual([]);
+});
