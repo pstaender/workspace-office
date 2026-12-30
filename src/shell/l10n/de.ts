@@ -761,6 +761,7 @@ const de: Catalogue = {
   'color.noHighlight': 'Keine Hervorhebung',
   'color.recent': 'Zuletzt verwendete Farben',
   'color.document': 'Farben im Dokument',
+  'color.palette': 'Standardfarben',
   'color.custom': 'Benutzerdefinierte Farbe…',
   'iconTheme.fluent': 'Fluent UI System Icons',
   'iconTheme.fluent-color': 'Fluent UI System Icons (farbig)',

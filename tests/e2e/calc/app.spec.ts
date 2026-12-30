@@ -301,3 +301,15 @@ test('a spreadsheet downloads as Excel and the Excel file opens again as a copy'
   expect(await model<boolean>(page, 'globalThis.__calc.handle === null')).toBe(true);
   expect(errors).toEqual([]);
 });
+
+test('the colour windows offer the default palette', async ({ page }) => {
+  const errors = await fresh(page);
+  for (const [name, item] of [['Font Color', 'ATTR_FONT_COLOR'], ['Background Color', 'ATTR_BACKGROUND']] as const) {
+    await page.locator('.color-control').and(page.getByRole('button', { name })).first().click();
+    const palette = page.locator('.color-window').getByRole('region', { name: 'Default Colors' });
+    await expect(palette.getByRole('button')).toHaveCount(26);
+    await palette.getByRole('button', { name: 'blue (#2b7fff)' }).click();
+    expect(await model(page, `c.view.GetSelectionPattern().GetItem('${item}')`)).toBe('#2b7fff');
+  }
+  expect(errors).toEqual([]);
+});

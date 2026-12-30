@@ -10,6 +10,18 @@ export type ColorKind = 'font' | 'highlight';
 /** svx xdef.hxx: COL_DEFAULT_FONT (Dark Red 2) and COL_DEFAULT_HIGHLIGHT (Yellow). */
 export const DEFAULT_COLOR: Record<ColorKind, string> = { font: '#c9211e', highlight: '#ffff00' };
 
+/**
+ * The colour window's default palette: the 500 shades of Tailwind CSS 4's colours
+ * (https://tailwindcss.com/docs/colors), in its order, converted from OKLCH to sRGB.
+ */
+export const DEFAULT_PALETTE: readonly (readonly [name: string, color: string])[] = [
+  ['red', '#fb2c36'], ['orange', '#ff6900'], ['amber', '#fe9a00'], ['yellow', '#f0b100'], ['lime', '#7ccf00'], ['green', '#00c950'],
+  ['emerald', '#00bc7d'], ['teal', '#00bba7'], ['cyan', '#00b8db'], ['sky', '#00a6f4'], ['blue', '#2b7fff'], ['indigo', '#615fff'],
+  ['violet', '#8e51ff'], ['purple', '#ad46ff'], ['fuchsia', '#e12afb'], ['pink', '#f6339a'], ['rose', '#ff2056'],
+  ['slate', '#62748e'], ['gray', '#6a7282'], ['zinc', '#71717b'], ['neutral', '#737373'], ['stone', '#79716b'],
+  ['taupe', '#7c6d67'], ['mauve', '#79697b'], ['mist', '#67787c'], ['olive', '#7c7c67'],
+];
+
 const LS_RECENT = suiteKey('recent-colors');
 const LS_LAST = (kind: ColorKind) => suiteKey(`last-color-${kind}`);
 const MAX_RECENT = 10;

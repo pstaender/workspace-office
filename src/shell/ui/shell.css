@@ -225,6 +225,7 @@
   .color-window {
     --swatch: 20px;
     position: fixed; z-index: 70; display: grid; width: calc(8 * var(--swatch) + 7 * 6px + 2 * 12px); padding: 4px;
+    max-height: calc(100vh - 8px); overflow-y: auto; scrollbar-width: none;
     color: var(--fg); background: var(--bg-raised); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 28px oklch(0% 0 0 / 0.22);
     /* One left edge for icons, headings and swatches: 8px inside the 4px padding. */
     & .color-item {

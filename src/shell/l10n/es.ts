@@ -149,6 +149,7 @@ const es: Catalogue = {
   "iconTheme.colibre": "Colibre", "iconTheme.line-md": "Material Line Icons", "iconTheme.keyline-icons": "Keyline Icons",
   "iconTheme.fluent": "Fluent UI System Icons", "iconTheme.fluent-color": "Fluent UI System Icons (color)",
   "color.noHighlight": "Sin resaltado",
+  "color.palette": "Colores predeterminados",
   "autosave.on": "El guardado automático está activado: cada cambio se guarda en este navegador al instante.",
   "autosave.off": "El guardado automático está desactivado: los cambios se guardan en este navegador con Archivo > Guardar.",
   "querysave.text": "¿Quiere guardar los cambios del documento «{doc}» antes de cerrarlo?",

@@ -766,6 +766,7 @@ const en: Catalogue = {
   'color.noHighlight': 'No Highlighting',
   'color.recent': 'Recent Colors',
   'color.document': 'Document Colors',
+  'color.palette': 'Default Colors',
   'color.custom': 'Custom Color…',
   'iconTheme.fluent-color': 'Fluent UI System Icons (colour)',
   'autosave.on': 'Autosave is on: every change is stored in this browser at once.',
