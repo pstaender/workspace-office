@@ -275,7 +275,7 @@ function paintShape(ctx: CanvasRenderingContext2D, pObj: SdrObject, sh: SdrShape
   ctx.save();
   ctx.translate(r.Left(), r.Top());
   ctx.scale(1 / f, 1 / f);
-  PaintShape(ctx, sh, 0, 0, w, h, { fnGraphic: o.fnGraphic, eDefaultJoint: 'round', bNoShadow: true });
+  PaintShape(ctx, sh, 0, 0, w, h, { fnGraphic: o.fnGraphic, eDefaultJoint: 'round', bNoShadow: true, bUprightFill: true });
   ctx.restore();
 }
 

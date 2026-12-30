@@ -1,11 +1,14 @@
 // The drawing object bar's commands every app with drawing objects shares (svx's SvxLineStyle,
-// LineWidth, LineColor, LineEnd and FillStyle, FillColor controls and their slots): they change
+// LineWidth, LineColor, LineEnd and FillStyle, FillColor controls and their slots, the shadow, the
+// Line and Area dialogs): they change
 // the line and fill of the marked shapes. An app says how its marked objects are found and changed
 // (Calc's ScDrawView, Presentation's SdrEditView), each change one undo action.
 import type { Command, CommandTable } from './commands.ts';
 import { fromColorInt } from './colors.ts';
 import { SdrObjKind, type SdrObject } from '@lo/svx/source/svdraw/svdobj.ts';
 import { COL_DEFAULT_SHAPE_FILLING, COL_DEFAULT_SHAPE_STROKE, type SdrShape } from '@lo/sw/inc/frmfmt.ts';
+import { STANDARD_DASHES } from '@lo/svx/source/xoutdev/xtabpalettes.ts';
+import { DEFAULT_SHADOW, lineStyle, solidFill } from './shapedialogs.ts';
 import { GetLineEnd, RID_SVXSTR_ARROW, RID_SVXSTR_CIRCLE, RID_SVXSTR_SQUARE } from '@lo/svx/source/xoutdev/xtablend.ts';
 
 /** The line ends offered: none and the standard list (XLineEndList). */
@@ -19,15 +22,35 @@ export interface ShapeAttributeHost<C> {
   marked: (c: C) => readonly SdrObject[];
   /** Changes the marked objects (one undo action) and shows the change. */
   change: (c: C, fnChange: (pObj: SdrObject) => void) => void;
+  /** Opens the Line or the Area dialog. */
+  dialog: (c: C, id: ShapeDialogId) => void;
   /** Whether the objects may change (a protected sheet's may not). */
   editable?: (c: C) => boolean;
+  /** An object's line and fill, and how they are set: its shape's without this. An app may give them to other objects too (Presentation's text boxes, placeholders and images). */
+  shapeOf?: (c: C, pObj: SdrObject) => SdrShape | null;
+  setShape?: (c: C, pObj: SdrObject, s: SdrShape) => void;
 }
+
+/** The dialogs of the line and the area (src/shell/ui/ShapeDialogs.tsx), an app's DialogIds for them. */
+export type ShapeDialogId = 'shapeline' | 'shapearea';
+
+/** The first marked object's attributes for a dialog, and how it changes every marked object; null without one. */
+export function shapeDialogHost<C>(h: ShapeAttributeHost<C>, c: C): { shape: SdrShape; bLine: boolean; apply: (fnChange: (s: SdrShape) => SdrShape) => void } | null {
+  const l = h.marked(c), shape = l[0] && shapeOf(h, c, l[0]);
+  return shape ? { shape, bLine: l.every((o) => o.GetObjIdentifier() === SdrObjKind.Line), apply: (fn) => changeShapes(h, c, fn) } : null;
+}
+const shapeOf = <C>(h: ShapeAttributeHost<C>, c: C, o: SdrObject): SdrShape | null => (h.shapeOf ? h.shapeOf(c, o) : o.mpShape ?? null);
+const changeShapes = <C>(h: ShapeAttributeHost<C>, c: C, fn: (s: SdrShape) => SdrShape): void => h.change(c, (o) => {
+  const s = shapeOf(h, c, o);
+  if (s) { if (h.setShape) h.setShape(c, o, fn(s)); else o.mpShape = fn(s); }
+});
 
 /** The commands of the drawing object bar's line and fill controls for an app. */
 export function shapeAttributeCommands<C>(h: ShapeAttributeHost<C>): CommandTable<C> {
-  const shapeMarked = (c: C) => { const l = h.marked(c); return l.length > 0 && l.every((o) => !!o.mpShape) && (h.editable?.(c) ?? true); };
+  const shapeMarked = (c: C) => { const l = h.marked(c); return l.length > 0 && l.every((o) => !!shapeOf(h, c, o)) && (h.editable?.(c) ?? true); };
   const fillable = (c: C) => shapeMarked(c) && h.marked(c).every((o) => o.GetObjIdentifier() !== SdrObjKind.Line);
-  const setShape = (c: C, change: (s: SdrShape) => Partial<SdrShape>) => h.change(c, (o) => { if (o.mpShape) o.mpShape = { ...o.mpShape, ...change(o.mpShape) }; });
+  const setShape = (c: C, change: (s: SdrShape) => Partial<SdrShape>) => changeShapes(h, c, (s) => ({ ...s, ...change(s) }));
+  const shadowed = (c: C) => h.marked(c).every((o) => !!shapeOf(h, c, o)?.m_aShadow);
   const cmd = (exec: Command<C>['exec'], enabled: (c: C) => boolean): Command<C> => ({ exec, enabled });
   return {
     // LineEndStyle: 0 … 3 the start, 10 … 13 the end, as LINE_END_NAMES
@@ -37,10 +60,18 @@ export function shapeAttributeCommands<C>(h: ShapeAttributeHost<C>): CommandTabl
     }, shapeMarked),
     '.uno:XLineColor': cmd((c, a) => setShape(c, (s) => ({ m_aLine: { width: s.m_aLine?.width ?? 0, color: fromColorInt(a?.XLineColor ?? 0x3465a4) } })), shapeMarked),
     '.uno:LineWidth': cmd((c, a) => setShape(c, (s) => ({ m_aLine: { color: s.m_aLine?.color ?? COL_DEFAULT_SHAPE_STROKE, width: a?.LineWidth === 1 ? 0 : a?.LineWidth ?? 0 } })), shapeMarked),
-    // XLineStyle, reduced to none and continuous (the dashes are not ported)
-    '.uno:XLineStyle': cmd((c, a) => setShape(c, (s) => ({ m_aLine: a?.XLineStyle ? s.m_aLine ?? { color: COL_DEFAULT_SHAPE_STROKE, width: 0 } : null })), shapeMarked),
-    '.uno:FillColor': cmd((c, a) => setShape(c, () => ({ m_aFill: fromColorInt(a?.FillColor ?? 0x729fcf), m_aGradient: undefined })), fillable),
-    // FillStyle, reduced to none and colour (and a gradient the shape has)
-    '.uno:FillStyle': cmd((c, a) => setShape(c, (s) => (a?.FillStyle ? { m_aFill: s.m_aFill ?? COL_DEFAULT_SHAPE_FILLING } : { m_aFill: null, m_aGradient: undefined })), fillable),
+    // XLineStyle: none, continuous, or a dash of the standard list (from 2)
+    '.uno:XLineStyle': cmd((c, a) => { const n = a?.XLineStyle ?? 0; setShape(c, (s) => lineStyle(s, n ? STANDARD_DASHES[n - 2]?.sName ?? '' : null)); }, shapeMarked),
+    '.uno:FillColor': cmd((c, a) => setShape(c, () => solidFill(fromColorInt(a?.FillColor ?? 0x729fcf))), fillable),
+    // FillStyle, reduced to none and a fill (the one the shape has, else a colour); the Area dialog has the others
+    '.uno:FillStyle': cmd((c, a) => setShape(c, (s) => (a?.FillStyle ? { m_aFill: s.m_aFill ?? COL_DEFAULT_SHAPE_FILLING } : solidFill(null))), fillable),
+    // SID_ATTR_FILL_SHADOW: the shadow on and off
+    '.uno:FillShadow': {
+      exec: (c) => { const b = !shadowed(c); setShape(c, (s) => ({ m_aShadow: b ? s.m_aShadow ?? DEFAULT_SHADOW : undefined })); },
+      checked: (c) => shapeMarked(c) && shadowed(c),
+      enabled: shapeMarked,
+    },
+    '.uno:FormatLine': cmd((c) => h.dialog(c, 'shapeline'), shapeMarked),
+    '.uno:FormatArea': cmd((c) => h.dialog(c, 'shapearea'), fillable),
   };
 }

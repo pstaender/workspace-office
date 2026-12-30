@@ -12,7 +12,7 @@ import { GetCustomShapeContent, GetOOXMLPresetGeometry } from '../../../svx/sour
 import { WriteCustGeom } from '../drawingml/customshapegeometry.ts';
 import { ShapePaths } from '../../../svx/source/sdr/primitive2d/sdrcustomshapeprimitive2d.ts';
 import { BodyPrInsets, type TextInsets } from './drawingml.ts';
-import { WriteBlip, WriteFill, WriteShapeEffects, type WriteGraphic } from '../drawingml/shapepropertiescontext.ts';
+import { WriteBlip, WriteFill, WriteShapeEffects, WriteUprightFill, type WriteGraphic } from '../drawingml/shapepropertiescontext.ts';
 import { WriteOutline } from '../drawingml/lineproperties.ts';
 import { GraphicLogicSize } from '../../../drawinglayer/source/attribute/sdrfillgraphicattribute.ts';
 import { Rectangle } from '../../../tools/source/generic/gen.ts';
@@ -37,6 +37,8 @@ export interface ShapeExportContext {
   attrs?: (kind: 'sp' | 'pic' | 'cxnSp') => string;
   /** The insets of an object's text; none written by default. */
   insets?: (pObj: SdrObject) => TextInsets;
+  /** The application's shapes do not turn their fills (ShapePropertiesImport's bUprightFill). */
+  bUprightFill?: boolean;
 }
 
 /** A text frame's anchor (its SDRATTR_TEXT_VERTADJUST) as bodyPr's attribute; top is the default. */
@@ -64,7 +66,7 @@ function ShearPaths(objs: SdrPathObj[], w: number, h: number, nShear: number, bM
 
 /** The fill, line and shadow of a text frame or placeholder; none is written as none. */
 export const WriteRectAttr = (r: SdrShape | undefined, w: number, h: number, fnGraphic: WriteGraphic): string =>
-  (r ? `${WriteFill(r, w, h, fnGraphic)}${r.m_aLine ? WriteOutline(r) : '<a:ln><a:noFill/></a:ln>'}${WriteShapeEffects(r.m_aShadow)}` : '<a:noFill/>');
+  (r ? `${WriteUprightFill(r, w, h, fnGraphic)}${r.m_aLine ? WriteOutline(r) : '<a:ln><a:noFill/></a:ln>'}${WriteShapeEffects(r.m_aShadow)}` : '<a:noFill/>');
 
 /** ShapeExport::WriteShape for a picture, shape or line; '' for other objects. */
 export function WriteShape(rCxt: ShapeExportContext, pObj: SdrObject, nId: number, nIndex: number): string {
@@ -78,7 +80,7 @@ export function WriteShape(rCxt: ShapeExportContext, pObj: SdrObject, nId: numbe
     const it = pObj.GetMergedItemSet(), r = pObj.GetLogicRect(), crop = it.SDRATTR_GRAFCROP, mir = it.SDRATTR_GRAFMIRROR, size = crop && GraphicLogicSize(g);
     const at1 = (k: string, n: number, d: number) => (Math.round((n / d) * 100000) ? ` ${k}="${Math.round((n / d) * 100000)}"` : '');
     const src = crop && size ? `<a:srcRect${at1('l', crop.nLeft, size.width)}${at1('t', crop.nTop, size.height)}${at1('r', crop.nRight, size.width)}${at1('b', crop.nBottom, size.height)}/>` : '';
-    const attr = it.XATTR_RECT ? `${it.XATTR_RECT.m_aFill ? WriteFill(it.XATTR_RECT, r.GetWidth(), r.GetHeight(), fnGraphic) : ''}${it.XATTR_RECT.m_aLine ? WriteOutline(it.XATTR_RECT) : ''}${WriteShapeEffects(it.XATTR_RECT.m_aShadow)}` : '';
+    const attr = it.XATTR_RECT ? `${it.XATTR_RECT.m_aFill ? WriteUprightFill({ ...it.XATTR_RECT, m_bFlipH: mir?.bHori, m_bFlipV: mir?.bVert }, r.GetWidth(), r.GetHeight(), fnGraphic) : ''}${it.XATTR_RECT.m_aLine ? WriteOutline(it.XATTR_RECT) : ''}${WriteShapeEffects(it.XATTR_RECT.m_aShadow)}` : '';
     return `<${ns}:pic${at('pic')}><${ns}:nvPicPr>${cNvPr}<${ns}:cNvPicPr><a:picLocks noChangeAspect="1"/></${ns}:cNvPicPr>${ns === 'p' ? '<p:nvPr/>' : ''}</${ns}:nvPicPr>`
       + `<${ns}:blipFill>${WriteBlip(rid, it.SDRATTR_GRAFTRANSPARENCE)}${src}<a:stretch><a:fillRect/></a:stretch></${ns}:blipFill>`
       + `<${ns}:spPr>${xfrmXml(r, pObj.GetRotateAngle(), mir?.bHori, mir?.bVert)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${attr}</${ns}:spPr></${ns}:pic>`;
@@ -103,7 +105,7 @@ export function WriteShape(rCxt: ShapeExportContext, pObj: SdrObject, nId: numbe
   const prst = bLine ? 'line' : GetOOXMLPresetGeometry(sh!.m_sType);
   const names = GetCustomShapeContent(sh!.m_sType)?.adjustNames ?? [];
   const av = sh!.m_sType.startsWith('ooxml-') && sh!.m_aAdjust ? sh!.m_aAdjust.map((v, k) => (v === undefined || !names[k] ? '' : `<a:gd name="${names[k]}" fmla="val ${Math.round(v)}"/>`)).join('') : '';
-  const fill = !bLine ? WriteFill(sh!, w, h, fnGraphic) : '<a:noFill/>';
+  const fill = !bLine ? (rCxt.bUprightFill ? WriteUprightFill : WriteFill)(sh!, w, h, fnGraphic) : '<a:noFill/>';
   const lnXml = WriteOutline(sh!) + WriteShapeEffects(sh!.m_aShadow);
   // a shape without an OOXML preset is written as its outline (ShapeExport::WriteCustomPolygon)
   const nShear = pObj.GetShearAngle();

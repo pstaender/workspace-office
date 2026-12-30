@@ -1,7 +1,10 @@
 // The web shell's own texts in German, written by hand: every key of en.ts (src/shell/i18n.ts).
 import type { Catalogue } from '../i18n.ts';
 
+import { DRAWING_DE } from './drawing/de.ts';
+
 const de: Catalogue = {
+  ...DRAWING_DE,
   'hf.all': 'Alle',
   'hf.title.header': 'Kopfzeile ({style})', 'hf.title.firstHeader': 'Kopfzeile erste Seite ({style})', 'hf.title.leftHeader': 'Kopfzeile linke Seite ({style})', 'hf.title.rightHeader': 'Kopfzeile rechte Seite ({style})',
   'hf.title.footer': 'Fußzeile ({style})', 'hf.title.firstFooter': 'Fußzeile erste Seite ({style})', 'hf.title.leftFooter': 'Fußzeile linke Seite ({style})', 'hf.title.rightFooter': 'Fußzeile rechte Seite ({style})',

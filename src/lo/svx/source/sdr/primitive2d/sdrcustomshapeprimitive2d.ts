@@ -72,6 +72,30 @@ export interface PaintShapeOptions {
   eDefaultJoint?: CanvasLineJoin;
   /** The application paints the shadow itself (with the object's text). */
   bNoShadow?: boolean;
+  /**
+   * Gradients, hatches and images cover the bounds of the turned and mirrored outline and stay upright,
+   * as upstream paints them; else they turn with the shape (Writer and Calc).
+   */
+  bUprightFill?: boolean;
+}
+
+/** The bounds of a part's turned outline (getB2DPolygonRange), its fill's definition range. */
+function PathRange(o: SdrPathObj, tf: (x: number, y: number) => [number, number]): LayerBounds {
+  const b: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
+  const add = (x: number, y: number) => { b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y); b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], y); };
+  for (const { pts, closed } of o.polys) pts.forEach((p, i) => {
+    const p0 = tf(p.x, p.y);
+    add(...p0);
+    const q = pts[i + 1] ?? (closed ? pts[0] : undefined);
+    if (!q || (!p.next && !q.prev)) return;
+    const p1 = p.next ? tf(...p.next) : p0, p3 = tf(q.x, q.y), p2 = q.prev ? tf(...q.prev) : p3;
+    // (the curve's extremes, closely enough)
+    for (let k = 1; k < 16; k++) {
+      const t = k / 16, u = 1 - t, at = (n: 0 | 1) => u * u * u * p0[n] + 3 * u * u * t * p1[n] + 3 * u * t * t * p2[n] + t * t * t * p3[n];
+      add(at(0), at(1));
+    }
+  });
+  return b;
 }
 
 /** The size of a pixel of the device in the context's coordinates. */
@@ -183,11 +207,17 @@ function PaintShapeContent(ctx: CanvasRenderingContext2D, shape: SdrShape, left:
       ctx.fill('evenodd');
       ctx.globalAlpha = fBase;
     } else if (o.fill && shape.m_aFill && alpha > 0) {
-      const fill = (c: CanvasRenderingContext2D): void => PaintFill(c, shape, w, h, tf, (x) => ShadeColor(x, o.brightness), opt, () => path(c));
+      // the area the fill covers, in the shape's or in the page's directions
+      let a = { shape, w, h, tf };
+      if (opt.bUprightFill && (shape.m_nRotate || shape.m_nShear || shape.m_bFlipH || shape.m_bFlipV)) {
+        const r = PathRange(o, tf);
+        a = { shape: { ...shape, m_nRotate: 0, m_nShear: 0, m_bFlipH: false, m_bFlipV: false }, w: r[2] - r[0], h: r[3] - r[1], tf: (x, y) => [r[0] + x, r[1] + y] };
+      }
+      const fill = (c: CanvasRenderingContext2D): void => PaintFill(c, a.shape, a.w, a.h, a.tf, (x) => ShadeColor(x, o.brightness), opt, () => path(c));
       if (!bounds || (alpha === 1 && !shape.m_aFillTransparenceGradient)) fill(ctx);
       else {
         const g = shape.m_aFillTransparenceGradient;
-        DrawTransparentLayer(ctx, bounds, { alpha, ...(g ? { fnMask: (c: CanvasRenderingContext2D) => PaintGradientSteps(c, g, w, h, tf, invertColor) } : {}) }, fill);
+        DrawTransparentLayer(ctx, bounds, { alpha, ...(g ? { fnMask: (c: CanvasRenderingContext2D) => PaintGradientSteps(c, g, a.w, a.h, a.tf, invertColor) } : {}) }, fill);
       }
       path(ctx);
     }

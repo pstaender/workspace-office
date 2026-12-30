@@ -9,6 +9,7 @@
 // a:outerShdw, each from the shape itself, else its style's reference (p:style) to the theme's format
 // scheme. Reduced: a picture fill's off-centre crop, line gradients, inner and preset shadows, glow,
 // soft edges, reflections and 3D effects are reported, not kept.
+import type { BGradient } from '../../../basegfx/source/tools/gradienttools.ts';
 import { childElements, type XmlElement } from '../../../xmloff/source/core/xmlparse.ts';
 import { GetColor, GetTransparency, type ThemeColors } from './color.ts';
 import { ExportGradFill, ImportGradFill, ImportGradFillTransparency, WriteColor } from './fillproperties.ts';
@@ -41,6 +42,8 @@ export interface ShapePropertiesImport {
   rels: Map<string, { type: string; target: string; external: boolean }>;
   lost: Set<string>;
   fmtScheme?: FormatScheme;
+  /** The application's fills do not turn with the shapes: a gradient's angle gets the shape's rotation and flips. */
+  bUprightFill?: boolean;
 }
 
 /** The picture of a blip in the package, once for each part. */
@@ -119,6 +122,33 @@ export function ImportFillProperties(rCxt: ShapePropertiesImport, fill: XmlEleme
   }
 }
 
+/** An angle of a linear gradient (1/10 degrees) with the shape's flips and its rotation (degrees). */
+const TurnedAngle = (nAngle: number, bFlipH: boolean, bFlipV: boolean, nRotate: number): number => {
+  let nShadeAngle = 8100 - nAngle;
+  // Adjust for flips
+  if (bFlipH) nShadeAngle = 1800 - nShadeAngle;
+  if (bFlipV) nShadeAngle = -nShadeAngle;
+  return (((8100 - Math.round(nShadeAngle + nRotate * 10)) % 3600) + 3600) % 3600;
+};
+const mapLinear = <T extends Partial<ShapeAttr>>(a: T, fn: (nAngle: number) => number): T => {
+  const turn = (g: BGradient | undefined) => (g && (g.eStyle === 'linear' || g.eStyle === 'axial') ? { ...g, nAngle: fn(g.nAngle) } : g);
+  return { ...a, ...(a.m_aGradient ? { m_aGradient: turn(a.m_aGradient) } : {}), ...(a.m_aFillTransparenceGradient ? { m_aFillTransparenceGradient: turn(a.m_aFillTransparenceGradient) } : {}) };
+};
+
+/** FillProperties::pushToPropMap's nShapeRotation, bFlipH and bFlipV: a gradient that turns with its shape, for fills that do not. */
+function TurnGradients(a: Partial<ShapeAttr>, fill: XmlElement, xfrm: XmlElement | undefined): Partial<ShapeAttr> {
+  const at = (k: string) => /^(1|true)$/.test(xfrm?.attrs.get(k) ?? '');
+  const nRotate = /^(0|false)$/.test(fill.attrs.get('rotWithShape') ?? '') ? 0 : num(xfrm?.attrs.get('rot')) / 60000;
+  return mapLinear(a, (n) => TurnedAngle(n, at('flipH'), at('flipV'), nRotate));
+}
+
+/** WriteFill for a fill that does not turn with its shape: as upstream writes them, with rotWithShape 0. */
+export function WriteUprightFill(sh: ShapeAttr & Pick<SdrShape, 'm_bFlipH' | 'm_bFlipV'>, w: number, h: number, fnGraphic: WriteGraphic): string {
+  // (the import applies the flips: undone here in the other order)
+  const fn = (n: number) => TurnedAngle(TurnedAngle(n, false, !!sh.m_bFlipV, 0), !!sh.m_bFlipH, false, 0);
+  return WriteFill(mapLinear(sh, fn), w, h, fnGraphic).replace(' rotWithShape="1"', ' rotWithShape="0"');
+}
+
 const isFill = (e: XmlElement) => /^(noFill|solidFill|gradFill|pattFill|blipFill|grpFill)$/.test(ln(e));
 
 /** EffectProperties::pushToPropMap: a:outerShdw as a shadow. */
@@ -153,14 +183,15 @@ export function ImportShapeProperties(rCxt: ShapePropertiesImport, aSpPrs: reado
   if (!bNoFill) {
     if (fill) {
       const a = ImportFillProperties(rCxt, fill);
-      if (a) Object.assign(r, a);
+      if (a) Object.assign(r, rCxt.bUprightFill ? TurnGradients(a, fill, first((p) => kid(p, 'xfrm'))) : a);
       else {
         rCxt.lost.add(ln(fill) === 'blipFill' ? 'Picture fills (shown in the fill colour)' : 'Fills of groups');
         r.m_aFill = fillRef?.c ?? null;
       }
     } else if (fillRef) {
       const themed = fillRef.nIdx < 1000 ? fmtScheme?.aFills[fillRef.nIdx - 1] : undefined;
-      Object.assign(r, (themed && ln(themed) !== 'blipFill' ? ImportFillProperties(rCxt, themed, fillRef.aTheme) : null) ?? { m_aFill: fillRef.c });
+      const a = themed && ln(themed) !== 'blipFill' ? ImportFillProperties(rCxt, themed, fillRef.aTheme) : null;
+      Object.assign(r, a ? (rCxt.bUprightFill ? TurnGradients(a, themed!, first((p) => kid(p, 'xfrm'))) : a) : { m_aFill: fillRef.c });
     }
   }
 

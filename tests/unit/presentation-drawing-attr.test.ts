@@ -18,7 +18,10 @@ import { TurnedDragRect } from '../../src/lo/svx/source/svdraw/svddrgmt.ts';
 import { rectAttr } from '../../src/presentation/render.ts';
 import { ImportLineStyle, WriteOutline } from '../../src/lo/oox/source/drawingml/lineproperties.ts';
 import { SfxStyleFamily } from '../../src/lo/sd/source/core/stlpool.ts';
-import { parseXml } from '../../src/lo/xmloff/source/core/xmlparse.ts';
+import { ImportShapeProperties } from '../../src/lo/oox/source/drawingml/shapepropertiescontext.ts';
+import type { BGradient } from '../../src/lo/basegfx/source/tools/gradienttools.ts';
+import { PaintShape } from '../../src/lo/svx/source/sdr/primitive2d/sdrcustomshapeprimitive2d.ts';
+import { parseXml, type XmlElement } from '../../src/lo/xmloff/source/core/xmlparse.ts';
 
 const slide = (sh: DrawDocShell, n = 0) => sh.GetDoc().GetSdPage(n, PageKind.Standard)!;
 const png = (): SdrGraphic => ({ maData: createHistorical8x8FromArray(Array.from({ length: 64 }, (_, i) => i % 2), '#ff0000', '#ffffff'), maMimeType: 'image/png' });
@@ -181,5 +184,34 @@ describe('geometry', () => {
     expect(Math.abs(after.Top() - before.Top())).toBeLessThanOrEqual(1);
     expect(Math.abs(after.Bottom() - before.Bottom() - 1000)).toBeLessThanOrEqual(2);
     expect(Math.abs(after.Left() - before.Left())).toBeLessThanOrEqual(1);
+  });
+});
+
+describe('fills of turned shapes', () => {
+  const g: BGradient = { eStyle: 'linear', aColorStops: [{ fStopOffset: 0, aStopColor: '#ff0000' }, { fStopOffset: 1, aStopColor: '#0000ff' }], nAngle: 300, nBorder: 0, nOffsetX: 50, nOffsetY: 50, nIntensStart: 100, nIntensEnd: 100, nStepCount: 0 };
+
+  test('do not turn: PPTX files say so, and a gradient turning with its shape gets the turned angle', async () => {
+    for (const flips of [{}, { m_bFlipH: true }, { m_bFlipV: true }, { m_bFlipH: true, m_bFlipV: true }]) {
+      const sh = withObjects(shape({ m_aFill: '#ff0000', m_aGradient: g, m_nRotate: 40, ...flips }));
+      expect((await shapeOf(sh, FILTERS[1]!)).m_aGradient!.nAngle).toBe(300);
+      expect((await shapeOf(sh, FILTERS[0]!)).m_aGradient!.nAngle).toBe(300);
+    }
+    // FillProperties::pushToPropMap: the angle with the shape's rotation, unless rotWithShape is 0
+    const fill = (at: string) => parseXml(`<p:spPr><a:xfrm rot="2400000"/><a:gradFill${at}><a:gsLst><a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs><a:gs pos="100000"><a:srgbClr val="0000FF"/></a:gs></a:gsLst><a:lin ang="5400000"/></a:gradFill></p:spPr>`).children[0] as XmlElement;
+    const read = (at: string, bUprightFill?: boolean) => ImportShapeProperties({ theme: {}, bytes: () => undefined, rels: new Map(), lost: new Set(), bUprightFill }, [fill(at)], undefined).m_aGradient!.nAngle;
+    expect(read('', true)).toBe(3200);
+    expect(read(' rotWithShape="0"', true)).toBe(0);
+    // (Calc's turn with the shape)
+    expect(read('')).toBe(0);
+  });
+
+  test('cover the bounds of the turned outline', () => {
+    const pts: [number, number][] = [];
+    let clipped = false;
+    const ctx = new Proxy({}, { get: (_, k) => (k === 'clip' ? () => { clipped = true; } : k === 'moveTo' || k === 'lineTo' ? (x: number, y: number) => { if (clipped) pts.push([x, y]); } : k === 'globalAlpha' ? 1 : k === 'getTransform' ? undefined : () => undefined), set: () => true }) as unknown as CanvasRenderingContext2D;
+    PaintShape(ctx, { m_sType: 'rectangle', m_aFill: '#ff0000', m_aLine: null, m_aGradient: { ...g, nAngle: 0 }, m_nRotate: 90 }, 0, 0, 1000, 400, { bUprightFill: true });
+    // the first step is the whole area: 400 wide and 1000 high about the same centre
+    const area = pts.slice(0, 4).map((p) => p.map(Math.round));
+    expect(area).toEqual([[300, -300], [700, -300], [700, 700], [300, 700]]);
   });
 });

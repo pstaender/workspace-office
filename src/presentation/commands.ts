@@ -9,7 +9,7 @@ import { EditMode, PresObjKind } from '@lo/sd/inc/pres.ts';
 import { SvxDateFormat, SvxTimeFormat, ToFieldTime, type SvxFieldData } from '@lo/editeng/source/items/flditem.ts';
 import { canDeleteMasterPages, deleteMasterPages, insertField, insertMasterPage, toggleMasterObjects } from './masterview.ts';
 import { printSlides } from './print.ts';
-import { shapeAttributeCommands } from '@shell/drawcommands.ts';
+import { OBJECT_COMMANDS } from './objectcommands.ts';
 import { GetCustomShapeContent } from '@lo/svx/source/customshapes/EnhancedCustomShapeGeometry.ts';
 import { copySlides, isSlideClipboard, pasteSlides } from './slideclipboard.ts';
 import { copyCommand, insertImageFromDisk, originalSize, pasteCommand } from './drawing.ts';
@@ -265,7 +265,6 @@ const PRESENTATION_COMMANDS: CommandTable<Controller> = {
     checked: (c) => c.view.AreObjectsMarked() && c.view.GetMarkedObjectList().every((o) => o.IsResizeProtect()),
     enabled: (c) => marked(c) && c.view.GetMarkedObjectList().every((o) => !o.IsMoveProtect()),
   },
-  // the drawing object bar's line and fill controls
   // Format > Text, the Text Formatting bar: the edited text's selection, or the marked objects' text
   '.uno:Bold': charToggle('EE_CHAR_WEIGHT'),
   '.uno:Italic': charToggle('EE_CHAR_ITALIC'),
@@ -338,10 +337,8 @@ const PRESENTATION_COMMANDS: CommandTable<Controller> = {
   '.uno:CenterPara': adjust(SvxAdjust.Center),
   '.uno:RightPara': adjust(SvxAdjust.Right),
   '.uno:JustifyPara': adjust(SvxAdjust.Block),
-  ...shapeAttributeCommands<Controller>({
-    marked: (c) => (c.textEdit || c.outline || c.slideShow ? [] : c.view.GetMarkedObjectList()),
-    change: (c, f) => { c.view.SetAttrToMarked(f); done(c); },
-  }),
+  // the objects' dialogs, line, fill and shadow, Align and Distribute, Rotate and Crop
+  ...OBJECT_COMMANDS,
   // Format > Bullets and Numbering's Promote and Demote (OutlineLeft, OutlineRight) while an outline is edited
   '.uno:OutlineLeft': { exec: (c) => changeLevel(c, -1), enabled: (c) => (c.outline ? notShowing(c) && c.outline.edit.canChangeLevel(-1) : editingOutline(c)) },
   '.uno:OutlineRight': { exec: (c) => changeLevel(c, 1), enabled: (c) => (c.outline ? notShowing(c) && c.outline.edit.canChangeLevel(1) : editingOutline(c)) },

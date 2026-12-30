@@ -473,6 +473,7 @@ class PowerPointExport {
     const aStandard = this.mpPool.GetResolvedItems(this.mpPool.Find(SD_STANDARD_STYLESHEET_NAME, SfxStyleFamily.Para));
     return WriteDrawingShape({
       ns: 'p',
+      bUprightFill: true,
       insets: (o) => SDR_TEXT_DIST_ITEMS.map((k) => o.GetMergedItemSet()[k] ?? aStandard[k] ?? 0) as unknown as TextInsets,
       media: (m: ShapeExportMedia) => {
         let r = this.maMedia.get(m.aData);

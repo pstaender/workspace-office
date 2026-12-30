@@ -1006,7 +1006,7 @@ export async function ImportPPTX(bytes: Uint8Array, bRepairPackage = false): Pro
   const bytesOf = (p: string): Uint8Array | undefined => files.get(p.replace(/^\//, ''));
   const aSchemes = new Map<XmlElement | undefined, FormatScheme>();
   const formatScheme = (themeRoot: XmlElement | undefined): FormatScheme => { let f = aSchemes.get(themeRoot); if (!f) aSchemes.set(themeRoot, f = ReadFormatScheme(themeRoot)); return f; };
-  const shapeContext = (sPart: string, theme: ThemeColors, themeRoot?: XmlElement): ShapeImportContext => ({ theme, bytes: bytesOf, rels: pkg.getRelations(sPart), lost, bObjectAttributes: true, fmtScheme: formatScheme(themeRoot) });
+  const shapeContext = (sPart: string, theme: ThemeColors, themeRoot?: XmlElement): ShapeImportContext => ({ theme, bytes: bytesOf, rels: pkg.getRelations(sPart), lost, bObjectAttributes: true, bUprightFill: true, fmtScheme: formatScheme(themeRoot) });
   const slideIds = kids(kid(presentation, 'sldIdLst'), 'sldId');
   const aSlidePaths = slideIds.map((sld) => pkg.getFragmentPathFromRelId(aMainPath, attr(sld, 'r:id') ?? '')).filter((p) => p && pkg.getRoot(p));
   const fnSlide = (sPart: string): number => aSlidePaths.indexOf(sPart) + 1;
