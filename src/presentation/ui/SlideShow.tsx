@@ -7,14 +7,16 @@
 // Enter, Right, Down, Page Down, N and a click go on; Left, Up, Page Up, Backspace and P go back
 // (an effect at a time); Home and End go to the first and last slide; Escape and - end the show.
 // After the last slide a black screen says so ("Click to exit presentation..."). Slides and that
-// screen are painted on a canvas, frame by frame while effects run.
+// screen are painted on a canvas, frame by frame while effects run. Slide Show Settings: in a window
+// the show only fills the browser's window, an endless one has a pause screen ("Pause...") between
+// its rounds, a click on the background need not change slides, the mouse pointer may be hidden.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Controller } from '../controller.ts';
 import { paintSlide } from '../render.ts';
 import { linkAt, openURL } from '../hyperlinks.ts';
 import { animatedPaintOptions, paintSlideChange } from '../showpaint.ts';
 import { SdResId } from '@lo/sd/source/ui/app/sdmod.ts';
-import { STR_PRES_SOFTEND } from '@lo/sd/inc/strings.ts';
+import { STR_PRES_PAUSE, STR_PRES_SOFTEND } from '@lo/sd/inc/strings.ts';
 import { t } from '@shell/i18n.ts';
 
 export function SlideShow({ c, version }: { c: Controller; version: number }) {
@@ -22,12 +24,14 @@ export function SlideShow({ c, version }: { c: Controller; version: number }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: window.innerWidth, h: window.innerHeight });
   const s = c.slideShow!;
+  const rSettings = c.doc.getPresentationSettings();
+  const sScreen = s.bEnd ? SdResId(STR_PRES_SOFTEND) : s.bPause ? SdResId(STR_PRES_PAUSE) : null;
 
   useEffect(() => {
     const el = wrap.current!;
     el.focus();
     // full screen as Impress's show is; a browser that refuses leaves the window filled
-    if (!document.fullscreenElement) void el.requestFullscreen?.().catch(() => {});
+    if (!document.fullscreenElement && c.doc.getPresentationSettings().mbFullScreen) void el.requestFullscreen?.().catch(() => {});
     const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }));
     ro.observe(el);
     // leaving the full screen the show entered (Escape in the browser) ends the show
@@ -51,8 +55,8 @@ export function SlideShow({ c, version }: { c: Controller; version: number }) {
       cv.style.height = `${h}px`;
       return cv.getContext('2d')!;
     };
-    if (s.bEnd) {
-      // the end screen: black, the message at its top left
+    if (sScreen !== null) {
+      // the end or pause screen: black, the message at its top left
       const ctx = size2(size.w, size.h);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.fillStyle = '#000000';
@@ -60,7 +64,7 @@ export function SlideShow({ c, version }: { c: Controller; version: number }) {
       ctx.fillStyle = '#ffffff';
       ctx.font = '16px system-ui, sans-serif';
       ctx.textBaseline = 'top';
-      ctx.fillText(SdResId(STR_PRES_SOFTEND), 12, 12);
+      ctx.fillText(sScreen, 12, 12);
       return;
     }
     const p = c.showSlide(s.nPage);
@@ -121,7 +125,7 @@ export function SlideShow({ c, version }: { c: Controller; version: number }) {
     canvas.current?.removeAttribute('data-effects-done');
     frame();
     return () => cancelAnimationFrame(nFrame);
-  }, [s.nPage, s.bEnd, s.nClicks, s.fStart, s.trans, size, version, c]);
+  }, [s.nPage, sScreen, s.nClicks, s.fStart, s.trans, size, version, c]);
 
   // a slide that changes automatically goes on its time after its transition and effects
   // (notifySlideAnimationsEnded's interruptable delay)
@@ -133,6 +137,13 @@ export function SlideShow({ c, version }: { c: Controller; version: number }) {
     const nGroup = anim.getGroupAfterClicks(s.nClicks);
     const fEnd = s.fStart === -Infinity ? now : s.fStart + (nGroup >= 0 ? anim.getGroupDuration(nGroup) : 0) * 1000;
     const id = setTimeout(() => c.showNext(), Math.max(0, fEnd - now) + fWait * 1000);
+    return () => clearTimeout(id);
+  }, [s, c]);
+
+  // the pause of an endless show
+  useEffect(() => {
+    if (!s.bPause) return;
+    const id = setTimeout(() => c.showNext(), c.doc.getPresentationSettings().mnPauseTimeout * 1000);
     return () => clearTimeout(id);
   }, [s, c]);
 
@@ -151,21 +162,21 @@ export function SlideShow({ c, version }: { c: Controller; version: number }) {
   /** The link under the mouse (not while the transition runs). */
   const linkUnder = (e: React.MouseEvent): string | null => {
     const r = canvas.current?.getBoundingClientRect();
-    if (!r || s.bEnd || c.showTransitionRunning()) return null;
+    if (!r || s.bEnd || s.bPause || c.showTransitionRunning()) return null;
     const p = c.slide(s.nPage), f = p.GetWidth() / r.width;
     return linkAt(c, p, (e.clientX - r.left) * f, (e.clientY - r.top) * f);
   };
   const onClick = (e: React.MouseEvent) => {
     const url = linkUnder(e);
-    if (url) openURL(c, url); else c.showNext();
+    if (url) openURL(c, url); else if (s.bEnd || !rSettings.mbLockedPages) c.showNext();
   };
 
   return (
     <div ref={wrap} className="slide-show" data-testid="slide-show" tabIndex={0} role="dialog" aria-label={t('presentation.slideShow')}
-      onKeyDown={onKeyDown} onClick={onClick} onMouseMove={(e) => { const cur = linkUnder(e) ? 'pointer' : ''; if (e.currentTarget.style.cursor !== cur) e.currentTarget.style.cursor = cur; }} onContextMenu={(e) => { e.preventDefault(); c.showPrevious(); }}>
-      <canvas ref={canvas} data-testid="show-canvas" data-end={s.bEnd || undefined} />
+      onKeyDown={onKeyDown} onClick={onClick} onMouseMove={(e) => { const cur = linkUnder(e) ? 'pointer' : rSettings.mbMouseVisible ? 'default' : ''; if (e.currentTarget.style.cursor !== cur) e.currentTarget.style.cursor = cur; }} onContextMenu={(e) => { e.preventDefault(); c.showPrevious(); }}>
+      <canvas ref={canvas} data-testid="show-canvas" data-end={s.bEnd || undefined} data-pause={s.bPause || undefined} />
       {/* what the canvas shows, for a screen reader */}
-      <div className="sr-only" role="status" aria-live="polite">{s.bEnd ? SdResId(STR_PRES_SOFTEND) : t('presentation.slideOf', { n: s.nPage + 1, count: c.showSlideCount() })}</div>
+      <div className="sr-only" role="status" aria-live="polite">{sScreen ?? t('presentation.slideOf', { n: s.nPage + 1, count: c.showSlideCount() })}</div>
     </div>
   );
 }

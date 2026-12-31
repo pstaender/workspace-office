@@ -597,6 +597,14 @@ const es: Catalogue = {
   "specialchar.title": "Caracteres especiales",
   "specialchar.characters": "Caracteres",
   "specialchar.hint": "Elija un carácter para insertarlo.",
+  "sd.STR_COPY_CUSTOMSHOW": "Copia ",
+  "presentation.setup.width": "Anchura (cm)",
+  "presentation.setup.height": "Altura (cm)",
+  "presentation.setup.margins": "Márgenes (cm)",
+  "presentation.setup.marginsTooLarge": "Los márgenes no dejan espacio en la diapositiva.",
+  "presentation.show.pause": "Pausa (segundos)",
+  "presentation.show.add": "Añadir las diapositivas",
+  "presentation.show.remove": "Quitar la diapositiva",
 };
 
 export default es;

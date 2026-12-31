@@ -75,6 +75,7 @@ import { PresChange } from '../../../inc/diadef.ts';
 import { SdDrawDocument } from '../../core/drawdoc.ts';
 import { GetBaseLayoutName, KeepMasterObjects } from '../../core/drawdoc3.ts';
 import { RenameLayoutTemplate } from '../../core/drawdoc4.ts';
+import { SdCustomShow } from '../../core/cusshow.ts';
 import { DefaultHeaderFooterSettings, type HeaderFooterSettings, type SdPage } from '../../core/sdpage.ts';
 import { SdMasterPagesAccess_insertNew } from '../../ui/unoidl/unomodel.ts';
 import { SD_STANDARD_STYLESHEET_NAME, SdStyleSheetPool, SfxStyleFamily, type SdStyleItems, type SdStyleSheet } from '../../core/stlpool.ts';
@@ -1024,6 +1025,71 @@ function ExportPageFill(f: Readonly<SdrPageFillItems>, fnGradient: (g: BGradient
   }
 }
 
+/**
+ * SdXMLShowsContext: the slide show's settings and the custom slide shows. Slides are named as in
+ * the file (rNames, their draw:name), the settings name them as the application does.
+ */
+function ImportPresentationSettings(pDoc: SdDrawDocument, e: XmlElement | undefined, rNames: readonly string[]): void {
+  const s = pDoc.getPresentationSettings();
+  const slide = (sName: string) => { const n = rNames.indexOf(sName); return n < 0 ? null : pDoc.GetSdPage(n, PageKind.Standard); };
+  if (!e) return;
+  const flag = (k: string, sTrue = 'true') => { const v = attr(e, `presentation:${k}`); return v === undefined ? undefined : v === sTrue; };
+  const sFirst = attr(e, 'presentation:start-page'), sShow = attr(e, 'presentation:show');
+  s.mbAll = sFirst === undefined && sShow === undefined;
+  if (sFirst !== undefined) s.maPresPage = slide(sFirst)?.GetName() ?? sFirst;
+  s.mnPauseTimeout = Math.trunc(convertDuration(attr(e, 'presentation:pause')) ?? s.mnPauseTimeout);
+  s.mbAnimationAllowed = flag('animations', 'enabled') ?? s.mbAnimationAllowed;
+  s.mbAlwaysOnTop = flag('stay-on-top') ?? s.mbAlwaysOnTop;
+  s.mbManual = flag('force-manual') ?? s.mbManual;
+  s.mbEndless = flag('endless') ?? s.mbEndless;
+  s.mbFullScreen = flag('full-screen') ?? s.mbFullScreen;
+  // Per ODF this is default, but we did it wrong before LO 6.0 (tdf#108824)
+  s.mbMouseVisible = flag('mouse-visible') ?? true;
+  s.mbMouseAsPen = flag('mouse-as-pen') ?? s.mbMouseAsPen;
+  s.mbLockedPages = !(flag('transition-on-click', 'enabled') ?? !s.mbLockedPages);
+  s.mbShowPauseLogo = flag('show-logo') ?? s.mbShowPauseLogo;
+  const aShows: SdCustomShow[] = [];
+  for (const c of childElements(e)) {
+    const aName = attr(c, 'presentation:name'), aPages = attr(c, 'presentation:pages');
+    if (c.name !== 'presentation:show' || !aName || !aPages) continue;
+    const pShow = new SdCustomShow(aName, aPages.split(',').flatMap((n) => slide(n) ?? []));
+    const n = aShows.findIndex((x) => x.GetName() === aName);
+    if (n >= 0) aShows[n] = pShow; else aShows.push(pShow);
+  }
+  const nShow = aShows.findIndex((x) => x.GetName() === sShow);
+  s.mbCustomShow = nShow >= 0;
+  pDoc.SetCustomShowList(aShows, nShow);
+}
+
+/** SdXMLExport::exportPresentationSettings */
+function ExportPresentationSettings(pDoc: SdDrawDocument, fnName: (p: SdPage) => string): string {
+  const s = pDoc.getPresentationSettings();
+  let a = '';
+  const add = (k: string, v: string) => { a += ` presentation:${k}="${escapeXml(v)}"`; };
+  // export range
+  if (s.mbCustomShow || !s.mbAll) {
+    if (s.mbCustomShow) { const p = pDoc.GetCurCustomShow(); if (p) add('show', p.GetName()); } else if (s.maPresPage) {
+      const n = Array.from({ length: pDoc.GetSdPageCount(PageKind.Standard) }, (_, i) => pDoc.GetSdPage(i, PageKind.Standard)!).find((p) => p.GetName() === s.maPresPage);
+      add('start-page', n ? fnName(n) : s.maPresPage);
+    }
+  }
+  if (s.mbEndless) { add('endless', 'true'); add('pause', DurationToString(s.mnPauseTimeout)); }
+  if (!s.mbAnimationAllowed) add('animations', 'disabled');
+  if (s.mbAlwaysOnTop) add('stay-on-top', 'true');
+  if (s.mbManual) add('force-manual', 'true');
+  if (!s.mbFullScreen) add('full-screen', 'false');
+  // We need to always export this attribute, because the import had the wrong default (tdf#108824)
+  add('mouse-visible', String(s.mbMouseVisible));
+  if (s.mbMouseAsPen) add('mouse-as-pen', 'true');
+  if (s.mbLockedPages) add('transition-on-click', 'disabled');
+  if (s.mbShowPauseLogo) add('show-logo', 'true');
+  const sShows = pDoc.GetCustomShowList().map((p) => {
+    const aPages = p.PagesVector(pDoc);
+    return `<presentation:show presentation:name="${escapeXml(p.GetName())}"${aPages.length ? ` presentation:pages="${escapeXml(aPages.map(fnName).join(','))}"` : ''}/>`;
+  }).join('');
+  return `<presentation:settings${a}${sShows ? `>${sShows}</presentation:settings>` : '/>'}`;
+}
+
 function ImportDocument(styles: XmlElement | undefined, content: XmlElement | undefined, meta: XmlElement | undefined, settings: XmlElement | undefined, lost: Set<string>, files: Map<string, Uint8Array> = new Map()): DrawDocShell {
   const pDoc = new SdDrawDocument();
   pDoc.CreateFirstPages();
@@ -1171,7 +1237,6 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
   // the slides
   const presentation = child(child(content, 'office:body'), 'office:presentation');
   const pages = presentation ? childElements(presentation).filter((p) => p.name === 'draw:page') : [];
-  if (presentation && childElements(presentation).some((c) => c.name === 'presentation:settings' && childElements(c).length)) lost.add('Custom slide shows');
   // the header, footer and date/time declarations the pages use (SdXMLBodyContext, SdXMLGenericPageContext::endFastElement)
   const decl = (sElement: string, sName: string | undefined) => (sName && presentation ? childElements(presentation).find((d) => d.name === sElement && attr(d, 'presentation:name') === sName) : undefined);
   const declText = (d: XmlElement | undefined): string => d?.children.filter((c) => typeof c === 'string').join('') ?? '';
@@ -1232,6 +1297,7 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
     }
     pPrev = pPage;
   });
+  ImportPresentationSettings(pDoc, child(presentation, 'presentation:settings'), pages.map((p) => attr(p, 'draw:name') ?? ''));
   pDoc.UnselectAllPages();
 
   const sh = new DrawDocShell(pDoc);
@@ -1606,7 +1672,7 @@ function ExportDocument(sh: DrawDocShell, bTemplate: boolean): { content: string
   const dp = (sName: string, sExtra: string): string => `<style:style style:name="${sName}" style:family="drawing-page"><style:drawing-page-properties ${withDefaults(sExtra, [['presentation:background-visible', true], ['presentation:background-objects-visible', true], ...aDisplay])}/></style:style>`;
   const contentAuto = dp('dp1', '') + [...aNotesStyles].map(([x, n]) => `<style:style style:name="${n}" style:family="drawing-page"><style:drawing-page-properties ${withDefaults(x, [['presentation:display-header', true], ...aDisplay])}/></style:style>`).join('')
     + [...aPageStyles].filter(([, n]) => n !== 'dp1').map(([x, n]) => dp(n, x)).join('');
-  const content = `${HEAD}<office:document-content ${NS}><office:automatic-styles>${contentAuto}${shapeStylesXml()}</office:automatic-styles><office:body><office:presentation>${declsXml()}${body.join('')}<presentation:settings presentation:mouse-visible="false"/></office:presentation></office:body></office:document-content>`;
+  const content = `${HEAD}<office:document-content ${NS}><office:automatic-styles>${contentAuto}${shapeStylesXml()}</office:automatic-styles><office:body><office:presentation>${declsXml()}${body.join('')}${ExportPresentationSettings(pDoc, (p) => p.GetRealName() || `page${Math.trunc((p.GetPageNum() + 1) / 2)}`)}</office:presentation></office:body></office:document-content>`;
 
   // styles.xml: the presentation styles, page layouts and the master pages
   const aStyles: string[] = [];

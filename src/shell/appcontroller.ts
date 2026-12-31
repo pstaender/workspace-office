@@ -400,9 +400,11 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
     setTimeout(() => {
       const el = typeof document === 'undefined' ? null : document.activeElement;
       if (el !== before && el?.matches('input, textarea, select, [contenteditable]') && !el.closest('dialog')) return;
-      this.focusEditor();
+      if (!this.keepsFocus()) this.focusEditor();
     }, 0);
   }
+  /** Whether something over the document (a slide show) has the focus, which a closed dialog must leave there. */
+  protected keepsFocus(): boolean { return false; }
 
   /** Whether the open document has changes not saved (the title's dot). */
   isModified(): boolean { return this.document.IsModified(); }

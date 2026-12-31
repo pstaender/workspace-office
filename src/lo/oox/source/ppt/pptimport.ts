@@ -76,6 +76,7 @@ import type { CellItems } from '../../../svx/source/table/tabledesign.ts';
 import { MIME_BY_EXT } from '../../../xmloff/source/core/xmluconv.ts';
 import { ImportTiming } from './timenodelistcontext.ts';
 import { FindTransitionElement, ImportSlideTransition } from './slidetransition.ts';
+import { SdCustomShow } from '../../../sd/source/core/cusshow.ts';
 import { PresChange } from '../../../sd/inc/diadef.ts';
 
 export interface ImportPPTXResult { doc: DrawDocShell; lost: string[]; template: boolean }
@@ -1044,7 +1045,6 @@ export async function ImportPPTX(bytes: Uint8Array, bRepairPackage = false): Pro
   const aMainType = pkg.getContentType(aMainPath);
   const bTemplate = MAIN_TEMPLATE.includes(aMainType);
   if (MAIN_MACRO.includes(aMainType) || pkg.hasRelationOfType(aMainPath, 'vbaProject')) lost.add('Macros');
-  if (kid(presentation, 'custShowLst') && kids(kid(presentation, 'custShowLst')).length) lost.add('Custom slide shows');
 
   // OOXMLDocumentPropertiesImporter
   const aDocProps = new SfxDocumentMetaData();
@@ -1181,6 +1181,30 @@ export async function ImportPPTX(bytes: Uint8Array, bRepairPackage = false): Pro
     }
     pPrev = pPage;
     nSlide++;
+  }
+
+  // CustomShowListContext and importCustomSlideShow: the custom shows, their slides by relation
+  const aShows = kids(kid(presentation, 'custShowLst'), 'custShow').map((e) => ({
+    sId: attr(e, 'id') ?? '',
+    pShow: new SdCustomShow(attr(e, 'name') ?? '', kids(kid(e, 'sldLst'), 'sld').flatMap((x) => {
+      const n = aSlidePaths.indexOf(pkg.getFragmentPathFromRelId(aMainPath, attr(x, 'r:id') ?? ''));
+      return n < 0 ? [] : [pDoc.GetSdPage(n, PageKind.Standard)!];
+    })),
+  }));
+  // PresPropsFragmentHandler: the slide show's settings
+  const aPresPropsPath = pkg.getFragmentPathFromFirstType(aMainPath, 'presProps');
+  const showPr = kid(aPresPropsPath ? pkg.getRoot(aPresPropsPath) : undefined, 'showPr');
+  const rSettings = pDoc.getPresentationSettings();
+  const bool = (v: string | undefined, b: boolean) => (v === undefined ? b : v === '1' || v === 'true');
+  rSettings.mbEndless = bool(attr(showPr, 'loop'), false);
+  rSettings.mbManual = !bool(attr(showPr, 'useTimings'), true);
+  // (the show by its id; upstream takes the id as an index)
+  const nShow = aShows.findIndex((x) => x.sId === attr(kid(showPr, 'custShow'), 'id'));
+  pDoc.SetCustomShowList(aShows.map((x) => x.pShow), nShow);
+  const nStart = Number(attr(kid(showPr, 'sldRg'), 'st'));
+  if (nShow >= 0) { rSettings.mbCustomShow = true; rSettings.mbAll = false; } else if (nStart > 1 && nStart <= nSlide) {
+    rSettings.maPresPage = pDoc.GetSdPage(nStart - 1, PageKind.Standard)!.GetName();
+    rSettings.mbAll = false;
   }
   pDoc.UnselectAllPages();
   if (nSlide) pDoc.SetSelected(pFirst, true);

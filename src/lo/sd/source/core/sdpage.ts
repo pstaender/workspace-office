@@ -26,7 +26,7 @@ import { AnimationNode } from '../../../animations/source/animcore/animcore.ts';
 import { CreateTimingRoot, MainSequence } from './CustomAnimationEffect.ts';
 import { Point, Rectangle, Size } from '../../../tools/source/generic/gen.ts';
 import { SdrObject, SdrObjKind, SdrPage, SdrTextVertAdjust, SvxAdjust, type SdrPageFillItems } from '../../../svx/source/svdraw/svdobj.ts';
-import { IterNoGroups } from '../../../svx/source/svdraw/svdogrp.ts';
+import { IterNoGroups, ResizeRect } from '../../../svx/source/svdraw/svdogrp.ts';
 import { SdrTableObj } from '../../../svx/source/table/svdotable.ts';
 import { OutlinerMode, OutlinerParaObject } from '../../../editeng/source/outliner/outlobj.ts';
 import { InsertField } from '../../../editeng/source/editeng/ContentNode.ts';
@@ -35,7 +35,7 @@ import { AutoLayout } from '../../../include/xmloff/autolayout.ts';
 import { DocumentType, PageKind, PresObjKind } from '../../inc/pres.ts';
 import { PresChange } from '../../inc/diadef.ts';
 import { SdAnimationInfo, SD_ANIMATIONINFO_ID } from './anminfo.ts';
-import { SfxStyleFamily, type SdStyleSheet } from './stlpool.ts';
+import { SD_STANDARD_STYLESHEET_NAME, SfxStyleFamily, type SdStyleSheet } from './stlpool.ts';
 import { SdResId } from '../ui/app/sdmod.ts';
 import * as S from '../../inc/strings.ts';
 import type { SdDrawDocument } from './drawdoc.ts';
@@ -225,12 +225,16 @@ export const DefaultHeaderFooterSettings: HeaderFooterSettings = {
 /** Rectangle(Point, Size) */
 const RectFromPosSize = (p: Point, s: Size): Rectangle => Rectangle.FromPointSize(p, s);
 
+let nLastPageId = 0;
+
 export class SdPage extends SdrPage {
   private mpModel: SdDrawDocument;
   private mbMaster: boolean;
   private mePageKind: PageKind = PageKind.Standard;
   private meAutoLayout: AutoLayout = AUTOLAYOUT_NONE;
   private maLayoutName = '';
+  /** Not upstream: the page's identity, which its undo snapshots share (a duplicate has its own); custom shows refer to it. */
+  mnPageId = ++nLastPageId;
   /** SdrPage's own name (GetRealName); empty for a generated one. */
   private maName = '';
   private maSize = new Size(0, 0);
@@ -838,6 +842,82 @@ export class SdPage extends SdrPage {
       }
     }
     return aLayoutRect;
+  }
+
+  /**
+   * Scales the objects to a new page size and borders (negative values: those of the page).
+   * Reduced: the CJK and CTL font heights are the Latin one here; an outline level's height that
+   * comes from its parent is scaled there; AdjustToFontHeight is the scaling of the paragraph
+   * indents and spacing with the height.
+   */
+  ScaleObjects(rNewPageSize: Size, rNewBorder: { nLeft: number; nRight: number; nUpper: number; nLower: number }, bScaleAllObj: boolean): void {
+    let { nLeft, nRight, nUpper, nLower } = rNewBorder;
+    const aNewPageSize = new Size(rNewPageSize.Width(), rNewPageSize.Height());
+
+    // negative values are fixed values
+    // -> use up to date values
+    if (aNewPageSize.Width() < 0) aNewPageSize.setWidth(this.GetWidth());
+    if (aNewPageSize.Height() < 0) aNewPageSize.setHeight(this.GetHeight());
+    if (nLeft < 0) nLeft = this.GetLeftBorder();
+    if (nRight < 0) nRight = this.GetRightBorder();
+    if (nUpper < 0) nUpper = this.GetUpperBorder();
+    if (nLower < 0) nLower = this.GetLowerBorder();
+
+    if (!bScaleAllObj) return;
+
+    const nOldWidth = this.GetWidth() - this.GetLeftBorder() - this.GetRightBorder();
+    const nOldHeight = this.GetHeight() - this.GetUpperBorder() - this.GetLowerBorder();
+    const aFractX = (aNewPageSize.Width() - (nLeft + nRight)) / nOldWidth;
+    const aFractY = (aNewPageSize.Height() - (nUpper + nLower)) / nOldHeight;
+    const pPool = this.mpModel.GetStyleSheetPool();
+
+    for (const pObj of [...this]) {
+      // There is a presentation object on the master page
+      const bIsPresObjOnMaster = this.mbMaster && this.IsPresObj(pObj);
+
+      // remember aTopLeft as original TopLeft
+      const aSnap = pObj.GetSnapRect();
+      const aTopLeft = aSnap.TopLeft();
+      pObj.SetSnapRect(ResizeRect(aSnap, aTopLeft, aFractX, aFractY));
+
+      const eObjKind = pObj.GetObjIdentifier();
+      if (bIsPresObjOnMaster) {
+        // presentation template: adjust test height
+        if (pObj === this.GetPresObj(PresObjKind.Title)) {
+          const pTitleSheet = this.GetStyleSheetForPresObj(PresObjKind.Title);
+          const nHeight = pPool.GetItem(pTitleSheet, 'EE_CHAR_FONTHEIGHT');
+          if (pTitleSheet && nHeight) pTitleSheet.PutItems({ EE_CHAR_FONTHEIGHT: Math.trunc(nHeight * aFractY) });
+        } else if (pObj === this.GetPresObj(PresObjKind.Outline)) {
+          const aName = this.GetLayoutName() + ' ';
+          for (let i = 1; i <= 9; i++) {
+            const pOutlineSheet = pPool.Find(aName + String(i), SfxStyleFamily.Page);
+            const rSet = pOutlineSheet?.GetItemSet();
+            if (!pOutlineSheet || !rSet?.EE_CHAR_FONTHEIGHT) continue;
+            // Calculate new font height, adjust bullet
+            const scale = (n: number | undefined) => (n === undefined ? undefined : Math.trunc(n * aFractY));
+            const aTempSet = { ...rSet, EE_CHAR_FONTHEIGHT: Math.trunc(rSet.EE_CHAR_FONTHEIGHT * aFractY) };
+            for (const k of ['EE_PARA_LRSPACE_LEFT', 'EE_PARA_LRSPACE_FIRST', 'EE_PARA_ULSPACE_UPPER', 'EE_PARA_ULSPACE_LOWER'] as const) if (aTempSet[k] !== undefined) aTempSet[k] = scale(aTempSet[k]);
+            pOutlineSheet.PutItems(aTempSet);
+          }
+        } else if (pObj === this.GetPresObj(PresObjKind.Notes)) {
+          this.GetStyleSheetForPresObj(PresObjKind.Notes)?.PutItems({ EE_CHAR_FONTHEIGHT: Math.trunc(pObj.GetLogicRect().GetSize().Height() * 0.0741) });
+        }
+      } else if (eObjKind !== SdrObjKind.TitleText && eObjKind !== SdrObjKind.OutlineText && this.mePageKind !== PageKind.Notes
+        && pObj.IsTextObj() && pObj.GetOutlinerParaObject()) {
+        // normal text object: adjust text height
+        const sStyle = pObj.GetStyleSheetName();
+        const pSheet = sStyle ? pPool.Find(sStyle, SfxStyleFamily.Para) ?? pPool.Find(sStyle, SfxStyleFamily.Page) : null;
+        const nFontHeight = pObj.GetMergedItemSet().EE_CHAR_FONTHEIGHT ?? pPool.GetItem(pSheet ?? pPool.Find(SD_STANDARD_STYLESHEET_NAME, SfxStyleFamily.Para), 'EE_CHAR_FONTHEIGHT') ?? 635;
+        pObj.SetMergedItemSet({ EE_CHAR_FONTHEIGHT: Math.trunc(nFontHeight * aFractY) });
+      }
+
+      // scale object position
+      // corrected scaling; only distances may be scaled
+      // use aTopLeft as original TopLeft
+      const nNewX = Math.trunc((aTopLeft.X() - this.GetLeftBorder()) * aFractX) + nLeft;
+      const nNewY = Math.trunc((aTopLeft.Y() - this.GetUpperBorder()) * aFractY) + nUpper;
+      if (nNewX !== aTopLeft.X() || nNewY !== aTopLeft.Y()) pObj.NbcMove(nNewX - aTopLeft.X(), nNewY - aTopLeft.Y());
+    }
   }
 
   /** assign an AutoLayout */

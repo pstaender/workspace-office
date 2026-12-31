@@ -132,3 +132,13 @@
 .master-view-bar { display: contents; }
 /* the drawing bar has its own row: what it shows for marked objects must not move the slide under the mouse */
 .toolbar > .tool-break { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+
+/* Slide Properties' Slide tab, and the slide show's dialogs */
+.slide-format .orientation { display: flex; gap: 14px; }
+.custom-shows, .define-show {
+  display: flex; gap: 10px; margin-bottom: 12px;
+  & select { flex: 1; min-width: 13em; }
+  & label { display: grid; gap: 4px; flex: 1; }
+  & .buttons { display: flex; flex-direction: column; gap: 6px; justify-content: center; }
+}
+.custom-shows .buttons { justify-content: start; }

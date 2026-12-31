@@ -578,6 +578,7 @@ test('slide backgrounds: Slide Properties, the master background, an image and u
   // Slide > Slide Properties: a colour on the second slide
   await run(page, '.uno:SlideSetup');
   const dlg = page.getByRole('dialog', { name: 'Slide Properties' });
+  await dlg.getByRole('tab', { name: 'Background' }).click();
   await expect(dlg.getByTestId('background-none')).toBeChecked();
   await dlg.getByTestId('background-color').check();
   await dlg.getByTestId('background-color-value').fill('#ff0000');
@@ -587,6 +588,7 @@ test('slide backgrounds: Slide Properties, the master background, an image and u
   await expect.poll(pixel).toEqual([255, 0, 0]);
   // a gradient instead
   await run(page, '.uno:SlideSetup');
+  await dlg.getByRole('tab', { name: 'Background' }).click();
   await expect(dlg.getByTestId('background-color')).toBeChecked();
   await dlg.getByTestId('background-gradient').check();
   await dlg.getByTestId('background-gradient-style').selectOption('radial');

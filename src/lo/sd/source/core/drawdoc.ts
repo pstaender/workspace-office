@@ -11,7 +11,7 @@
 // GetPageByName of drawdoc3.cxx. The master page functions of drawdoc3.cxx and drawdoc4.cxx are in
 // drawdoc3.ts and drawdoc4.ts.
 // Reduced: there is no item pool, layer admin (the master page's objects are on the background
-// objects layer by its id), links, custom shows or UNO model; the default page sizes are
+// objects layer by its id), links, or UNO model; the default page sizes are
 // PAPER_SCREEN_16_9 for slides and A4 for notes and handouts (SvxPaperInfo::GetDefaultPaperSize
 // depends on the locale upstream).
 // Undo: where upstream records an SdrUndo action for each change, BegUndo keeps a snapshot of the
@@ -22,6 +22,7 @@ import { SfxUndoAction, type SfxUndoManager } from '../../../svl/source/undo/und
 import { AutoLayout } from '../../../include/xmloff/autolayout.ts';
 import { DocumentType, PageKind } from '../../inc/pres.ts';
 import { SdPage } from './sdpage.ts';
+import type { SdCustomShow } from './cusshow.ts';
 import { SdStyleSheetPool } from './stlpool.ts';
 import { STR_HANDOUT, STR_LAYOUT_DEFAULT_NAME, STR_UNDO_MOVEPAGES } from '../../inc/strings.ts';
 import { SdResId } from '../ui/app/sdmod.ts';
@@ -37,6 +38,23 @@ const DEFAULT_PAPER = new Size(21000, 29700);
 const LAYER_LAYOUT = 0, LAYER_BACKGROUND = 1, LAYER_BACKGROUNDOBJECTS = 2;
 
 /** What undo restores: the pages, master pages and styles. */
+/** sd::PresentationSettings: Slide Show > Slide Show Settings. */
+export class PresentationSettings {
+  maPresPage = '';
+  mbAll = true;
+  mbEndless = false;
+  mbCustomShow = false;
+  mbManual = false;
+  mbMouseVisible = false;
+  mbMouseAsPen = false;
+  mbLockedPages = false;
+  mbAlwaysOnTop = false;
+  mbFullScreen = true;
+  mbAnimationAllowed = true;
+  mnPauseTimeout = 0;
+  mbShowPauseLogo = false;
+}
+
 interface SdModelState { aPages: SdPage[]; aMasterPages: SdPage[]; xPool: SdStyleSheetPool }
 
 /** Not upstream: the undo of a change of the model, restoring the state before or after it. */
@@ -106,6 +124,18 @@ export class SdDrawDocument implements SdrTableHost {
   GetLayerIDBackgroundObjects(): number { return LAYER_BACKGROUNDOBJECTS; }
   GetLayerIDBackground(): number { return LAYER_BACKGROUND; }
   GetLayerIDLayout(): number { return LAYER_LAYOUT; }
+
+  // --- the slide show's settings and the custom slide shows (not part of undo, as upstream) ---
+  private maPresentationSettings = new PresentationSettings();
+  getPresentationSettings(): PresentationSettings { return this.maPresentationSettings; }
+  /** SdCustomShowList, and its current position (the show Slide Show Settings chooses). */
+  private mpCustomShowList: SdCustomShow[] = [];
+  private mnCurCustomShow = 0;
+  GetCustomShowList(): SdCustomShow[] { return this.mpCustomShowList; }
+  SetCustomShowList(aList: SdCustomShow[], nCurPos = 0): void { this.mpCustomShowList = aList; this.SeekCustomShow(nCurPos); }
+  SeekCustomShow(nPos: number): void { this.mnCurCustomShow = Math.max(0, Math.min(nPos, this.mpCustomShowList.length - 1)); }
+  GetCurCustomShowPos(): number { return this.mnCurCustomShow; }
+  GetCurCustomShow(): SdCustomShow | null { return this.mpCustomShowList[this.mnCurCustomShow] ?? null; }
 
   // --- SdrModel's pages ---
 
@@ -451,6 +481,36 @@ export class SdDrawDocument implements SdrTableHost {
     return this.InsertPageSet(pActualPage, ePageKind, sStandardPageName, sNotesPageName, bIsPageBack, bIsPageObj, pStandardPage, pNotesPage, nInsertPosition);
   }
 
+  /** The size and borders of all pages of a kind and their masters (rNewSize.Width() <= 0: the size stays; a border < 0 stays). */
+  AdaptPageSizeForAllPages(rNewSize: Size, ePageKind: PageKind, nLeft: number, nRight: number, nUpper: number, nLower: number, bScaleAll: boolean): void {
+    const adapt = (pPage: SdPage): void => {
+      if (rNewSize.Width() > 0 || nLeft >= 0 || nRight >= 0 || nUpper >= 0 || nLower >= 0) {
+        pPage.ScaleObjects(rNewSize, { nLeft, nRight, nUpper, nLower }, bScaleAll);
+        if (rNewSize.Width() > 0) pPage.SetSize(rNewSize);
+      }
+      if (nLeft >= 0 || nRight >= 0 || nUpper >= 0 || nLower >= 0) pPage.SetBorder(nLeft, nUpper, nRight, nLower);
+    };
+
+    // first, handle all master pages
+    for (let i = 0; i < this.GetMasterSdPageCount(ePageKind); i++) {
+      const pPage = this.GetMasterSdPage(i, ePageKind)!;
+      adapt(pPage);
+      if (ePageKind === PageKind.Standard) this.GetMasterSdPage(i, PageKind.Notes)?.CreateTitleAndLayout();
+      pPage.CreateTitleAndLayout();
+    }
+
+    // then, handle all pages
+    for (let i = 0; i < this.GetSdPageCount(ePageKind); i++) {
+      const pPage = this.GetSdPage(i, ePageKind)!;
+      adapt(pPage);
+      if (ePageKind === PageKind.Standard) {
+        const pNotesPage = this.GetSdPage(i, PageKind.Notes);
+        pNotesPage?.SetAutoLayout(pNotesPage.GetAutoLayout());
+      }
+      pPage.SetAutoLayout(pPage.GetAutoLayout());
+    }
+  }
+
   /** The slide nPageNum (of the standard pages) duplicated after it. */
   DuplicatePage(nPageNum: number): number {
     const ePageKind = PageKind.Standard;
@@ -570,7 +630,7 @@ export class SdDrawDocument implements SdrTableHost {
   CaptureState(): SdModelState {
     const aMap = new Map<SdPage, SdPage>();
     const aMasterPages = this.maMasterPages.map((p) => { const n = p.CloneSdrPage(this); aMap.set(p, n); return n; });
-    const aPages = this.maPages.map((p) => { const n = p.CloneSdrPage(this); n.ReplaceMasterPage(aMap); return n; });
+    const aPages = this.maPages.map((p) => { const n = p.CloneSdrPage(this); n.mnPageId = p.mnPageId; n.ReplaceMasterPage(aMap); return n; });
     return { aPages, aMasterPages, xPool: this.mxStyleSheetPool.Clone() };
   }
 
@@ -578,7 +638,7 @@ export class SdDrawDocument implements SdrTableHost {
   RestoreState(r: SdModelState): void {
     const aMap = new Map<SdPage, SdPage>();
     this.maMasterPages = r.aMasterPages.map((p) => { const n = p.CloneSdrPage(this); aMap.set(p, n); return n; });
-    this.maPages = r.aPages.map((p) => { const n = p.CloneSdrPage(this); n.ReplaceMasterPage(aMap); return n; });
+    this.maPages = r.aPages.map((p) => { const n = p.CloneSdrPage(this); n.mnPageId = p.mnPageId; n.ReplaceMasterPage(aMap); return n; });
     this.mxStyleSheetPool = r.xPool.Clone();
     this.Broadcast();
   }

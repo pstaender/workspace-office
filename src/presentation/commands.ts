@@ -122,6 +122,11 @@ const adjust = (e: SvxAdjust): Command => ({
   enabled: canFormatText,
 });
 
+/** Whether the current slide's presentation object of a kind has text (DrawViewShell::GetMenuState's SID_SUMMARY_PAGE and SID_EXPAND_PAGE). */
+const hasText = (c: Controller, eKind: PresObjKind): boolean => {
+  const o = c.showSlide(c.curPage).GetPresObj(eKind);
+  return !!o && !o.IsEmptyPresObj();
+};
 /** A command that opens a dialog. */
 const dialog = (id: DialogId, enabled: (c: Controller) => boolean): Command => ({ exec: (c) => { c.endTextEdit(); c.setDialog(id); }, enabled });
 /** Insert > Field: a field at the caret of the edited text. */
@@ -176,6 +181,9 @@ const PRESENTATION_COMMANDS: CommandTable<Controller> = {
   '.uno:RenameSlide': { exec: (c) => { c.endTextEdit(); c.setDialog('renameslide'); }, enabled: (c) => onStandardPage(c) && (c.mainView !== 'sorter' || c.selectedSlides().length === 1) },
   // the slide's background (FuPage, SID_DISPLAY_MASTER_BACKGROUND)
   '.uno:SlideSetup': { exec: (c) => { c.endTextEdit(); c.setDialog('slidesetup'); }, enabled: (c) => notShowing(c) && !(c.isMasterView() && c.mainView === 'notes') },
+  // Slide > Summary Slide (the current slide has a title) and Expand Slide (it has an outline)
+  '.uno:SummaryPage': { exec: (c) => c.summarySlide(), enabled: (c) => onStandardPage(c) && hasText(c, PresObjKind.Title) },
+  '.uno:ExpandPage': { exec: (c) => c.expandSlide(), enabled: (c) => onStandardPage(c) && hasText(c, PresObjKind.Outline) },
   '.uno:SelectBackground': { exec: (c) => selectBackground(c), enabled: (c) => notShowing(c) && c.mainView !== 'notes' },
   '.uno:SaveBackground': { exec: (c) => saveBackground(c), enabled: (c) => notShowing(c) && c.mainView !== 'notes' && hasBackgroundImage(c) },
   '.uno:DisplayMasterBackground': { exec: (c) => toggleMasterBackground(c), enabled: onSlides, checked: (c) => !c.isMasterView() && c.slide().IsMasterBackgroundVisible() },
@@ -222,6 +230,8 @@ const PRESENTATION_COMMANDS: CommandTable<Controller> = {
   // Slide Show
   '.uno:Presentation': { exec: (c) => c.startShow(false), enabled: notShowing },
   '.uno:PresentationCurrentSlide': { exec: (c) => c.startShow(true), enabled: notShowing },
+  '.uno:PresentationDialog': dialog('showsettings', notShowing),
+  '.uno:CustomShowDialog': dialog('customshows', notShowing),
   // View > Zoom: the zoom steps from the zoom in use; Zoom Page fits the slide into the window
   '.uno:ZoomPlus': { exec: (c) => c.zoomStep(true) },
   '.uno:ZoomMinus': { exec: (c) => c.zoomStep(false) },
