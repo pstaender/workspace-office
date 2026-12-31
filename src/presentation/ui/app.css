@@ -135,6 +135,7 @@
 
 /* Slide Properties' Slide tab, and the slide show's dialogs */
 .slide-format .orientation { display: flex; gap: 14px; }
+.slide-format fieldset > label { display: grid; grid-template-columns: 7em minmax(0, 1fr); }
 .custom-shows, .define-show {
   display: flex; gap: 10px; margin-bottom: 12px;
   & select { flex: 1; min-width: 13em; }

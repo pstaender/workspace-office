@@ -2,6 +2,7 @@ import { ObjectNameDialog, ObjectTitleDescDialog } from '@shell/ui/ShapeDialogs.
 import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { GetLineEnd } from '@lo/svx/source/xoutdev/xtablend.ts';
 import { LINE_END_NAMES } from '../commands.ts';
+import { FootnoteSettings, HeadingNumbering, LineNumbering } from './NumberingDialogs.tsx';
 import { ShareDialog } from '@shell/ui/Collab.tsx';
 import { HyperlinkDialog } from '@shell/ui/HyperlinkDialog.tsx';
 import { CharMap, SpecialCharDialog } from '@shell/ui/SpecialChar.tsx';
@@ -3162,6 +3163,9 @@ export function Dialogs({ c }: { c: Controller }) {
     case 'tabletotext': return <TableToTextDialog c={c} />;
     case 'tablesort': return <TableSortDialog c={c} />;
     case 'numformat': return <NumberFormatDialog c={c} />;
+    case 'headingnumbering': return <HeadingNumbering c={c} />;
+    case 'footnotesettings': return <FootnoteSettings c={c} />;
+    case 'linenumbering': return <LineNumbering c={c} />;
     case 'pagenumber': return <PageNumberDialog c={c} />;
     case 'crossref': return <FieldDialog c={c} initial="ref" />;
     case 'fields': return <FieldDialog c={c} initial="document" />;

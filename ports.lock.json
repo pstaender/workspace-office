@@ -1813,8 +1813,16 @@
       "sw/inc/fmtsrnd.hxx": "767dbff044cfaffa43557d10a7033c2f1dfc4f15",
       "sw/inc/frmfmt.hxx": "2644f912a4d0516c77ad5b1cc719e8486c890b3b"
     },
+    "src/lo/sw/inc/ftninfo.ts": {
+      "sw/inc/ftninfo.hxx": "b7fd5c62998f8c5040d95eea1b81a61f5046bc2d",
+      "sw/source/core/doc/docftn.cxx": "5d64d6c5ac7b1c34f25db688d5971da175fd1435"
+    },
     "src/lo/sw/inc/hintids.ts": {
       "sw/inc/hintids.hxx": "423dafdcea08ed983d327be74ae9f23c480c042e"
+    },
+    "src/lo/sw/inc/lineinfo.ts": {
+      "sw/inc/lineinfo.hxx": "5ea2348432c99b6ce8477daa106686f9b34beb50",
+      "sw/source/core/doc/lineinfo.cxx": "a315c315ece5b30d51f7dfbe38e836794d0c74b7"
     },
     "src/lo/sw/inc/ndarr.ts": {
       "sw/inc/ndarr.hxx": "e674cc70ff8808f0946057ef59b363ba8e60ab5c",
@@ -1977,6 +1985,10 @@
     "src/lo/sw/source/core/text/frminf.ts": {
       "sw/source/core/inc/frminf.hxx": "1e1d433c47ef5adf5e6dbe04f2d7d276ca25ab16",
       "sw/source/core/text/frminf.cxx": "b3edf1fe6834d5e1218cb0d26bafff5e409ee3b0"
+    },
+    "src/lo/sw/source/core/text/frmpaint.ts": {
+      "sw/source/core/text/frmpaint.cxx": "007e0dfda7d35679fcd2c0b5cd5c39f28c60aadc",
+      "sw/source/core/text/txtfrm.cxx": "5b50cb82b649d4c675dd8106ecaf0ad7386ef16b"
     },
     "src/lo/sw/source/core/text/inftxt.ts": {
       "sw/source/core/text/inftxt.cxx": "ab6c6c86b94920c6f890ebfa276e61491d2ce20d"

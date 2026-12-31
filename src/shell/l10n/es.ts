@@ -605,6 +605,9 @@ const es: Catalogue = {
   "presentation.show.pause": "Pausa (segundos)",
   "presentation.show.add": "Añadir las diapositivas",
   "presentation.show.remove": "Quitar la diapositiva",
+  "numbering.line.spacing": "Espaciado (cm)",
+  "numbering.line.interval": "Intervalo (líneas)",
+  "numbering.line.every": "Cada (líneas)",
 };
 
 export default es;

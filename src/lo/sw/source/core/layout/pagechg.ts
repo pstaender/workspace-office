@@ -33,6 +33,9 @@
 // area and as high as their content, without headers and footers, page breaks or page style
 // changes. Upstream also widens them to the widest table or object (SwRootFrame::GetBrowseWidth);
 // here they keep the visible width.
+import { POOL_DEFAULTS } from '../../../inc/hintids.ts';
+import { GetFootnoteNumStr, SwFootnoteNum } from '../../../inc/ftninfo.ts';
+import { RecalcAllLines, type SwPageLineNumbers } from '../text/frmpaint.ts';
 import { HiddenCharsHidePara } from '../text/itrform2.ts';
 import type { Hyphenator } from '../../../../lingucomponent/source/hyphenator/hyphen/hyphenimp.ts';
 import { DocInfoExpandImpl, SetContent, SwDocStatFieldType, SwDocStatSubType } from '../fields/docufld.ts';
@@ -42,7 +45,7 @@ import { EnhancedCustomShape2d } from '../../../../svx/source/customshapes/Enhan
 import { GetCustomShapeContent } from '../../../../svx/source/customshapes/EnhancedCustomShapeGeometry.ts';
 import { Point } from '../../../../tools/source/generic/gen.ts';
 import { SwRect } from '../../../inc/swrect.ts';
-import type { SwChangeRange, SwDoc } from '../../../inc/doc.ts';
+import { SwDoc, type SwChangeRange } from '../../../inc/doc.ts';
 import type { SwTextNode } from '../../../inc/ndtxt.ts';
 import type { SwNode, SwSectionNode, SwStartNode, SwTableNode } from '../../../inc/node.ts';
 import { CalcColumns, type SwFormatCol } from '../../../inc/fmtclds.ts';
@@ -183,6 +186,8 @@ export interface SwRowFrame { aFrame: SwRect; cells: SwCellFrame[]; bRepeated: b
 export interface SwTabFrame { node: SwTableNode; aFrame: SwRect; rows: SwRowFrame[] }
 
 export interface SwPageFrame {
+  /** The page's line numbers, when they are shown (SwTextFrame::GetAllLines). */
+  pLineNumbers?: SwPageLineNumbers;
   nIndex: number;
   aFrame: SwRect;
   aPrt: SwRect;
@@ -1134,6 +1139,8 @@ export class SwRootFrame {
     const bBodyPosChanged = this.m_bHasAreaVarFields && JSON.stringify(aOldBodyPos) !== JSON.stringify(this.m_aPageBodyPos);
     const bRefs = this.UpdateGetReferences();
     if (this.UpdateRefPageFields() || bRefs || bBodyPosChanged) this.LayoutPass();
+    // SwLineNumberInfo::GetCharFormat: the Line Numbering character style, which has no attributes.
+    RecalcAllLines(this.pages, this.doc.m_aLineNumberInfo, { family: this.doc.m_aDefaults.RES_CHRATR_FONT ?? POOL_DEFAULTS.RES_CHRATR_FONT, size: this.doc.m_aDefaults.RES_CHRATR_FONTSIZE ?? POOL_DEFAULTS.RES_CHRATR_FONTSIZE });
     this.m_nLaidOutSeq = this.doc.m_nChangeSeq;
     this.m_nLaidOutFormat = this.doc.m_nFormatVersion;
   }
@@ -1549,8 +1556,11 @@ export class SwRootFrame {
     this.m_aNums = NumberParagraphs(this.doc, allText);
     // Footnotes are numbered by their anchors' order in the body; each footnote's first paragraph
     // starts with its number (SwFootnoteNumPortion), and the text follows at the indent.
-    // SwFootnoteInfo numbers footnotes 1, 2, 3; SwEndNoteInfo numbers endnotes i, ii, iii.
+    // SwFootnoteIdxs::UpdateAllFootnote: the settings' types and starts, footnotes per document or
+    // per chapter (numbering per page is counted per document here).
     this.m_aFootnoteNums = new Map();
+    const aAreaNums = new Map<string, string>();
+    const rFootnoteInfo = this.doc.m_aFootnoteInfo, rEndInfo = this.doc.m_aEndNoteInfo;
     // SwAuthorityFieldType::DelSequenceArray: the citations are numbered again.
     this.doc.m_pAuthorityFieldType.DelSequenceArray();
     this.m_aSeqNums = GetSeqNumbers(this.doc);
@@ -1560,16 +1570,21 @@ export class SwRootFrame {
     this.m_aEndnotes = [];
     let nFootnotes = 0, nEndnotes = 0;
     for (let n = nodes.GoNext(nodes.BodyStart() - 1); n; n = nodes.GoNext(n.GetIndex())) {
+      if (rFootnoteInfo.m_eNum === SwFootnoteNum.FTNNUM_CHAPTER && SwDoc.OutlineLevel(n) === 1) nFootnotes = 0;
       for (const h of n.m_aHints) {
         const f = h.aAttrs.RES_TXTATR_FTN;
         if (!f) continue;
         // A footnote with a mark of its own shows the mark and takes no number (SwFootnoteIdxs::UpdateFootnote).
-        if (f.endnote) { this.m_aEndnotes.push(f.id); this.m_aFootnoteNums.set(f.id, f.numStr || makeNumberingString(NumberingType.ROMAN_LOWER, ++nEndnotes)); }
-        else this.m_aFootnoteNums.set(f.id, f.numStr || String(++nFootnotes));
+        if (f.endnote) this.m_aEndnotes.push(f.id);
+        if (f.numStr) { this.m_aFootnoteNums.set(f.id, f.numStr); aAreaNums.set(f.id, f.numStr); continue; }
+        const rInfo = f.endnote ? rEndInfo : rFootnoteInfo;
+        const nNumber = rInfo.m_nFootnoteOffset + (f.endnote ? ++nEndnotes : ++nFootnotes);
+        this.m_aFootnoteNums.set(f.id, GetFootnoteNumStr(rInfo, nNumber));
+        aAreaNums.set(f.id, GetFootnoteNumStr(rInfo, nNumber, true));
       }
     }
     this.UpdateGetReferences();
-    for (const [id, nr] of this.m_aFootnoteNums) {
+    for (const [id, nr] of aAreaNums) {
       const sec = nodes.FindFootnoteSection(id);
       const first = sec && nodes.GoNext(sec.GetIndex());
       if (!first) continue;

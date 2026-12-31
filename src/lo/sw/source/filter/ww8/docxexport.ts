@@ -10,6 +10,7 @@
 // (headers and footers per page style, columns, page number restarts) and sections with columns
 // continuous section breaks. Tracked changes, comments, footnotes and endnotes are written; fields
 // other than page number, page count, date and time are not in the model.
+import { SwFootnoteNum, type SwEndNoteInfo } from '../../../inc/ftninfo.ts';
 import { WriteLineArrow } from '../../../../oox/source/drawingml/lineproperties.ts';
 import { GetExpand, RefFieldFormat, ReferencesSubtype } from '../../core/fields/reffld.ts';
 import { DocInfoExpandImpl, GetContent, SwDocInfoSubType, SwDocStatSubType } from '../../core/fields/docufld.ts';
@@ -153,6 +154,7 @@ function pPrInner(s: SwAttrSet): string {
   if (s.RES_KEEP) o += '<w:keepNext/>';
   if (s.RES_BREAK === 'page-before') o += '<w:pageBreakBefore/>';
   if (s.RES_PARATR_WIDOWS !== undefined || s.RES_PARATR_ORPHANS !== undefined) o += (s.RES_PARATR_WIDOWS ?? 2) > 1 ? '<w:widowControl/>' : '<w:widowControl w:val="false"/>';
+  if (s.RES_LINENUMBER) o += `<w:suppressLineNumbers w:val="${!s.RES_LINENUMBER.bCount}"/>`;
   const box = s.RES_BOX;
   if (box) o += `<w:pBdr>${box.top ? borderXml('top', box.top, box.padding) : ''}${box.left ? borderXml('left', box.left, box.padding) : ''}${box.bottom ? borderXml('bottom', box.bottom, box.padding) : ''}${box.right ? borderXml('right', box.right, box.padding) : ''}</w:pBdr>`;
   if (s.RES_BACKGROUND) o += `<w:shd w:val="clear" w:color="auto"${attr('fill', color(s.RES_BACKGROUND))}/>`;
@@ -831,7 +833,10 @@ export async function ExportDOCX(doc: SwDoc): Promise<Uint8Array> {
     const bottom = hasFooter ? desc.nBottom + Math.max(desc.nFooterMinHeight, 0) + desc.nFooterSpacing : desc.nBottom;
     const pgFmt = desc.m_nNumType !== NumberingType.ARABIC ? NUM_FMT[desc.m_nNumType as NumberingType] : undefined;
     const colsXml = cols && cols.m_nCount > 1 ? `<w:cols${attr('num', cols.m_nCount)}${attr('space', cols.m_nGutterWidth)}${cols.m_bLine ? ' w:sep="1"' : ''}/>` : '<w:cols w:space="720"/>';
-    return `<w:sectPr>${refs}${type === 'continuous' ? '<w:type w:val="continuous"/>' : ''}<w:pgSz${attr('w', desc.nWidth)}${attr('h', desc.nHeight)}${desc.nWidth > desc.nHeight ? ' w:orient="landscape"' : ''}/><w:pgMar${attr('top', top)}${attr('right', desc.nRight)}${attr('bottom', bottom)}${attr('left', desc.nLeft)}${attr('header', desc.nTop)}${attr('footer', desc.nBottom)} w:gutter="0"/>${numStart !== null || pgFmt ? `<w:pgNumType${pgFmt ? ` w:fmt="${pgFmt}"` : ''}${numStart !== null ? attr('start', numStart) : ''}/>` : ''}${colsXml}${hasFirst ? '<w:titlePg/>' : ''}</w:sectPr>`;
+    // DocxAttributeOutput::SectionLineNumbering
+    const rLn = doc.m_aLineNumberInfo;
+    const lineNumbers = !rLn.m_bPaintLineNumbers ? '' : `<w:lnNumType${attr('countBy', rLn.m_nCountBy)}${rLn.m_nPosFromLeft ? attr('distance', rLn.m_nPosFromLeft) : ''} w:restart="${rLn.m_bRestartEachPage ? 'newPage' : 'continuous'}"/>`;
+    return `<w:sectPr>${refs}${type === 'continuous' ? '<w:type w:val="continuous"/>' : ''}<w:pgSz${attr('w', desc.nWidth)}${attr('h', desc.nHeight)}${desc.nWidth > desc.nHeight ? ' w:orient="landscape"' : ''}/><w:pgMar${attr('top', top)}${attr('right', desc.nRight)}${attr('bottom', bottom)}${attr('left', desc.nLeft)}${attr('header', desc.nTop)}${attr('footer', desc.nBottom)} w:gutter="0"/>${lineNumbers}${numStart !== null || pgFmt ? `<w:pgNumType${pgFmt ? ` w:fmt="${pgFmt}"` : ''}${numStart !== null ? attr('start', numStart) : ''}/>` : ''}${colsXml}${hasFirst ? '<w:titlePg/>' : ''}</w:sectPr>`;
   };
 
   // --- the body: blocks grouped into sections by page style and by sections with columns ---
@@ -928,7 +933,14 @@ export async function ExportDOCX(doc: SwDoc): Promise<Uint8Array> {
   // --- the package ---
   // DocxExport::WriteDocVars: the user fields with their contents.
   const docVars = doc.m_aUserFieldTypes.size ? `<w:docVars>${[...doc.m_aUserFieldTypes.values()].filter((t) => t.GetName()).map((t) => `<w:docVar w:name="${escapeXml(t.GetName())}" w:val="${escapeXml(t.GetContent())}"/>`).join('')}</w:docVars>` : '';
-  const settings = `${HEAD}<w:settings xmlns:w="${NS_W}">${doc.m_pDocumentRedlineManager.m_bRecord ? '<w:trackRevisions/>' : ''}<w:defaultTabStop w:val="709"/>${hyphenationSettings(doc)}${anyLeft ? '<w:evenAndOddHeaders/>' : ''}<w:compat>${doc.m_bParaSpaceMax ? '<w:doNotUseHTMLParagraphAutoSpacing/>' : ''}<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>${docVars}</w:settings>`;
+  // DocxExport's WriteFootnoteEndnotePr
+  const notePr = (sKind: 'footnote' | 'endnote', r: SwEndNoteInfo, eNum: SwFootnoteNum): string => {
+    const nDefault = sKind === 'footnote' ? NumberingType.ARABIC : NumberingType.ROMAN_LOWER;
+    const s = `${r.m_aFormat !== nDefault && NUM_FMT[r.m_aFormat as NumberingType] ? `<w:numFmt${attr('val', NUM_FMT[r.m_aFormat as NumberingType]!)}/>` : ''}${r.m_nFootnoteOffset ? `<w:numStart${attr('val', r.m_nFootnoteOffset + 1)}/>` : ''}`
+      + (eNum === SwFootnoteNum.FTNNUM_DOC ? '' : `<w:numRestart w:val="${eNum === SwFootnoteNum.FTNNUM_PAGE ? 'eachPage' : 'eachSect'}"/>`);
+    return s ? `<w:${sKind}Pr>${s}</w:${sKind}Pr>` : '';
+  };
+  const settings = `${HEAD}<w:settings xmlns:w="${NS_W}">${doc.m_pDocumentRedlineManager.m_bRecord ? '<w:trackRevisions/>' : ''}<w:defaultTabStop w:val="709"/>${hyphenationSettings(doc)}${anyLeft ? '<w:evenAndOddHeaders/>' : ''}${notePr('footnote', doc.m_aFootnoteInfo, doc.m_aFootnoteInfo.m_eNum)}${notePr('endnote', doc.m_aEndNoteInfo, SwFootnoteNum.FTNNUM_DOC)}<w:compat>${doc.m_bParaSpaceMax ? '<w:doNotUseHTMLParagraphAutoSpacing/>' : ''}<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>${docVars}</w:settings>`;
   files.push({ name: 'word/document.xml', data: enc.encode(documentXml) });
   files.push({ name: 'word/styles.xml', data: enc.encode(stylesXml) });
   files.push({ name: 'word/settings.xml', data: enc.encode(settings) });

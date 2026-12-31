@@ -18,7 +18,9 @@ import { SwTextFormatColl, SwCharFormat, type SwFormat } from './format.ts';
 import { DEFAULT_PAGE_DESC, MakePoolPageDesc, SwPageDesc } from './pagedesc.ts';
 import { SwPaM, SwPosition } from './pam.ts';
 import { CH_TXTATR_BREAKWORD, LIST_KEYS, PARA_HIDDEN_PROPERTIES, PARA_OWN_KEYS, type SwAttrSet, type SwCharAttrSet, type SwField, type SwFlyCnt, type SwFormatFootnote, type SwPostItField, type SwRedlineData } from './hintids.ts';
-import { GetNumRuleFromPool, MAXLEVEL, POOL_NUMRULES, SwNumRule } from './numrule.ts';
+import { GetNumRuleFromPool, MAXLEVEL, POOL_NUMRULES, SwNumRule, OUTLINE_RULE_NAME } from './numrule.ts';
+import { DefaultEndNoteInfo, DefaultFootnoteInfo, type SwEndNoteInfo, type SwFootnoteInfo } from './ftninfo.ts';
+import { DefaultLineNumberInfo, type SwLineNumberInfo } from './lineinfo.ts';
 import { SameRedline, SwTextNode, type SwTextAttr } from './ndtxt.ts';
 import { SwEndNode, SwSectionNode, SwStartNode, SwTableNode, type SwAreaKind, type SwNode, type SwSectionData } from './node.ts';
 import { SwNodeType, SwStartNodeType } from './ndtyp.ts';
@@ -69,6 +71,9 @@ export interface SwUndo {
   /** Paragraph styles, for operations that change them (SwUndoFormatAttr and friends). */
   collsBefore?: CollsSnap;
   collsAfter?: CollsSnap;
+  /** The footnote settings (SwUndoFootNoteInfo, SwUndoEndNoteInfo). */
+  notesBefore?: [SwFootnoteInfo, SwEndNoteInfo];
+  notesAfter?: [SwFootnoteInfo, SwEndNoteInfo];
   /** The bookmarks, where any exist before or after (SwUndoInsBookmark and friends). */
   marksBefore?: MarkSnap[];
   marksAfter?: MarkSnap[];
@@ -158,6 +163,10 @@ export class SwDoc {
   /** IDocumentMarkAccess: the bookmarks. */
   m_pMarkManager = new MarkManager();
   getIDocumentMarkAccess(): MarkManager { return this.m_pMarkManager; }
+  /** Tools > Footnote/Endnote Settings and Line Numbering. */
+  m_aFootnoteInfo: SwFootnoteInfo = DefaultFootnoteInfo();
+  m_aEndNoteInfo: SwEndNoteInfo = DefaultEndNoteInfo();
+  m_aLineNumberInfo: SwLineNumberInfo = DefaultLineNumberInfo();
   /** SwNumRuleTable, by name. Rules are immutable once inserted, so undo can share them. */
   m_aNumRules = new Map<string, SwNumRule>();
   private m_nListIdCounter = 0;
@@ -703,6 +712,67 @@ export class SwDoc {
     u.collsAfter = this.snapColls();
   }
 
+  /** SwDoc::SetFootnoteInfo and SetEndNoteInfo, as one step. */
+  SetFootnoteInfos(pam: SwPaM, rFootnote: SwFootnoteInfo, rEndNote: SwEndNoteInfo): void {
+    const notesBefore: [SwFootnoteInfo, SwEndNoteInfo] = [this.m_aFootnoteInfo, this.m_aEndNoteInfo];
+    this.recordedRanges('footnote-info', pam, [], () => { this.m_aFootnoteInfo = { ...rFootnote }; this.m_aEndNoteInfo = { ...rEndNote }; this.m_nFormatVersion++; });
+    const u = this.m_aUndo[this.m_aUndo.length - 1]!;
+    u.notesBefore = notesBefore;
+    u.notesAfter = [this.m_aFootnoteInfo, this.m_aEndNoteInfo];
+  }
+
+  /** SwDoc::SetLineNumberInfo (not undone, as upstream). */
+  SetLineNumberInfo(rNew: SwLineNumberInfo): void {
+    this.m_aLineNumberInfo = { ...rNew };
+    this.m_nFormatVersion++;
+    this.Changed(null);
+  }
+
+  /**
+   * SwDoc::GetOutlineNumRule. Documents from Word have the rule of their heading styles on the
+   * paragraphs (see DomainMapper), so without a rule of its own, a level's format is that of its
+   * first heading's list.
+   */
+  GetOutlineNumRule(): SwNumRule {
+    const own = this.m_aNumRules.get(OUTLINE_RULE_NAME);
+    if (own) return own;
+    const r = SwNumRule.MakeOutlineRule();
+    const seen = new Set<number>();
+    for (const n of this.GetOutLineNds()) {
+      const nLevel = SwDoc.OutlineLevel(n) - 1;
+      const pRule = this.FindNumRulePtr(n.GetAttr('RES_PARATR_NUMRULE'));
+      if (seen.has(nLevel) || !pRule || n.GetAttr('RES_PARATR_LIST_LEVEL') !== nLevel) continue;
+      seen.add(nLevel);
+      r.Set(nLevel, pRule.Get(nLevel));
+    }
+    return r;
+  }
+
+  /**
+   * SwDoc::SetOutlineNumRule: the heading styles are assigned to the rule at their levels
+   * (AssignToListLevelOfOutlineStyle); headings leave the lists GetOutlineNumRule read.
+   */
+  SetOutlineNumRule(pam: SwPaM, rRule: SwNumRule): void {
+    const r = rRule.Clone(OUTLINE_RULE_NAME);
+    r.SetAutoRule(false);
+    const bOwn = this.m_aNumRules.has(OUTLINE_RULE_NAME);
+    const aListed = bOwn ? [] : this.GetOutLineNds().filter((n) => n.m_aSet.RES_PARATR_NUMRULE && n.GetAttr('RES_PARATR_LIST_LEVEL') === SwDoc.OutlineLevel(n) - 1);
+    this.recordedStyles('outline-numbering', pam, aListed.map((n) => [n.GetIndex(), n.GetIndex()] as [number, number]), () => {
+      this.PutNumRule(r);
+      for (const n of aListed) { for (const k of LIST_KEYS) delete n.m_aSet[k]; n.m_nVersion++; }
+      this.AssignOutlineStyles();
+    });
+  }
+  /** Assigns the heading styles to the outline rule's levels. */
+  AssignOutlineStyles(): void {
+    const r = this.m_aNumRules.get(OUTLINE_RULE_NAME);
+    for (let n = 0; n < MAXLEVEL; ++n) {
+      const bNumbered = !!r && r.Get(n).GetNumberingType() !== NumberingType.NUMBER_NONE;
+      const coll = this.FindTextFormatCollByName(`Heading ${n + 1}`) ?? (bNumbered ? this.GetHeadingColl(n + 1) : null);
+      if (coll) coll.m_aSet = { ...coll.m_aSet, RES_PARATR_NUMRULE: r ? OUTLINE_RULE_NAME : '', RES_PARATR_LIST_LEVEL: n };
+    }
+  }
+
   /** SwDoc::ChgFormat for a paragraph style: its attributes, name, parent and follow style. */
   ChgFormatColl(pam: SwPaM, coll: SwTextFormatColl, change: { set?: SwAttrSet; name?: string; parent?: SwTextFormatColl | null; next?: SwTextFormatColl | null }): void {
     this.recordedStyles('style-change', pam, [], () => {
@@ -841,6 +911,7 @@ export class SwDoc {
   private undoStep(pam: SwPaM, u: SwUndo): void {
     if (u.steps) { for (const st of [...u.steps].reverse()) this.undoStep(pam, st); return; }
     if (u.collsBefore) this.restoreColls(u.collsBefore);
+    if (u.notesBefore) { [this.m_aFootnoteInfo, this.m_aEndNoteInfo] = u.notesBefore; this.m_nFormatVersion++; }
     for (const p of [...u.parts].reverse()) this.restore(p.firstAfter, p.after.length, p.before);
     this.m_aNumRules = new Map(u.numRulesBefore);
     this.m_aPageFlys = [...u.pageFlysBefore];
@@ -851,6 +922,7 @@ export class SwDoc {
   private redoStep(pam: SwPaM, u: SwUndo): void {
     if (u.steps) { for (const st of u.steps) this.redoStep(pam, st); return; }
     if (u.collsAfter) this.restoreColls(u.collsAfter);
+    if (u.notesAfter) { [this.m_aFootnoteInfo, this.m_aEndNoteInfo] = u.notesAfter; this.m_nFormatVersion++; }
     for (const p of [...u.parts].reverse()) this.restore(p.firstBefore, p.before.length, p.after);
     this.m_aNumRules = new Map(u.numRulesAfter);
     this.m_aPageFlys = [...u.pageFlysAfter];

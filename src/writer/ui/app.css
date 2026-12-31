@@ -262,3 +262,15 @@ table.docinfo-custom input[aria-invalid='true'] { outline: 1px solid #c00; }
 
 /* The Drawing toolbar (.uno:InsertDraw): a row of its own under the other bars. */
 .toolbar > .tool-break { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding-top: 4px; border-top: 1px solid var(--line); }
+
+/* Heading Numbering, Line Numbering, Footnote/Endnote Settings */
+.numbering-dialog {
+  & fieldset { display: grid; gap: 8px; margin-bottom: 10px; }
+  & .numbering-levels { display: flex; gap: 12px; align-items: start; }
+  & .numbering-levels > label { display: grid; grid-template-columns: 4.5em; gap: 4px; }
+  & .numbering-levels > label select { width: 100%; }
+  & .numbering-levels > fieldset { flex: 1; min-width: 0; }
+  & fieldset > label:not(.check) { display: grid; grid-template-columns: 9em minmax(0, 1fr); align-items: center; gap: 8px; }
+  & fieldset > label:not(.check) > :is(input, select) { width: 100%; }
+  & .numbering-preview { display: grid; font-size: 12px; }
+}

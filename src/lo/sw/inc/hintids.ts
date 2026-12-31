@@ -300,6 +300,8 @@ export interface SwParaAttrs {
   RES_LR_SPACE: SvxLRSpace;
   RES_UL_SPACE: SvxULSpace;
   RES_KEEP: boolean;
+  /** SwFormatLineNumber: whether the paragraph's lines are numbered (Tools > Line Numbering), and the number they start at (0: go on). */
+  RES_LINENUMBER: { bCount: boolean; nStart: number };
   RES_BREAK: SvxBreak;
   RES_BACKGROUND: string | null;
   /** The index (table of contents) a generated paragraph belongs to; '' for none (SwTOXBaseSection). */
@@ -376,6 +378,7 @@ export const POOL_DEFAULTS: SwAttrs = {
   RES_LR_SPACE: { left: 0, right: 0, firstLine: 0 },
   RES_UL_SPACE: { upper: 0, lower: 0 },
   RES_KEEP: false,
+  RES_LINENUMBER: { bCount: true, nStart: 0 },
   RES_BREAK: 'none',
   RES_BACKGROUND: null,
   RES_BOX: null,

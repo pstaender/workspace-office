@@ -45,7 +45,9 @@ import { ExportEnhancedGeometry, ImportEnhancedGeometry } from '../../../../xmlo
 import { GetCustomShapeContent } from '../../../../svx/source/customshapes/EnhancedCustomShapeGeometry.ts';
 import { GetPrefSizeTwips } from '../../../../vcl/source/filter/GraphicFormatDetector.ts';
 import type { SwCharFormat, SwTextFormatColl } from '../../../inc/format.ts';
-import { MAXLEVEL, SwNumFormat, SwNumRule, type SvxNumLabelFollowedBy } from '../../../inc/numrule.ts';
+import { SwFootnoteNum, SwFootnotePos, GetFootnoteNumStr, type SwEndNoteInfo } from '../../../inc/ftninfo.ts';
+import { DefaultLineNumberInfo, type LineNumberPosition } from '../../../inc/lineinfo.ts';
+import { MAXLEVEL, OUTLINE_RULE_NAME, SwNumFormat, SwNumRule, type SvxNumLabelFollowedBy } from '../../../inc/numrule.ts';
 import { NumberingType, makeNumberingString, makeNumberingIdentifier, getNumberingType } from '../../../../i18npool/source/defaultnumberingprovider/defaultnumberingprovider.ts';
 import { ExpandSeq, FindUserFieldType, GetDocLanguage, GetSeqNumbers, SwGetSetExpType, SwInputFieldSubType, SwSetExpFieldType, UpdateExpFields } from '../../core/fields/expfld.ts';
 import { DoubleToString, SwUserFieldType, SwUserType } from '../../core/fields/usrfld.ts';
@@ -262,6 +264,8 @@ function readProps(styleEl: XmlElement, fonts: Map<string, string>, inherited?: 
     if (atLeast !== undefined) out.RES_PARATR_LINESPACING = { rule: 'min', value: atLeast };
     const w = a('fo:widows'); if (w) out.RES_PARATR_WIDOWS = parseInt(w, 10);
     const o = a('fo:orphans'); if (o) out.RES_PARATR_ORPHANS = parseInt(o, 10);
+    const nl = a('text:number-lines'), ln = a('text:line-number');
+    if (nl !== undefined || ln !== undefined) out.RES_LINENUMBER = { bCount: nl !== 'false', nStart: parseInt(ln ?? '0', 10) || 0 };
     const k = a('fo:keep-with-next'); if (k) out.RES_KEEP = k === 'always';
     if (a('fo:break-before') === 'page') out.RES_BREAK = 'page-before';
     else if (a('fo:break-after') === 'page') out.RES_BREAK = 'page-after';
@@ -327,6 +331,9 @@ const NUM_FORMATS: Record<string, NumberingType> = {
 /** SvXMLUnitConverter::convertNumFormat: the five ODF formats, else the numbering provider's identifiers. */
 const numFormatIn = (fmt: string): NumberingType | undefined => NUM_FORMATS[fmt] ?? getNumberingType(fmt);
 
+/** The text directly in an element. */
+const plainText = (e: XmlElement | undefined): string => e?.children.filter((x): x is string => typeof x === 'string').join('') ?? '';
+
 /** SvxXMLListStyleContext: one text:list-style element as a numbering rule. */
 function readListStyle(el: XmlElement, name: string, auto: boolean): SwNumRule {
   const rule = new SwNumRule(name);
@@ -344,7 +351,7 @@ function readListStyle(el: XmlElement, name: string, auto: boolean): SwNumRule {
       const bf = tp?.attrs.get('fo:font-family') ?? tp?.attrs.get('style:font-name');
       if (bf) f.SetBulletFont(bf.replace(/^'|'$/g, ''));
       f.SetListFormat(a('style:num-prefix') ?? '', a('style:num-suffix') ?? '', n);
-    } else if (lvl.name === 'text:list-level-style-number') {
+    } else if (lvl.name === 'text:list-level-style-number' || lvl.name === 'text:outline-level-style') {
       const fmt = a('style:num-format') ?? '';
       let t = numFormatIn(fmt) ?? NumberingType.ARABIC;
       if (a('style:num-letter-sync') === 'true') {
@@ -391,6 +398,8 @@ const numFormatOut = (t: NumberingType): string => NUM_FORMAT_OUT[t] ?? makeNumb
 
 /** SvxXMLNumRuleExport::exportLevelStyles, LABEL_ALIGNMENT mode. */
 function writeListStyle(rule: SwNumRule, styleName: string, display?: string): string {
+  // SvxXMLNumRuleExport::exportOutline
+  const bOutline = rule.GetName() === OUTLINE_RULE_NAME && !rule.IsAutoRule();
   let levels = '';
   for (let n = 0; n < MAXLEVEL; n++) {
     const f = rule.Get(n);
@@ -407,6 +416,7 @@ function writeListStyle(rule: SwNumRule, styleName: string, display?: string): s
       levels += `<text:list-level-style-number text:level="${n + 1}" style:num-prefix="${escapeXml(f.GetPrefix())}" style:num-suffix="${escapeXml(f.GetSuffix())}" style:num-format="${escapeXml(numFormatOut(t))}"${sync}${fix}${f.GetStart() !== 1 ? ` text:start-value="${f.GetStart()}"` : ''}${f.GetIncludeUpperLevels() > 1 ? ` text:display-levels="${f.GetIncludeUpperLevels()}"` : ''}>${props}</text:list-level-style-number>`;
     }
   }
+  if (bOutline) return `<text:outline-style style:name="${styleName}">${levels.replaceAll('text:list-level-style-number', 'text:outline-level-style')}</text:outline-style>`;
   return `<text:list-style style:name="${styleName}"${display ? ` style:display-name="${escapeXml(display)}"` : ''}>${levels}</text:list-style>`;
 }
 
@@ -593,6 +603,42 @@ export async function ImportODT(bytes: Uint8Array, bRepairPackage = false): Prom
     }
   };
   collectLists(child(stylesDoc, 'office:styles'), false);
+  // XMLTextImportHelper::SetOutlineStyles: a rule only when a level has numbers (every ODT has the element).
+  const outlineStyle = child(child(stylesDoc, 'office:styles'), 'text:outline-style');
+  const outlineRule = outlineStyle ? readListStyle(outlineStyle, OUTLINE_RULE_NAME, false) : null;
+  const bOutlineRule = !!outlineRule && childElements(outlineStyle!).some((l) => !!l.attrs.get('style:num-format') || !!l.attrs.get('style:num-prefix') || !!l.attrs.get('style:num-suffix'));
+  if (bOutlineRule) doc.PutNumRule(outlineRule!);
+  for (const e of childElements(child(stylesDoc, 'office:styles') ?? EMPTY_EL)) {
+    const a = (k: string) => e.attrs.get(k);
+    // XMLFootnoteConfigurationImportContext
+    if (e.name === 'text:notes-configuration') {
+      const base = {
+        m_aFormat: numFormatIn(a('style:num-format') ?? '1') ?? NumberingType.ARABIC, m_nFootnoteOffset: parseInt(a('text:start-value') ?? '0', 10) || 0,
+        m_sPrefix: a('style:num-prefix') ?? '', m_sSuffix: a('style:num-suffix') ?? '',
+      };
+      if (a('text:note-class') === 'endnote') { doc.m_aEndNoteInfo = base; continue; }
+      const at = a('text:start-numbering-at');
+      doc.m_aFootnoteInfo = {
+        ...base,
+        m_ePos: a('text:footnotes-position') === 'document' ? SwFootnotePos.FTNPOS_CHAPTER : SwFootnotePos.FTNPOS_PAGE,
+        m_eNum: at === 'chapter' ? SwFootnoteNum.FTNNUM_CHAPTER : at === 'page' ? SwFootnoteNum.FTNNUM_PAGE : SwFootnoteNum.FTNNUM_DOC,
+        m_aQuoVadis: plainText(child(e, 'text:note-continuation-notice-forward')), m_aErgoSum: plainText(child(e, 'text:note-continuation-notice-backward')),
+      };
+    } else if (e.name === 'text:linenumbering-configuration') {
+      // XMLLineNumberingImportContext
+      const sep = child(e, 'text:linenumbering-separator'), num = (s: string | undefined, d: number) => { const n = parseInt(s ?? '', 10); return n >= 0 ? n : d; };
+      const pos = ['left', 'right', 'inner', 'outer'].indexOf(a('text:number-position') ?? 'left');
+      const d = DefaultLineNumberInfo();
+      doc.m_aLineNumberInfo = {
+        m_aType: numFormatIn(a('style:num-format') ?? '1') ?? NumberingType.ARABIC,
+        m_aDivider: plainText(sep), m_nDividerCountBy: num(sep?.attrs.get('text:increment'), d.m_nDividerCountBy),
+        m_nPosFromLeft: toTwips(a('text:offset')) ?? 0, m_nCountBy: num(a('text:increment'), d.m_nCountBy),
+        m_ePos: (pos < 0 ? 0 : pos) as LineNumberPosition,
+        m_bPaintLineNumbers: a('text:number-lines') !== 'false', m_bCountBlankLines: a('text:count-empty-lines') !== 'false',
+        m_bCountInFlys: a('text:count-in-text-boxes') === 'true', m_bRestartEachPage: a('text:restart-on-page') === 'true',
+      };
+    }
+  }
   // XMLIndexBibliographyConfigurationContext: the citations' brackets, numbering and sort keys.
   const biblioConf = childElements(child(stylesDoc, 'office:styles') ?? EMPTY_EL).find((e) => e.name === 'text:bibliography-configuration');
   if (biblioConf) {
@@ -645,6 +691,8 @@ export async function ImportODT(bytes: Uint8Array, bRepairPackage = false): Prom
     const s = styles.get(`paragraph/${n}`)!;
     if (s.next && namedParagraph.has(s.next)) colls.get(n)!.m_pNextTextFormatColl = colls.get(s.next)!;
   }
+
+  if (bOutlineRule) doc.AssignOutlineStyles();
 
   // XMLPageExport's counterpart: every master page is a page style, "Standard" the default one.
   const masters = child(stylesDoc, 'office:master-styles');
@@ -1831,6 +1879,7 @@ function paragraphProps(s: SwAttrSet, pageNumber?: number): string {
   if (s.RES_PARATR_WIDOWS !== undefined) p.push(`fo:widows="${s.RES_PARATR_WIDOWS}"`);
   if (s.RES_PARATR_HYPHENZONE) p.push(`fo:hyphenation-ladder-count="${s.RES_PARATR_HYPHENZONE.nMaxHyphens || 'no-limit'}"`);
   if (s.RES_PARATR_ORPHANS !== undefined) p.push(`fo:orphans="${s.RES_PARATR_ORPHANS}"`);
+  if (s.RES_LINENUMBER) p.push(`text:number-lines="${s.RES_LINENUMBER.bCount}" text:line-number="${s.RES_LINENUMBER.nStart}"`);
   if (s.RES_KEEP !== undefined) p.push(`fo:keep-with-next="${s.RES_KEEP ? 'always' : 'auto'}"`);
   if (s.RES_BREAK === 'page-before') p.push('fo:break-before="page"');
   if (s.RES_BREAK === 'page-after') p.push('fo:break-after="page"');
@@ -2237,9 +2286,10 @@ export async function ExportODT(doc: SwDoc, extra: readonly ZipEntry[] = [], bTe
   const noteXml = (id: string, endnote: boolean, sLabel: string): string => {
     const sec = nodes.FindFootnoteSection(id);
     if (!sec) return '';
+    const rNoteInfo = endnote ? doc.m_aEndNoteInfo : doc.m_aFootnoteInfo;
     const nr = sLabel ? 0 : endnote ? ++endnoteCount : ++noteCount;
     const citation = sLabel ? `<text:note-citation text:label="${escapeXml(sLabel)}">${escapeXml(sLabel)}</text:note-citation>`
-      : `<text:note-citation>${endnote ? makeNumberingString(NumberingType.ROMAN_LOWER, nr) : nr}</text:note-citation>`;
+      : `<text:note-citation>${escapeXml(GetFootnoteNumStr(rNoteInfo, rNoteInfo.m_nFootnoteOffset + nr))}</text:note-citation>`;
     const saved = open;
     open = null;
     const inner = exportSection(sec.GetIndex() + 1, sec.EndOfSectionNode().GetIndex());
@@ -2657,7 +2707,8 @@ export async function ExportODT(doc: SwDoc, extra: readonly ZipEntry[] = [], bTe
         i = j;
       } else if (n.IsTextNode()) {
         const rule = doc.FindNumRulePtr(n.GetAttr('RES_PARATR_NUMRULE'));
-        out += rule ? listChange(n, rule) : closeAll();
+        // (exportListChange: headings numbered by the outline style are in no list)
+        out += rule && !(rule.GetName() === OUTLINE_RULE_NAME && !n.m_aSet.RES_PARATR_NUMRULE) ? listChange(n, rule) : closeAll();
         // A paragraph whose end is deleted (tracked) is one paragraph with the next in the file.
         const parts = paraParts(n);
         let xml = parts.open + parts.inner;
@@ -2781,7 +2832,24 @@ export async function ExportODT(doc: SwDoc, extra: readonly ZipEntry[] = [], bTe
     + `${pAuthType.m_sSortAlgorithm ? ` text:sort-algorithm="${escapeXml(pAuthType.m_sSortAlgorithm)}"` : ''}>`
     + pAuthType.m_SortKeyArr.map((k) => `<text:sort-key text:key="${BIBLIOGRAPHY_ATTRS[k.eField]}" text:sort-ascending="${k.bSortAscending}"/>`).join('')
     + '</text:bibliography-configuration>';
-  const stylesXml = `${head}<office:document-styles ${NS}>${fontDecls}<office:styles>${defaults}${named}${namedLists}${biblioConf}${[...markerStyles].map(([xml, name]) => xml.replace('%NAME%', name)).join('')}${[...gradientStyles].map(([xml, name]) => xml.replace('%NAME%', name)).join('')}</office:styles><office:automatic-styles>${pageLayouts}${[...stylesAuto.values()].map((e) => e.xml).join('')}</office:automatic-styles><office:master-styles>${masterPages}</office:master-styles></office:document-styles>`;
+  // XMLTextParagraphExport::exportTextFootnoteConfiguration
+  const notesConf = (sClass: string, r: SwEndNoteInfo, sMore: string, sNotices = ''): string => {
+    const s = `<text:notes-configuration text:note-class="${sClass}"${r.m_sPrefix ? ` style:num-prefix="${escapeXml(r.m_sPrefix)}"` : ''}${r.m_sSuffix ? ` style:num-suffix="${escapeXml(r.m_sSuffix)}"` : ''}`
+      + ` style:num-format="${escapeXml(numFormatOut(r.m_aFormat as NumberingType))}" text:start-value="${r.m_nFootnoteOffset}"${sMore}`;
+    return sNotices ? `${s}>${sNotices}</text:notes-configuration>` : `${s}/>`;
+  };
+  const rFtn = doc.m_aFootnoteInfo;
+  const notesConfXml = notesConf('footnote', rFtn, ` text:footnotes-position="${rFtn.m_ePos === SwFootnotePos.FTNPOS_PAGE ? 'page' : 'document'}" text:start-numbering-at="${['page', 'chapter', 'document'][rFtn.m_eNum]}"`,
+    (rFtn.m_aQuoVadis ? `<text:note-continuation-notice-forward>${escapeXml(rFtn.m_aQuoVadis)}</text:note-continuation-notice-forward>` : '')
+    + (rFtn.m_aErgoSum ? `<text:note-continuation-notice-backward>${escapeXml(rFtn.m_aErgoSum)}</text:note-continuation-notice-backward>` : ''))
+    + notesConf('endnote', doc.m_aEndNoteInfo, '');
+  // XMLLineNumberingExport
+  const rLine = doc.m_aLineNumberInfo;
+  const lineConfXml = `<text:linenumbering-configuration${rLine.m_bPaintLineNumbers ? '' : ' text:number-lines="false"'}${rLine.m_bCountBlankLines ? '' : ' text:count-empty-lines="false"'}`
+    + `${rLine.m_bCountInFlys ? ' text:count-in-text-boxes="true"' : ''}${rLine.m_bRestartEachPage ? ' text:restart-on-page="true"' : ''}${rLine.m_nPosFromLeft ? ` text:offset="${twipsToCm(rLine.m_nPosFromLeft)}"` : ''}`
+    + ` style:num-format="${escapeXml(numFormatOut(rLine.m_aType as NumberingType))}" text:number-position="${['left', 'right', 'inner', 'outer'][rLine.m_ePos]}" text:increment="${rLine.m_nCountBy}"`
+    + `${rLine.m_aDivider ? `><text:linenumbering-separator text:increment="${rLine.m_nDividerCountBy}">${escapeXml(rLine.m_aDivider)}</text:linenumbering-separator></text:linenumbering-configuration>` : '/>'}`;
+  const stylesXml = `${head}<office:document-styles ${NS}>${fontDecls}<office:styles>${defaults}${named}${namedLists}${notesConfXml}${lineConfXml}${biblioConf}${[...markerStyles].map(([xml, name]) => xml.replace('%NAME%', name)).join('')}${[...gradientStyles].map(([xml, name]) => xml.replace('%NAME%', name)).join('')}</office:styles><office:automatic-styles>${pageLayouts}${[...stylesAuto.values()].map((e) => e.xml).join('')}</office:automatic-styles><office:master-styles>${masterPages}</office:master-styles></office:document-styles>`;
   // SvXMLMetaExport: the document properties, with this application as their generator.
   doc.m_xDocProps.setGenerator(GetGeneratorString());
   const metaXml = `${head}<office:document-meta ${NS}>${doc.m_xDocProps.Write()}</office:document-meta>`;
