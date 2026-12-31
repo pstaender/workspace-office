@@ -37,7 +37,7 @@ function nullContext(): ScRenderContext & { texts: string[] } {
   return {
     texts, fillStyle: '', strokeStyle: '', lineWidth: 1, font: '',
     save: nop, restore: nop, beginPath: nop, closePath: nop, rect: nop, clip: nop, fill: nop, stroke: nop, moveTo: nop, lineTo: nop,
-    fillRect: nop, fillText: (t: string) => { texts.push(t); }, translate: nop, scale: nop, setLineDash: nop,
+    fillRect: nop, fillText: (t: string) => { texts.push(t); }, translate: nop, rotate: () => {}, scale: nop, setLineDash: nop,
   };
 }
 

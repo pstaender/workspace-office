@@ -7,11 +7,12 @@ import type { Controller } from './controller.ts';
 import { IsFormulaText } from '@lo/sc/source/ui/app/inputhdl.ts';
 
 const hasLink = (c: Controller) => c.linkAtCursor() !== null;
+const hasUrl = (c: Controller) => c.urlAtCursor() !== null;
 
 export const HYPERLINK_COMMANDS: CommandTable<Controller> = {
   '.uno:HyperlinkDialog': { exec: (c) => c.setDialog('hyperlink'), enabled: (c) => !c.edit || !IsFormulaText(c.edit.text) },
   '.uno:EditHyperlink': { exec: (c) => c.setDialog('hyperlink'), enabled: hasLink },
   '.uno:RemoveHyperlink': { exec: (c) => c.removeHyperlink(), enabled: hasLink },
-  '.uno:CopyHyperlinkLocation': { exec: (c) => { void navigator.clipboard.writeText(c.linkAtCursor()!.url); }, enabled: hasLink },
-  '.uno:OpenHyperlinkOnCursor': { exec: (c) => c.openURL(c.linkAtCursor()!.url), enabled: hasLink },
+  '.uno:CopyHyperlinkLocation': { exec: (c) => { void navigator.clipboard.writeText(c.urlAtCursor()!); }, enabled: hasUrl },
+  '.uno:OpenHyperlinkOnCursor': { exec: (c) => c.openURL(c.urlAtCursor()!), enabled: hasUrl },
 };

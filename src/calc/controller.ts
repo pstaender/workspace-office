@@ -63,7 +63,7 @@ export const errorText = (e: string): string => (ERROR_KEYS[e] ? t(ERROR_KEYS[e]
 export type DialogId = ShellDialogId | 'formatcells' | 'insertcells' | 'deletecells' | 'deletecontents' | 'rowheight' | 'colwidth'
   | 'optimalrowheight' | 'optimalcolwidth' | 'insertsheet' | 'renamesheet' | 'movesheet' | 'tabcolor' | 'sort' | 'find' | 'pastespecial' | 'textimport'
   | 'fillseries' | 'definename' | 'managenames' | 'insertname' | 'createnames' | 'gotocell' | 'print' | 'exportpdf' | 'pagestyle' | 'headerfooter' | 'printranges'
-  | 'standardfilter' | 'definedb' | 'selectdb' | 'subtotals' | 'validation' | 'condformat' | 'condformatmanager' | 'validityerror'
+  | 'standardfilter' | 'advancedfilter' | 'definedb' | 'selectdb' | 'subtotals' | 'validation' | 'condformat' | 'condformatmanager' | 'validityerror'
   | 'chart' | 'group' | 'ungroup' | 'appendsheet' | 'gototab' | 'filltable' | 'randomnumber' | 'insertsheetfile' | 'goalseek'
   | 'protectsheet' | 'protectpassword' | 'spelling' | 'hyperlink' | 'pivotsource' | 'pivotlayout' | 'functionwizard' | 'objname' | 'alttext' | ShapeDialogId;
 
@@ -323,6 +323,15 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
     const aText = pEdit.GetString();
     const r = RunsOf(pEdit).find((r) => r.aAttribs.URL !== undefined);
     return r ? { url: r.aAttribs.URL!, text: aText.slice(r.nStart, r.nEnd), nStart: r.nStart, nEnd: r.nEnd } : null;
+  }
+
+  /** The link Open and Copy Hyperlink take: linkAtCursor, or that of a HYPERLINK formula. */
+  urlAtCursor(): string | null {
+    const pLink = this.linkAtCursor();
+    if (pLink || this.edit) return pLink?.url ?? null;
+    const v = this.view.GetViewData();
+    const pFCell = this.sh.GetDocument().GetFormulaCell(new ScAddress(v.GetCurX(), v.GetCurY(), v.GetTabNo()));
+    return pFCell?.IsHyperLinkCell() ? pFCell.GetURLResult() : null;
   }
 
   /** The text Insert > Hyperlink proposes: the selected text while editing, else the cell's (or its link's). */

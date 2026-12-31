@@ -733,6 +733,10 @@ export class ScDocument {
     const nBottom = this.GetRowOffset(nEndRow + 1, nTab, bHiddenAsZero);
     return new Rectangle(convertTwipToMm100(nLeft), convertTwipToMm100(nTop), convertTwipToMm100(nRight), convertTwipToMm100(nBottom));
   }
+  CreateQueryParam(rRange: ScRange, rQueryParam: ScQueryParam): boolean {
+    return this.FetchTable(rRange.aStart.Tab())?.CreateQueryParam(rRange.aStart.Col(), rRange.aStart.Row(), rRange.aEnd.Col(), rRange.aEnd.Row(), rQueryParam) ?? false;
+  }
+
   /** ExtendPrintArea: rEndCol extended to the columns overflowing texts reach (measured with pMeasurer). */
   ExtendPrintArea(pMeasurer: TextMeasurer | null, nTab: SCTAB, nStartCol: SCCOL, nStartRow: SCROW, rEndCol: SCCOL, nEndRow: SCROW): SCCOL {
     void nStartCol;

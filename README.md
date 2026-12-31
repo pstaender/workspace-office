@@ -50,7 +50,7 @@ This is a working editor, but **not yet feature-equivalent to desktop Writer**. 
 document model, the formula compiler and interpreter with most built-in functions, recalculation,
 and the document functions with undo). Working: the grid painted on a canvas from the ported
 `ScViewData`, `ScDocument::FillInfo` and `ScOutputData` (backgrounds, grid, borders, text alignment,
-overflow into empty neighbours and clipping, wrapped and multi-line text, number format colours,
+overflow into empty neighbours and clipping, wrapped and multi-line text, rotated, vertical and stacked text, shrink to fit, number format colours,
 `###` for numbers that do not fit, merged cells), column and row headers with resizing by dragging
 and double-click for the optimal size, sheet tabs (insert, delete, rename, move/copy by dragging or
 dialog, tab colour, hide/show, insert at end, from a file, go to sheet, right-to-left), Fill Sheets, Fill
@@ -66,7 +66,7 @@ toolbar, ribbon and Format Cells dialog (numbers, font, effects, alignment, bord
 styles; sort; find and replace; the status bar's selection functions; database ranges (Define and
 Select Range; Excel's tables open as named database ranges, and structured references to them such as
 `Table1[[#This Row],[Price]]` are calculated), AutoFilter with its popup (sort, search, values, Top 10, empty and not empty, Standard
-Filter; in ODS and XLSX), the Standard Filter dialog, Reset Filter and the filtered records in the status bar;
+Filter; in ODS and XLSX), the Standard Filter dialog, Advanced Filter with its criteria in cells, Reset Filter and the filtered records in the status bar;
 subtotals; pivot tables (Insert or Edit with the layout dialog and its field dialogs, on a new sheet or in place, Refresh, Delete, the field buttons' popup to filter and sort members, GETPIVOTDATA, with undo; in ODS and XLSX); Group and Outline (Group, Ungroup, AutoOutline, Remove Outline, Show and Hide Details, the outline
 bars with their level and +/− buttons; in ODS and XLSX); validity (the dialog, the list, input help and error alerts; in ODS and XLSX); comments (insert, edit, show
 and hide one or all, delete, the comment marks and the caption under the mouse, with undo, in ODS
@@ -102,8 +102,8 @@ exported as PDF, in ODS and XLSX.
 | --- | --- |
 | Protection | the Retype Password dialog: a sheet protected in Excel with a SHA-512 password keeps its password in XLSX, but is saved to ODS (also the copy kept in the browser) protected without a password; Excel's protected ranges with their own passwords do not move when rows or columns are inserted |
 | Files | the Text Import dialog for Insert Sheet from File (a text file is read with its separators detected); printing notes pages, the PDF export's options and embedded fonts; in XLSX, content the model lacks (filtering by colour, table styles, pivot table field groups, calculated fields, label and value filters and formatting, macros) is reported and left out |
-| Cells | Rotated and stacked text, shrink to fit, the HYPERLINK function, Format > Character for part of a cell's text; moving, resizing and formatting comment captions; in validity, macros on errors; in conditional formatting, the easy-condition submenu, the style preview and the presets of the sidebar |
-| Data | Pivot tables from a database or an external source (Select Source offers the selection and named ranges), field groups (Group and Show Details), in the table the compact layout's multi-field popup, the expand/collapse buttons and dragging fields, the Filter button and Pivot Table Filter, the field dialog's Options (sort, layout, AutoShow, hidden items), the table styles of pivot tables in XLSX, Data > More Filters > Advanced Filter, filtering by colour and the date tree in the AutoFilter, Refresh Range (RepeatDB), the output of a filter elsewhere keeping the formats and sizing the range, sort and import settings of database ranges in ODS |
+| Cells | Slanted borders and backgrounds of cells with rotated text (they stay upright), Asian vertical text, Format > Character for part of a cell's text; moving, resizing and formatting comment captions; in validity, macros on errors; in conditional formatting, the easy-condition submenu, the style preview and the presets of the sidebar |
+| Data | Pivot tables from a database or an external source (Select Source offers the selection and named ranges), field groups (Group and Show Details), in the table the compact layout's multi-field popup, the expand/collapse buttons and dragging fields, the Filter button and Pivot Table Filter, the field dialog's Options (sort, layout, AutoShow, hidden items), the table styles of pivot tables in XLSX, filtering by colour and the date tree in the AutoFilter, Refresh Range (RepeatDB), the output of a filter elsewhere keeping the formats and sizing the range, sort and import settings of database ranges in ODS |
 | Sheet | Define Label Range (and labels in formulas), Insert External Data, Sheet Events (macros); Insert Sheet from File cannot link the sheets to the file; Fill Sheets without its operations and Skip empty cells |
 | View | Split windows that are not frozen, dragging page breaks in the page break view, page break lines in the normal view, print preview, the Navigator and the sidebar; the Function Wizard's similarity search, its Help button and selecting references in the sheet while it is open |
 | Charts | The chart edit mode with its element dialogs (fonts, colours, axis scales, number formats, positions), 3D, net, stock and bubble charts, combined chart types and secondary axes (a file's are shown as one type on one axis and reported), trend lines, error bars, data tables, the chart types new in Excel 2016; charts in Writer |
