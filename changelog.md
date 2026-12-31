@@ -7,6 +7,19 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
 
 ### Added
 
+- Writer: Tools > Heading Numbering, Line Numbering, and Footnotes and Endnotes (their settings), read from and
+  written to ODT and DOCX
+- Calc: rotated, vertical and stacked text in cells, with the reference edge, and Shrink to fit cell size, on
+  screen, in print and in the PDF export, with the row heights and column widths they need
+  (`DrawRotated`, `DrawEditBottomTop`, `DrawEditTopBottom` and `DrawEditStacked` in
+  `src/lo/sc/source/ui/view/output.ts`); Format Cells > Alignment has Vertically stacked and Reference edge
+- Calc: the HYPERLINK function, its cells opened like hyperlinks
+- Calc: Data > More Filters > Advanced Filter
+- Calc: Format > Text's change of case; Presentation: Cycle Case
+- Presentation: Slide Properties' Slide tab (format, orientation and margins of all slides, with their objects scaled along)
+- Presentation: Slide Show Settings and Custom Slide Shows, read from and written to ODP and PowerPoint files
+- Presentation: Slide > Summary Slide and Expand Slide
+- Calc and Presentation: Insert > Special Character and Insert > Formatting Mark, with Writer's dialog, now shared
 - The colour window of the font colour and highlighting buttons shows a default palette, the 300,
   500 and 800 shades of Tailwind CSS's colours, below the recent and the document's colours, in every app
 - Context menus show their commands' icons, in every app; the icons of upstream's context menus are

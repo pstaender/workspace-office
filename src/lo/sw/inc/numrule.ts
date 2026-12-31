@@ -121,6 +121,9 @@ export const numfunc = {
   GetBulletChar: (nLevel: number): string => mnLevelChars[Math.min(nLevel, MAXLEVEL - 1)]!,
 };
 
+/** SwNumRule::GetOutlineRuleName: the rule of Tools > Heading Numbering. */
+export const OUTLINE_RULE_NAME = 'Outline';
+
 export class SwNumRule {
   m_aFormats: SwNumFormat[] = [];
   msName: string;
@@ -144,6 +147,23 @@ export class SwNumRule {
       f.SetBulletChar(numfunc.GetBulletChar(n));
       this.m_aFormats.push(f);
     }
+  }
+
+  /** SwNumRule's OUTLINE_RULE base formats in LABEL_ALIGNMENT mode: no numbers, no indents. */
+  static MakeOutlineRule(): SwNumRule {
+    const r = new SwNumRule(OUTLINE_RULE_NAME);
+    r.mbAutoRuleFlag = false;
+    for (let n = 0; n < MAXLEVEL; ++n) {
+      const f = new SwNumFormat();
+      f.SetNumberingType(NumberingType.NUMBER_NONE);
+      // SVX_NUM_NUMBER_NONE with the default listtab would lead to an unexpected leading tab
+      f.SetLabelFollowedBy('nothing');
+      f.SetIncludeUpperLevels(MAXLEVEL);
+      f.SetStart(1);
+      f.SetListFormat('', '', n);
+      r.m_aFormats[n] = f;
+    }
+    return r;
   }
 
   GetName(): string { return this.msName; }

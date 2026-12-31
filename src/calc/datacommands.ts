@@ -184,6 +184,11 @@ export const DATA_COMMANDS: CommandTable<Controller> = {
     exec: (c) => { if (c.view.GetDBData(true, ScGetDBMode.SC_DB_MAKE, ScGetDBSelection.RowDown)) c.setDialog('standardfilter'); },
     enabled: (c) => notEditing(c) && filterAllowed(c),
   },
+  // SID_SPECIAL_FILTER: the criteria in a cell range
+  '.uno:DataFilterSpecialFilter': {
+    exec: (c) => { if (c.view.GetDBData(true, ScGetDBMode.SC_DB_MAKE, ScGetDBSelection.RowDown)) c.setDialog('advancedfilter'); },
+    enabled: (c) => notEditing(c) && filterAllowed(c),
+  },
   // SID_UNFILTER: all conditions of the database range at the cursor off
   '.uno:DataFilterRemoveFilter': {
     exec: (c) => {

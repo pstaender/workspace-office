@@ -174,6 +174,7 @@ export function DrawPane(ctx: ScRenderContext, rViewData: ScViewData, eWhich: Sc
   aLayout.SetShowFormulas(bFormulaMode);
   if (o.editCell) aLayout.SetEditCell(o.editCell.nCol, o.editCell.nRow);
   aLayout.DrawStrings();
+  aLayout.DrawEdit(); // rotated and overflowing edit text hides grid lines too
   // grid lines first: cell backgrounds cover them
   if (bGridFirst && bGrid) aOutputData.DrawGrid(true);
   aOutputData.DrawBackground();
@@ -643,7 +644,7 @@ function NullContext(): ScRenderContext {
   return {
     fillStyle: '', strokeStyle: '', lineWidth: 1, font: '',
     save: nop, restore: nop, beginPath: nop, closePath: nop, rect: nop, clip: nop, fill: nop, stroke: nop, moveTo: nop, lineTo: nop,
-    fillRect: nop, fillText: nop, translate: nop, scale: nop, setLineDash: nop,
+    fillRect: nop, fillText: nop, translate: nop, scale: nop, rotate: nop, setLineDash: nop,
   };
 }
 

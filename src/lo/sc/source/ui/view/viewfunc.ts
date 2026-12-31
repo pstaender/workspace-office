@@ -27,6 +27,7 @@ import { ScUndoRemoveBreaks } from '../undo/undoblk.ts';
 import { ScUndoImportTab, ScUndoInsertTab, ScUndoPrintRange } from '../undo/undotab.ts';
 import { ScPrintFunc } from './printfun.ts';
 import { DelCellCmd, InsCellCmd, InsertDeleteFlags, ScPasteFunc, ScSizeMode, type FillCmd, type FillDateCmd, type FillDir } from '../../../inc/global.ts';
+import type { TransliterationFlags } from '../../../../i18npool/source/transliteration/transliteration_body.ts';
 import type { ScInputOptions } from '../../../inc/inputopt.ts';
 import { ScMarkData } from '../../../inc/markdata.ts';
 import type { ScItemSet, SvxBorderLine, SvxBoxItem } from '../../../inc/scitems.ts';
@@ -229,6 +230,18 @@ export class ScViewFunc extends ScTabView {
       pDocSh.PostPaintCell(nCol, nRow, nTab);
       aModificator.SetDocumentModified();
     } else pDocSh.ErrorMessage('Protected cells can not be modified.');
+  }
+
+  /** Format > Text's change of case (viewfun2.cxx). */
+  TransliterateText(nType: TransliterationFlags): void {
+    const aFuncMark = this.aViewData.GetMarkData().clone();
+    if (!aFuncMark.IsMarked() && !aFuncMark.IsMultiMarked()) {
+      //  no selection -> use cursor position
+      aFuncMark.SetMarkArea(new ScRange(this.aViewData.GetCurX(), this.aViewData.GetCurY(), this.aViewData.GetTabNo()));
+    }
+
+    const bSuccess = this.aViewData.GetDocShell().GetDocFunc().TransliterateText(aFuncMark, nType, false);
+    if (bSuccess) this.CellContentChanged();
   }
 
   /** Data > Calculate > Formula to Value (viewfun2.cxx). */

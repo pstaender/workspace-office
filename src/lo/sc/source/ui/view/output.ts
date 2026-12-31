@@ -12,12 +12,15 @@
 // painted, so that a cell's layout does not change with zoom (upstream's reference device).
 // Reduced: no edit engine: DrawEdit lays out multi-line and wrapped text itself, line by line,
 // with an edit cell's character attribute runs and URL fields as portions (font, size, weight,
-// posture, colour, under- and overline, strikeout, escapement), without hyphenation or rotated, stacked and asian vertical text; DrawFrame
+// posture, colour, under- and overline, strikeout, escapement), without hyphenation or asian vertical text;
+// rotated, vertical and stacked text is laid out the same way and drawn turned (DrawRotated,
+// DrawEditBottomTop, DrawEditTopBottom, DrawEditStacked), the slanted borders and backgrounds of cells
+// with rotated text are not (they stay upright); DrawFrame
 // draws each cell's own border lines (no svx::frame::Array, so line joins and the priority of
 // adjacent borders are simplified, diagonal lines are drawn plainly); conditional formatting,
 // data bars, icon sets, sparklines, shadows, change tracking marks, the page break
 // lines of the normal view (the page break mode's gray cells outside the print ranges are kept),
-// the syntax highlighting mode, shrink to fit and tagged PDF are left out. Conditional formats'
+// the syntax highlighting mode and tagged PDF are left out. Conditional formats'
 // colour scales, data bars and icon sets are painted per cell (drawCells, without joining equal
 // neighbours); a data bar's gradient is drawn as strips of colour, and the icons are the
 // caller's images (mpIconSetBitmap, for the document's IconSetBitmapMap). The spell check marks
@@ -28,7 +31,7 @@ import { CELLTYPE_EDIT, CELLTYPE_FORMULA, CELLTYPE_STRING, CELLTYPE_VALUE, ScRef
 import { ScClipMark, type RowInfo, type ScDataBarInfo, type ScIconSetInfo, type ScTableInfo } from '../../../inc/fillinfo.ts';
 import { ScIconSetFormat } from '../../core/data/colorscale.ts';
 import { HasAttrFlags } from '../../../inc/global.ts';
-import type { ScPatternAttr } from '../../../inc/patattr.ts';
+import { ScRotateDir, SvxCellOrientation, type ScPatternAttr } from '../../../inc/patattr.ts';
 import { ScMF, type SvxBorderLine, type SvxCellHorJustify, type SvxCellVerJustify, type SvxMarginItem } from '../../../inc/scitems.ts';
 import { FormulaError } from '../../../../include/formula/errorcodes.ts';
 import { ScCellFormat } from '../../core/tool/cellform.ts';
@@ -60,6 +63,7 @@ export interface ScRenderContext {
   fillText(text: string, x: number, y: number): void;
   translate(x: number, y: number): void;
   scale(x: number, y: number): void;
+  rotate(angle: number): void;
   setLineDash(segments: number[]): void;
 }
 
@@ -71,6 +75,8 @@ const PROTECTED_BACKGROUND = '#c0c0c0';
 
 /** SC_CLIPMARK_SIZE: the clip mark triangle's size in twips. */
 const SC_CLIPMARK_SIZE = 64;
+/** How often text is reduced further, by 10 %, when it still does not fit after scaling. */
+const SC_SHRINKAGAIN_MAX = 7;
 /** DRAWTEXT_MAX: the longest text drawn of a cell. */
 const DRAWTEXT_MAX = 32767;
 
@@ -379,6 +385,13 @@ class ScDrawStringsVars {
     this.TextChanged();
     this.maLastCell = null; // #i113022# equal cell and format in another column may give different string
     return false;
+  }
+
+  /** The font at a percentage of the cell's font height; the text stays, its size is updated. */
+  SetShrinkScale(nScale: number): void {
+    const nNewHeight = Math.trunc((this.pPattern!.GetItem('ATTR_FONT_HEIGHT') * nScale) / 100);
+    if (nNewHeight > 0) this.aFont = { ...this.aFont, size: nNewHeight };
+    this.SetAutoText(this.aString); // same text again, to get text size
   }
 
   /** A text's width in pixels at the cell's font. */
@@ -1279,6 +1292,8 @@ export class ScOutputData {
   }
 
   /** The cells whose text needs the edit engine, collected by DrawStrings for DrawEdit. */
+  /** Rotated text among the visible cells (mrTabInfo.maArray.HasCellRotation). */
+  private mbAnyRotated = false;
   private maEditCells: { nX: SCCOL; nArrY: SCSIZE; nPosX: number; nPosY: number; nCellX: SCCOL; nCellY: SCROW }[] = [];
 
   /** DrawStrings (LayoutStrings): the one-line texts of the block; the others are left for DrawEdit. */
@@ -1296,6 +1311,7 @@ export class ScOutputData {
 
     let pOldPattern: ScPatternAttr | null = null;
     this.maEditCells = [];
+    this.mbAnyRotated = false;
 
     let nPosY = this.mnScrY;
     for (let nArrY = 1; nArrY + 1 < this.mnArrCount; nArrY++) {
@@ -1406,6 +1422,11 @@ export class ScOutputData {
             //  use edit engine for rotated text
             if (pPattern.GetItem('ATTR_ROTATE_VALUE') !== 0 || pPattern.GetItem('ATTR_STACKED')) bUseEditEngine = true;
           }
+          // rotated text is drawn in DrawRotated
+          if (bDoCell && bUseEditEngine && lcl_IsRotated(pPattern ?? this.mpDoc.GetPattern(nCellX, nCellY, this.mnTab))) {
+            this.mbAnyRotated = true;
+            bDoCell = bUseEditEngine = false;
+          }
           if (bDoCell && !bUseEditEngine) {
             aVars.SetText(aCell);
             bUseEditEngine = aVars.HasEditCharacters();
@@ -1441,6 +1462,37 @@ export class ScOutputData {
             aAreaParam = this.GetOutputArea(nX, nArrY, nPosX, nPosY, nCellX, nCellY, nNeededWidth, pPattern!, eOutHorJust, bCellIsValue || bRepeat || bShrink, bBreak, false);
 
             aVars.RepeatToFill(aAreaParam.mnColWidth - nTotalMargin);
+            if (bShrink && (aAreaParam.mbLeftClip || aAreaParam.mbRightClip)) { // horizontal
+              const nAvailable = aAreaParam.maAlignRect.GetWidth() - nTotalMargin;
+              const nScaleSize = aVars.GetTextSize().Width; // without margin
+
+              if (nAvailable > 0 && nScaleSize > 0) { // 0 if the text is empty (formulas, number formats)
+                let nScale = Math.trunc((nAvailable * 100) / nScaleSize);
+
+                aVars.SetShrinkScale(nScale);
+                let nNewSize = aVars.GetTextSize().Width;
+
+                let nShrinkAgain = 0;
+                while (nNewSize > nAvailable && nShrinkAgain < SC_SHRINKAGAIN_MAX) {
+                  // If the text is still too large, reduce the scale again by 10%, until it fits,
+                  // at most 7 times (it's less than 50% of the calculated scale then).
+
+                  nScale = Math.trunc((nScale * 9) / 10);
+                  aVars.SetShrinkScale(nScale);
+                  nNewSize = aVars.GetTextSize().Width;
+                  ++nShrinkAgain;
+                }
+                // If even at half the size the font still isn't rendered smaller,
+                // fall back to normal clipping (showing ### for numbers).
+                if (nNewSize <= nAvailable) {
+                  // Reset relevant parameters.
+                  aAreaParam.mbLeftClip = aAreaParam.mbRightClip = false;
+                  aAreaParam.mnLeftClipLength = aAreaParam.mnRightClipLength = 0;
+                }
+
+                pOldPattern = null;
+              }
+            }
 
             //  use edit engine if automatic line breaks are needed
             if (bBreak) bUseEditEngine = aAreaParam.mbLeftClip || aAreaParam.mbRightClip;
@@ -1488,7 +1540,7 @@ export class ScOutputData {
               }
             }
 
-            this.DrawText(aVars, aAreaParam, eOutHorJust, pPattern!, nCellY, aCell.getType() === CELLTYPE_STRING || aCell.getType() === CELLTYPE_EDIT ? nCellX : -1);
+            this.DrawText(aVars, aAreaParam, eOutHorJust, pPattern!, nCellY, nCellX, aCell.getType() === CELLTYPE_STRING || aCell.getType() === CELLTYPE_EDIT ? nCellX : -1);
           }
           nPosX += this.mpRowInfo[0]!.basicCellInfo(nX).nWidth * nLayoutSign;
         }
@@ -1512,7 +1564,7 @@ export class ScOutputData {
   }
 
   /** The part of the inner loop of LayoutStrings that positions, clips and draws the text. */
-  private DrawText(aVars: ScDrawStringsVars, aAreaParam: OutputAreaParam, eOutHorJust: SvxCellHorJustify, pPattern: ScPatternAttr, nCellY: SCROW, nTextCellX: SCCOL = -1): void {
+  private DrawText(aVars: ScDrawStringsVars, aAreaParam: OutputAreaParam, eOutHorJust: SvxCellHorJustify, pPattern: ScPatternAttr, nCellY: SCROW, nLinkCol: SCCOL, nTextCellX: SCCOL = -1): void {
     let nJustPosX = aAreaParam.maAlignRect.Left(); // "justified" - effect of alignment will be added
     let nJustPosY = aAreaParam.maAlignRect.Top();
     const nAvailWidth = aAreaParam.maAlignRect.GetWidth();
@@ -1584,6 +1636,14 @@ export class ScOutputData {
     // Standard orientation: the baseline
     nJustPosY += aVars.nAscentPixel;
     this.PaintText(aVars.GetString(), aVars.aFont, this.TextColor(aVars, pPattern), PatternDeco(pPattern), nJustPosX, nJustPosY, aVars.GetTextSize().Width);
+    // a HYPERLINK cell: its text is the link (ScGridWindow::GetEditUrl)
+    const pFCell = aVars.GetLastCell()?.getType() === CELLTYPE_FORMULA ? aVars.GetLastCell()!.getFormula() : null;
+    if (pFCell?.IsHyperLinkCell() && this.mpShownLinks) {
+      const r = aAreaParam.maClipRect;
+      const nLeft = Math.max(nJustPosX, r.Left()), nRight = Math.min(nJustPosX + aVars.GetTextSize().Width, r.Right() + 1);
+      const nTop = Math.max(nJustPosY - aVars.nAscentPixel, r.Top()), nBottom = Math.min(nJustPosY - aVars.nAscentPixel + aVars.GetTextSize().Height, r.Bottom() + 1);
+      if (nRight > nLeft && nBottom > nTop) this.mpShownLinks.push({ nCol: nLinkCol, nRow: nCellY, aURL: pFCell.GetURLResult(), nLeft, nRight, nTop, nBottom });
+    }
     // a text cell's misspelled words (its text, not a "###" or number)
     if (nTextCellX >= 0) {
       const aRanges = this.MisspellRangesOf(nTextCellX, nCellY, 0);
@@ -1644,7 +1704,16 @@ export class ScOutputData {
       const color = (() => { aVars.SetText(aCell); return this.TextColor(aVars, pPattern); })();
       const aBase: EditPortion = { nStart: 0, nEnd: 0, aFont: aVars.aFont, rColor: color, aDeco: PatternDeco(pPattern), nRise: 0 };
       const sLinkColor = IsDark(this.maDocColor) ? '#1D99F3' : '#000080';
-      const aPortions = aParas.map((p, nPara) => EditPortions(p, pEdit?.GetParagraph(nPara)?.maCharAttribs ?? [], aBase, sLinkColor));
+      let aPortions = aParas.map((p, nPara) => EditPortions(p, pEdit?.GetParagraph(nPara)?.maCharAttribs ?? [], aBase, sLinkColor));
+
+      // ignore orientation/rotation if "repeat" is active
+      const eOrient = aVars.GetHorJust() === 'Repeat' ? SvxCellOrientation.Standard : pPattern.GetCellOrientation();
+      if (eOrient !== SvxCellOrientation.Standard) {
+        const rParam: DrawEditParam = { aVars, pPattern, eOrient, aText: { aParas, aPortions }, eHorJustContext: eOutHorJust, bBreak, bCellIsValue, nX, nArrY, nPosX, nPosY, nCellX, nCellY };
+        if (eOrient === SvxCellOrientation.Stacked) this.DrawEditStacked(rParam);
+        else this.DrawEditVertical(rParam);
+        continue;
+      }
       const fnWidth = (nPara: number, nStart: number, nEnd: number): number => {
         let w = 0;
         for (const pt of aPortions[nPara]!) {
@@ -1658,7 +1727,9 @@ export class ScOutputData {
       const nLeft = Math.trunc(aVars.GetLeftTotal() * this.mnPPTX), nRight = Math.trunc(aVars.GetMargin().right * this.mnPPTX);
       let nNeeded = 0;
       if (!bBreak) aParas.forEach((p, nPara) => { nNeeded = Math.max(nNeeded, Math.ceil(fnWidth(nPara, 0, p.length) * this.mnPPTX)); });
-      const aArea = this.GetOutputArea(nX, nArrY, nPosX, nPosY, nCellX, nCellY, nNeeded + nLeft + nRight, pPattern, eOutHorJust, bCellIsValue, bBreak, false);
+      const bShrink = !bBreak && aVars.GetHorJust() !== 'Repeat' && aVars.IsShrink();
+      const aArea = this.GetOutputArea(nX, nArrY, nPosX, nPosY, nCellX, nCellY, nNeeded + nLeft + nRight, pPattern, eOutHorJust, bCellIsValue || bShrink, bBreak, false);
+      if (bShrink && (aArea.mbLeftClip || aArea.mbRightClip)) aPortions = this.ShrinkText({ aParas, aPortions }, aArea.maAlignRect.GetWidth() - nLeft - nRight, (a) => a.nWidth * this.mnPPTX).aPortions;
 
       // the lines (in twips widths): their paragraph and range in it, and their height
       const nAvailTwips = Math.max(1, (aArea.maAlignRect.GetWidth() - nLeft - nRight) / this.mnPPTX);
@@ -1724,7 +1795,359 @@ export class ScOutputData {
       }
       ctx.restore();
     }
+
+    if (this.mbAnyRotated || this.HasRotatedBeside()) this.DrawRotated();
   }
+
+  /** The lines of a text on a paper of a width (null: unlimited), one character per line when stacked; all in twips. */
+  private LayoutText({ aParas, aPortions }: EditText, nPaper: number | null, bStacked = false): EditLayout {
+    const fnWidth = (nPara: number, nStart: number, nEnd: number): number => aPortions[nPara]!.reduce((w, pt) => {
+      const a = Math.max(nStart, pt.nStart), b = Math.min(nEnd, pt.nEnd);
+      return b > a ? w + this.mpMeasurer.GetTextWidth(pt.aFont, aParas[nPara]!.slice(a, b)) : w;
+    }, 0);
+    const aLines: EditLine[] = [];
+    aParas.forEach((p, nPara) => {
+      let aRanges = [{ nStart: 0, nEnd: p.length }];
+      if (bStacked && p) {
+        aRanges = [];
+        for (const c of p) { const nStart = aRanges.at(-1)?.nEnd ?? 0; aRanges.push({ nStart, nEnd: nStart + c.length }); }
+      } else if (nPaper !== null) aRanges = BreakLineRanges(p, Math.max(1, nPaper), (a, b) => fnWidth(nPara, a, b));
+      for (const r of aRanges) {
+        let nAscent = 0, nDescent = 0;
+        for (const pt of aPortions[nPara]!) {
+          if (Math.min(r.nEnd, pt.nEnd) <= Math.max(r.nStart, pt.nStart) && r.nEnd > r.nStart) continue;
+          const m = this.mpMeasurer.GetFontMetric(pt.aFont);
+          nAscent = Math.max(nAscent, m.ascent + Math.max(0, pt.nRise));
+          nDescent = Math.max(nDescent, m.descent + Math.max(0, -pt.nRise));
+        }
+        aLines.push({ nPara, ...r, nAscent, nDescent, nWidth: fnWidth(nPara, r.nStart, r.nEnd) });
+      }
+    });
+    return { aLines, nWidth: Math.max(0, ...aLines.map((l) => l.nWidth)), nHeight: aLines.reduce((h, l) => h + l.nAscent + l.nDescent, 0) };
+  }
+
+  /**
+   * ShrinkEditEngine: the text with its fonts scaled (lcl_ScaleFonts) so that its size in pixels
+   * (fnSize of its layout) fits nAvailable, reduced by another 10 % at most seven times.
+   */
+  private ShrinkText(rText: EditText, nAvailable: number, fnSize: (a: EditLayout) => number, bStacked = false): EditText {
+    const nScaleSize = fnSize(this.LayoutText(rText, null, bStacked));
+    if (nScaleSize <= nAvailable || nAvailable <= 0) return rText;
+    const scale = (t: EditText, nPercent: number): EditText => ({
+      aParas: t.aParas,
+      aPortions: t.aPortions.map((ps) => ps.map((p) => ({ ...p, aFont: { ...p.aFont, size: Math.max(1, Math.trunc((p.aFont.size * nPercent) / 100)) }, nRise: Math.trunc((p.nRise * nPercent) / 100) }))),
+    });
+    let aText = scale(rText, Math.trunc((nAvailable * 100) / nScaleSize));
+    for (let nShrinkAgain = 0; nShrinkAgain < SC_SHRINKAGAIN_MAX && fnSize(this.LayoutText(aText, null, bStacked)) > nAvailable; ++nShrinkAgain) aText = scale(aText, 90); // reduce by 10%
+    return aText;
+  }
+
+  /**
+   * EditEngine::DrawText_ToPosition: the lines from (nX, nY), in pixels, on a paper of nPaper
+   * twips, adjusted left (0), centred (0.5) or right (1), the whole turned about that position by
+   * nOrientation degrees counterclockwise.
+   */
+  private DrawTextToPosition(rText: EditText, aLayout: EditLayout, nX: number, nY: number, nPaper: number, fAdjust: number, nOrientation = 0): void {
+    const ctx = this.mpDev;
+    ctx.save();
+    ctx.translate(nX, nY);
+    if (nOrientation) ctx.rotate((-nOrientation * Math.PI) / 180);
+    let y = 0;
+    for (const l of aLayout.aLines) {
+      let x = (nPaper - l.nWidth) * fAdjust * this.mnPPTX;
+      const nBaseY = y + l.nAscent * this.mnPPTY;
+      for (const pt of rText.aPortions[l.nPara]!) {
+        const a = Math.max(l.nStart, pt.nStart), b = Math.min(l.nEnd, pt.nEnd);
+        if (b <= a) continue;
+        const t = rText.aParas[l.nPara]!.slice(a, b);
+        const w = this.mpMeasurer.GetTextWidth(pt.aFont, t) * this.mnPPTX;
+        this.PaintText(t, pt.aFont, pt.rColor, pt.aDeco, x, nBaseY - pt.nRise * this.mnPPTY, w);
+        x += w;
+      }
+      y += (l.nAscent + l.nDescent) * this.mnPPTY;
+    }
+    ctx.restore();
+  }
+
+  /** DrawEditParam::calcMargins: the cell's margins in pixels, the indent on the side the text is aligned to. */
+  private calcMargins(aVars: ScDrawStringsVars): { nTopM: number; nLeftM: number; nBottomM: number; nRightM: number } {
+    const m = aVars.GetMargin();
+    const bRight = aVars.GetHorJust() === 'Right';
+    return {
+      nTopM: Math.trunc(m.top * this.mnPPTY),
+      nLeftM: Math.trunc((m.left + (bRight ? 0 : aVars.nIndent)) * this.mnPPTX),
+      nBottomM: Math.trunc(m.bottom * this.mnPPTY),
+      nRightM: Math.trunc((m.right + (bRight ? aVars.nIndent : 0)) * this.mnPPTX),
+    };
+  }
+
+  private ClipTo(r: Rect): void {
+    this.mpDev.beginPath();
+    this.mpDev.rect(r.Left(), r.Top(), r.GetWidth(), r.GetHeight());
+    this.mpDev.clip();
+  }
+
+  /** DrawEditBottomTop and DrawEditTopBottom: text turned by 90 degrees, upwards or downwards. */
+  private DrawEditVertical(rParam: DrawEditParam): void {
+    const { aVars, pPattern, eHorJustContext: eOutHorJust, bBreak, bCellIsValue, nX, nArrY, nPosX, nPosY, nCellX, nCellY } = rParam;
+    let { aText } = rParam;
+    const bBottomTop = rParam.eOrient === SvxCellOrientation.BottomUp;
+    const bShrink = !bBreak && aVars.IsShrink();
+    const { nTopM, nLeftM, nBottomM, nRightM } = this.calcMargins(aVars);
+    const area = (nNeeded: number, bValue: boolean, bBrk: boolean) => this.GetOutputArea(nX, nArrY, nPosX, nPosY, nCellX, nCellY, nNeeded, pPattern, eOutHorJust, bValue, bBrk, false);
+
+    //  Initial page size - large for normal text, cell size for automatic line breaks
+    let aAreaParam = area(0, bCellIsValue, true);
+    const nOutHeight = aAreaParam.maAlignRect.GetHeight() - nTopM - nBottomM;
+    const nPaper = bBreak ? nOutHeight / this.mnPPTY : null;
+    let aLayout = this.LayoutText(aText, nPaper);
+    if (!bBreak) {
+      //  Get final output area using the calculated width (the text's height, as it is turned)
+      aAreaParam = area(aLayout.nHeight * this.mnPPTX + nLeftM + nRightM, bCellIsValue || bShrink, false);
+      // Allowing to extend into the margin, to avoid scaling at optimal height.
+      if (bShrink && aLayout.nWidth * this.mnPPTY > aAreaParam.maAlignRect.GetHeight()) {
+        aText = this.ShrinkText(aText, nOutHeight, (a) => a.nWidth * this.mnPPTY);
+        aLayout = this.LayoutText(aText, null);
+        aAreaParam.mbLeftClip = aAreaParam.mbRightClip = aLayout.nHeight * this.mnPPTX + nLeftM + nRightM > aAreaParam.maAlignRect.GetWidth();
+      }
+      if (bCellIsValue && (aAreaParam.mbLeftClip || aAreaParam.mbRightClip)) {
+        aText = lcl_HashText(aText);
+        aLayout = this.LayoutText(aText, null);
+      }
+    }
+    const nEngineWidth = aLayout.nHeight * this.mnPPTX;
+
+    let nStartX = aAreaParam.maAlignRect.Left() + nLeftM;
+    const nOutWidth = aAreaParam.maAlignRect.GetWidth() - 1 - nLeftM - nRightM;
+    if (eOutHorJust === 'Right') nStartX += nOutWidth - nEngineWidth;
+    else if (eOutHorJust === 'Center') nStartX += (nOutWidth - nEngineWidth) / 2;
+    if (aAreaParam.maClipRect.Right() < this.mnScrX || aAreaParam.maClipRect.Left() >= this.mnScrX + this.mnScrW) return;
+
+    // the adjustment along the text: from the bottom upwards, or from the top downwards
+    const eVerJust = aVars.GetVerJust();
+    const fFromTop = eVerJust === 'Top' || eVerJust === 'Block' ? 0 : eVerJust === 'Center' ? 0.5 : 1;
+    const nTop = aAreaParam.maAlignRect.Top() + nTopM;
+    const nLength = nPaper ?? aLayout.nWidth;
+    // with breaks the lines are adjusted on the paper, else the text in the cell
+    const nY = nTop + (nOutHeight - nLength * this.mnPPTY) * fFromTop;
+
+    this.mpDev.save();
+    this.ClipTo(aAreaParam.maClipRect);
+    // Note that the "paper" is rotated 90 degrees to the left (right), so paper's width is in vertical direction.
+    if (bBottomTop) this.DrawTextToPosition(aText, aLayout, nStartX, nY + nLength * this.mnPPTY, nLength, 1 - fFromTop, 90);
+    else this.DrawTextToPosition(aText, aLayout, nStartX + nEngineWidth, nY, nLength, fFromTop, 270);
+    this.mpDev.restore();
+  }
+
+  /** DrawEditStacked: one character per line, centred. */
+  private DrawEditStacked(rParam: DrawEditParam): void {
+    const { aVars, pPattern, eHorJustContext: eOutHorJust, bBreak, bCellIsValue, nX, nArrY, nPosX, nPosY, nCellX, nCellY } = rParam;
+    let { aText } = rParam;
+    const { nTopM, nLeftM, nBottomM, nRightM } = this.calcMargins(aVars);
+    //  call GetOutputArea with nNeeded=0, to get only the cell width
+    const aAreaParam = this.GetOutputArea(nX, nArrY, nPosX, nPosY, nCellX, nCellY, 0, pPattern, eOutHorJust, bCellIsValue, true, false);
+    const nOutWidth = aAreaParam.maAlignRect.GetWidth() - 1 - nLeftM - nRightM;
+    const nOutHeight = aAreaParam.maAlignRect.GetHeight() - nTopM - nBottomM;
+    if (!bBreak && aVars.IsShrink()) aText = this.ShrinkText(aText, nOutWidth, (a) => a.nWidth * this.mnPPTX * 1.1, true);
+    const aLayout = this.LayoutText(aText, null, true);
+    const nPaper = aLayout.nWidth * 1.1;
+    const nEngineWidth = nPaper * this.mnPPTX, nEngineHeight = aLayout.nHeight * this.mnPPTY;
+
+    let nStartX = aAreaParam.maAlignRect.Left() + nLeftM;
+    if (!bBreak && eOutHorJust === 'Right') nStartX += nOutWidth - nEngineWidth;
+    else if (!bBreak && eOutHorJust === 'Center') nStartX += (nOutWidth - nEngineWidth) / 2;
+    if (aAreaParam.maClipRect.Right() < this.mnScrX || aAreaParam.maClipRect.Left() >= this.mnScrX + this.mnScrW) return;
+    let nStartY = aAreaParam.maAlignRect.Top() + nTopM;
+    if (aVars.GetVerJust() === 'Bottom') nStartY += nOutHeight - nEngineHeight;
+    else if (aVars.GetVerJust() === 'Center') nStartY += (nOutHeight - nEngineHeight) / 2;
+
+    this.mpDev.save();
+    this.ClipTo(aAreaParam.maClipRect);
+    this.DrawTextToPosition(aText, aLayout, nStartX, nStartY, nPaper, 0.5);
+    this.mpDev.restore();
+  }
+
+  /** How many columns beside the visible ones may hold rotated text that reaches into them. */
+  private static readonly ROTATED_BESIDE = 20;
+  private HasRotatedBeside(): boolean {
+    const nRow1 = this.mpRowInfo[1]?.nRowNo, nRow2 = this.mpRowInfo[Math.max(1, this.mnArrCount - 2)]?.nRowNo;
+    if (nRow1 === undefined || nRow2 === undefined || nRow2 < nRow1) return false;
+    const has = (nCol1: SCCOL, nCol2: SCCOL) => nCol1 <= nCol2 && this.mpDoc.HasAttrib(nCol1, nRow1, this.mnTab, nCol2, nRow2, this.mnTab, HasAttrFlags.Rotate);
+    return has(Math.max(0, this.mnX1 - ScOutputData.ROTATED_BESIDE), this.mnX1 - 1) || has(this.mnX2 + 1, Math.min(this.mpDoc.MaxCol(), this.mnX2 + ScOutputData.ROTATED_BESIDE));
+  }
+
+  /**
+   * DrawRotated: text at any other angle, also of cells beside the visible ones. It is only clipped
+   * at the page border, and with the reference edge at the cell's bottom, centre or top its lines
+   * follow the slant (SvxRotateMode).
+   */
+  private DrawRotated(): void {
+    const aVars = new ScDrawStringsVars(this);
+    const nLayoutSign = this.mbLayoutRTL ? -1 : 1;
+    const nInitPosX = this.mnScrX + (this.mbLayoutRTL ? this.mnScrW - 1 : 0);
+    const nX1 = Math.max(0, this.mnX1 - ScOutputData.ROTATED_BESIDE), nX2 = Math.min(this.mpDoc.MaxCol(), this.mnX2 + ScOutputData.ROTATED_BESIDE);
+    let nFirstPosX = nInitPosX;
+    for (let nX = this.mnX1 - 1; nX >= nX1; nX--) nFirstPosX -= this.ColWidth(nX) * nLayoutSign;
+
+    let nRowPosY = this.mnScrY;
+    for (let nArrY = 1; nArrY + 1 < this.mnArrCount; nArrY++) {
+      const pThisRowInfo = this.mpRowInfo[nArrY]!;
+      const nY = pThisRowInfo.nRowNo;
+      if (pThisRowInfo.bChanged && this.mpDoc.HasAttrib(nX1, nY, this.mnTab, nX2, nY, this.mnTab, HasAttrFlags.Rotate)) {
+        let nPosX = nFirstPosX;
+        for (let nX = nX1; nX <= nX2; nX++) {
+          const bVisible = nX >= this.mnX1 && nX <= this.mnX2;
+          const pPattern = (bVisible ? pThisRowInfo.cellInfo(nX).getPatternAttr() : null) ?? this.mpDoc.GetPattern(nX, nY, this.mnTab);
+          const nCellWidth = this.ColWidth(nX);
+          if (nCellWidth > 0 && lcl_IsRotated(pPattern) && !pPattern.IsOverlapped() && !(this.mbEditMode && nX === this.mnEditCol && nY === this.mnEditRow)) {
+            const aCell = bVisible ? pThisRowInfo.cellInfo(nX).maCell : this.GetVisibleCell(nX, nY, this.mnTab);
+            if (!aCell.isEmpty() && !this.IsEmptyCellText(pThisRowInfo, nX, nY)) this.DrawRotatedCell(aVars, aCell, pPattern, nX, nY, nArrY, nPosX, nRowPosY, nCellWidth, pThisRowInfo.nHeight);
+          }
+          nPosX += nCellWidth * nLayoutSign;
+        }
+      }
+      nRowPosY += pThisRowInfo.nHeight;
+    }
+  }
+
+  private DrawRotatedCell(aVars: ScDrawStringsVars, aCell: ScRefCellValue, pPattern: ScPatternAttr, nX: SCCOL, nY: SCROW, nArrY: SCSIZE, nCellStartX: number, nPosY: number, nCellWidth: number, nCellHeight: number): void {
+    aVars.SetPattern(pPattern);
+    aVars.SetText(aCell);
+    const pEdit = aCell.getType() === CELLTYPE_EDIT ? aCell.getEditText() : null;
+    const aParas = (pEdit || aCell.getType() === CELLTYPE_STRING ? aCell.getString() : aVars.GetString()).split(/\r\n|\r|\n/);
+    const aBase: EditPortion = { nStart: 0, nEnd: 0, aFont: aVars.aFont, rColor: this.TextColor(aVars, pPattern), aDeco: PatternDeco(pPattern), nRise: 0 };
+    let aText: EditText = { aParas, aPortions: aParas.map((p, i) => EditPortions(p, pEdit?.GetParagraph(i)?.maCharAttribs ?? [], aBase, IsDark(this.maDocColor) ? '#1D99F3' : '#000080')) };
+
+    const eHorJust = aVars.GetHorJust(), eVerJust = aVars.GetVerJust();
+    const bBreak = eHorJust === 'Block' || aVars.GetLineBreak();
+    const bShrink = !bBreak && aVars.IsShrink();
+    let nOutWidth = nCellWidth - 1;
+    let nOutHeight = nCellHeight;
+    if (pPattern.IsMerged()) {
+      const pMerge = pPattern.GetItem('ATTR_MERGE');
+      for (let i = 1; i < pMerge.nColMerge; i++) nOutWidth += this.ColWidth(nX + i);
+      for (let i = 1; i < pMerge.nRowMerge; i++) nOutHeight += Math.trunc(this.mpDoc.GetRowHeight(nY + i, this.mnTab) * this.mnPPTY);
+    }
+    const nTotalHeight = nOutHeight; // without subtracting the margin
+    const { nTopM, nLeftM, nBottomM, nRightM } = this.calcMargins(aVars);
+    const nStartX = nCellStartX + nLeftM, nStartY = nPosY + nTopM;
+    nOutWidth -= nLeftM + nRightM;
+    nOutHeight -= nTopM + nBottomM;
+
+    // bring nAttrRotate to the range [0..36000[
+    let nAttrRotate = ((pPattern.GetItem('ATTR_ROTATE_VALUE') % 36000) + 36000) % 36000;
+    let bStandard = pPattern.GetItem('ATTR_ROTATE_MODE') === 'STANDARD';
+    const eRotMode = pPattern.GetItem('ATTR_ROTATE_MODE');
+    // tdf#143377 To use the same limits to avoid too big Skew with TextOrientation in Calc, use 1/2 degree here, too.
+    const nMinRad = 50;
+    // check for to be avoided extreme values and correct; no overflow then
+    if (nAttrRotate < nMinRad) { nAttrRotate = nMinRad; bStandard = true; }
+    else if (nAttrRotate > 36000 - nMinRad) { nAttrRotate = 36000 - nMinRad; bStandard = true; }
+    else if (nAttrRotate > 18000 - nMinRad && nAttrRotate < 18000 + nMinRad) { nAttrRotate = nAttrRotate > 18000 ? 18000 + nMinRad : 18000 - nMinRad; bStandard = true; }
+    if (this.mbLayoutRTL) nAttrRotate = 36000 - nAttrRotate; // keep in range [0..36000[
+    const nRealOrient = (nAttrRotate * Math.PI) / 18000;
+    const nCos = Math.cos(nRealOrient), nSin = Math.sin(nRealOrient);
+    const nAbsCos = Math.abs(nCos), nAbsSin = Math.abs(nSin);
+
+    let nPaper: number | null = bBreak ? nOutHeight / nAbsSin : null; // in pixels
+    let aLayout = this.LayoutText(aText, nPaper === null ? null : nPaper / this.mnPPTX);
+    // adjust width of papersize for height of text
+    for (let nSteps = 5; nPaper !== null && nSteps > 0;) {
+      let nEffHeight = nOutHeight - aLayout.nHeight * this.mnPPTY * nAbsCos + 2;
+      let nNewWidth = nEffHeight / nAbsSin + 2;
+      if (nNewWidth >= nPaper) break;
+      if (nNewWidth < 4) {
+        // can't fit -> fall back to using half height
+        nEffHeight = nOutHeight / 2;
+        nNewWidth = nEffHeight / nAbsSin + 2;
+        nSteps = 0;
+      } else --nSteps;
+      // set paper width and get new text height
+      nPaper = nNewWidth;
+      aLayout = this.LayoutText(aText, nPaper / this.mnPPTX);
+    }
+
+    // when rotated, adjust size
+    const width = (a: EditLayout) => (bStandard ? a.nWidth * this.mnPPTX * nAbsCos + a.nHeight * this.mnPPTY * nAbsSin : (a.nHeight * this.mnPPTY) / nAbsSin);
+    const height = (a: EditLayout) => a.nHeight * this.mnPPTY * nAbsCos + a.nWidth * this.mnPPTX * nAbsSin;
+
+    let bNegative = false;
+    let nGridWidth = width(aLayout);
+    if (!bStandard) {
+      nGridWidth = nOutWidth + Math.abs((nOutHeight * nCos) / nSin);
+      bNegative = pPattern.GetRotateDir() === ScRotateDir.Left;
+      if (this.mbLayoutRTL) bNegative = !bNegative;
+    }
+    // use GetOutputArea to hide the grid (clip region is done manually below)
+    if (nX >= this.mnX1 && nX <= this.mnX2) this.GetOutputArea(nX, nArrY, nCellStartX, nPosY, nX, nY, nGridWidth, pPattern, bStandard ? eHorJust : bNegative ? 'Right' : 'Left', false, false, true);
+
+    if (bShrink) {
+      // always do height; do width only if rotating within the cell (standard mode)
+      if (height(aLayout) > nTotalHeight) aText = this.ShrinkText(aText, nOutHeight, height);
+      if (bStandard) aText = this.ShrinkText(aText, nOutWidth, width);
+      aLayout = this.LayoutText(aText, null);
+    }
+    const nEngineWidth = width(aLayout), nEngineHeight = height(aLayout);
+    const nRealWidth = aLayout.nWidth * this.mnPPTX, nRealHeight = aLayout.nHeight * this.mnPPTY;
+
+    let nLogicX = nStartX, nLogicY = nStartY;
+    if (!bBreak) {
+      // rotated text is centered by default
+      if (eHorJust === 'Right') nLogicX += nOutWidth - nEngineWidth;
+      else if (eHorJust === 'Center' || eHorJust === 'Standard') nLogicX += (nOutWidth - nEngineWidth) / 2;
+    }
+    if (this.mbLayoutRTL) nLogicX -= nCellWidth;
+    if (eVerJust === 'Bottom') nLogicY += nOutHeight - nEngineHeight;
+    else if (eVerJust === 'Center') nLogicY += (nOutHeight - nEngineHeight) / 2;
+
+    let nAddX = 0.0, nAddY = 0.0;
+    if (nCos > 0.0 && !bStandard) nAddX += nRealHeight * nCos * (nCos / nAbsSin);
+    if (nCos < 0.0 && bStandard) nAddX -= nRealWidth * nCos;
+    if (nSin < 0.0) nAddX -= nRealHeight * nSin;
+    if (nSin > 0.0) nAddY += nRealWidth * nSin;
+    if (nCos < 0.0) nAddY -= nRealHeight * nCos;
+
+    if (!bStandard) {
+      const nSkew = (nTotalHeight * nCos) / nAbsSin;
+      if (eRotMode === 'CENTER') nAddX -= nSkew * 0.5;
+      if ((eRotMode === 'TOP' && nSin > 0.0) || (eRotMode === 'BOTTOM' && nSin < 0.0)) nAddX -= nSkew;
+
+      let nUp = 0;
+      if (eVerJust === 'Center') nUp = (nOutHeight - nEngineHeight) / 2;
+      else if (eVerJust === 'Top') {
+        if (nSin > 0.0) nUp = nOutHeight - nEngineHeight;
+      } else if (nSin < 0.0) nUp = nOutHeight - nEngineHeight; // BOTTOM / STANDARD
+      if (nUp) nAddX += (nUp * nCos) / nAbsSin;
+    }
+
+    this.mpDev.save();
+    // only clip rotated output text at the page border
+    this.ClipTo(new Rect(this.mnScrX, this.mnScrY, this.mnScrX + this.mnScrW - 1, this.mnScrY + this.mnScrH - 1));
+    this.DrawTextToPosition(aText, aLayout, nLogicX + nAddX, nLogicY + nAddY, aLayout.nWidth, 0, nAttrRotate / 100);
+    this.mpDev.restore();
+  }
+}
+
+/** Whether a cell's text is turned by an angle other than 90 and 270 degrees (ScDrawStringsVars::IsRotated). */
+function lcl_IsRotated(p: ScPatternAttr): boolean {
+  return p.GetRotateVal() !== 0;
+}
+
+/** SetEngineTextAndGetWidth with "###": the text of a number that does not fit. */
+function lcl_HashText(rText: EditText): EditText {
+  return { aParas: ['###'], aPortions: [[{ ...rText.aPortions[0]![0]!, nStart: 0, nEnd: 3 }]] };
+}
+
+/** The text of the edit engine: its paragraphs and their portions. */
+interface EditText { aParas: string[]; aPortions: EditPortion[][] }
+/** A line of it, its size in twips. */
+interface EditLine { nPara: number; nStart: number; nEnd: number; nAscent: number; nDescent: number; nWidth: number }
+interface EditLayout { aLines: EditLine[]; nWidth: number; nHeight: number }
+/** ScOutputData::DrawEditParam, for the turned and stacked text. */
+interface DrawEditParam {
+  aVars: ScDrawStringsVars; pPattern: ScPatternAttr; eOrient: SvxCellOrientation; aText: EditText;
+  eHorJustContext: SvxCellHorJustify; bBreak: boolean; bCellIsValue: boolean;
+  nX: SCCOL; nArrY: SCSIZE; nPosX: number; nPosY: number; nCellX: SCCOL; nCellY: SCROW;
 }
 
 /** Breaks a paragraph into lines that fit a width (in the measurer's units): at spaces, else within words. */

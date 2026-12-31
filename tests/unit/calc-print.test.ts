@@ -30,7 +30,7 @@ function Recorder(): ScRenderContext & { texts: { text: string; x: number; y: nu
     save: () => { stack.push(m); }, restore: () => { m = stack.pop() ?? m; },
     beginPath: nop, closePath: nop, rect: nop, clip: nop, fill: nop, stroke: nop, moveTo: nop, lineTo: nop, fillRect: nop, setLineDash: nop,
     translate: (x, y) => { m = [m[0]!, m[1]!, m[2]!, m[3]!, m[4]! + m[0]! * x, m[5]! + m[3]! * y]; },
-    scale: (sx, sy) => { m = [m[0]! * sx, m[1]!, m[2]!, m[3]! * sy, m[4]!, m[5]!]; },
+    rotate: () => {}, scale: (sx, sy) => { m = [m[0]! * sx, m[1]!, m[2]!, m[3]! * sy, m[4]!, m[5]!]; },
     fillText: (text, x, y) => { texts.push({ text, x: m[4]! + m[0]! * x, y: m[5]! + m[3]! * y }); },
   };
 }

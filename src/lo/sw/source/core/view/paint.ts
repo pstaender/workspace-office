@@ -15,6 +15,7 @@ function setFont(ctx: CanvasRenderingContext2D, f: FontDesc): void {
   ctx.letterSpacing = NoLigatures(f.family) ? NO_LIGATURE_SPACING : '0px';
 }
 import { CapitalBlocks, DrawMathFly, displayText, type SwFont, type SwLineLayout, type SwLinePortion } from '../text/itrform2.ts';
+import { PaintExtraData } from '../text/frmpaint.ts';
 import type { FontLineStyle, SvxBorderLine, SvxParaBox } from '../../../inc/hintids.ts';
 import type { SwRect } from '../../../inc/swrect.ts';
 import type { SwCellFrame, SwFlyFrame, SwPageFrame, SwTabFrame, SwTextFrame } from '../layout/pagechg.ts';
@@ -544,7 +545,8 @@ export function PaintPageContent(ctx: CanvasRenderingContext2D, page: SwPageFram
   // SwFootnoteContFrame::PaintLine: the footnote separator.
   const sep = page.aFootnoteSep;
   if (sep) { ctx.fillStyle = '#000000'; ctx.fillRect(sep.Left(), sep.Top(), sep.Width(), sep.Height()); }
-  for (const f of page.frames) if (!f.pCell && f.pArea !== 'fly') PaintFrame(ctx, f, o);
+  for (const f of page.frames) if (!f.pCell && f.pArea !== 'fly') { PaintFrame(ctx, f, o); if (page.pLineNumbers) PaintExtraData(ctx, page, f, o.autoColor); }
+  if (page.pLineNumbers?.rLineInf.m_bCountInFlys) for (const y of page.flys) for (const f of y.frames) PaintExtraData(ctx, page, f, o.autoColor);
   for (const t of page.tabs) PaintTab(ctx, t, o);
   for (const f of page.flys) if (f.fmt.m_bOpaque) PaintFly(ctx, f, o);
 }

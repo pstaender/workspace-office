@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: MPL-2.0
 // @upstream sc/source/core/tool/interpr2.cxx partial
 // Date and time, the rounding functions and other math, the financial functions and the
-// reference operators (intersection, range, union), GETPIVOTDATA. Function families are added between the
+// reference operators (intersection, range, union), GETPIVOTDATA, HYPERLINK. Function families are added between the
 // section markers below.
-import { FormulaError } from '../../../../include/formula/errorcodes.ts';
+import { CreateDoubleError, FormulaError } from '../../../../include/formula/errorcodes.ts';
 import * as OC from '../../../../include/formula/opcode.ts';
 import { svDoubleRef, svRefList, svSingleRef, svUnknown, type FormulaToken } from '../../../../formula/source/core/api/token.ts';
 import { ScComplexRefData } from '../../../inc/refdata.ts';
 import { ScInterpreter } from './interpr4.ts';
 import { approxCeil, approxFloor, approxSub, round as rtl_math_round, rtl_math_RoundingMode as eMathRoundingMode } from '../../../../sal/rtl/math.ts';
 import { GetUnitConverter } from './unitconv.ts';
-import { svDouble, svMatrix } from '../../../../formula/source/core/api/token.ts';
+import { svDouble, svEmptyCell, svMatrix, svMissing, svString } from '../../../../formula/source/core/api/token.ts';
 import { approxEqual } from '../../../../sal/rtl/math.ts';
 import { GetOutputString as NFGetOutputString, GetStandardFormat as NFGetStandardFormat, GetType as NFGetType, IsNumberFormat, SvNumFormatType } from '../../../../svl/source/numbers/zforlist.ts';
 import { ScDPCache } from '../data/dpcache.ts';
@@ -22,7 +22,7 @@ import { ScRange } from '../../../inc/address.ts';
 import { div } from '../../../inc/math.ts';
 import { ScValueIterator } from '../data/dociter.ts';
 import { KahanSum } from './kahan.ts';
-import type { ScMatrix } from './scmatrix.ts';
+import { ScMatrix, ScMatValType } from './scmatrix.ts';
 import { ScDoubleRefToken, ScRefListToken, ScSingleRefToken, extendRangeReference, type ScRefList } from './token.ts';
 
 declare module './interpr4.ts' {
@@ -2687,3 +2687,82 @@ ScInterpreter.prototype.ScGetPivotData = function (this: ScInterpreter): void {
 };
 
 ScInterpreter.Register(OC.ocGetPivotData, ScInterpreter.prototype.ScGetPivotData);
+
+// --- HYPERLINK ---
+
+declare module './interpr4.ts' {
+  interface ScInterpreter {
+    ScHyperLink(): void;
+  }
+}
+
+/** The result is a matrix of the cell's text and the URL. */
+ScInterpreter.prototype.ScHyperLink = function (this: ScInterpreter): void {
+  const nParamCount = this.GetByte();
+  if (!this.MustHaveParamCount(nParamCount, 1, 2)) return;
+
+  let fVal = 0.0;
+  let aStr = '';
+  let nResultType: ScMatValType = ScMatValType.String;
+
+  if (nParamCount === 2) {
+    switch (this.GetStackType()) {
+      case svDouble:
+        fVal = this.GetDouble();
+        nResultType = ScMatValType.Value;
+        break;
+      case svString:
+        aStr = this.GetString();
+        break;
+      case svSingleRef:
+      case svDoubleRef: {
+        const aAdr = this.PopDoubleRefOrSingleRef();
+        if (!aAdr) break;
+
+        const aCell = this.mrDoc.GetRefCellValue(aAdr);
+        if (aCell.hasEmptyValue()) nResultType = ScMatValType.Empty;
+        else {
+          const nErr = this.GetCellErrCode(aCell);
+          if (nErr !== FormulaError.NONE) this.SetError(nErr);
+          else if (aCell.hasNumeric()) {
+            fVal = this.GetCellValue(aAdr, aCell);
+            nResultType = ScMatValType.Value;
+          } else aStr = this.GetCellString(aCell);
+        }
+        break;
+      }
+      case svMatrix: {
+        const r = this.GetDoubleOrStringFromMatrix();
+        nResultType = r.nType as ScMatValType;
+        fVal = r.fVal;
+        aStr = r.aStr;
+        break;
+      }
+      case svMissing:
+      case svEmptyCell:
+        this.Pop();
+        // mimic xcl
+        fVal = 0.0;
+        nResultType = ScMatValType.Value;
+        break;
+      default:
+        this.PopError();
+        this.SetError(FormulaError.IllegalArgument);
+    }
+  }
+  const aUrl = this.GetString();
+  const pResMat = this.GetNewMat(1, 2);
+  if (this.nGlobalError !== FormulaError.NONE) {
+    fVal = CreateDoubleError(this.nGlobalError);
+    nResultType = ScMatValType.Value;
+  }
+  if (nParamCount === 2 || this.nGlobalError !== FormulaError.NONE) {
+    if (ScMatrix.IsValueType(nResultType)) pResMat.PutDouble(fVal, 0);
+    else if (ScMatrix.IsRealStringType(nResultType)) pResMat.PutString(aStr, 0);
+    else pResMat.PutDouble(0.0, 0); // EmptyType, EmptyPathType, mimic xcl
+  } else pResMat.PutString(aUrl, 0);
+  pResMat.PutString(aUrl, 1);
+  this.bMatrixFormula = true;
+  this.PushMatrix(pResMat);
+};
+ScInterpreter.Register(OC.ocHyperLink, ScInterpreter.prototype.ScHyperLink);

@@ -15,6 +15,9 @@ import { ExportODP, ImportODP, MIME_ODP, MIME_OTP } from '@lo/sd/source/filter/x
 import { ImportPPTX } from '@lo/oox/source/ppt/pptimport.ts';
 import { ExportPPTX, MIME_PPTX } from '@lo/sd/source/filter/eppt/pptx-epptooxml.ts';
 import { EditMode, PageKind, PresObjKind } from '@lo/sd/inc/pres.ts';
+import { FuExpandPage } from '@lo/sd/source/ui/func/fuexpand.ts';
+import { FuSummaryPage } from '@lo/sd/source/ui/func/fusumry.ts';
+import type { SdCustomShow } from '@lo/sd/source/core/cusshow.ts';
 import type { SdPage } from '@lo/sd/source/core/sdpage.ts';
 import type { SdDrawDocument } from '@lo/sd/source/core/drawdoc.ts';
 import { AutoLayout } from '@lo/include/xmloff/autolayout.ts';
@@ -52,7 +55,7 @@ import { createSlideTransition, type SlideChange } from '@lo/slideshow/source/en
 import { PresChange } from '@lo/sd/inc/diadef.ts';
 import { appKey, readSetting } from '@shell/settings.ts';
 
-export type DialogId = ShellDialogId | 'renameslide' | 'gotoslide' | 'slidesetup' | 'headerfooter' | 'renamemaster' | 'masterlayouts' | 'presentationlayout' | 'character' | 'paragraph' | 'numbullet' | 'hyperlink' | 'find'
+export type DialogId = ShellDialogId | 'renameslide' | 'gotoslide' | 'slidesetup' | 'showsettings' | 'customshows' | 'headerfooter' | 'renamemaster' | 'masterlayouts' | 'presentationlayout' | 'character' | 'paragraph' | 'numbullet' | 'hyperlink' | 'specialchar' | 'find'
   | 'transform' | 'textattributes' | 'cropimage' | 'objname' | 'alttext' | ShapeDialogId
 
   | 'inserttable' | 'insertrows' | 'insertcolumns' | 'splitcell' | 'tableproperties' | 'tabledesign' | 'chart';
@@ -98,6 +101,10 @@ export const sdTranslate = (aId: string): string => { const k = SD_KEYS.get(aId)
  */
 export interface SlideShowState {
   nPage: number; bEnd: boolean; nClicks: number; fStart: number;
+  /** The show's slides in its order (a custom slide show may have one several times), and the place in it of the slide shown. */
+  aSlides: readonly number[]; nPos: number;
+  /** The pause screen before the show starts again (Loop and repeat after). */
+  bPause?: boolean;
   /** The slide's transition while it runs: the slide it comes from (-1: black), when it started and its duration (seconds), the change it makes. */
   trans?: { nFrom: number; fStart: number; fDuration: number; change: SlideChange } | null;
   /** Whether the show came to the slide going forward (only then does a slide change automatically, SlideShowImpl::mbMovingForward). */
@@ -501,6 +508,21 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
     SelectPageRange(this.doc, nBefore, n);
     this.notify();
   }
+  /** Slide > Summary Slide: the new slide, at the end, becomes the current one. */
+  summarySlide(): void {
+    this.endTextEdit();
+    this.takeSelection();
+    const n = FuSummaryPage(this.doc);
+    if (n >= 0) { this.selectOnly(n); this.setCurrentSlide(n); }
+    this.notify();
+  }
+  /** Slide > Expand Slide */
+  expandSlide(): void {
+    this.endTextEdit();
+    this.takeSelection();
+    FuExpandPage(this.doc);
+    this.notify();
+  }
   /** Commands on the selected slides: the selection where the slides have the focus, else at least the current slide. */
   private takeSelection(): void {
     if (this.slidesFocused ? !this.selectedSlides().length : !this.slide(this.curPage).IsSelected()) this.selectOnly(this.curPage);
@@ -726,34 +748,47 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
 
   // --- slide show ---
 
+  protected override keepsFocus(): boolean { return !!this.slideShow; }
+
   /** The slides the show shows (not hidden). */
   private shownSlides(): number[] {
     const out: number[] = [];
     for (let i = 0; i < this.showSlideCount(); i++) if (!this.showSlide(i).IsExcluded()) out.push(i);
     return out;
   }
-  /** Slide Show > Start from First Slide (F5) or from Current Slide (Shift+F5). */
-  startShow(bFromCurrent: boolean): void {
+  /**
+   * Slide Show > Start from First Slide (F5) or from Current Slide (Shift+F5), or a custom slide
+   * show's Start. From the first slide, the settings' range is shown: all slides, those from a
+   * slide on, or a custom slide show (AnimationSlideController's modes); hidden slides are left out.
+   */
+  startShow(bFromCurrent: boolean, pCustomShow?: SdCustomShow): void {
     this.endTextEdit();
-    const shown = this.shownSlides();
+    const rSettings = this.doc.getPresentationSettings();
+    let shown = this.shownSlides();
+    const pShow = pCustomShow ?? (!bFromCurrent && rSettings.mbCustomShow ? this.doc.GetCurCustomShow() : null);
+    if (pShow) shown = pShow.PagesVector(this.doc).filter((p) => !p.IsExcluded()).map((p) => Math.trunc((p.GetPageNum() - 1) / 2));
+    else if (!bFromCurrent && !rSettings.mbAll) {
+      const nFirst = Array.from({ length: this.showSlideCount() }, (_, i) => i).find((i) => this.showSlide(i).GetName() === rSettings.maPresPage) ?? 0;
+      shown = shown.filter((i) => i >= nFirst);
+    }
     if (!shown.length) { this.setMessage(t('presentation.noSlidesToShow')); return; }
     const nCur = this.isMasterView() ? this.nLeftSlide : this.curPage;
     const n = bFromCurrent ? (shown.find((i) => i >= nCur) ?? shown[shown.length - 1]!) : shown[0]!;
     this.showAnimations = null;
-    this.slideShow = this.enterSlide(n, -1);
+    this.slideShow = this.enterSlide(n, -1, shown, shown.indexOf(n));
     this.notify();
   }
   /**
    * The show's state on a slide it goes to forward (displaySlide): the slide's transition from the
    * slide before (or from black) runs first (createSlideTransition), its effects start after it.
    */
-  private enterSlide(nPage: number, nFrom: number): SlideShowState {
+  private enterSlide(nPage: number, nFrom: number, aSlides: readonly number[], nPos: number): SlideShowState {
     const p = this.showSlide(nPage);
     const now = performance.now();
     const change = createSlideTransition(p.getTransitionType(), p.getTransitionSubtype(), p.getTransitionDirection(), p.getTransitionFadeColor(), p.GetWidth(), p.GetHeight());
     const fDuration = p.getTransitionDuration();
     const trans = change && fDuration > 0 ? { nFrom, fStart: now, fDuration, change } : null;
-    return { nPage, bEnd: false, nClicks: 0, fStart: trans ? now + fDuration * 1000 : now, trans, bForward: true };
+    return { nPage, aSlides, nPos, bEnd: false, nClicks: 0, fStart: trans ? now + fDuration * 1000 : now, trans, bForward: true };
   }
   /** Whether the slide show's transition still runs. */
   showTransitionRunning(): boolean {
@@ -766,7 +801,7 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
    */
   showAutomaticNext(): number | null {
     const s = this.slideShow;
-    if (!s || s.bEnd || !s.bForward) return null;
+    if (!s || s.bEnd || s.bPause || !s.bForward || this.doc.getPresentationSettings().mbManual) return null;
     const p = this.showSlide(s.nPage);
     if (p.GetPresChange() !== PresChange.Auto || s.nClicks < this.slideAnimations(s.nPage).getClickCount()) return null;
     return p.GetTime();
@@ -786,7 +821,7 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
   /** Whether the effects of the slide show's last click still run. */
   showEffectsRunning(): boolean {
     const s = this.slideShow;
-    if (!s || s.bEnd || s.fStart === -Infinity) return false;
+    if (!s || s.bEnd || s.bPause || s.fStart === -Infinity) return false;
     const anim = this.slideAnimations(s.nPage);
     const nGroup = anim.getGroupAfterClicks(s.nClicks);
     return nGroup >= 0 && (performance.now() - s.fStart) / 1000 < anim.getGroupDuration(nGroup);
@@ -800,6 +835,7 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
     const s = this.slideShow;
     if (!s) return;
     if (s.bEnd) { this.endShow(); return; }
+    if (s.bPause) { this.showFirstOrLast(false); return; }
     // a click while the transition runs ends it, the slide's effects start
     if (this.showTransitionRunning()) { this.slideShow = { ...s, trans: null, fStart: performance.now() }; this.notify(); return; }
     if (this.showEffectsRunning()) { this.slideShow = { ...s, fStart: -Infinity }; this.notify(); return; }
@@ -808,30 +844,38 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
       this.notify();
       return;
     }
-    const next = this.shownSlides().find((i) => i > s.nPage);
-    this.slideShow = next === undefined ? { ...s, bEnd: true, trans: null } : this.enterSlide(next, s.nPage);
+    const rSettings = this.doc.getPresentationSettings();
+    if (s.nPos + 1 < s.aSlides.length) this.slideShow = this.enterSlide(s.aSlides[s.nPos + 1]!, s.nPage, s.aSlides, s.nPos + 1);
+    // an endless show pauses, then starts again; without a pause at once
+    else if (rSettings.mbEndless) this.slideShow = rSettings.mnPauseTimeout > 0 ? { ...s, bPause: true, trans: null } : this.enterSlide(s.aSlides[0]!, s.nPage, s.aSlides, 0);
+    else this.slideShow = { ...s, bEnd: true, trans: null };
     this.notify();
   }
   /** The slide show goes back: the last click's effects are undone; on a slide without, the previous slide with all its effects shown. */
   showPrevious(): void {
     const s = this.slideShow;
     if (!s) return;
-    if (s.bEnd) { this.slideShow = { ...s, bEnd: false, fStart: -Infinity, trans: null, bForward: false }; this.notify(); return; }
+    if (s.bEnd || s.bPause) { this.slideShow = { ...s, bEnd: false, bPause: false, fStart: -Infinity, trans: null, bForward: false }; this.notify(); return; }
     if (s.nClicks > 0) { this.slideShow = { ...s, nClicks: s.nClicks - 1, fStart: -Infinity, trans: null, bForward: false }; this.notify(); return; }
-    const prev = this.shownSlides().filter((i) => i < s.nPage).pop();
-    if (prev !== undefined) { this.slideShow = { nPage: prev, bEnd: false, nClicks: this.slideAnimations(prev).getClickCount(), fStart: -Infinity }; this.notify(); }
+    const prev = s.aSlides[s.nPos - 1];
+    if (prev !== undefined) { this.slideShow = { nPage: prev, aSlides: s.aSlides, nPos: s.nPos - 1, bEnd: false, nClicks: this.slideAnimations(prev).getClickCount(), fStart: -Infinity }; this.notify(); }
   }
   showFirstOrLast(bLast: boolean): void {
-    const shown = this.shownSlides();
-    if (!this.slideShow || !shown.length) return;
-    const n = bLast ? shown[shown.length - 1]! : shown[0]!;
-    this.slideShow = this.enterSlide(n, this.slideShow.bEnd ? -1 : this.slideShow.nPage);
+    const s = this.slideShow;
+    if (!s) return;
+    const nPos = bLast ? s.aSlides.length - 1 : 0;
+    this.slideShow = this.enterSlide(s.aSlides[nPos]!, s.bEnd || s.bPause ? -1 : s.nPage, s.aSlides, nPos);
     this.notify();
   }
   /** The show goes to a slide (a link into the presentation, SlideShowImpl::jumpToBookmark). */
   showGoTo(nPage: number): void {
-    if (!this.slideShow) return;
-    this.slideShow = this.enterSlide(nPage, this.slideShow.bEnd ? -1 : this.slideShow.nPage);
+    const s = this.slideShow;
+    if (!s) return;
+    // where the show goes on from: the slide's place in it; for a slide it does not have (a
+    // hidden one, or none of the custom show's), in a show in the slides' order the place before it
+    let nPos = s.aSlides.indexOf(nPage);
+    if (nPos < 0) nPos = s.aSlides.every((n, i) => !i || s.aSlides[i - 1]! < n) ? s.aSlides.filter((n) => n < nPage).length - 1 : s.nPos;
+    this.slideShow = this.enterSlide(nPage, s.bEnd || s.bPause ? -1 : s.nPage, s.aSlides, nPos);
     this.notify();
   }
   /** The show ends on the slide it was at (as the edit view goes to it in Impress). */

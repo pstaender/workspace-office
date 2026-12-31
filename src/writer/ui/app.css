@@ -49,11 +49,6 @@
   .ruler-h { top: 0; left: 0; width: 100%; }
   .ruler-v { left: 0; }
   .editwin-scroller { position: absolute; inset: var(--ruler-h, 0px) 0 0 var(--ruler-v, 0px); overflow: auto; cursor: text; scrollbar-width: thin; &.paintbrush { cursor: copy; } }
-  .charmap {
-    display: grid; grid-template-columns: repeat(12, 1fr); gap: 2px; margin-block: 8px;
-    & button { aspect-ratio: 1; padding: 0; font-size: 18px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); }
-    & button:hover { background: var(--hover); }
-  }
   .editwin-spacer { position: relative; }
   /* The object under the pointer, which a click would select. */
   .editwin-hover { position: absolute; pointer-events: none; box-sizing: border-box; border: 1px solid oklch(62% 0 0 / 0.75); }
@@ -267,3 +262,15 @@ table.docinfo-custom input[aria-invalid='true'] { outline: 1px solid #c00; }
 
 /* The Drawing toolbar (.uno:InsertDraw): a row of its own under the other bars. */
 .toolbar > .tool-break { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding-top: 4px; border-top: 1px solid var(--line); }
+
+/* Heading Numbering, Line Numbering, Footnote/Endnote Settings */
+.numbering-dialog {
+  & fieldset { display: grid; gap: 8px; margin-bottom: 10px; }
+  & .numbering-levels { display: flex; gap: 12px; align-items: start; }
+  & .numbering-levels > label { display: grid; grid-template-columns: 4.5em; gap: 4px; }
+  & .numbering-levels > label select { width: 100%; }
+  & .numbering-levels > fieldset { flex: 1; min-width: 0; }
+  & fieldset > label:not(.check) { display: grid; grid-template-columns: 9em minmax(0, 1fr); align-items: center; gap: 8px; }
+  & fieldset > label:not(.check) > :is(input, select) { width: 100%; }
+  & .numbering-preview { display: grid; font-size: 12px; }
+}

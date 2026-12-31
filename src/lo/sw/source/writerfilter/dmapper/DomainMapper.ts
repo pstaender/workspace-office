@@ -13,6 +13,7 @@
 // WordprocessingML elements directly into the document model, with the same conversions:
 // half-points, twips, EMU, lvlText list formats, gridSpan and vMerge, the default header and
 // footer of the last section. Content the model cannot hold is reported in `lost`.
+import { SwFootnoteNum, type SwEndNoteInfo } from '../../../inc/ftninfo.ts';
 import { lclPushMarkerProperties } from '../../../../oox/source/drawingml/lineproperties.ts';
 import { SwGetSetExpType, SwInputFieldSubType, SwSetExpFieldType } from '../../core/fields/expfld.ts';
 import { SwUserFieldType } from '../../core/fields/usrfld.ts';
@@ -446,6 +447,7 @@ export async function ImportDOCX(bytes: Uint8Array, bRepairPackage = false): Pro
     }
     const context = onOff(child(pPr, 'w:contextualSpacing'));
     if (context !== undefined) out.RES_UL_SPACE = { ...(out.RES_UL_SPACE ?? inherited), context };
+    const suppressLn = onOff(child(pPr, 'w:suppressLineNumbers')); if (suppressLn !== undefined) out.RES_LINENUMBER = { bCount: !suppressLn, nStart: 0 };
     const keep = onOff(child(pPr, 'w:keepNext')); if (keep !== undefined) out.RES_KEEP = keep;
     if (onOff(child(pPr, 'w:pageBreakBefore'))) out.RES_BREAK = 'page-before';
     const suppress = onOff(child(pPr, 'w:suppressAutoHyphens'));
@@ -1819,6 +1821,27 @@ export async function ImportDOCX(bytes: Uint8Array, bRepairPackage = false): Pro
   // SettingsTable::ApplyProperties: auto hyphenation and its details on the default paragraph style.
   if ((hyphSettings.bHyphen || hyphSettings.bNoCapsHyphenation || hyphSettings.nTextHyphenZone || hyphSettings.nMaxHyphens) && !standard.m_aSet.RES_PARATR_HYPHENZONE) {
     standard.m_aSet = { ...standard.m_aSet, RES_PARATR_HYPHENZONE: hyphSettings };
+  }
+  // The notes' numbering, of the settings or the first section that has it.
+  const notesPr = (sKind: 'footnote' | 'endnote'): XmlElement | undefined =>
+    [settings, ...sectBreaks.map((b) => b.sectPr), bodySectPr].map((e) => child(e ?? undefined, `w:${sKind}Pr`)).find((e) => e && (child(e, 'w:numFmt') || child(e, 'w:numStart') || child(e, 'w:numRestart')));
+  const noteInfo = <T extends SwEndNoteInfo>(e: XmlElement | undefined, r: T): T => {
+    const f = val(child(e, 'w:numFmt')), n = int(val(child(e, 'w:numStart')));
+    return { ...r, ...(f && NUM_FMT[f] !== undefined ? { m_aFormat: NUM_FMT[f] } : {}), ...(n ? { m_nFootnoteOffset: n - 1 } : {}) };
+  };
+  const footnotePr = notesPr('footnote'), restart = val(child(footnotePr, 'w:numRestart'));
+  doc.m_aFootnoteInfo = {
+    ...noteInfo(footnotePr, doc.m_aFootnoteInfo),
+    m_eNum: restart === 'eachPage' ? SwFootnoteNum.FTNNUM_PAGE : restart === 'eachSect' ? SwFootnoteNum.FTNNUM_CHAPTER : SwFootnoteNum.FTNNUM_DOC,
+  };
+  doc.m_aEndNoteInfo = noteInfo(notesPr('endnote'), doc.m_aEndNoteInfo);
+  // PropertyMap's SetLineNumbering: the document has one setting, of the first section with line numbers.
+  const lnNumType = [...sectBreaks.map((b) => b.sectPr), bodySectPr].map((e) => child(e ?? undefined, 'w:lnNumType')).find((e) => e && int(W(e, 'countBy')));
+  if (lnNumType) {
+    doc.m_aLineNumberInfo = {
+      ...doc.m_aLineNumberInfo, m_bPaintLineNumbers: true, m_nCountBy: int(W(lnNumType, 'countBy'))!,
+      m_nPosFromLeft: int(W(lnNumType, 'distance')) || doc.m_aLineNumberInfo.m_nPosFromLeft, m_bRestartEachPage: (W(lnNumType, 'restart') ?? 'newPage') === 'newPage',
+    };
   }
   // SettingsTable: w:trackRevisions turns recording on.
   if (onOff(child(settings, 'w:trackRevisions'))) doc.m_pDocumentRedlineManager.m_bRecord = true;

@@ -1,8 +1,12 @@
 // Small Calc commands: View > Value Highlighting (FID_TOGGLESYNTAX), Data > Calculate > Formula to
 // Value (SID_CONVERT_FORMULA_TO_VALUE), Edit > Select > Select Visible Rows/Columns
 // (SID_SELECT_VISIBLE_ROWS/COLUMNS, ScCellShell::ExecuteEdit in cellsh1.cxx) and Tools > Goal Seek
-// (SID_OPENDLG_SOLVE, then SID_SOLVE).
+// (SID_OPENDLG_SOLVE, then SID_SOLVE), Format > Text's change of case (ScCellShell::ExecuteTrans) and
+// Insert > Special Character and Formatting Mark.
 import type { CommandTable } from '@shell/commands.ts';
+import { insertCharCommands } from '@shell/specialchars.ts';
+import { TransliterationFlags } from '@lo/i18npool/source/transliteration/transliteration_body.ts';
+import { RotateTransliteration } from '@lo/unotools/source/i18n/caserotate.ts';
 import { ScRange } from '@lo/sc/inc/address.ts';
 import { ViewOption } from '@lo/sc/inc/viewopti.ts';
 import type { ScViewData } from '@lo/sc/source/ui/view/viewdata.ts';
@@ -55,7 +59,30 @@ function markRange(c: Controller): ScRange {
   return c.view.GetViewData().GetSimpleArea().rRange;
 }
 
+/** ScCellShell's m_aRotateCase. */
+const aRotateCase = new RotateTransliteration();
+const transliterate = (fnMode: () => TransliterationFlags) => ({
+  exec: (c: Controller) => {
+    c.view.TransliterateText(fnMode());
+    const e = c.sh.GetLastError();
+    if (e) { c.setMessage(e); c.sh.ClearLastError(); }
+    c.notify();
+  },
+  enabled: (c: Controller) => !c.edit,
+});
+
 export const SMALL_COMMANDS: CommandTable<Controller> = {
+  ...insertCharCommands<Controller>((c, s) => c.insertInInput(s)),
+  '.uno:ChangeCaseToUpper': transliterate(() => TransliterationFlags.LOWERCASE_UPPERCASE),
+  '.uno:ChangeCaseToLower': transliterate(() => TransliterationFlags.UPPERCASE_LOWERCASE),
+  '.uno:ChangeCaseRotateCase': transliterate(() => aRotateCase.getNextMode()),
+  '.uno:ChangeCaseToSentenceCase': transliterate(() => TransliterationFlags.SENTENCE_CASE),
+  '.uno:ChangeCaseToTitleCase': transliterate(() => TransliterationFlags.TITLE_CASE),
+  '.uno:ChangeCaseToToggleCase': transliterate(() => TransliterationFlags.TOGGLE_CASE),
+  '.uno:ChangeCaseToHalfWidth': transliterate(() => TransliterationFlags.FULLWIDTH_HALFWIDTH),
+  '.uno:ChangeCaseToFullWidth': transliterate(() => TransliterationFlags.HALFWIDTH_FULLWIDTH),
+  '.uno:ChangeCaseToHiragana': transliterate(() => TransliterationFlags.KATAKANA_HIRAGANA),
+  '.uno:ChangeCaseToKatakana': transliterate(() => TransliterationFlags.HIRAGANA_KATAKANA),
   '.uno:ViewValueHighlighting': {
     exec: (c) => { c.viewOptions.SetOption(ViewOption.SYNTAX, !c.viewOptions.GetOption(ViewOption.SYNTAX)); c.saveOptions(); },
     checked: (c) => c.viewOptions.GetOption(ViewOption.SYNTAX),

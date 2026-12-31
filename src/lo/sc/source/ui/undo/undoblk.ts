@@ -6,11 +6,11 @@
 // entering an array formula (ScUndoEnterMatrix), listing the names (ScUndoListNames), removing merges (ScUndoRemoveMerge), removing a
 // sheet's manual page breaks (ScUndoRemoveBreaks, which keeps the breaks themselves instead of an
 // undo document of the row and column flags) and changing the conditional formats
-// (ScUndoConditionalFormat, keeping format lists, not documents). Change
+// (ScUndoConditionalFormat, keeping format lists, not documents), changing the case (ScUndoTransliterate). Change
 // tracking, the drawing layer, AutoFilter buttons, the LOK notifications, the paste-with-insert
 // combination and Repeat are left out; ScUndoPaste keeps the destination before and after the
 // paste (its undo and redo documents) instead of the reference undo data. The other actions of
-// undoblk.cxx (cut, drag and drop, borders, indents, transliteration,
+// undoblk.cxx (cut, drag and drop, borders, indents,
 // sparklines, ...) are not ported.
 import { ScRange, type SCTAB } from '../../../inc/address.ts';
 import { DelCellCmd, HasAttrFlags, InsCellCmd, InsertDeleteFlags } from '../../../inc/global.ts';
@@ -21,6 +21,7 @@ import type { ScDocument } from '../../core/data/document.ts';
 import { ScConditionalFormatList } from '../../core/data/conditio.ts';
 import { ScRangeList } from '../../../inc/rangelst.ts';
 import { PaintPartFlags, SC_PF_LINES, type ScDocShell } from '../docshell/docsh.ts';
+import type { TransliterationFlags } from '../../../../i18npool/source/transliteration/transliteration_body.ts';
 import type { ScCellMergeOption } from '../view/cellmergeoption.ts';
 import type { ScRefUndoData } from './refundo.ts';
 import { ScBlockUndo, ScBlockUndoMode, ScMoveUndo, ScSimpleUndo } from './undobase.ts';
@@ -32,6 +33,7 @@ const STR_UNDO_CONDFORMAT = 'Conditional Format';
 const STR_UNDO_ENTERMATRIX = 'Insert Array Formula';
 const STR_UNDO_REMERGE = 'Split Cells';
 const STR_UNDO_PASTE = 'Paste';
+const STR_UNDO_TRANSLITERATE = 'Change Case';
 
 const { INS_CELLSDOWN, INS_CELLSRIGHT, INS_INSROWS_BEFORE, INS_INSCOLS_BEFORE, INS_INSROWS_AFTER, INS_INSCOLS_AFTER } = InsCellCmd;
 
@@ -377,6 +379,45 @@ export class ScUndoEnterMatrix extends ScBlockUndo {
     aDestMark.SetMarkArea(this.aBlockRange);
 
     rDoc.InsertMatrixFormula(this.aBlockRange.aStart.Col(), this.aBlockRange.aStart.Row(), this.aBlockRange.aEnd.Col(), this.aBlockRange.aEnd.Row(), aDestMark, this.aFormula);
+
+    this.EndRedo();
+  }
+}
+
+export class ScUndoTransliterate extends ScBlockUndo {
+  private aMarkData: ScMarkData;
+  private pUndoDoc: ScDocument;
+  private nTransliterationType: TransliterationFlags;
+
+  constructor(rNewDocShell: ScDocShell, rMark: ScMarkData, pNewUndoDoc: ScDocument, nType: TransliterationFlags) {
+    super(rNewDocShell, rMark.GetMultiMarkArea().clone(), ScBlockUndoMode.SC_UNDO_AUTOHEIGHT);
+    this.aMarkData = rMark.clone();
+    this.pUndoDoc = pNewUndoDoc;
+    this.nTransliterationType = nType;
+  }
+
+  override GetComment(): string { return STR_UNDO_TRANSLITERATE; }
+
+  override Undo(): void {
+    this.BeginUndo();
+
+    const rDoc = this.rDocShell.GetDocument();
+    const nTabCount = rDoc.GetTableCount();
+    const aCopyRange = this.aBlockRange.clone();
+    aCopyRange.aStart.SetTab(0);
+    aCopyRange.aEnd.SetTab(nTabCount - 1);
+    this.pUndoDoc.CopyToDocument(aCopyRange, InsertDeleteFlags.CONTENTS, true, rDoc, this.aMarkData);
+    this.BroadcastChanges(this.aBlockRange);
+    this.rDocShell.PostPaint(this.aBlockRange, PaintPartFlags.Grid, SC_PF_LINES);
+
+    this.EndUndo();
+  }
+
+  override Redo(): void {
+    this.BeginRedo();
+
+    this.rDocShell.GetDocument().TransliterateText(this.aMarkData, this.nTransliterationType);
+    this.rDocShell.PostPaint(this.aBlockRange, PaintPartFlags.Grid, SC_PF_LINES);
 
     this.EndRedo();
   }

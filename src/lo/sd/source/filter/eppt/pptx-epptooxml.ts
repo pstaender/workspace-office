@@ -723,6 +723,28 @@ class PowerPointExport {
 
   private masters(): SdPage[] { return Array.from({ length: this.mpDoc.GetMasterSdPageCount(PageKind.Standard) }, (_, i) => this.mpDoc.GetMasterSdPage(i, PageKind.Standard)!); }
 
+  /** PowerPointExport::WriteCustomSlideShow; rRelIds: the slides' relations. */
+  private WriteCustomSlideShow(rRelIds: readonly string[]): string {
+    const aShows = this.mpDoc.GetCustomShowList();
+    if (!aShows.length) return '';
+    return `<p:custShowLst>${aShows.map((p, n) => `<p:custShow name="${escapeXml(p.GetName())}" id="${n}"><p:sldLst>${
+      p.PagesVector(this.mpDoc).map((x) => `<p:sld r:id="${rRelIds[Math.trunc((x.GetPageNum() - 1) / 2)]!}"/>`).join('')}</p:sldLst></p:custShow>`).join('')}</p:custShowLst>`;
+  }
+
+  /** PowerPointExport::WritePresentationProps's show properties. */
+  private WriteShowPr(nSlides: number): string {
+    const r = this.mpDoc.getPresentationSettings();
+    let sRange = '';
+    if (r.mbCustomShow && this.mpDoc.GetCurCustomShow()) sRange = `<p:custShow id="${this.mpDoc.GetCurCustomShowPos()}"/>`;
+    else if (!r.mbAll && r.maPresPage) {
+      let nStartSlide = 1;
+      for (let i = 0; i < nSlides; i++) if (this.mpDoc.GetSdPage(i, PageKind.Standard)!.GetName() === r.maPresPage) { nStartSlide = i + 1; break; }
+      sRange = `<p:sldRg st="${nStartSlide}" end="${nSlides}"/>`;
+    }
+    const sAttr = `${r.mbEndless ? ' loop="1"' : ''}${r.mbManual ? ' useTimings="0"' : ''} showNarration="1"`;
+    return sRange ? `<p:showPr${sAttr}>${sRange}</p:showPr>` : `<p:showPr${sAttr}/>`;
+  }
+
   /** ImplWriteSlide: a slide, its shapes and its layout. */
   private ImplWriteSlide(pPresentation: Fragment, nPageNum: number): { sldId: string; pFS: Fragment } {
     const pPage = this.mpDoc.GetSdPage(nPageNum, PageKind.Standard)!;
@@ -802,13 +824,13 @@ class PowerPointExport {
 
     // WritePresentationProps
     pPresentation.addRelation(`${NS_REL}/presProps`, 'presProps.xml');
-    this.openFragment('ppt/presProps.xml', `${CT}presProps+xml`).data = `${HEAD}<p:presentationPr ${presentationNamespaces}><p:showPr showNarration="1"/></p:presentationPr>`;
+    this.openFragment('ppt/presProps.xml', `${CT}presProps+xml`).data = `${HEAD}<p:presentationPr ${presentationNamespaces}>${this.WriteShowPr(nPages)}</p:presentationPr>`;
 
     pPresentation.data = `${HEAD}<p:presentation ${presentationNamespaces}>${sMasterIdLst}${sNotesMasterIdLst}`
       + (aSlides.length ? `<p:sldIdLst>${aSlides.map((r) => r.sldId).join('')}</p:sldIdLst>` : '')
       + `<p:sldSz cx="${nDestPageWidth}" cy="${nDestPageHeight}"/>`
       // for some reason if added before slides list it will not load the slides (alas with error reports) in mso
-      + `<p:notesSz cx="${nNotesWidth}" cy="${nNotesHeight}"/></p:presentation>`;
+      + `<p:notesSz cx="${nNotesWidth}" cy="${nNotesHeight}"/>${this.WriteCustomSlideShow(aSlides.map((r) => /r:id="([^"]*)"/.exec(r.sldId)?.[1] ?? ''))}</p:presentation>`;
 
     // commitStorage: the parts, their relations and the content types
     for (const f of this.mpParts) {

@@ -22,6 +22,8 @@ import {
   escapementOf, paraAdjust, paraAttribs, toggleBullets, toggleChar, toggleEscapement, toggleUnderline,
 } from './textformat.ts';
 import { HYPERLINK_COMMANDS } from './hyperlinks.ts';
+import { insertCharCommands } from '@shell/specialchars.ts';
+import { RotateTransliteration } from '@lo/unotools/source/i18n/caserotate.ts';
 import { TransliterationFlags } from '@lo/i18npool/source/transliteration/transliteration_body.ts';
 import type { EditLineStyle } from '@lo/editeng/source/editeng/ContentNode.ts';
 import { SvxAdjust } from '@lo/svx/source/svdraw/svdobj.ts';
@@ -120,6 +122,11 @@ const adjust = (e: SvxAdjust): Command => ({
   enabled: canFormatText,
 });
 
+/** Whether the current slide's presentation object of a kind has text (DrawViewShell::GetMenuState's SID_SUMMARY_PAGE and SID_EXPAND_PAGE). */
+const hasText = (c: Controller, eKind: PresObjKind): boolean => {
+  const o = c.showSlide(c.curPage).GetPresObj(eKind);
+  return !!o && !o.IsEmptyPresObj();
+};
 /** A command that opens a dialog. */
 const dialog = (id: DialogId, enabled: (c: Controller) => boolean): Command => ({ exec: (c) => { c.endTextEdit(); c.setDialog(id); }, enabled });
 /** Insert > Field: a field at the caret of the edited text. */
@@ -138,6 +145,8 @@ const escapement = (e: 'super' | 'sub'): Command => ({
   checked: (c) => canFormatText(c) && escapementOf(charAttribs(c)) === e,
   enabled: canFormatText,
 });
+/** DrawViewShell's m_aRotateCase. */
+const aRotateCase = new RotateTransliteration();
 const transliterate = (e: TransliterationFlags): Command => ({ exec: (c) => changeCase(c, e), enabled: canFormatText });
 /** A proportional line spacing (SID_ATTR_PARA_LINESPACE_10 …). */
 const lineSpace = (nPercent: number): Command => ({
@@ -172,6 +181,9 @@ const PRESENTATION_COMMANDS: CommandTable<Controller> = {
   '.uno:RenameSlide': { exec: (c) => { c.endTextEdit(); c.setDialog('renameslide'); }, enabled: (c) => onStandardPage(c) && (c.mainView !== 'sorter' || c.selectedSlides().length === 1) },
   // the slide's background (FuPage, SID_DISPLAY_MASTER_BACKGROUND)
   '.uno:SlideSetup': { exec: (c) => { c.endTextEdit(); c.setDialog('slidesetup'); }, enabled: (c) => notShowing(c) && !(c.isMasterView() && c.mainView === 'notes') },
+  // Slide > Summary Slide (the current slide has a title) and Expand Slide (it has an outline)
+  '.uno:SummaryPage': { exec: (c) => c.summarySlide(), enabled: (c) => onStandardPage(c) && hasText(c, PresObjKind.Title) },
+  '.uno:ExpandPage': { exec: (c) => c.expandSlide(), enabled: (c) => onStandardPage(c) && hasText(c, PresObjKind.Outline) },
   '.uno:SelectBackground': { exec: (c) => selectBackground(c), enabled: (c) => notShowing(c) && c.mainView !== 'notes' },
   '.uno:SaveBackground': { exec: (c) => saveBackground(c), enabled: (c) => notShowing(c) && c.mainView !== 'notes' && hasBackgroundImage(c) },
   '.uno:DisplayMasterBackground': { exec: (c) => toggleMasterBackground(c), enabled: onSlides, checked: (c) => !c.isMasterView() && c.slide().IsMasterBackgroundVisible() },
@@ -218,6 +230,8 @@ const PRESENTATION_COMMANDS: CommandTable<Controller> = {
   // Slide Show
   '.uno:Presentation': { exec: (c) => c.startShow(false), enabled: notShowing },
   '.uno:PresentationCurrentSlide': { exec: (c) => c.startShow(true), enabled: notShowing },
+  '.uno:PresentationDialog': dialog('showsettings', notShowing),
+  '.uno:CustomShowDialog': dialog('customshows', notShowing),
   // View > Zoom: the zoom steps from the zoom in use; Zoom Page fits the slide into the window
   '.uno:ZoomPlus': { exec: (c) => c.zoomStep(true) },
   '.uno:ZoomMinus': { exec: (c) => c.zoomStep(false) },
@@ -289,6 +303,18 @@ const PRESENTATION_COMMANDS: CommandTable<Controller> = {
     checked: (c) => canFormatText(c) && charAttribs(c).EE_CHAR_CASEMAP === 'smallcaps',
     enabled: canFormatText,
   },
+  // SID_TRANSLITERATE_ROTATE_CASE (DrawViewShell::FuSupportRotate): sentence case needs more than one word
+  '.uno:ChangeCaseRotateCase': {
+    exec: (c) => {
+      let transFlags = aRotateCase.getNextMode();
+      if (transFlags === TransliterationFlags.SENTENCE_CASE) {
+        const sel = c.activeEdit!.selectedText().trim();
+        if (sel.length <= 2 || !/[ \t]/.test(sel)) transFlags = aRotateCase.getNextMode();
+      }
+      changeCase(c, transFlags);
+    },
+    enabled: (c) => notShowing(c) && !!c.activeEdit,
+  },
   '.uno:ChangeCaseToUpper': transliterate(TransliterationFlags.LOWERCASE_UPPERCASE),
   '.uno:ChangeCaseToLower': transliterate(TransliterationFlags.UPPERCASE_LOWERCASE),
   '.uno:ChangeCaseToSentenceCase': transliterate(TransliterationFlags.SENTENCE_CASE),
@@ -335,6 +361,7 @@ const PRESENTATION_COMMANDS: CommandTable<Controller> = {
   '.uno:DecrementIndent': { exec: (c) => changeIndent(c, false), enabled: canFormatText },
   // Insert > Hyperlink and the context menu's hyperlink commands
   ...HYPERLINK_COMMANDS,
+  ...insertCharCommands<Controller>((c, s) => { c.activeEdit?.insertText(s); c.editChanged(); }, (c) => notShowing(c) && !!c.activeEdit),
   // Edit > Find and Find and Replace: the bar for both
   '.uno:SearchDialog': { exec: (c) => c.setDialog('find'), enabled: canSearch },
   'vnd.sun.star.findbar:FocusToFindbar': { exec: (c) => c.setDialog('find'), enabled: canSearch },

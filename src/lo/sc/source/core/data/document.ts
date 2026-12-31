@@ -29,6 +29,8 @@ import { approxFloor } from '../../../../sal/rtl/math.ts';
 import { MAXTAB, SC_TABSTART_NONE, ScAddress, ScRange, ValidTab, type SCCOL, type SCROW, type SCSIZE, type SCTAB } from '../../../inc/address.ts';
 import { CELLTYPE_EDIT, CELLTYPE_FORMULA, CELLTYPE_NONE, CELLTYPE_STRING, CELLTYPE_VALUE, ScCellValue, ScRefCellValue, type CellType, type ScCellData } from '../../../inc/cellvalue.ts';
 import { ScCellIterator } from './dociter.ts';
+import { TransliterateText } from '../../../../editeng/source/editeng/impedit4.ts';
+import { transliterate, type TransliterationFlags } from '../../../../i18npool/source/transliteration/transliteration_body.ts';
 import { TableValues } from '../../../inc/cellvalues.ts';
 import type { ScGoalSeekSettings } from '../../../inc/paramisc.ts';
 import { ScDocOptions } from '../../../inc/docoptio.ts';
@@ -733,6 +735,10 @@ export class ScDocument {
     const nBottom = this.GetRowOffset(nEndRow + 1, nTab, bHiddenAsZero);
     return new Rectangle(convertTwipToMm100(nLeft), convertTwipToMm100(nTop), convertTwipToMm100(nRight), convertTwipToMm100(nBottom));
   }
+  CreateQueryParam(rRange: ScRange, rQueryParam: ScQueryParam): boolean {
+    return this.FetchTable(rRange.aStart.Tab())?.CreateQueryParam(rRange.aStart.Col(), rRange.aStart.Row(), rRange.aEnd.Col(), rRange.aEnd.Row(), rQueryParam) ?? false;
+  }
+
   /** ExtendPrintArea: rEndCol extended to the columns overflowing texts reach (measured with pMeasurer). */
   ExtendPrintArea(pMeasurer: TextMeasurer | null, nTab: SCTAB, nStartCol: SCCOL, nStartRow: SCROW, rEndCol: SCCOL, nEndRow: SCROW): SCCOL {
     void nStartCol;
@@ -1000,6 +1006,47 @@ export class ScDocument {
     if (!t) return false;
     this.SetModified();
     return t.SetEditText(rPos.Col(), rPos.Row(), pEditText);
+  }
+
+  /**
+   * documen8.cxx's TransliterateText: the texts of the marked cells (formulas and numbers stay).
+   * Reduced: every text goes through the edit engine's transliteration, which gives the same text
+   * as the wrapper, in English; texts with fields are left as they are.
+   */
+  TransliterateText(rMultiMark: ScMarkData, nType: TransliterationFlags): void {
+    for (const nTab of rMultiMark) {
+      for (const rRange of rMultiMark.GetMarkedRangesForTab(nTab)) {
+        for (const { aPos } of [...new ScCellIterator(this, rRange).cells()].map((c) => ({ aPos: new ScAddress(c.nCol, c.nRow, c.nTab) }))) {
+          const eType = this.GetCellType(aPos);
+          if (eType === CELLTYPE_EDIT) {
+            const pEdit = this.GetEditText(aPos)!;
+            if (pEdit.HasField()) continue;
+            let bModified = false;
+            const aNew = pEdit.GetParagraphs().map((p) => {
+              let aText = p.aText;
+              let maCharAttribs = p.maCharAttribs.map((a) => ({ ...a }));
+              for (const x of TransliterateText(aText, 0, aText.length, nType)) {
+                bModified = true;
+                const aOld = aText;
+                aText = aText.slice(0, x.nStart) + x.aNewText + aText.slice(x.nStart + x.nLen);
+                const nEnd = x.nStart + x.nLen, nDiff = x.aNewText.length - x.nLen;
+                if (nDiff) {
+                  const map = (n: number) => (n >= nEnd ? n + nDiff : n <= x.nStart ? n : x.nStart + transliterate(nType, aOld.slice(x.nStart, n), 'en').length);
+                  maCharAttribs = maCharAttribs.map((a) => ({ ...a, nStart: map(a.nStart), nEnd: map(a.nEnd) })).filter((a) => a.nEnd > a.nStart);
+                }
+              }
+              return { aText, maCharAttribs };
+            });
+            if (bModified) this.SetEditText(aPos, new EditTextObject(aNew));
+          } else if (eType === CELLTYPE_STRING) {
+            const aOldStr = this.GetString(aPos.Col(), aPos.Row(), aPos.Tab());
+            let aNewStr = aOldStr;
+            for (const x of TransliterateText(aOldStr, 0, aOldStr.length, nType)) aNewStr = aNewStr.slice(0, x.nStart) + x.aNewText + aNewStr.slice(x.nStart + x.nLen);
+            if (aNewStr !== aOldStr) this.SetRawString(aPos, aNewStr);
+          }
+        }
+      }
+    }
   }
 
   /** Set a text: plain when it has no line break, else an edit text (SetTextCell). */

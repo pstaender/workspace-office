@@ -9,6 +9,13 @@
 import { IsMerged, ItemEquals, SC_ITEM_IDS, SC_POOL_DEFAULTS, ScMF, type ScItemId, type ScItems, type ScItemSet } from './scitems.ts';
 import type { ScStyleSheet } from './stlsheet.ts';
 
+/** How the text rotated with ATTR_ROTATE_VALUE leaves its cell. */
+export const ScRotateDir = { NONE: 0, Standard: 1, Left: 2, Right: 3, Center: 4 } as const;
+export type ScRotateDir = (typeof ScRotateDir)[keyof typeof ScRotateDir];
+/** SvxCellOrientation (editeng/svxenum.hxx) */
+export const SvxCellOrientation = { Standard: 0, TopBottom: 1, BottomUp: 2, Stacked: 3 } as const;
+export type SvxCellOrientation = (typeof SvxCellOrientation)[keyof typeof SvxCellOrientation];
+
 export class ScPatternAttr {
   private readonly maItems: ScItemSet;
   private pStyle: ScStyleSheet | null;
@@ -102,6 +109,50 @@ export class ScPatternAttr {
   IsMerged(): boolean { return IsMerged(this.GetItem('ATTR_MERGE')); }
   /** Overlapped by a merged cell (ScMF::Hor or ScMF::Ver). */
   IsOverlapped(): boolean { return (this.GetItem('ATTR_MERGE_FLAG') & (ScMF.Hor | ScMF.Ver)) !== 0; }
+
+  GetCellOrientation(): SvxCellOrientation {
+    let eOrient: SvxCellOrientation = SvxCellOrientation.Standard;
+
+    if (this.GetItem('ATTR_STACKED')) eOrient = SvxCellOrientation.Stacked;
+    else {
+      const nAngle = this.GetItem('ATTR_ROTATE_VALUE');
+      if (nAngle === 9000) eOrient = SvxCellOrientation.BottomUp;
+      else if (nAngle === 27000) eOrient = SvxCellOrientation.TopBottom;
+    }
+
+    return eOrient;
+  }
+
+  /** ATTR_ROTATE_VALUE where it applies: not for stacked or repeated text, nor at 90 and 270 degrees (GetRotateVal). */
+  GetRotateVal(): number {
+    let nAttrRotate = 0;
+    if (this.GetCellOrientation() === SvxCellOrientation.Standard) {
+      const bRepeat = this.GetItem('ATTR_HOR_JUSTIFY') === 'Repeat';
+      // ignore orientation/rotation if "repeat" is active
+      if (!bRepeat) nAttrRotate = this.GetItem('ATTR_ROTATE_VALUE');
+    }
+    return nAttrRotate;
+  }
+
+  GetRotateDir(): ScRotateDir {
+    let nRet: ScRotateDir = ScRotateDir.NONE;
+
+    const nAttrRotate = this.GetRotateVal();
+    if (nAttrRotate) {
+      const eRotMode = this.GetItem('ATTR_ROTATE_MODE');
+
+      if (eRotMode === 'STANDARD' || nAttrRotate === 18000) nRet = ScRotateDir.Standard;
+      else if (eRotMode === 'CENTER') nRet = ScRotateDir.Center;
+      else if (eRotMode === 'TOP' || eRotMode === 'BOTTOM') {
+        const nRot180 = nAttrRotate % 18000; // 1/100 degrees
+        if (nRot180 === 9000) nRet = ScRotateDir.Center;
+        else if ((eRotMode === 'TOP' && nRot180 < 9000) || (eRotMode === 'BOTTOM' && nRot180 > 9000)) nRet = ScRotateDir.Left;
+        else nRet = ScRotateDir.Right;
+      }
+    }
+
+    return nRet;
+  }
 
   /** A key identifying the pattern's content, for sharing equal patterns. */
   GetKey(): string {

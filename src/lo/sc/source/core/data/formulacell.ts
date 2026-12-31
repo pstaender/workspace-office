@@ -594,6 +594,18 @@ export class ScFormulaCell {
     return this.aResult.GetMatrix();
   }
 
+  IsHyperLinkCell(): boolean { return this.pCode.IsHyperLink(); }
+  /** The URL of a cell with HYPERLINK (GetURLResult without the cell text, which the cell's display gives). */
+  GetURLResult(): string {
+    this.MaybeInterpret();
+    const xMat = this.aResult.GetMatrix();
+    let rURL = '';
+    // determine if the matrix result is a string or value.
+    if (xMat) rURL = xMat.IsValue(0, 1) ? String(xMat.GetDouble(0, 1)) : xMat.GetString(0, 1);
+    if (!rURL) rURL = this.IsValue() ? String(this.GetValue()) : this.GetString();
+    return rURL;
+  }
+
   SetResultDouble(n: number): void { this.aResult.SetDouble(n); }
   SetResultToken(pToken: FormulaToken | null): void { this.aResult.SetToken(pToken); }
   SetResultError(n: FormulaError): void { this.aResult.SetResultError(n); }

@@ -15,7 +15,7 @@ import { t } from '@shell/i18n.ts';
 import { DelCellCmd, InsCellCmd, InsertDeleteFlags, ScSizeMode } from '@lo/sc/inc/global.ts';
 import { ScColToAlpha } from '@lo/sc/inc/address.ts';
 import { ScSortParam, ScColorSortMode } from '@lo/sc/inc/sortparam.ts';
-import type { ScItemSet, SvxBorderLine, SvxBorderLineStyle, SvxCellHorJustify, SvxCellVerJustify, FontLineStyle } from '@lo/sc/inc/scitems.ts';
+import type { ScItemSet, SvxRotateMode, SvxBorderLine, SvxBorderLineStyle, SvxCellHorJustify, SvxCellVerJustify, FontLineStyle } from '@lo/sc/inc/scitems.ts';
 import { GenerateFormat, GetFormatSpecialInfo, GetOutputString, GetStandardFormat, GetType, SvNumFormatType } from '@lo/svl/source/numbers/zforlist.ts';
 import { getLastClip } from '../clipboard.ts';
 import type { ScSearchItem } from '@lo/sc/source/ui/view/viewfunc.ts';
@@ -30,6 +30,7 @@ import { ChartDialog } from './ChartDialog.tsx';
 import { ProtectPasswordDialog, ProtectSheetDialog } from './ProtectionDialogs.tsx';
 import { SpellingDialog } from './SpellingDialog.tsx';
 import { HyperlinkDialog } from '@shell/ui/HyperlinkDialog.tsx';
+import { SpecialCharDialog } from '@shell/ui/SpecialChar.tsx';
 
 /** Twips as centimetres for the dialogs' fields (Calc's metric default), and back. */
 const toCm = (twips: number) => Math.round((twips / 1440) * 2.54 * 100) / 100;
@@ -432,6 +433,9 @@ function FormatCells({ c }: { c: Controller }) {
       if (shrink !== p.GetItem('ATTR_SHRINKTOFIT')) items.ATTR_SHRINKTOFIT = shrink;
       const rot = Math.round(parseFloat(String(f.get('rotate'))) * 100);
       if (Number.isFinite(rot) && rot !== p.GetItem('ATTR_ROTATE_VALUE')) items.ATTR_ROTATE_VALUE = ((rot % 36000) + 36000) % 36000;
+      const stacked = f.get('stacked') === 'on', edge = String(f.get('rotatemode')) as SvxRotateMode;
+      if (stacked !== p.GetItem('ATTR_STACKED')) items.ATTR_STACKED = stacked;
+      if (edge !== p.GetItem('ATTR_ROTATE_MODE')) items.ATTR_ROTATE_MODE = edge;
       // Background
       const bg = bgNone ? null : String(f.get('bg'));
       if (bg !== p.GetItem('ATTR_BACKGROUND')) items.ATTR_BACKGROUND = bg;
@@ -489,7 +493,13 @@ function FormatCells({ c }: { c: Controller }) {
               <select name="ver" defaultValue={p.GetItem('ATTR_VER_JUSTIFY')}>{(['Standard', 'Top', 'Center', 'Bottom'] as const).map((s) => <option key={s} value={s}>{t(`calc.ver.${s}`)}</option>)}</select>
             </Field>
           </div>
-          <Field label={t('calc.rotation')}><input type="number" name="rotate" min={0} max={359} defaultValue={p.GetItem('ATTR_ROTATE_VALUE') / 100} /></Field>
+          <div className="row">
+            <Field label={t('calc.rotation')}><input type="number" name="rotate" min={0} max={359} defaultValue={p.GetItem('ATTR_ROTATE_VALUE') / 100} /></Field>
+            <Field label={t('calc.referenceEdge')}>
+              <select name="rotatemode" defaultValue={p.GetItem('ATTR_ROTATE_MODE')}>{(['BOTTOM', 'TOP', ...(p.GetItem('ATTR_ROTATE_MODE') === 'CENTER' ? ['CENTER' as const] : []), 'STANDARD'] as const).map((s) => <option key={s} value={s}>{t(`calc.refedge.${s}`)}</option>)}</select>
+            </Field>
+          </div>
+          <Check name="stacked" label={t('calc.stacked')} checked={p.GetItem('ATTR_STACKED')} />
           <Check name="wrap" label={t('calc.wrapText')} checked={p.GetItem('ATTR_LINEBREAK')} />
           <Check name="shrink" label={t('calc.shrinkToFit')} checked={p.GetItem('ATTR_SHRINKTOFIT')} />
         </Panel>
@@ -594,7 +604,7 @@ export function Dialogs({ c }: { c: Controller }) {
     case 'pagestyle': return <PageStyleDialog c={c} />;
     case 'headerfooter': return <HeaderFooterDialog c={c} />;
     case 'printranges': return <PrintRangesDialog c={c} />;
-    case 'standardfilter': case 'definedb': case 'selectdb': case 'subtotals': case 'validation': case 'condformat': case 'condformatmanager': case 'validityerror': case 'group': case 'ungroup': return <DataDialogs c={c} />;
+    case 'standardfilter': case 'advancedfilter': case 'definedb': case 'selectdb': case 'subtotals': case 'validation': case 'condformat': case 'condformatmanager': case 'validityerror': case 'group': case 'ungroup': return <DataDialogs c={c} />;
     case 'managenames': case 'definename': case 'insertname': case 'createnames': return <NameDialogs c={c} />;
     case 'goalseek': return <GoalSeekDialog c={c} />;
     case 'functionwizard': return <FunctionWizard c={c} />;
@@ -605,6 +615,7 @@ export function Dialogs({ c }: { c: Controller }) {
     case 'protectpassword': return <ProtectPasswordDialog c={c} />;
     case 'textimport': return <TextImportDialog c={c} />;
     case 'spelling': return <SpellingDialog c={c} />;
+    case 'specialchar': return <SpecialCharDialog c={c} onInsert={(ch) => c.insertInInput(ch)} />;
     case 'hyperlink': return <HyperlinkDialog c={c} url={c.linkAtCursor()?.url ?? ''} text={c.linkDialogText()} onApply={(url, text) => c.insertURL(url, text)} />;
     default: return <ShellDialogs c={c} />;
   }

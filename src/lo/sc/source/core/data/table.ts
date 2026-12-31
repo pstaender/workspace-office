@@ -8,7 +8,8 @@
 // named expressions, and merged cells. Kept: cell access, inserting and deleting rows, columns
 // and cells, DeleteArea, attribute and style application, merging, the used area, copying for
 // clip and undo documents and the reference updates of its formula cells. Optimal row heights
-// are estimated from the cells' font heights and line counts (no text layout); the page style
+// are estimated from the cells' font heights and line counts (no text layout; rotated and
+// stacked text is measured); the page style
 // name and print ranges are kept (table1.cxx's print range functions), and the page breaks of
 // table5.cxx: manual breaks, the automatic breaks UpdatePageBreaks distributes over the page
 // size ScPrintFunc sets, and the print area functions ScPrintFunc uses (GetPrintArea,
@@ -31,7 +32,7 @@ import { GetPrintOptions } from '../../../inc/printopt.ts';
 import type { ScPrintSaverTab } from '../../../inc/prnsave.ts';
 import type { TextMeasurer } from '../../../../vcl/source/outdev/text.ts';
 import type { ScMarkData } from '../../../inc/markdata.ts';
-import type { ScPatternAttr } from '../../../inc/patattr.ts';
+import { SvxCellOrientation, type ScPatternAttr } from '../../../inc/patattr.ts';
 import { ScMF, type ScItemId, type ScItems, type ScItemSet, type SvxBoxInfoItem, type SvxBoxItem } from '../../../inc/scitems.ts';
 import type { ScStyleSheet } from '../../../inc/stlsheet.ts';
 import type { ScSetStringParam } from '../../../inc/stringutil.ts';
@@ -51,6 +52,9 @@ export const ScStdRowHeight = 256;
 
 /** Equally formatted columns behind the data that end the print area (table1.cxx). */
 const SC_COLUMNS_STOP = 30;
+
+/** The height of rotated text with line breaks, at most so many times its font's (column2.cxx). */
+const SC_ROT_BREAK_FACTOR = 6;
 
 export class ScTable {
   private aCol: ScColumn[] = [];
@@ -871,6 +875,13 @@ export class ScTable {
         nLines = Math.max(nLines, s.split('\n').reduce((n, line) => n + Math.max(1, Math.ceil(line.length / nPerLine)), 0));
       }
       const m = p.GetItem('ATTR_MARGIN');
+      // turned or stacked text
+      const aTurned = this.GetTurnedSize(c, nRow);
+      if (aTurned) {
+        // a cell merged with the rows below does not count (bSkipMerged)
+        if (p.GetItem('ATTR_MERGE').nRowMerge <= 1) nHeight = Math.max(nHeight, aTurned.Height + m.top + m.bottom);
+        continue;
+      }
       let nCellHeight = Math.round(nFontHeight * 1.18) * nLines + m.top + m.bottom;
       // an edit cell's paragraphs are as high as their largest text portion
       if (aCell.getType() === 4 /* EDIT */ && !p.GetItem('ATTR_LINEBREAK')) {
@@ -880,6 +891,38 @@ export class ScTable {
       nHeight = Math.max(nHeight, nCellHeight);
     }
     return Math.max(nHeight, this.mnOptimalMinRowHeight);
+  }
+
+  /**
+   * The size of rotated, vertical or stacked text in twips, without the margins (the part of
+   * ScColumn::GetNeededSize for it); null: the cell's text is not turned.
+   */
+  private GetTurnedSize(c: ScColumn, nRow: SCROW, sText = c.GetString(nRow)): { Width: number; Height: number } | null {
+    const p = c.GetPattern(nRow);
+    if (p.GetItem('ATTR_HOR_JUSTIFY') === 'Repeat') return null; // ignore orientation/rotation if "repeat" is active
+    const eOrient = p.GetCellOrientation(), nRotate = p.GetRotateVal();
+    if (eOrient === SvxCellOrientation.Standard && !nRotate) return null;
+
+    const nFontHeight = p.GetItem('ATTR_FONT_HEIGHT');
+    const aFont = { family: p.GetItem('ATTR_FONT'), size: nFontHeight, bold: p.GetItem('ATTR_FONT_WEIGHT'), italic: p.GetItem('ATTR_FONT_POSTURE') };
+    const pDev = this.rDocument.GetRefDevice();
+    const width = (s: string) => pDev?.GetTextWidth(aFont, s) ?? s.length * nFontHeight * 0.55;
+    const aMetric = pDev?.GetFontMetric(aFont);
+    const nLine = aMetric ? aMetric.ascent + aMetric.descent : nFontHeight * 1.18;
+    const aLines = sText.split('\n');
+    if (eOrient === SvxCellOrientation.Stacked) {
+      const aChars = aLines.map((l) => [...l]);
+      return { Width: Math.ceil(Math.max(0, ...aChars.flat().map(width))), Height: Math.ceil(aChars.reduce((n, l) => n + Math.max(1, l.length), 0) * nLine) };
+    }
+    const nTextWidth = Math.max(...aLines.map(width)), nTextHeight = nLine * aLines.length;
+    if (!nRotate) return { Width: Math.ceil(nTextHeight), Height: Math.ceil(nTextWidth) }; // swap width and height
+    const nRealOrient = (nRotate * Math.PI) / 18000;
+    const nCosAbs = Math.abs(Math.cos(nRealOrient)), nSinAbs = Math.abs(Math.sin(nRealOrient));
+    let nHeight = nTextHeight * nCosAbs + nTextWidth * nSinAbs;
+    //  limit size for line break
+    if (p.GetItem('ATTR_LINEBREAK') || p.GetItem('ATTR_HOR_JUSTIFY') === 'Block') nHeight = Math.min(nHeight, nFontHeight * SC_ROT_BREAK_FACTOR);
+    const bStandard = p.GetItem('ATTR_ROTATE_MODE') === 'STANDARD' || nRotate === 18000;
+    return { Width: Math.ceil(bStandard ? nTextWidth * nCosAbs + nTextHeight * nSinAbs : nTextHeight / nSinAbs), Height: Math.ceil(nHeight) };
   }
 
   /** Set the optimal height of rows without a manual height (SetOptimalHeight). */
@@ -924,7 +967,8 @@ export class ScTable {
       const p = c.GetPattern(nRow);
       const s = bFormula ? c.GetInputString(nRow) : c.GetString(nRow);
       const nFont = p.GetItem('ATTR_FONT_HEIGHT');
-      const w = Math.max(...s.split('\n').map((l) => l.length)) * nFont * 0.55 + p.GetItem('ATTR_MARGIN').left + p.GetItem('ATTR_MARGIN').right + p.GetItem('ATTR_INDENT');
+      const aTurned = this.GetTurnedSize(c, nRow, s);
+      const w = aTurned ? aTurned.Width + p.GetItem('ATTR_MARGIN').left + p.GetItem('ATTR_MARGIN').right + p.GetItem('ATTR_INDENT') : Math.max(...s.split('\n').map((l) => l.length)) * nFont * 0.55 + p.GetItem('ATTR_MARGIN').left + p.GetItem('ATTR_MARGIN').right + p.GetItem('ATTR_INDENT');
       nWidth = Math.max(nWidth, Math.ceil(w));
     });
     return nWidth ? nWidth + 113 /* STD_EXTRA_WIDTH */ : STD_COL_WIDTH;

@@ -63,7 +63,7 @@ const unb64 = (s: string): Uint8Array => Uint8Array.from(atob(s), (c) => c.charC
 const SETTINGS = [
   'm_bParaSpaceMax', 'm_bParaSpaceMaxAtPages', 'm_bHeaderSpacingBelowLastPara', 'm_bTabOverSpacing', 'm_bTabAtLeftIndentForParagraphsInList',
   'm_bMathBaselineAlignment', 'm_bProtectBookmarks', 'm_bProtectFields', 'm_bTabOverMargin', 'm_bPropLineSpacingShrinksFirstLine',
-  'm_nImagePreferredDPI', 'm_bUseUserData',
+  'm_nImagePreferredDPI', 'm_bUseUserData', 'm_aFootnoteInfo', 'm_aEndNoteInfo', 'm_aLineNumberInfo',
 ] as const;
 
 interface StateKey {

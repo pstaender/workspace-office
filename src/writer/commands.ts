@@ -543,6 +543,9 @@ export const COMMANDS: Record<string, Command> = {
   // FN_INSERT_FOOTNOTE_DLG and FN_EDIT_FOOTNOTE: SwInsFootNoteDlg, to insert or to edit the footnote at the cursor.
   '.uno:InsertFootnoteDialog': { exec: (c) => c.setDialog('insfootnote'), enabled: (c) => !c.sh.IsInHeaderFooter() },
   '.uno:EditFootnote': { exec: (c) => c.setDialog('editfootnote'), enabled: (c) => !!c.sh.GetCurFootnote() },
+  '.uno:FootnoteDialog': { exec: (c) => c.setDialog('footnotesettings') },
+  '.uno:ChapterNumberingDialog': { exec: (c) => c.setDialog('headingnumbering') },
+  '.uno:LineNumberingDialog': { exec: (c) => c.setDialog('linenumbering') },
   '.uno:JumpToFootnoteOrAnchor': { exec: (c) => { c.sh.GotoFootnoteOrAnchor(); } },
   '.uno:InsertAnnotation': {
     exec: (c) => {

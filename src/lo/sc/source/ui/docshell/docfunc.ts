@@ -43,8 +43,9 @@ import { MAXDOUBLE } from '../../core/data/table4.ts';
 import { ExtendedErrorDetection, ScCompiler } from '../../core/tool/compiler.ts';
 import type { ScTokenArray } from '../../core/tool/token.ts';
 import { ScRefUndoData } from '../undo/refundo.ts';
-import { ScUndoConditionalFormat, ScUndoDeleteCells, ScUndoEnterMatrix, ScUndoInsertCells, ScUndoRemoveMerge, ScUndoSelectionStyle } from '../undo/undoblk.ts';
+import { ScUndoConditionalFormat, ScUndoDeleteCells, ScUndoEnterMatrix, ScUndoInsertCells, ScUndoRemoveMerge, ScUndoTransliterate, ScUndoSelectionStyle } from '../undo/undoblk.ts';
 import { ScUndoWidthOrHeight } from '../undo/undoblk2.ts';
+import type { TransliterationFlags } from '../../../../i18npool/source/transliteration/transliteration_body.ts';
 import { ScUndoAutoFill, ScUndoDeleteContents, ScUndoMerge, ScUndoSelectionAttr } from '../undo/undoblk3.ts';
 import { ScUndoEnterData, ScUndoEnterDataValue, ScUndoPageBreak, ScUndoRangeNames, ScUndoReplaceNote, ScUndoSetCell, ScUndoShowHideNote, UndoSetCells } from '../undo/undocell.ts';
 import { ScUndoAllRangeNames } from '../undo/undorangename.ts';
@@ -296,6 +297,37 @@ export class ScDocFunc {
 
     if (!this.AdjustRowHeight(aExtendedRange, true, bApi)) this.rDocShell.PostPaint(aExtendedRange, PaintPartFlags.Grid, SC_PF_LINES);
     else lcl_PaintAbove(this.rDocShell, aExtendedRange); // for lines above the range
+
+    aModificator.SetDocumentModified();
+
+    return true;
+  }
+
+  TransliterateText(rMark: ScMarkData, nType: TransliterationFlags, bApi = false): boolean {
+    const aModificator = new ScDocShellModificator(this.rDocShell);
+
+    const rDoc = this.rDocShell.GetDocument();
+    const bRecord = rDoc.IsUndoEnabled();
+
+    const aTester = ScEditableTester.CreateAndTestSelection(rDoc, rMark);
+    if (!aTester.IsEditable()) {
+      if (!bApi) this.rDocShell.ErrorMessage(aTester.GetMessageId());
+      return false;
+    }
+
+    const aMultiMark = rMark.clone();
+    aMultiMark.SetMarking(false); // for MarkToMulti
+    aMultiMark.MarkToMulti();
+    const aMarkRange = aMultiMark.GetMultiMarkArea().clone();
+
+    if (bRecord) {
+      const pUndoDoc = createDeleteContentsUndoDoc(rDoc, aMultiMark, aMarkRange, InsertDeleteFlags.CONTENTS, true);
+      this.rDocShell.GetUndoManager().AddUndoAction(new ScUndoTransliterate(this.rDocShell, aMultiMark, pUndoDoc, nType));
+    }
+
+    rDoc.TransliterateText(aMultiMark, nType);
+
+    if (!this.AdjustRowHeight(aMarkRange, true, true)) this.rDocShell.PostPaint(aMarkRange, PaintPartFlags.Grid);
 
     aModificator.SetDocumentModified();
 

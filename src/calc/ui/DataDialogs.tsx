@@ -11,6 +11,7 @@ import { ScQueryEntry } from '@lo/sc/inc/queryentry.ts';
 import { ScFilterEntries } from '@lo/sc/inc/filterentries.ts';
 import { SearchType } from '@lo/unotools/source/i18n/textsearch.ts';
 import { ScDBData, STR_DB_LOCAL_NONAME } from '@lo/sc/source/core/tool/dbdata.ts';
+import { ScRangeDataType } from '@lo/sc/source/core/tool/rangenam.ts';
 import { ScDBDocFunc } from '@lo/sc/source/ui/docshell/dbdocfun.ts';
 import { ScAddress } from '@lo/sc/inc/address.ts';
 import {
@@ -63,6 +64,59 @@ const CONDITIONS: [ScQueryOp, string][] = [
 ];
 const condLabel = (s: string) => (s.startsWith('calc.') ? t(s) : s);
 const QUERY_ROWS = 4;
+
+/** Data > More Filters > Advanced Filter (ScSpecialFilterDlg): the criteria read from a range of cells. */
+function AdvancedFilter({ c }: { c: Controller }) {
+  const view = c.view;
+  const rDoc = c.sh.GetDocument();
+  const nTab = view.GetViewData().GetTabNo();
+  const [pDBData] = useState(() => view.GetDBData(false, ScGetDBMode.SC_DB_MAKE, ScGetDBSelection.RowDown));
+  const [aParam] = useState(() => pDBData!.GetQueryParam());
+  const [copy, setCopy] = useState(!aParam.bInplace);
+  const [area, setArea] = useState(() => pDBData?.GetAdvancedQuerySource()?.Format(rDoc, ScRefFlags.RANGE_ABS_3D) ?? '');
+  // the named ranges marked as filters (ScRangeData::Type::Criteria)
+  const names = [...(rDoc.GetRangeName() ?? [])].filter((d) => d.HasType(ScRangeDataType.Criteria)).map((d) => ({ name: d.GetName(), symbol: d.GetSymbol() }));
+  if (!pDBData) return null;
+  return (
+    <FormDialog c={c} title={t('calc.advancedFilter')} onCancel={() => c.sh.CancelAutoDBRange(nTab)} onSubmit={(f) => {
+      const invalid = (s: string) => { c.setMessage(t('calc.invalidReference', { name: s })); return false as const; };
+      const p = pDBData.GetQueryParam();
+      p.bInplace = !copy;
+      p.nDestTab = p.nDestCol = p.nDestRow = 0;
+      if (copy) {
+        const sDest = String(f.get('dest') ?? ''), aDest = new ScRange();
+        if (!(aDest.Parse(sDest, rDoc) & ScRefFlags.VALID)) return invalid(sDest);
+        p.nDestTab = aDest.aStart.Tab();
+        p.nDestCol = aDest.aStart.Col();
+        p.nDestRow = aDest.aStart.Row();
+      }
+      const theFilterArea = new ScRange(0, 0, nTab);
+      if (!(theFilterArea.Parse(area, rDoc) & ScRefFlags.VALID)) return invalid(area);
+      p.bHasHeader = true; //  special filter always needs column headers
+      p.bByRow = true;
+      p.bCaseSens = f.get('case') === 'on';
+      p.eSearchType = f.get('regex') === 'on' ? SearchType.Regexp : SearchType.Normal;
+      p.bDuplicate = f.get('unique') !== 'on';
+      p.bDestPers = f.get('persistent') === 'on';
+      p.nTab = nTab;
+      if (!rDoc.CreateQueryParam(theFilterArea, p)) { c.setMessage(t('calc.invalidQueryArea')); return false; }
+      view.Query(p, theFilterArea, true);
+    }}>
+      <Field label={t('calc.readCriteriaFrom')}><input name="area" value={area} onChange={(e) => setArea(e.target.value)} data-testid="filter-area" list="filter-areas" /></Field>
+      <datalist id="filter-areas">{names.map((n) => <option key={n.name} value={n.symbol}>{n.name}</option>)}</datalist>
+      <fieldset><legend>{t('calc.options')}</legend>
+        <div className="grid2">
+          <Check name="case" label={t('calc.caseSensitive')} checked={aParam.bCaseSens} />
+          <Check name="regex" label={t('calc.regularExpressions')} checked={aParam.eSearchType === SearchType.Regexp} />
+          <Check name="unique" label={t('calc.noDuplications')} checked={!aParam.bDuplicate} />
+          <label className="check"><input type="checkbox" checked={copy} onChange={(e) => setCopy(e.target.checked)} /> {t('calc.copyResultsTo')}</label>
+          <Check name="persistent" label={t('calc.keepFilterCriteria')} checked={aParam.bDestPers} />
+        </div>
+        {copy && <Field label={t('calc.copyResultsTo')}><input name="dest" defaultValue={aParam.bInplace ? '' : new ScRange(aParam.nDestCol, aParam.nDestRow, aParam.nDestTab).Format(rDoc, ScRefFlags.RANGE_ABS_3D)} /></Field>}
+      </fieldset>
+    </FormDialog>
+  );
+}
 
 /** Data > More Filters > Standard Filter (ScFilterDlg): up to four conditions on the database
     range of the selection, with the options. */
@@ -128,7 +182,7 @@ function StandardFilter({ c }: { c: Controller }) {
       if (copy) {
         const aDest = new ScRange();
         if (!(aDest.Parse(String(f.get('dest') ?? ''), rDoc) & ScRefFlags.VALID)) {
-          c.setMessage(t('calc.invalidReference'));
+          c.setMessage(t('calc.invalidReference', { name: String(f.get('dest') ?? '') }));
           return false;
         }
         p.nDestTab = aDest.aStart.Tab();
@@ -927,6 +981,7 @@ export function DataDialogs({ c }: { c: Controller }) {
     case 'validation': return <Validation c={c} />;
     case 'validityerror': return <ValidityError c={c} />;
     case 'standardfilter': return <StandardFilter c={c} />;
+    case 'advancedfilter': return <AdvancedFilter c={c} />;
     case 'definedb': return <DefineDB c={c} />;
     case 'selectdb': return <SelectDB c={c} />;
     case 'group': return <GroupDlg c={c} bUnGroup={false} />;
