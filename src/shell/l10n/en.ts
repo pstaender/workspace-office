@@ -2124,6 +2124,9 @@ const en: Catalogue = {
   "presentation.tableStyle.teal-gray": "Teal with gray bands",
   "presentation.tableStyle.magenta-dark": "Magenta",
   "presentation.tableStyle.magenta-gray": "Magenta with gray bands",
+  "specialchar.title": "Special Characters",
+  "specialchar.characters": "Characters",
+  "specialchar.hint": "Choose a character to insert it.",
 };
 
 export default en;

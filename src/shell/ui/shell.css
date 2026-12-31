@@ -534,3 +534,10 @@ dialog.wide:has(.shape-dialog) { width: min(600px, 94vw); }
   & .pattern-editor { display: grid; grid-template-columns: repeat(8, 18px); width: max-content; margin: 6px 0; border: 1px solid var(--line); }
   & .pattern-editor button { width: 18px; height: 18px; min-width: 0; padding: 0; border: 1px solid color-mix(in srgb, var(--line) 60%, transparent); border-radius: 0; }
 }
+
+/* The grid of special characters (SpecialChar.tsx) */
+.charmap {
+  display: grid; grid-template-columns: repeat(12, 1fr); gap: 2px; margin-block: 8px;
+  & button { aspect-ratio: 1; padding: 0; font-size: 18px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); }
+  & button:hover { background: var(--hover); }
+}

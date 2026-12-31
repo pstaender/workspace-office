@@ -4,6 +4,7 @@ import { GetLineEnd } from '@lo/svx/source/xoutdev/xtablend.ts';
 import { LINE_END_NAMES } from '../commands.ts';
 import { ShareDialog } from '@shell/ui/Collab.tsx';
 import { HyperlinkDialog } from '@shell/ui/HyperlinkDialog.tsx';
+import { CharMap, SpecialCharDialog } from '@shell/ui/SpecialChar.tsx';
 import { CharFields as ShellCharFields, ParaFields as ShellParaFields, readCharFields as readShellCharFields, readParaFields as readShellParaFields } from '@shell/ui/CharParaFields.tsx';
 import { NumBulletDialog, NUM_TYPES } from '@shell/ui/NumBulletDialog.tsx';
 import { FindReplaceBar } from '@shell/ui/FindReplaceBar.tsx';
@@ -568,35 +569,6 @@ function Hyperlink({ c }: { c: Controller }) {
   const cur = sh.HasSelection() ? null : sh.GetINetAttr();
   const initialText = cur ? sh.m_pCursor.GetPoint().GetNode().GetText().slice(cur.start, cur.end) : sh.GetSelText();
   return <HyperlinkDialog c={c} url={cur?.url ?? ''} text={initialText} onApply={(url, text) => sh.InsertURL(url, text)} />;
-}
-
-// The characters offered first by the Special Characters dropdown, then common symbols.
-const SPECIAL_CHARS = [...'“”‘’„«»‹›–—…•·€£¥¢$©®™§¶†‡°±×÷≠≈≤≥∞√∑∏∫π∆µΩαβγδελσφ→←↑↓↔⇒⇔✓✗★☆♥♦♣♠½¼¾¹²³‰′″№℃'];
-
-/** The grid of special characters (SvxCharacterMap's), with the code point of the one under the pointer. */
-function CharMap({ onPick, hint }: { onPick: (ch: string) => void; hint: string }) {
-  const [hover, setHover] = useState('');
-  return (
-    <>
-      <div className="charmap" role="grid" aria-label="Characters">
-        {SPECIAL_CHARS.map((ch) => (
-          <button key={ch} type="button" title={`U+${ch.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}`}
-            onMouseEnter={() => setHover(ch)} onFocus={() => setHover(ch)} onClick={() => onPick(ch)}>{ch}</button>
-        ))}
-      </div>
-      <p className="muted">{hover ? `U+${hover.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}` : hint}</p>
-    </>
-  );
-}
-
-function SpecialChar({ c }: { c: Controller }) {
-  const insert = (ch: string) => { c.sh.Insert(ch); c.setDialog(null); };
-  return (
-    <Modal c={c} title="Special Characters" wide>
-      <CharMap onPick={insert} hint="Choose a character to insert it." />
-      <footer><button onClick={() => c.setDialog(null)}>Close</button></footer>
-    </Modal>
-  );
 }
 
 /** insfnote.cxx: whether the last footnote dialog made a footnote (static bFootnote). */
@@ -3146,7 +3118,7 @@ export function Dialogs({ c }: { c: Controller }) {
     case 'commandpopup': return <CommandPopup c={c} />;
     case 'table': return <InsertTable c={c} />;
     case 'hyperlink': return <Hyperlink c={c} />;
-    case 'specialchar': return <SpecialChar c={c} />;
+    case 'specialchar': return <SpecialCharDialog c={c} onInsert={(ch) => c.sh.Insert(ch)} />;
     case 'insfootnote': return <InsFootNoteDialog c={c} bEdit={false} />;
     case 'editfootnote': return <InsFootNoteDialog c={c} bEdit />;
     case 'options': return <Options c={c} />;

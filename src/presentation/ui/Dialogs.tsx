@@ -12,6 +12,7 @@ import { ObjectDialog } from './ObjectDialogs.tsx';
 import { TableDialog } from './TableDialogs.tsx';
 import { ChartDialog } from './ChartDialog.tsx';
 import { Actions, Field, Modal, ShellDialogs } from '@shell/ui/Dialogs.tsx';
+import { SpecialCharDialog } from '@shell/ui/SpecialChar.tsx';
 import { SdResId } from '@lo/sd/source/ui/app/sdmod.ts';
 import { STR_DESC_RENAMESLIDE, STR_GOTO_SLIDE_DLG_TITLE, STR_TITLE_RENAMESLIDE, STR_WARN_PAGE_EXISTS } from '@lo/sd/inc/strings.ts';
 import { t } from '@shell/i18n.ts';
@@ -145,6 +146,7 @@ export function Dialogs({ c }: { c: Controller }) {
     case 'character': return <Character c={c} />;
     case 'paragraph': return <Paragraph c={c} />;
     case 'numbullet': return <NumBullet c={c} />;
+    case 'specialchar': return <SpecialCharDialog c={c} onInsert={(ch) => { c.activeEdit?.insertText(ch); c.editChanged(); }} />;
     case 'hyperlink': return <Hyperlink c={c} />;
     case 'find': return null;
     case 'inserttable': case 'insertrows': case 'insertcolumns': case 'splitcell': case 'tableproperties': case 'tabledesign': return <TableDialog c={c} />;

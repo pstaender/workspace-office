@@ -30,6 +30,7 @@ import { ChartDialog } from './ChartDialog.tsx';
 import { ProtectPasswordDialog, ProtectSheetDialog } from './ProtectionDialogs.tsx';
 import { SpellingDialog } from './SpellingDialog.tsx';
 import { HyperlinkDialog } from '@shell/ui/HyperlinkDialog.tsx';
+import { SpecialCharDialog } from '@shell/ui/SpecialChar.tsx';
 
 /** Twips as centimetres for the dialogs' fields (Calc's metric default), and back. */
 const toCm = (twips: number) => Math.round((twips / 1440) * 2.54 * 100) / 100;
@@ -614,6 +615,7 @@ export function Dialogs({ c }: { c: Controller }) {
     case 'protectpassword': return <ProtectPasswordDialog c={c} />;
     case 'textimport': return <TextImportDialog c={c} />;
     case 'spelling': return <SpellingDialog c={c} />;
+    case 'specialchar': return <SpecialCharDialog c={c} onInsert={(ch) => c.insertInInput(ch)} />;
     case 'hyperlink': return <HyperlinkDialog c={c} url={c.linkAtCursor()?.url ?? ''} text={c.linkDialogText()} onApply={(url, text) => c.insertURL(url, text)} />;
     default: return <ShellDialogs c={c} />;
   }

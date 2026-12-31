@@ -2121,6 +2121,9 @@ const de: Catalogue = {
   "presentation.tableStyle.teal-gray": "Blaugrün mit grauen Bändern",
   "presentation.tableStyle.magenta-dark": "Magenta",
   "presentation.tableStyle.magenta-gray": "Magenta mit grauen Bändern",
+  "specialchar.title": "Sonderzeichen",
+  "specialchar.characters": "Zeichen",
+  "specialchar.hint": "Wählen Sie ein Zeichen, um es einzufügen.",
 };
 
 export default de;

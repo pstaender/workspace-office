@@ -13,6 +13,8 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
   `src/lo/sc/source/ui/view/output.ts`); Format Cells > Alignment has Vertically stacked and Reference edge
 - Calc: the HYPERLINK function, its cells opened like hyperlinks
 - Calc: Data > More Filters > Advanced Filter
+- Calc: Format > Text's change of case; Presentation: Cycle Case
+- Calc and Presentation: Insert > Special Character and Insert > Formatting Mark, with Writer's dialog, now shared
 - The colour window of the font colour and highlighting buttons shows a default palette, the 300,
   500 and 800 shades of Tailwind CSS's colours, below the recent and the document's colours, in every app
 - Context menus show their commands' icons, in every app; the icons of upstream's context menus are

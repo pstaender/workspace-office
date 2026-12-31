@@ -594,6 +594,9 @@ const fr: Catalogue = {
   "presentation.tableStyle.teal-gray": "Bleu canard à bandes grises",
   "presentation.tableStyle.magenta-dark": "Magenta",
   "presentation.tableStyle.magenta-gray": "Magenta à bandes grises",
+  "specialchar.title": "Caractères spéciaux",
+  "specialchar.characters": "Caractères",
+  "specialchar.hint": "Choisissez un caractère pour l’insérer.",
 };
 
 export default fr;

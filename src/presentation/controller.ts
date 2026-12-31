@@ -52,7 +52,7 @@ import { createSlideTransition, type SlideChange } from '@lo/slideshow/source/en
 import { PresChange } from '@lo/sd/inc/diadef.ts';
 import { appKey, readSetting } from '@shell/settings.ts';
 
-export type DialogId = ShellDialogId | 'renameslide' | 'gotoslide' | 'slidesetup' | 'headerfooter' | 'renamemaster' | 'masterlayouts' | 'presentationlayout' | 'character' | 'paragraph' | 'numbullet' | 'hyperlink' | 'find'
+export type DialogId = ShellDialogId | 'renameslide' | 'gotoslide' | 'slidesetup' | 'headerfooter' | 'renamemaster' | 'masterlayouts' | 'presentationlayout' | 'character' | 'paragraph' | 'numbullet' | 'hyperlink' | 'specialchar' | 'find'
   | 'transform' | 'textattributes' | 'cropimage' | 'objname' | 'alttext' | ShapeDialogId
 
   | 'inserttable' | 'insertrows' | 'insertcolumns' | 'splitcell' | 'tableproperties' | 'tabledesign' | 'chart';

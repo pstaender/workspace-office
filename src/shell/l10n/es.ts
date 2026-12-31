@@ -594,6 +594,9 @@ const es: Catalogue = {
   "presentation.tableStyle.teal-gray": "Verde azulado con bandas grises",
   "presentation.tableStyle.magenta-dark": "Magenta",
   "presentation.tableStyle.magenta-gray": "Magenta con bandas grises",
+  "specialchar.title": "Caracteres especiales",
+  "specialchar.characters": "Caracteres",
+  "specialchar.hint": "Elija un carácter para insertarlo.",
 };
 
 export default es;
