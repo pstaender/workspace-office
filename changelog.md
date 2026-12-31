@@ -16,6 +16,10 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
   Ctrl+Alt+Plus and Ctrl+Alt+Minus, leaving Ctrl+Plus and Ctrl+Minus to the browser's zoom
 - Calc: Delete and Backspace delete everything in the selected cells, formats and comments too;
   Ctrl+Backspace (Cmd+Backspace) opens the Delete Contents dialog
+- Calc: Ctrl+Enter (Cmd+Enter) starts editing the selected cell, as F2 does
+- Calc: the automatic font colour turns white on the same background colours as in LibreOffice
+  (`Color::IsDark` with the WCAG luminance), also in wrapped cells with a conditional format and while
+  a cell is edited
 - Calc: the input line shows and edits the text with its font, style and colour; its Aa button switches
   to plain text
 - Presentation: drawing objects. The Line, Area (with Shadow and Transparency), Position and Size,

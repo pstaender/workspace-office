@@ -5,7 +5,38 @@ import { hsl2rgb, rgb2hsl, type BColor } from '../../../basegfx/source/color/bco
 
 const u8 = (v: number): number => Math.trunc(v) & 0xff;
 const hex = (r: number, g: number, b: number): string => '#' + [r, g, b].map((c) => c.toString(16).padStart(2, '0')).join('');
+/** The channels, GetRed(), GetGreen() and GetBlue(). */
+const rgb8 = (c: string): [number, number, number] => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)) as [number, number, number];
 const getBColor = (c: string): BColor => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16) / 255) as BColor;
+
+function NormalizeRGB(nValue: number): number {
+  if (nValue < 0.04045) return nValue / 12.92;
+  else return Math.pow((nValue + 0.055) / 1.055, 2.4);
+}
+
+/** Color::GetLuminance (tools/color.hxx) */
+export function GetLuminance(c: string): number {
+  const [R, G, B] = rgb8(c);
+  return (B * 29 + G * 151 + R * 76) >> 8;
+}
+
+/** Color::GetWCAGLuminance */
+export function GetWCAGLuminance(c: string): number {
+  // https://www.w3.org/TR/WCAG21/#dfn-relative-luminance
+  const [R, G, B] = rgb8(c);
+  const nRed = NormalizeRGB(R / 255.0);
+  const nGreen = NormalizeRGB(G / 255.0);
+  const nBlue = NormalizeRGB(B / 255.0);
+  return u8((nRed * 0.2126 + nGreen * 0.7152 + nBlue * 0.0722) * 255);
+}
+
+/** Color::IsDark: whether white text is easier to read on the colour than black. */
+export function IsDark(c: string): boolean {
+  if (c.toLowerCase() === '#729fcf') // COL_DEFAULT_SHAPE_FILLING
+    return GetLuminance(c) <= 62;
+  else
+    return GetWCAGLuminance(c) <= 87;
+}
 
 /** Color::HSBtoRGB: hue in degrees, saturation and brightness in percent (sal_uInt16 each). */
 export function HSBtoRGB(nHue: number, nSat: number, nBri: number): string {

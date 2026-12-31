@@ -15,6 +15,7 @@ import {
 } from '@lo/sc/source/ui/view/viewdata.ts';
 import { KEY_MOD1, KEY_SHIFT } from '@lo/sc/source/ui/view/tabview.ts';
 import { ScAddress, ScRange } from '@lo/sc/inc/address.ts';
+import type { ScPatternAttr } from '@lo/sc/inc/patattr.ts';
 import type { NoteEntry } from '@lo/sc/source/core/data/postit.ts';
 import { ViewOption } from '@lo/sc/inc/viewopti.ts';
 import { ScMF } from '@lo/sc/inc/scitems.ts';
@@ -66,6 +67,8 @@ export function formatNoteDate(rDate: string): string {
   return m[4] ? d.toLocaleString() : d.toLocaleDateString();
 }
 
+/** The document background in dark mode. */
+const DARK_DOC = '#1e1f22';
 /** The colours of the window, light or dark. */
 function useDark(): boolean {
   const [dark, setDark] = useState(() => typeof matchMedia !== 'undefined' && matchMedia('(prefers-color-scheme: dark)').matches);
@@ -212,7 +215,7 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.textBaseline = 'alphabetic';
     const vd = v();
-    const colors = dark ? { doc: '#1e1f22', grid: '#3c3f44', cursor: '#e8e8e8', selection: 'rgba(122, 167, 230, 0.22)', selectionBorder: '#7aa7e6', handle: '#7aa7e6' } : {};
+    const colors = dark ? { doc: DARK_DOC, grid: '#3c3f44', cursor: '#e8e8e8', selection: 'rgba(122, 167, 230, 0.22)', selectionBorder: '#7aa7e6', handle: '#7aa7e6' } : {};
     const parts = c.view.GetVisibleParts();
     const editCell = c.edit && c.edit.nTab === vd.GetTabNo() ? { nCol: c.edit.nCol, nRow: c.edit.nRow } : null;
     // View > Page Break: the print ranges and their pages
@@ -340,6 +343,9 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     schedule();
   };
 
+  /** The cell's font colour while it is edited; '' (the stylesheet's) for an automatic one without a background. */
+  const editColor = (pat: ScPatternAttr) => (pat.GetItem('ATTR_FONT_COLOR') || pat.GetItem('ATTR_BACKGROUND') ? pat.fillColor(dark ? DARK_DOC : '#ffffff') : '');
+
   /** The editor over the cell being edited, or (not editing) a hidden one at the cursor for the keyboard. */
   const placeEditor = () => {
     const el = inputRef.current;
@@ -365,6 +371,7 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
       el.style.font = c.cellFont(nCol, nRow, vd.GetTabNo());
       el.style.textAlign = pat.GetItem('ATTR_HOR_JUSTIFY') === 'Right' ? 'right' : pat.GetItem('ATTR_HOR_JUSTIFY') === 'Center' ? 'center' : 'left';
       el.style.background = pat.GetItem('ATTR_BACKGROUND') ?? '';
+      el.style.color = editColor(pat);
     } else el.classList.remove('editing');
   };
 
@@ -387,6 +394,7 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     el.style.cssText = `display:block;left:${r.x + q.x}px;top:${r.y + q.y}px;min-width:${Math.max(0, sz.rSizeXPix - 1)}px;min-height:${Math.max(0, sz.rSizeYPix - 1)}px;`
       + `max-width:${Math.max(sz.rSizeXPix, r.w - q.x)}px;max-height:${Math.max(sz.rSizeYPix, r.h - q.y)}px;text-align:${eJust === 'Right' ? 'right' : eJust === 'Center' ? 'center' : 'left'};`;
     if (rBackground) el.style.background = rBackground;
+    el.style.color = editColor(pat);
     // an AutoInput completion is part of what Enter will put into the cell
     el.replaceChildren(...TextParts(e.text + (e.completion ?? ''), runs, aCell, rBackground, vd.GetPPTY()).map((p) => {
       const s = document.createElement('span');
@@ -1137,6 +1145,8 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     // Not editing: the commands of the keys (navigation, formatting …)
     if (e.key === 'Enter' && !e.altKey) {
       e.preventDefault();
+      // Ctrl+Enter (Cmd+Enter) edits the cell, as F2 does; upstream it does nothing
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey) { c.startEdit(undefined, 'cell'); return; }
       if (mod) return;
       if (c.inputOptions.GetEnterEdit()) { c.startEdit(undefined, 'cell'); return; }
       c.view.MoveCursorEnter(e.shiftKey);

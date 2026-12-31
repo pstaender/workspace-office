@@ -8,7 +8,7 @@ import type { Controller } from '../controller.ts';
 import { ContextMenu } from '@shell/ui/Bars.tsx';
 import { t } from '@shell/i18n.ts';
 import { isMac } from './labels.ts';
-import { IsDark } from '@lo/sc/source/ui/view/output.ts';
+import { IsDark } from '@lo/tools/source/generic/color.ts';
 
 export function SheetTabs({ c }: { c: Controller }) {
   const rDoc = c.sh.GetDocument();
