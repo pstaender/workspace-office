@@ -19,6 +19,7 @@
 // from documen3.cxx). Left out: charts, pivot tables, database ranges, conditional formats, validation, change
 // tracking, scenarios, external links, DDE, sheet protection passwords, the
 // edit engine and the threaded/grouped calculation.
+import type { Theme } from '../../../../docmodel/source/theme/Theme.ts';
 import { EditTextObject } from '../../../../editeng/source/editeng/editobj.ts';
 import { ScChart2DataSequence } from '../../ui/unoobj/chart2uno.ts';
 import { FormulaError } from '../../../../include/formula/errorcodes.ts';
@@ -112,6 +113,8 @@ export class ScDocument {
   private pDBCollection: ScDBCollection | null = null;
   private pDPCollection: ScDPCollection | null = null;
   private mpDrawLayer: ScDrawLayer | null = null;
+  /** SdrModel::getTheme of the draw layer, also without one: the document's theme, null when it has none of its own. */
+  private mpTheme: Theme | null = null;
   private pValidationList: ScValidationDataList | null = null;
   /** The document global temporary anonymous database range (mpAnonymousDBData). */
   private mpAnonymousDBData: ScDBData | null = null;
@@ -154,6 +157,9 @@ export class ScDocument {
   }
 
   // --- limits -------------------------------------------------------------------------------------
+
+  setTheme(pTheme: Theme | null): void { this.mpTheme = pTheme; }
+  getTheme(): Theme | null { return this.mpTheme; }
 
   GetSheetLimits(): ScSheetLimits { return this.mxSheetLimits; }
   MaxCol(): SCCOL { return this.mxSheetLimits.mnMaxCol; }

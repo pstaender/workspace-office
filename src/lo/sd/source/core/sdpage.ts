@@ -1123,6 +1123,7 @@ export class SdPage extends SdrPage {
     p.mePresChange = this.mePresChange;
     p.mfTime = this.mfTime;
     p.getSdrPageProperties().PutItemSet(this.getSdrPageProperties().GetItemSet());
+    p.getSdrPageProperties().setTheme(this.getSdrPageProperties().getTheme());
     p.mbMasterBackgroundVisible = this.mbMasterBackgroundVisible;
     p.mbMasterObjectsVisible = this.mbMasterObjectsVisible;
     p.maHeaderFooterSettings = this.maHeaderFooterSettings;

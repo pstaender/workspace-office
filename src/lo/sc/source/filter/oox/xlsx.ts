@@ -129,6 +129,7 @@ export async function ImportXLSX(bytes: Uint8Array, bRepairPackage = false): Pro
   const aTheme = new ThemeBuffer();
   const themeRel = relOf(/\/theme$/);
   if (themeRel) aTheme.importTheme(xml(themeRel.target));
+  rDoc.setTheme(aTheme.mpTheme);
   const aStyles = new StylesBuffer(rDoc, aUnitConverter, aTheme);
   const stylesRel = relOf(/\/styles$/);
   if (stylesRel) aStyles.importStyles(rootOf(xml(stylesRel.target)));

@@ -622,14 +622,14 @@ test('slide backgrounds: Slide Properties, the master background, an image and u
   expect(errors).toEqual([]);
 });
 
-test('the colour window offers the default palette', async ({ page }) => {
+test('the colour window offers the design palette', async ({ page }) => {
   const errors = await fresh(page);
   await clickObject(page, 0);
   await page.keyboard.type('colour');
   await page.keyboard.press(`${mod}+a`);
   await page.locator('.color-control').first().click();
-  const palette = page.locator('.color-window').getByRole('region', { name: 'Default Colors' });
-  await expect(palette.getByRole('button')).toHaveCount(78);
+  const palette = page.locator('.color-window').getByRole('region', { name: 'Design Colors' });
+  await expect(palette.getByRole('button')).toHaveCount(96);
   await palette.getByRole('button', { name: 'blue-500 (#2b7fff)' }).click();
   await page.locator('.color-control').first().click();
   await expect(page.locator('.color-window').getByRole('button', { name: 'blue-500 (#2b7fff)' })).toHaveClass(/ on/);

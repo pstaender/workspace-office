@@ -11,6 +11,7 @@
 // @upstream sw/source/core/doc/docftn.cxx partial
 // Undo snapshots the touched node range instead of using upstream's per-operation SwUndo classes.
 // Ranges are widened to whole sections, so tables are always restored complete.
+import type { Theme } from '../../docmodel/source/theme/Theme.ts';
 import { NumberingType } from '../../i18npool/source/defaultnumberingprovider/defaultnumberingprovider.ts';
 import { SwNodes } from './ndarr.ts';
 import { TransliterationFlags } from '../../i18npool/source/transliteration/transliteration_body.ts';
@@ -160,6 +161,8 @@ export class SwDoc {
   get m_aPageDesc(): SwPageDesc { return this.m_aPageDescs.get(DEFAULT_PAGE_DESC)!; }
   m_aTextFormatColls = new Map<string, SwTextFormatColl>();
   m_aCharFormats = new Map<string, SwCharFormat>();
+  /** SdrModel::getTheme of the draw model: the document's theme, null when it has none of its own. */
+  m_pTheme: Theme | null = null;
   /** IDocumentMarkAccess: the bookmarks. */
   m_pMarkManager = new MarkManager();
   getIDocumentMarkAccess(): MarkManager { return this.m_pMarkManager; }

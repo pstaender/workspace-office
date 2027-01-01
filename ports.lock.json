@@ -100,6 +100,13 @@
     "src/lo/cui/source/tabpages/numpages.ts": {
       "cui/source/tabpages/numpages.cxx": "15c5c2ccf6ea5238dc15bde16d71377e748aaac5"
     },
+    "src/lo/docmodel/source/theme/ColorSet.ts": {
+      "docmodel/source/theme/ColorSet.cxx": "a33750666a806b7064d08097e435c929a0b4aa62",
+      "include/docmodel/theme/ThemeColorType.hxx": "cab4174c6859ac2bc9f5ad83ea45610ef2196949"
+    },
+    "src/lo/docmodel/source/theme/Theme.ts": {
+      "docmodel/source/theme/Theme.cxx": "ae7f43c32a9c62781f21bc1c2bc0e266445869d2"
+    },
     "src/lo/drawinglayer/source/attribute/sdrfillgraphicattribute.ts": {
       "drawinglayer/source/attribute/sdrfillgraphicattribute.cxx": "b78f3e322c3868f0aa90b300cef0d1daa152873c",
       "drawinglayer/source/texture/texture.cxx": "48f60738677c627cb8faa75a0b82abf16f7e7d86"
@@ -1759,6 +1766,10 @@
       "svx/source/table/tablemodel.cxx": "7fb11fd7a48200d323d0716a909157b5e82877a7",
       "svx/source/table/tablerow.cxx": "d755f587af209dba08987db8be334029575f36a6"
     },
+    "src/lo/svx/source/theme/ThemeColorPaletteManager.ts": {
+      "include/svx/theme/ThemeColorPaletteManager.hxx": "a2d45c19f49210ec6fa1c86a5db65943351d253e",
+      "svx/source/theme/ThemeColorPaletteManager.cxx": "deca9a3c54be05a9885fc3b5669088fd80c5b993"
+    },
     "src/lo/svx/source/xoutdev/xattr.ts": {
       "include/svx/sdshitm.hxx": "7dcbecc30ea0f299382358753810da0683cef193",
       "include/svx/xdash.hxx": "6b6771a9fa35c83a2737c40d3a0e397bd9b5e678",
@@ -2410,6 +2421,10 @@
     "src/lo/xmloff/source/style/xmlnumfe.ts": {
       "xmloff/source/style/xmlnumfe.cxx": "d5f653e0b0720827a5787dcdbf511ad559b1bb9f",
       "xmloff/source/style/xmlnumfi.cxx": "778547724d17e052d051648e52704e24fbd39219"
+    },
+    "src/lo/xmloff/source/style/XMLThemeContext.ts": {
+      "xmloff/source/core/xmlexp.cxx": "ed5a39326cbb93a5d97b84911e62a0a8c805daa3",
+      "xmloff/source/style/XMLThemeContext.cxx": "36d5e9a2ccfbec0dfd77ab2cfe11a7321f72e0ca"
     },
     "src/lo/xmloff/source/table/XMLTableExport.ts": {
       "xmloff/source/table/XMLTableExport.cxx": "455319dfcdf7c94516f4e4cc086d290e7172f9b0"

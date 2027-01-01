@@ -20,8 +20,11 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
 - Presentation: Slide Show Settings and Custom Slide Shows, read from and written to ODP and PowerPoint files
 - Presentation: Slide > Summary Slide and Expand Slide
 - Calc and Presentation: Insert > Special Character and Insert > Formatting Mark, with Writer's dialog, now shared
-- The colour window of the font colour and highlighting buttons shows a default palette, the 300,
-  500 and 800 shades of Tailwind CSS's colours, below the recent and the document's colours, in every app
+- The colour window of the font colour, highlighting and cell background buttons shows palettes of twelve colours
+  in a row below the recent and the document's colours, in every app: Default Colors (red to purple), Gray, Theme
+  Colors (the document's theme in LibreOffice's lighter and darker variants) and Design Colors (the 100, 300, 500 and
+  800 shades of Tailwind CSS's colours)
+- The theme colours of ODF, DOCX, XLSX and PPTX files are read and kept in ODF files (`loext:theme`) and PPTX files
 - Context menus show their commands' icons, in every app; the icons of upstream's context menus are
   packed by `npm run upstream:gen`
 - Calc: Insert and Delete in the cells' context menu are submenus (shift cells, entire rows above or

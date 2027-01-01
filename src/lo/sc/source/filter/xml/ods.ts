@@ -34,6 +34,7 @@
 // changes, linked sheets and DDE links, label ranges, sparklines and macros.
 // The column default cell styles are applied to the cells, the export writes each cell's style
 // (no column default styles); the configuration settings beyond the view are not read.
+import { ExportThemeElement, ImportThemeElement } from '../../../../xmloff/source/style/XMLThemeContext.ts';
 import { child, childElements, escapeXml, parseXml, type XmlElement } from '../../../../xmloff/source/core/xmlparse.ts';
 import { ExportDatabaseRanges, ImportDatabaseRanges } from './xmldrani.ts';
 import { ImportDataPilotTables } from './xmldpimp.ts';
@@ -389,6 +390,7 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
 
   // XMLTableStylesContext: style:default-style of the table-cell family: the "Default" cell style.
   const officeStyles = child(styles, 'office:styles');
+  doc.setTheme(ImportThemeElement(officeStyles));
   const dflt = childElements(officeStyles ?? EMPTY_EL).find((e) => e.name === 'style:default-style' && e.attrs.get('style:family') === 'table-cell');
   const pStandard = pool.GetStandardStyle();
   const aDefaultItems: ScItemSet = dflt ? ImportCellProperties(dflt, fonts) : {};
@@ -1170,7 +1172,7 @@ function ExportDocument(sh: ScDocShell, bTemplate: boolean, viewSettings: ScView
   // Data styles written after the styles that name them are known.
   const numberStylesOf = (m: Map<string, string>) => [...m].map(([code, name]) => (code === 'General' ? `<number:number-style style:name="${name}"><number:number number:min-integer-digits="1"/></number:number-style>` : ExportNumberStyle(name, code, 'en-US'))).join('');
   const contentAutoAll = numberStylesOf(autoData) + contentAuto;
-  const stylesBody = drawStyles.Xml() + defaultStyle + numberStylesOf(namedData) + namedStyles;
+  const stylesBody = drawStyles.Xml() + defaultStyle + numberStylesOf(namedData) + namedStyles + ExportThemeElement(doc.getTheme());
   const fontDecls = fonts.Export();
   const head = '<?xml version="1.0" encoding="UTF-8"?>';
   const mime = bTemplate ? MIME_TEMPLATE : MIME;

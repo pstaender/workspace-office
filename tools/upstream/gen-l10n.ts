@@ -165,8 +165,9 @@ for (const lang of languages) {
   const counts = new Map<string, Map<string, number>>();
   const add = (en: string, tr: string, ui: boolean) => {
     if (!tr) return;
-    // %PRODUCTNAME is the shell's {product}.
-    const a = key(stripMnemonic(en, ui)).replace(/%PRODUCTNAME/g, '{product}'), b = stripMnemonic(tr, ui).replace(/%PRODUCTNAME/g, '{product}');
+    // %PRODUCTNAME is the shell's {product}, and the theme colours' placeholders are {theme} and {percentage}.
+    const holes = (x: string) => x.replace(/%PRODUCTNAME/g, '{product}').replace(/\$THEME_NAME/g, '{theme}').replace(/\$PERCENTAGE/g, '{percentage}');
+    const a = holes(key(stripMnemonic(en, ui))), b = holes(stripMnemonic(tr, ui));
     if (!a || !b) return;
     const count = (x: string, y: string) => {
       if (!x || !y) return;

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { AnyController as Controller } from '../appcontroller.ts';
-import { DEFAULT_PALETTE, PALETTE_SHADES, lastColor, recentColors, toColorInt, type ColorKind } from '../colors.ts';
+import { DEFAULT_COLORS, DESIGN_PALETTE, DESIGN_SHADES, GRAY_PALETTE, PALETTE_COLUMNS, lastColor, recentColors, themePalette, toColorInt, type ColorKind } from '../colors.ts';
 import { t } from '../i18n.ts';
 import { dispatch, tooltip } from './registry.ts';
 import { iconClass, iconColorAreaUrl, iconUrl } from '../icons.ts';
@@ -19,7 +19,7 @@ export const COLOR_COMMANDS: Record<ColorKind, { cmd: string; arg: string }> = {
  * The font colour or character highlighting control (svx SvxColorToolBoxControl): the button shows
  * the colour at the cursor and opens the colour window (ColorWindow), reduced to what a browser
  * needs: Automatic or No Highlighting, the recent colours, the colours the document uses, the
- * default palette, and a custom colour from the browser's picker. A choice applies at once and closes the window.
+ * default, grey, theme and design colours, and a custom colour from the browser's picker. A choice applies at once and closes the window.
  * `value` is the colour at the cursor, `used` gives the colours the document uses.
  */
 export function ColorControl({ c, kind, value, used, command }: { c: Controller; kind: ColorKind; value: string | null; used: () => string[]; command?: { cmd: string; arg: string } }) {
@@ -96,18 +96,28 @@ function ColorWindow({ c, kind, anchor, value, used: usedColors, command, close 
       </div>
     </section>
   );
-  // The default palette: a column per colour, light to dark, in two blocks of as many columns as the window has
-  const nHalf = DEFAULT_PALETTE.length / 2;
-  const palettePart = (
-    <section aria-label={t('color.palette')}>
-      <h4>{t('color.palette')}</h4>
-      {[DEFAULT_PALETTE.slice(0, nHalf), DEFAULT_PALETTE.slice(nHalf)].map((block, i) => (
+  const palette = (title: string, ...blocks: (readonly (readonly [label: string, color: string])[])[]) => (
+    <section aria-label={title}>
+      <h4>{title}</h4>
+      {blocks.map((block, i) => (
         <div key={i} className="color-swatches">
-          {PALETTE_SHADES.flatMap((nShade, n) => block.map((p) => swatch(p[n + 1]!, `${p[0]}-${nShade} (${p[n + 1]})`)))}
+          {block.map(([label, col]) => swatch(col, `${label} (${col})`))}
         </div>
       ))}
     </section>
   );
+  const defaultPart = palette(t('color.palette'), DEFAULT_COLORS.map(([name, col]) => [t(`color.name.${name}`), col] as const));
+  const grayPart = palette(t('color.gray'), GRAY_PALETTE.map(([name, col]) => [name === 'white' || name === 'black' ? t(`color.name.${name}`) : name, col] as const));
+  // PaletteManager::ReloadColorSet: a row per effect, each with a column per theme colour
+  const { maColors } = themePalette(c.GetThemeColors());
+  const themePart = palette(t('color.theme'), [0, 1, 2, 3, 4, 5].flatMap((nEffect) => maColors.map((rColorData) => {
+    const rEffect = rColorData.maEffects[nEffect]!, nPercent = rEffect.getPercentage();
+    const theme = t(`color.theme.${rColorData.meThemeColorType}`);
+    return [nPercent ? t(nPercent > 0 ? 'color.theme.lighter' : 'color.theme.darker', { theme, percentage: Math.abs(nPercent) }) : theme, rEffect.maColor] as const;
+  })));
+  // The design colours: a column per colour, light to dark, in blocks of as many columns as the window has
+  const designPart = palette(t('color.design'), ...[DESIGN_PALETTE.slice(0, PALETTE_COLUMNS), DESIGN_PALETTE.slice(PALETTE_COLUMNS)]
+    .map((block) => DESIGN_SHADES.flatMap((nShade, n) => block.map((p) => [`${p[0]}-${nShade}`, p[n + 1]!] as const))));
   const recentPart = swatches(t('color.recent'), recent), usedPart = swatches(t('color.document'), used);
 
   return createPortal(
@@ -119,7 +129,10 @@ function ColorWindow({ c, kind, anchor, value, used: usedColors, command, close 
       <hr />
       {recentPart}
       {usedPart}
-      {palettePart}
+      {defaultPart}
+      {grayPart}
+      {themePart}
+      {designPart}
       <hr />
       <button className="color-item" onClick={() => { const el = picker.current; if (!el) return; try { el.showPicker(); } catch { el.click(); } }}>
         <Icon cmd="app:ColorCustom" />

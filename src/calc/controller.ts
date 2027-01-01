@@ -1,5 +1,6 @@
 // Owns the open spreadsheet (ScDocShell) and its view (ScTabViewShell), and everything the React
 // tree renders from them: the cell being edited, the view options, the dialogs.
+import type { ColorSet } from '@lo/docmodel/source/theme/ColorSet.ts';
 import type { ShapeDialogId } from '@shell/drawcommands.ts';
 import { STR_DATAPILOT_SUBTOTAL, STR_ERR_DATAPILOTSOURCE, STR_PIVOT_ERROR, STR_PIVOT_NODATA, STR_PIVOT_NOTEMPTY, STR_PIVOT_NOTFOUND } from '@lo/sc/source/core/data/dpstrings.ts';
 import type { PivotLayout } from './pivotlayout.ts';
@@ -693,6 +694,8 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
     this.notify();
   }
   /** The font names the document uses (its cell styles and patterns). */
+  override GetThemeColors(): ColorSet | null { return this.sh.GetDocument().getTheme()?.getColorSet() ?? null; }
+
   override documentFonts(): Set<string> {
     const out = new Set<string>();
     const rDoc = this.sh.GetDocument();

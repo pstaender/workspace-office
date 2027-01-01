@@ -3,6 +3,7 @@
 // storage, file handle, versions and autosave, and the state the React tree renders from (dialogs,
 // messages, UI mode, zoom). An app's controller (src/writer/controller.ts) extends it with its
 // document model and view, through the abstract hooks below.
+import type { ColorSet } from '@lo/docmodel/source/theme/ColorSet.ts';
 import { DEFAULT_ICON_THEME, ICON_THEMES, setIconTheme, type IconTheme } from './icons.ts';
 import { AutosaveDelay, SLOW_SAVE_MS } from './autosave.ts';
 import { FontService } from './fonts.ts';
@@ -333,6 +334,8 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
   fontsChanged(): void {}
   /** The font names the document uses (for the font lists). */
   documentFonts(): Set<string> { return new Set(); }
+  /** SfxObjectShell::GetThemeColors: the colours of the document's theme, null when it has none of its own. */
+  GetThemeColors(): ColorSet | null { return null; }
 
   // --- settings shared by the suite ---
 

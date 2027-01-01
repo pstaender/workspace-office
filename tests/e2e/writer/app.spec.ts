@@ -2434,7 +2434,7 @@ test('the colour window sets a custom colour at once, offers it again, and remov
   // It is then among the recent colours and the document's colours.
   win = await open('Font Color');
   await expect(win.getByRole('heading', { name: 'Recent Colors' })).toBeVisible();
-  await expect(win.getByRole('button', { name: '#2a6099' })).toHaveCount(2);
+  await expect(win.getByRole('button', { name: '#2a6099', exact: true })).toHaveCount(2);
   // Automatic removes the colour.
   await win.getByRole('button', { name: 'Automatic' }).click();
   await expect(win).toBeHidden();
@@ -2446,17 +2446,28 @@ test('the colour window sets a custom colour at once, offers it again, and remov
   win = await open('Character Highlighting Color');
   await win.getByRole('button', { name: 'No Highlighting' }).click();
   expect(await at('RES_CHRATR_BACKGROUND')).toBeNull();
-  // The default palette.
+  // The palettes: twelve colours in a row, the document's theme's (LibreOffice's for a new document) among them.
   win = await open('Font Color');
-  await expect(win.getByRole('region', { name: 'Default Colors' }).getByRole('button')).toHaveCount(78);
+  for (const [name, n] of [['Default Colors', 12], ['Gray', 12], ['Theme Colors', 72], ['Design Colors', 96]] as const) {
+    const colors = win.getByRole('region', { name, exact: true }).getByRole('button');
+    await expect(colors).toHaveCount(n);
+    const first = (await colors.first().boundingBox())!, last = (await colors.nth(11).boundingBox())!;
+    expect(last.y).toBe(first.y);
+  }
+  await win.getByRole('button', { name: 'Accent 1, 80% Lighter' }).click();
+  expect(await at('RES_CHRATR_COLOR')).toBe('#c4febb');
+  win = await open('Font Color');
+  await win.getByRole('button', { name: 'Red (#ff0000)', exact: true }).click();
+  expect(await at('RES_CHRATR_COLOR')).toBe('#ff0000');
+  win = await open('Font Color');
   await win.getByRole('button', { name: 'blue-500 (#2b7fff)' }).click();
   expect(await at('RES_CHRATR_COLOR')).toBe('#2b7fff');
   // Its lighter and darker shades are above and below, in the same column.
   win = await open('Font Color');
   const shade = async (name: RegExp) => (await win.getByRole('button', { name }).boundingBox())!;
-  const [light, normal, dark] = [await shade(/^blue-300/), await shade(/^blue-500/), await shade(/^blue-800/)];
-  expect([light.x, dark.x]).toEqual([normal.x, normal.x]);
-  expect(light.y < normal.y && normal.y < dark.y).toBe(true);
+  const [lightest, light, normal, dark] = [await shade(/^blue-100/), await shade(/^blue-300/), await shade(/^blue-500/), await shade(/^blue-800/)];
+  expect([lightest.x, light.x, dark.x]).toEqual([normal.x, normal.x, normal.x]);
+  expect(lightest.y < light.y && light.y < normal.y && normal.y < dark.y).toBe(true);
   await win.getByRole('button', { name: /^blue-800/ }).click();
   expect(await at('RES_CHRATR_COLOR')).toBe('#193cb8');
   // The selection stays for the next command.
