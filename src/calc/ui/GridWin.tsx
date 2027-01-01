@@ -7,11 +7,12 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as Rea
 import type { Controller } from '../controller.ts';
 import { DrawPane, TestDetective, SC_AUTOFILL_HANDLE, GetCellPixelRect, GetListValButtonRect, GetNoteCaption, GetRangePixelRect, NOTE_COLORS } from '@lo/sc/source/ui/view/gridwin4.ts';
 import { ScHeaderControl, DEFAULT_HEADER_COLORS, type ScHeaderColors } from '@lo/sc/source/ui/view/hdrcont.ts';
+import { gridBorders, HEADER_HEIGHT } from '../gridlayout.ts';
 import { ScOutlineWindow, ScOutlineMode } from '@lo/sc/source/ui/view/olinewin.ts';
 import { editChart } from '../chart.ts';
 import {
   SC_SPLIT_BOTTOM, SC_SPLIT_BOTTOMLEFT, SC_SPLIT_BOTTOMRIGHT, SC_SPLIT_LEFT, SC_SPLIT_RIGHT, SC_SPLIT_TOP, SC_SPLIT_TOPLEFT, SC_SPLIT_TOPRIGHT,
-  ScFollowMode, ScRefType, ScSplitMode, WhichH, WhichV, type ScSplitPos,
+  SPLIT_HANDLE_SIZE, ScFollowMode, ScRefType, ScSplitMode, WhichH, WhichV, type ScSplitPos,
 } from '@lo/sc/source/ui/view/viewdata.ts';
 import { KEY_MOD1, KEY_SHIFT } from '@lo/sc/source/ui/view/tabview.ts';
 import { ScAddress, ScRange } from '@lo/sc/inc/address.ts';
@@ -22,7 +23,7 @@ import { ScMF } from '@lo/sc/inc/scitems.ts';
 import { FillDir, ScSizeMode } from '@lo/sc/inc/global.ts';
 import { IsFormulaText } from '@lo/sc/source/ui/app/inputhdl.ts';
 import { useFormulaAssist } from './FormulaAssist.tsx';
-import { isMac } from './labels.ts';
+import { isMac, tooltip } from './labels.ts';
 import { commandForKeyEvent } from '@shell/ui/registry.ts';
 import { EDIT_SHELL_COMMANDS, dispatch } from '../commands.ts';
 import { SyncField, TextParts, type SyncedSelection } from '../inputline.ts';
@@ -45,8 +46,8 @@ const HDL_CURSOR: Record<SdrHdlKind, string> = {
   Upper: 'ns-resize', Lower: 'ns-resize', Left: 'ew-resize', Right: 'ew-resize',
 };
 
-/** The headers' size at 100%: the column header's height. */
-const HEADER_HEIGHT = 20;
+/** The split boxes' size along the scroll bar. */
+const SPLIT_BOX_SIZE = 6;
 /** The largest the scroll bars' area may get before positions are scaled (browsers limit element sizes). */
 const MAX_SCROLL_PX = 8_000_000;
 
@@ -56,6 +57,8 @@ interface Geometry {
   hdrW: number; hdrH: number;
   gx: number; gy: number; gw: number; gh: number;
   splitX: number; splitY: number;
+  /** The pixels between the panes (a movable split's bar). */
+  sepX: number; sepY: number;
   bH: boolean; bV: boolean;
 }
 
@@ -112,14 +115,13 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
-  const spacerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const editViewRef = useRef<HTMLDivElement>(null);
   const synced = useRef<SyncedSelection | null>(null);
   const frame = useRef(0);
-  const geo = useRef<Geometry>({ olW: 0, olH: 0, hdrW: 40, hdrH: HEADER_HEIGHT, gx: 40, gy: HEADER_HEIGHT, gw: 0, gh: 0, splitX: 0, splitY: 0, bH: false, bV: false });
-  const scrollScale = useRef({ x: 1, y: 1, baseX: 0, baseY: 0 });
-  const ignoreScroll = useRef(false);
+  const geo = useRef<Geometry>({ olW: 0, olH: 0, hdrW: 40, hdrH: HEADER_HEIGHT, gx: 40, gy: HEADER_HEIGHT, gw: 0, gh: 0, splitX: 0, splitY: 0, sepX: 0, sepY: 0, bH: false, bV: false });
+  /** Per scroller: its scale, and whether the next scroll event is our own. */
+  const scrollScale = useRef(new WeakMap<HTMLElement, { x: number; y: number; baseX: number; baseY: number; ignore: boolean }>());
   const composing = useRef(false);
   const focused = useRef(false);
   const dark = useDark();
@@ -140,6 +142,8 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     | { kind: 'colsel' | 'rowsel' }
     | { kind: 'resize'; bCol: boolean; nEntry: number; start: number; size: number; cols: number[] }
     | { kind: 'outline' }
+    // the split between two panes (the frame window's position, as the mouse is)
+    | { kind: 'split'; bH: boolean; pos: number; moved: boolean }
     // dragging the marked drawing objects or one's handle (SdrDragMove, SdrDragResize)
     | { kind: 'obj'; ePos: ScSplitPos; x0: number; y0: number; aRect: Rectangle; eHdl: SdrHdlKind | null; bKeepRatio: boolean; moved: boolean; aNew: Rectangle; nDx: number; nDy: number }
     // drawing a new shape (FuConstruct)
@@ -149,24 +153,36 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
   /** The rectangle dragged (objects moved, resized or drawn) in a pane's pixels. */
   const dragRect = useRef<{ ePos: ScSplitPos; r: { x: number; y: number; w: number; h: number } } | null>(null);
 
+  /** The pane a drag over the cells started in. */
+  const dragPane = useRef<ScSplitPos>(SC_SPLIT_BOTTOMLEFT);
+  /** The scrollers of the panes of a movable split but the last (scrollerRef), and the splitters. */
+  const extraScrollers = useRef(new Map<ScSplitPos, HTMLDivElement>());
+  const hSplitRef = useRef<HTMLDivElement>(null);
+  const vSplitRef = useRef<HTMLDivElement>(null);
+
   const v = () => c.view.GetViewData();
+
+  const bRTL = () => c.sh.GetDocument().IsLayoutRTL(v().GetTabNo());
+  /** Whether a point of the canvas is in the right panes (the left ones on a right-to-left sheet). */
+  const inRight = (px: number) => geo.current.bH && (bRTL() ? geo.current.gx + geo.current.gw - px : px - geo.current.gx) >= geo.current.splitX;
 
   /** The pixel rectangle of a pane in the canvas. */
   const paneRect = (ePos: ScSplitPos) => {
     const g = geo.current;
     const left = WhichH(ePos) === SC_SPLIT_LEFT;
     const top = WhichV(ePos) === SC_SPLIT_TOP;
-    const x = g.gx + (left ? 0 : g.bH ? g.splitX : 0);
-    const w = g.bH ? (left ? g.splitX : g.gw - g.splitX) : left ? g.gw : 0;
-    const y = g.gy + (top ? 0 : g.bV ? g.splitY : 0);
-    const h = g.bV ? (top ? g.splitY : g.gh - g.splitY) : top ? 0 : g.gh;
+    const w = g.bH ? (left ? g.splitX : Math.max(0, g.gw - g.splitX - g.sepX)) : left ? g.gw : 0;
+    // on a right-to-left sheet the first columns, and so the left pane, are on the right
+    const x = g.gx + (g.bH && left === bRTL() ? g.gw - w : 0);
+    const y = g.gy + (top ? 0 : g.bV ? g.splitY + g.sepY : 0);
+    const h = g.bV ? (top ? g.splitY : Math.max(0, g.gh - g.splitY - g.sepY)) : top ? 0 : g.gh;
     return { x, y, w, h };
   };
 
   /** The pane at a point of the cell area (canvas coordinates), and the point in it. */
   const paneAt = (px: number, py: number): { ePos: ScSplitPos; x: number; y: number } => {
     const g = geo.current;
-    const right = g.bH && px - g.gx >= g.splitX;
+    const right = inRight(px);
     const bottom = !g.bV || py - g.gy >= g.splitY;
     const ePos = bottom ? (right ? SC_SPLIT_BOTTOMRIGHT : SC_SPLIT_BOTTOMLEFT) : right ? SC_SPLIT_TOPRIGHT : SC_SPLIT_TOPLEFT;
     const r = paneRect(ePos);
@@ -178,21 +194,14 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     const root = rootRef.current;
     if (!root) return;
     const vd = v();
-    const zoom = vd.GetZoomY();
-    const hdrH = vd.GetOptions().GetOption(ViewOption.HEADER) ? Math.round(HEADER_HEIGHT * Math.min(1.6, Math.max(0.75, zoom))) : 0;
-    // the row header fits the largest row number shown
-    const lastRow = vd.GetPosY(SC_SPLIT_BOTTOM) + 200;
-    const digits = String(lastRow + 1).length;
-    const hdrW = hdrH ? Math.max(Math.round(36 * Math.min(1.6, Math.max(0.75, zoom))), digits * 8 + 12) : 0;
-    // the outline bars (ScTabView::UpdateShow: the outline symbols option and groups in the direction)
-    const bOutl = vd.GetOptions().GetOption(ViewOption.OUTLINER);
-    const olH = bOutl ? new ScOutlineWindow(vd, ScOutlineMode.SC_OUTLINE_HOR, SC_SPLIT_BOTTOMLEFT, 0, 0).GetDepthSize() : 0;
-    const olW = bOutl ? new ScOutlineWindow(vd, ScOutlineMode.SC_OUTLINE_VER, SC_SPLIT_BOTTOMLEFT, 0, 0).GetDepthSize() : 0;
+    const { olW, olH, hdrW, hdrH } = gridBorders(vd);
     const gw = Math.max(0, root.clientWidth - olW - hdrW), gh = Math.max(0, root.clientHeight - olH - hdrH);
     vd.SetScrSize(gw, gh);
+    vd.SetWinStart(olW + hdrW, olH + hdrH);
+    if (c.view.DoResize()) queueMicrotask(() => c.notify()); // the window is too small for the split
     geo.current = {
       olW, olH, hdrW, hdrH, gx: olW + hdrW, gy: olH + hdrH, gw, gh,
-      splitX: vd.GetHSplitPos(), splitY: vd.GetVSplitPos(),
+      splitX: vd.GetHSplitPos(), splitY: vd.GetVSplitPos(), sepX: vd.GetHSplitSize(), sepY: vd.GetVSplitSize(),
       bH: vd.GetHSplitMode() !== ScSplitMode.SC_SPLIT_NONE, bV: vd.GetVSplitMode() !== ScSplitMode.SC_SPLIT_NONE,
     };
   };
@@ -234,8 +243,8 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     }
     // the frozen panes' separating lines
     ctx.fillStyle = dark ? '#8a8d93' : '#6b6b6b';
-    if (g.bH) ctx.fillRect(g.gx + g.splitX - 1, g.gy, 1, g.gh);
-    if (g.bV) ctx.fillRect(g.gx, g.gy + g.splitY - 1, g.gw, 1);
+    if (g.bH && !g.sepX) ctx.fillRect(g.gx + (bRTL() ? g.gw - g.splitX : g.splitX - 1), g.gy, 1, g.gh);
+    if (g.bV && !g.sepY) ctx.fillRect(g.gx, g.gy + g.splitY - 1, g.gw, 1);
     // headers
     if (g.hdrH) {
       const hc = dark ? DARK_HEADERS : DEFAULT_HEADER_COLORS;
@@ -263,7 +272,14 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
       ctx.fillStyle = hc.face;
       ctx.fillRect(0, 0, g.olW, g.olH);
     }
-    updateScroller();
+    // where a dragged split would go
+    if (drag.current?.kind === 'split' && drag.current.moved) {
+      ctx.fillStyle = dark ? 'rgba(232, 232, 232, 0.5)' : 'rgba(0, 0, 0, 0.4)';
+      if (drag.current.bH) ctx.fillRect(drag.current.pos, 0, SPLIT_HANDLE_SIZE, H);
+      else ctx.fillRect(0, drag.current.pos, W, SPLIT_HANDLE_SIZE);
+    }
+    updateScrollers();
+    placeSplitters();
     placeEditor();
     placeEditView();
   };
@@ -301,46 +317,100 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     return null;
   };
 
-  /** The scroll bars: the spacer's size and the position follow the view (UpdateScrollBars). */
-  const updateScroller = () => {
-    const s = scrollerRef.current, sp = spacerRef.current;
-    if (!s || !sp) return;
-    const g = geo.current, vd = v(), rDoc = c.sh.GetDocument(), nTab = vd.GetTabNo();
-    s.style.left = `${g.gx + (g.bH ? g.splitX : 0)}px`;
-    s.style.top = `${g.gy + (g.bV ? g.splitY : 0)}px`;
-    const eH = g.bH ? SC_SPLIT_RIGHT : SC_SPLIT_LEFT;
-    const originX = g.bH ? vd.GetFixPosX() : 0, originY = g.bV ? vd.GetFixPosY() : 0;
+  /**
+   * The panes that scroll by themselves (ScTabView::UpdateShow's scroll bars): a movable split has
+   * two in its direction, frozen panes only the right or bottom one. The last is the main one.
+   */
+  const scrollPanes = (): ScSplitPos[] => {
+    const vd = v(), { SC_SPLIT_NONE, SC_SPLIT_NORMAL } = ScSplitMode;
+    const eHMode = vd.GetHSplitMode(), eVMode = vd.GetVSplitMode();
+    const out: ScSplitPos[] = [];
+    for (const top of eVMode === SC_SPLIT_NORMAL ? [true, false] : [false]) {
+      for (const right of eHMode === SC_SPLIT_NORMAL ? [false, true] : [eHMode !== SC_SPLIT_NONE]) {
+        out.push(top ? (right ? SC_SPLIT_TOPRIGHT : SC_SPLIT_TOPLEFT) : right ? SC_SPLIT_BOTTOMRIGHT : SC_SPLIT_BOTTOMLEFT);
+      }
+    }
+    return out;
+  };
+
+  /** The scroll bars: the spacers' size and the positions follow the view (UpdateScrollBars). */
+  const updateScrollers = () => {
+    const vd = v(), rDoc = c.sh.GetDocument(), nTab = vd.GetTabNo();
+    const root = rootRef.current!;
     const area = rDoc.GetPrintArea(nTab);
-    const posX = vd.GetPosX(eH), posY = vd.GetPosY(SC_SPLIT_BOTTOM);
-    const visX = vd.VisibleCellsX(eH), visY = vd.VisibleCellsY(SC_SPLIT_BOTTOM);
-    const maxX = Math.min(rDoc.MaxCol() + 1, Math.max(area.nEndCol, vd.GetCurX(), posX + visX) + visX + 1);
-    const maxY = Math.min(rDoc.MaxRow() + 1, Math.max(area.nEndRow, vd.GetCurY(), posY + visY) + visY + 1);
-    const baseX = vd.GetColPixelOffset(originX), baseY = vd.GetRowPixelOffset(originY);
-    const extX = vd.GetColPixelOffset(maxX) - baseX, extY = vd.GetRowPixelOffset(maxY) - baseY;
-    const sx = extX > MAX_SCROLL_PX ? MAX_SCROLL_PX / extX : 1, sy = extY > MAX_SCROLL_PX ? MAX_SCROLL_PX / extY : 1;
-    scrollScale.current = { x: sx, y: sy, baseX, baseY };
-    sp.style.width = `${Math.round(extX * sx) + s.clientWidth}px`;
-    sp.style.height = `${Math.round(extY * sy) + s.clientHeight}px`;
-    const wantLeft = Math.round((vd.GetColPixelOffset(posX) - baseX) * sx), wantTop = Math.round((vd.GetRowPixelOffset(posY) - baseY) * sy);
-    if (Math.abs(s.scrollLeft - wantLeft) > 1 || Math.abs(s.scrollTop - wantTop) > 1) {
-      ignoreScroll.current = true;
-      s.scrollLeft = wantLeft;
-      s.scrollTop = wantTop;
+    const panes = scrollPanes();
+    for (const ePos of panes) {
+      const bMain = ePos === panes[panes.length - 1];
+      const s = bMain ? scrollerRef.current : extraScrollers.current.get(ePos);
+      const sp = s?.firstElementChild as HTMLElement | null | undefined;
+      if (!s || !sp) continue; // rendered after the split changed
+      const r = paneRect(ePos);
+      if (bMain) {
+        s.style.left = `${r.x}px`;
+        s.style.top = `${r.y}px`;
+        s.style.right = `${Math.max(0, root.clientWidth - r.x - r.w)}px`;
+      } else {
+        // the window's right and bottom edges have the scroll bars: those inside are moved out of the pane
+        const el = s.parentElement!;
+        el.style.left = `${r.x}px`;
+        el.style.top = `${r.y}px`;
+        el.style.width = `${r.w}px`;
+        el.style.height = `${r.h}px`;
+        const bRightEdge = r.x + r.w >= root.clientWidth - 1, bBottomEdge = r.y + r.h >= root.clientHeight - 1;
+        s.style.width = `${r.w + (bRightEdge ? 0 : s.offsetWidth - s.clientWidth)}px`;
+        s.style.height = `${r.h + (bBottomEdge ? 0 : s.offsetHeight - s.clientHeight)}px`;
+      }
+      const eH = WhichH(ePos), eV = WhichV(ePos);
+      const originX = vd.GetHSplitMode() === ScSplitMode.SC_SPLIT_FIX ? vd.GetFixPosX() : 0, originY = vd.GetVSplitMode() === ScSplitMode.SC_SPLIT_FIX ? vd.GetFixPosY() : 0;
+      const posX = vd.GetPosX(eH), posY = vd.GetPosY(eV);
+      const visX = vd.VisibleCellsX(eH), visY = vd.VisibleCellsY(eV);
+      const maxX = Math.min(rDoc.MaxCol() + 1, Math.max(area.nEndCol, vd.GetCurX(), posX + visX) + visX + 1);
+      const maxY = Math.min(rDoc.MaxRow() + 1, Math.max(area.nEndRow, vd.GetCurY(), posY + visY) + visY + 1);
+      const baseX = vd.GetColPixelOffset(originX), baseY = vd.GetRowPixelOffset(originY);
+      const extX = vd.GetColPixelOffset(maxX) - baseX, extY = vd.GetRowPixelOffset(maxY) - baseY;
+      const sx = extX > MAX_SCROLL_PX ? MAX_SCROLL_PX / extX : 1, sy = extY > MAX_SCROLL_PX ? MAX_SCROLL_PX / extY : 1;
+      const scale = { x: sx, y: sy, baseX, baseY, ignore: scrollScale.current.get(s)?.ignore ?? false };
+      scrollScale.current.set(s, scale);
+      sp.style.width = `${Math.round(extX * sx) + s.clientWidth}px`;
+      sp.style.height = `${Math.round(extY * sy) + s.clientHeight}px`;
+      const wantLeft = Math.round((vd.GetColPixelOffset(posX) - baseX) * sx), wantTop = Math.round((vd.GetRowPixelOffset(posY) - baseY) * sy);
+      if (Math.abs(s.scrollLeft - wantLeft) > 1 || Math.abs(s.scrollTop - wantTop) > 1) {
+        scale.ignore = true;
+        s.scrollLeft = wantLeft;
+        s.scrollTop = wantTop;
+      }
     }
   };
 
-  /** The scroll bars moved: the view scrolls to the column and row there. */
-  const onScroll = () => {
-    if (ignoreScroll.current) { ignoreScroll.current = false; return; }
-    const s = scrollerRef.current;
-    if (!s) return;
-    const g = geo.current, vd = v(), sc = scrollScale.current;
-    const eH = g.bH ? SC_SPLIT_RIGHT : SC_SPLIT_LEFT;
+  /** The scroll bars of a pane moved: the view scrolls to the column and row there. */
+  const onScroll = (e: React.UIEvent<HTMLDivElement>, ePos: ScSplitPos) => {
+    const s = e.currentTarget;
+    const sc = scrollScale.current.get(s);
+    if (!sc) return;
+    if (sc.ignore) { sc.ignore = false; return; }
+    const vd = v();
+    const eH = WhichH(ePos), eV = WhichV(ePos);
     const col = vd.GetColAtPixelOffset(s.scrollLeft / sc.x + sc.baseX);
     const row = vd.GetRowAtPixelOffset(s.scrollTop / sc.y + sc.baseY);
     if (col !== vd.GetPosX(eH)) c.view.ScrollX(col - vd.GetPosX(eH), eH);
-    if (row !== vd.GetPosY(SC_SPLIT_BOTTOM)) c.view.ScrollY(row - vd.GetPosY(SC_SPLIT_BOTTOM), SC_SPLIT_BOTTOM);
+    if (row !== vd.GetPosY(eV)) c.view.ScrollY(row - vd.GetPosY(eV), eV);
     schedule();
+  };
+
+  /** The splitters (pHSplitter, pVSplitter): the bar between two panes, or the box at the end of the scroll bar to drag one from. */
+  const placeSplitters = () => {
+    const g = geo.current, vd = v();
+    for (const [el, bH] of [[hSplitRef.current, true], [vSplitRef.current, false]] as const) {
+      if (!el) continue;
+      const eMode = bH ? vd.GetHSplitMode() : vd.GetVSplitMode();
+      el.style.display = eMode === ScSplitMode.SC_SPLIT_FIX ? 'none' : '';
+      el.classList.toggle('box', eMode === ScSplitMode.SC_SPLIT_NONE);
+      if (eMode === ScSplitMode.SC_SPLIT_NORMAL) {
+        if (bH) el.style.left = `${g.gx + (bRTL() ? g.gw - g.splitX - g.sepX : g.splitX)}px`;
+        else el.style.top = `${g.gy + g.splitY}px`;
+      } else if (bH) el.style.left = '';
+      else el.style.top = `${Math.max(0, g.gy - SPLIT_BOX_SIZE)}px`;
+    }
   };
 
   /** The cell's font colour while it is edited; '' (the stylesheet's) for an automatic one without a background. */
@@ -364,7 +434,7 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     const bEditing = !!e && e.where === 'cell';
     el.style.minWidth = bEditing ? `${Math.max(0, sz.rSizeXPix - 1)}px` : '';
     el.style.minHeight = bEditing ? `${Math.max(0, sz.rSizeYPix - 1)}px` : '';
-    el.style.maxWidth = `${Math.max(sz.rSizeXPix, geo.current.gx + geo.current.gw - Math.max(r.x, x))}px`;
+    el.style.maxWidth = `${Math.max(sz.rSizeXPix, r.x + r.w - Math.max(r.x, x))}px`;
     if (e && e.where === 'cell') {
       el.classList.add('editing');
       const pat = c.sh.GetDocument().GetPattern(nCol, nRow, vd.GetTabNo());
@@ -430,7 +500,14 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     ro.observe(rootRef.current!);
     // Ctrl+wheel zooms (the browser would zoom the page)
     const wheel = (e: WheelEvent) => {
-      if (!(e.ctrlKey || e.metaKey)) return;
+      if (!(e.ctrlKey || e.metaKey)) {
+        // over frozen cells or a header: the scrolling pane moves (the other panes scroll natively)
+        if (e.target !== canvasRef.current) return;
+        const n = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? 20 : 1;
+        scrollerRef.current?.scrollBy(e.deltaX * n, e.deltaY * n);
+        e.preventDefault();
+        return;
+      }
       e.preventDefault();
       c.setZoom(c.view.GetViewData().GetZoomX() * (e.deltaY < 0 ? 1.1 : 1 / 1.1));
     };
@@ -448,6 +525,21 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     const { ePos, x, y } = paneAt(clientX - b.left, clientY - b.top);
     const { rPosX, rPosY } = v().GetPosFromPixel(x, y, ePos);
     return { ePos, nCol: rPosX, nRow: rPosY, x, y };
+  };
+
+  /**
+   * The cell under the mouse while dragging from a cell, and the pane to keep it visible in: beyond a
+   * movable split the pane the drag started in scrolls on; frozen panes are one area.
+   */
+  const dragCellAt = (clientX: number, clientY: number): { nCol: number; nRow: number; eAlign?: ScSplitPos } => {
+    const vd = v(), b = rootRef.current!.getBoundingClientRect();
+    const at = paneAt(clientX - b.left, clientY - b.top).ePos, from = dragPane.current;
+    const bRight = WhichH(vd.GetHSplitMode() === ScSplitMode.SC_SPLIT_NORMAL ? from : at) === SC_SPLIT_RIGHT;
+    const bTop = WhichV(vd.GetVSplitMode() === ScSplitMode.SC_SPLIT_NORMAL ? from : at) === SC_SPLIT_TOP;
+    const ePos = bTop ? (bRight ? SC_SPLIT_TOPRIGHT : SC_SPLIT_TOPLEFT) : bRight ? SC_SPLIT_BOTTOMRIGHT : SC_SPLIT_BOTTOMLEFT;
+    const r = paneRect(ePos);
+    const { rPosX, rPosY } = vd.GetPosFromPixel(clientX - b.left - r.x, clientY - b.top - r.y, ePos);
+    return { nCol: rPosX, nRow: rPosY, eAlign: c.view.HasFrozenPanes() ? undefined : ePos };
   };
 
   /** A point of the canvas (client coordinates) in a given pane's pixels. */
@@ -535,6 +627,12 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     const nTab = vd.GetTabNo();
     const { nCol, nRow, ePos, x, y } = cellAt(e.clientX, e.clientY);
     if (c.noteOverlay) { c.noteOverlay = null; schedule(); }
+    dragPane.current = ePos;
+    if (!(c.edit && c.isRefInput())) {
+      // the cell being edited is entered from its own pane
+      if (c.edit && ePos !== vd.GetActivePart()) c.commitEdit('none');
+      c.view.ActivatePart(ePos);
+    }
     // drawing objects (ScGridWindow::MouseButtonDown's draw function: FuConstruct, FuSelection)
     const pView = c.view.GetScDrawView();
     if (c.drawShape && !c.edit) {
@@ -678,7 +776,7 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     const b = rootRef.current!.getBoundingClientRect();
     const px = e.clientX - b.left, py = e.clientY - b.top;
     const g = geo.current;
-    if (px >= g.gx && py >= g.gy) return;
+    if (px >= g.gx && py >= g.gy) { onCellMouseDown(e); return; } // a frozen pane
     if (e.button === 2) return;
     e.preventDefault();
     inputRef.current?.focus({ preventScroll: true });
@@ -704,6 +802,13 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     const bCol = py < g.gy;
     const hit = headerHit(px, py);
     if (!hit) return;
+    if (!c.edit) {
+      // ScColBar::SelectWindow, ScRowBar::SelectWindow: the header's pane becomes the active one
+      const eActive = vd.GetActivePart();
+      const bRight = bCol ? inRight(px) : WhichH(eActive) === SC_SPLIT_RIGHT;
+      const bTop = bCol ? WhichV(eActive) === SC_SPLIT_TOP : g.bV && py - g.gy < g.splitY;
+      c.view.ActivatePart(bTop ? (bRight ? SC_SPLIT_TOPRIGHT : SC_SPLIT_TOPLEFT) : bRight ? SC_SPLIT_BOTTOMRIGHT : SC_SPLIT_BOTTOMLEFT);
+    }
     const nModifier = (e.shiftKey ? KEY_SHIFT : 0) | ((isMac ? e.metaKey : e.ctrlKey) ? KEY_MOD1 : 0);
     if (hit.bBorder) {
       if (e.detail === 2) {
@@ -733,7 +838,7 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     const g = geo.current;
     const vd = v();
     if (py < g.gy && py >= g.olH && px >= g.gx) {
-      const right = g.bH && px - g.gx >= g.splitX;
+      const right = inRight(px);
       const r = paneRect(right ? SC_SPLIT_BOTTOMRIGHT : SC_SPLIT_BOTTOMLEFT);
       return new ScHeaderControl(vd, false, right ? SC_SPLIT_RIGHT : SC_SPLIT_LEFT).GetMousePos(px - r.x, r.w);
     }
@@ -814,6 +919,12 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
         schedule();
         return;
       }
+      if (d.kind === 'split') {
+        const b = rootRef.current!.getBoundingClientRect();
+        const pos = Math.round(d.bH ? Math.min(Math.max(e.clientX - b.left, 0), b.width) : Math.min(Math.max(e.clientY - b.top, 0), b.height));
+        if (pos !== d.pos) { d.pos = pos; d.moved = true; schedule(); }
+        return;
+      }
       if (d.kind === 'outline') {
         const b = rootRef.current!.getBoundingClientRect();
         const o = outlineAt(e.clientX - b.left, e.clientY - b.top);
@@ -847,10 +958,10 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
         c.view.SelectionChanged();
         return;
       }
-      const { nCol, nRow } = cellAt(e.clientX, e.clientY);
+      const { nCol, nRow, eAlign } = dragCellAt(e.clientX, e.clientY);
       if (d.kind === 'ref') {
         c.view.UpdateRef(nCol, nRow, nTab);
-        c.view.AlignToCursor(nCol, nRow, ScFollowMode.SC_FOLLOW_LINE);
+        c.view.AlignToCursor(nCol, nRow, ScFollowMode.SC_FOLLOW_LINE, eAlign);
         return;
       }
       if (d.kind === 'fill') {
@@ -873,7 +984,7 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
           }
         }
         c.view.UpdateRef(nPosX, nPosY, nTab);
-        c.view.AlignToCursor(nCol, nRow, ScFollowMode.SC_FOLLOW_LINE);
+        c.view.AlignToCursor(nCol, nRow, ScFollowMode.SC_FOLLOW_LINE, eAlign);
         schedule();
         return;
       }
@@ -885,7 +996,7 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
         d.started = true;
       }
       c.view.MarkCursor(nCol, nRow, nTab, false, false, true);
-      c.view.AlignToCursor(nCol, nRow, ScFollowMode.SC_FOLLOW_LINE);
+      c.view.AlignToCursor(nCol, nRow, ScFollowMode.SC_FOLLOW_LINE, eAlign);
       c.view.SelectionChanged();
     };
     const up = (e: MouseEvent) => {
@@ -902,6 +1013,13 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
           if (d.eHdl) pView.SetMarkedObjRect(d.aNew);
           else pView.MoveMarkedObj(d.nDx, d.nDy);
         }
+        c.notify();
+        schedule();
+        return;
+      }
+      if (d.kind === 'split') {
+        const g = geo.current;
+        if (d.moved) c.view.SplitHdl(d.bH, d.bH && bRTL() ? g.gx + g.gx + g.gw - d.pos : d.pos);
         c.notify();
         schedule();
         return;
@@ -970,6 +1088,7 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
       return;
     }
     const { nCol, nRow, ePos: ePane, x: xPane, y: yPane } = cellAt(e.clientX, e.clientY);
+    c.view.ActivatePart(ePane);
     // on a drawing object: its menu (ScDrawShell's popup: graphic for images, draw for shapes)
     const pView = c.view.GetScDrawView();
     const pObj = pView.PickObj(xPane, yPane, ePane);
@@ -1217,15 +1336,27 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     }
   };
   const vd = v;
-
+  const panes = scrollPanes();
 
   return (
     <div className="calc-grid" ref={rootRef} style={{ cursor: cursorStyle }}>
       <canvas ref={canvasRef} className="calc-canvas" data-testid="grid-canvas" onMouseDown={onHeaderMouseDown} onContextMenu={onContextMenu} />
-      <div ref={scrollerRef} className="calc-scroller" data-testid="grid-scroller" onScroll={onScroll} onMouseDown={onCellMouseDown} onContextMenu={onContextMenu}
+      <div ref={scrollerRef} className="calc-scroller" data-testid="grid-scroller" onScroll={(e) => onScroll(e, panes[panes.length - 1]!)} onMouseDown={onCellMouseDown} onContextMenu={onContextMenu}
         style={{ cursor: cursorStyle }}>
-        <div ref={spacerRef} className="calc-spacer" />
+        <div className="calc-spacer" />
       </div>
+      {panes.slice(0, -1).map((ePos) => (
+        <div key={ePos} className="calc-pane">
+          <div ref={(el) => { if (el) extraScrollers.current.set(ePos, el); else extraScrollers.current.delete(ePos); }} className="calc-scroller" data-testid={`grid-scroller-${ePos}`}
+            onScroll={(e) => onScroll(e, ePos)} onMouseDown={onCellMouseDown} onContextMenu={onContextMenu} style={{ cursor: cursorStyle }}>
+            <div className="calc-spacer" />
+          </div>
+        </div>
+      ))}
+      {([true, false] as const).map((bH) => (
+        <div key={bH ? 'h' : 'v'} ref={bH ? hSplitRef : vSplitRef} className={`calc-splitter ${bH ? 'hor' : 'ver'}`} data-testid={bH ? 'split-h' : 'split-v'} title={tooltip('.uno:SplitWindow')}
+          onMouseDown={(e) => { if (e.button !== 0) return; e.preventDefault(); drag.current = { kind: 'split', bH, pos: -1, moved: false }; }} />
+      ))}
       <div ref={editViewRef} className="cell-edit-view" data-testid="cell-edit-view" aria-hidden="true" />
       <textarea
         ref={inputRef}

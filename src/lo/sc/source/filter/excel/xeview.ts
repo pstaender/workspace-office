@@ -16,23 +16,28 @@ export function SaveSheetViewXml(v: ScViewSettings | undefined, aName: string, b
   if (!t) return `<sheetViews><sheetView${bRTL ? ' rightToLeft="true"' : ''} tabSelected="${ToPsz(bSelected)}" workbookViewId="0"><selection activeCell="A1" sqref="A1"/></sheetView></sheetViews>`;
   const bFrozenH = t.HorizontalSplitMode === ScSplitMode.SC_SPLIT_FIX, bFrozenV = t.VerticalSplitMode === ScSplitMode.SC_SPLIT_FIX;
   const bSplitH = t.HorizontalSplitMode !== ScSplitMode.SC_SPLIT_NONE, bSplitV = t.VerticalSplitMode !== ScSplitMode.SC_SPLIT_NONE;
+  // without a vertical split the only panes are the bottom ones (ScViewData::WriteExtOptions' maFirstVis)
+  const nFirstRow = bSplitV ? t.PositionTop : t.PositionBottom;
   let s = `<sheetView showFormulas="false" showGridLines="${ToPsz(t.ShowGrid)}" showRowColHeaders="${ToPsz(v!.HasColumnRowHeaders)}" showZeros="${ToPsz(v!.ShowZeroValues)}"`
     + `${bRTL ? ' rightToLeft="true"' : ''} tabSelected="${ToPsz(bSelected)}" showOutlineSymbols="${ToPsz(v!.IsOutlineSymbolsSet)}" defaultGridColor="true" view="normal"`
-    + ` topLeftCell="${FormatOoxAddress(t.PositionLeft, t.PositionTop)}" colorId="64" zoomScale="${t.ZoomValue}" zoomScaleNormal="${t.ZoomValue}" zoomScalePageLayoutView="${t.PageViewZoomValue}" workbookViewId="0">`;
+    + ` topLeftCell="${FormatOoxAddress(t.PositionLeft, nFirstRow)}" colorId="64" zoomScale="${t.ZoomValue}" zoomScaleNormal="${t.ZoomValue}" zoomScalePageLayoutView="${t.PageViewZoomValue}" workbookViewId="0">`;
   let aPane = 'topLeft';
   if (bSplitH || bSplitV) {
-    aPane = PANE_NAMES[t.ActiveSplitRange] ?? 'bottomRight';
+    // no horizontal split -> always use left panes, no vertical split -> always use top panes
+    const bRight = bSplitH && (t.ActiveSplitRange === ScSplitPos.SC_SPLIT_TOPRIGHT || t.ActiveSplitRange === ScSplitPos.SC_SPLIT_BOTTOMRIGHT);
+    const bBottom = bSplitV && (t.ActiveSplitRange === ScSplitPos.SC_SPLIT_BOTTOMLEFT || t.ActiveSplitRange === ScSplitPos.SC_SPLIT_BOTTOMRIGHT);
+    aPane = PANE_NAMES[bBottom ? (bRight ? ScSplitPos.SC_SPLIT_BOTTOMRIGHT : ScSplitPos.SC_SPLIT_BOTTOMLEFT) : bRight ? ScSplitPos.SC_SPLIT_TOPRIGHT : ScSplitPos.SC_SPLIT_TOPLEFT]!;
     if (bFrozenH || bFrozenV) {
       // frozen: the number of columns and rows in the frozen area
       const nX = bFrozenH ? t.HorizontalSplitPosition - t.PositionLeft : 0;
       const nY = bFrozenV ? t.VerticalSplitPosition - t.PositionTop : 0;
-      const aSecond = FormatOoxAddress(bFrozenH ? Math.max(t.PositionRight, t.HorizontalSplitPosition) : t.PositionLeft, bFrozenV ? Math.max(t.PositionBottom, t.VerticalSplitPosition) : t.PositionTop);
+      const aSecond = FormatOoxAddress(bFrozenH ? Math.max(t.PositionRight, t.HorizontalSplitPosition) : t.PositionLeft, bFrozenV ? Math.max(t.PositionBottom, t.VerticalSplitPosition) : nFirstRow);
       // the pane of the scrolling area (Excel's active pane of frozen panes)
       aPane = bFrozenH && bFrozenV ? 'bottomRight' : bFrozenH ? 'topRight' : 'bottomLeft';
       s += `<pane${nX > 0 ? ` xSplit="${nX}"` : ''}${nY > 0 ? ` ySplit="${nY}"` : ''} topLeftCell="${aSecond}" activePane="${aPane}" state="frozen"/>`;
     } else {
       // split: twips (the view settings keep pixels)
-      s += `<pane${bSplitH ? ` xSplit="${t.HorizontalSplitPosition * 15}"` : ''}${bSplitV ? ` ySplit="${t.VerticalSplitPosition * 15}"` : ''} topLeftCell="${FormatOoxAddress(t.PositionRight, t.PositionBottom)}" activePane="${aPane}" state="split"/>`;
+      s += `<pane${bSplitH ? ` xSplit="${t.HorizontalSplitPosition * 15}"` : ''}${bSplitV ? ` ySplit="${t.VerticalSplitPosition * 15}"` : ''} topLeftCell="${FormatOoxAddress(bSplitH ? t.PositionRight : t.PositionLeft, t.PositionBottom)}" activePane="${aPane}" state="split"/>`;
     }
   }
   const aCursor = FormatOoxAddress(t.CursorPositionX, t.CursorPositionY);

@@ -249,6 +249,39 @@ describe('ScTabView', () => {
     expect(vd.SimpleRowMarked()).toBe(true);
   });
 
+  it('splits the window at the cursor in panes that scroll by themselves, freezes and unfreezes them', () => {
+    const { v, vd } = view();
+    vd.SetWinStart(40, 20);
+    v.MoveCursorAbs(2, 5, SC_FOLLOW_LINE, false, false);
+    v.SplitAtCursor();
+    expect([vd.GetHSplitMode(), vd.GetVSplitMode()]).toEqual([ScSplitMode.SC_SPLIT_NORMAL, ScSplitMode.SC_SPLIT_NORMAL]);
+    expect([vd.GetHSplitPos(), vd.GetVSplitPos()]).toEqual([170, 85]);
+    // the splitter takes 5 pixels
+    expect([vd.GetGridWidth(SC_SPLIT_LEFT), vd.GetGridWidth(SC_SPLIT_RIGHT)]).toEqual([170, 825]);
+    expect([vd.GetPosX(SC_SPLIT_RIGHT), vd.GetPosY(1)]).toEqual([2, 5]);
+    expect(vd.GetActivePart()).toBe(SC_SPLIT_BOTTOMRIGHT);
+    // the cursor scrolls its own pane, here to before the split
+    v.MoveCursorAbs(0, 0, SC_FOLLOW_LINE, false, false);
+    expect([vd.GetActivePart(), vd.GetPosX(SC_SPLIT_RIGHT), vd.GetPosY(1)]).toEqual([SC_SPLIT_BOTTOMRIGHT, 0, 0]);
+    v.ScrollX(3, SC_SPLIT_LEFT);
+    expect([vd.GetPosX(SC_SPLIT_LEFT), vd.GetPosX(SC_SPLIT_RIGHT)]).toEqual([3, 0]);
+    v.ScrollX(-3, SC_SPLIT_LEFT);
+
+    v.FreezeSplitters(true);
+    expect([vd.GetHSplitMode(), vd.GetFixPosX(), vd.GetFixPosY()]).toEqual([ScSplitMode.SC_SPLIT_FIX, 2, 5]);
+    expect(vd.GetPosX(SC_SPLIT_RIGHT)).toBe(2);
+    v.FreezeSplitters(false);
+    expect([vd.GetHSplitMode(), vd.GetHSplitPos()]).toEqual([ScSplitMode.SC_SPLIT_NORMAL, 170]);
+
+    // dragged to the edge a split goes away
+    v.SplitHdl(true, 10);
+    expect([vd.GetHSplitMode(), vd.GetVSplitMode()]).toEqual([ScSplitMode.SC_SPLIT_NONE, ScSplitMode.SC_SPLIT_NORMAL]);
+    // and so it does in too small a window
+    vd.SetScrSize(1000, 100);
+    expect(v.DoResize()).toBe(true);
+    expect([vd.GetVSplitMode(), vd.GetActivePart()]).toEqual([ScSplitMode.SC_SPLIT_NONE, SC_SPLIT_BOTTOMLEFT]);
+  });
+
   it('freezes panes at the cursor and keeps the fixed part when scrolling', () => {
     const { v, vd } = view();
     v.MoveCursorAbs(2, 3, SC_FOLLOW_LINE, false, false);

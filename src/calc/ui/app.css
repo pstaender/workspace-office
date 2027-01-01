@@ -12,6 +12,16 @@
   .calc-canvas { position: absolute; inset: 0; display: block; }
   .calc-scroller { position: absolute; right: 0; bottom: 0; overflow: scroll; scrollbar-width: thin; }
   .calc-spacer { width: 1px; height: 1px; }
+  /* A pane of a split window: its scroller's inner scroll bars lie outside of it. */
+  .calc-pane { position: absolute; overflow: hidden; }
+  .calc-pane > .calc-scroller { right: auto; bottom: auto; left: 0; top: 0; }
+  /* The bar between the panes of a split window, or the small box to drag one from. */
+  .calc-splitter { position: absolute; z-index: 2; background: light-dark(#c4c7cc, #55585e); }
+  .calc-splitter:hover { background: light-dark(#8f949c, #7d828a); }
+  .calc-splitter.hor { width: 5px; top: 0; bottom: 0; cursor: col-resize; }
+  .calc-splitter.ver { height: 5px; left: 0; right: 0; cursor: row-resize; }
+  .calc-splitter.hor.box { width: 6px; height: 14px; top: auto; right: 0; }
+  .calc-splitter.ver.box { height: 6px; width: 14px; left: auto; }
   /* The keyboard's target: hidden at the cursor until typing starts, then the cell's editor. */
   .cell-editor {
     position: absolute; z-index: 3; width: 2px; height: 2px; padding: 0; pointer-events: none; margin: 0; border: 0; outline: 0; resize: none; overflow: hidden;

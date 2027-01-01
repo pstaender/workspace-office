@@ -7,6 +7,8 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
 
 ### Added
 
+- Calc: View > Split Window divides the sheet in two or four panes that scroll by themselves; the bars between them
+  can be dragged, View > Freeze Rows and Columns freezes them, and ODS and XLSX files keep them
 - Calc: Ctrl+Shift+Enter (Cmd+Shift+Enter) edits the selected cell in the formula bar
 - Calc: Shift+Enter inserts a line break while a cell is edited, in the cell and in the formula bar; so does Cmd+Enter
   in the formula bar on a Mac
@@ -222,6 +224,8 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
 
 ### Fixed
 
+- Calc: cells in frozen panes can be clicked, and the mouse wheel works over them; the horizontal position of a sheet
+  is restored on reload; XLSX files keep the first visible row
 - Calc: undoing Data > Subtotals also restores the references to cells below the range
 - Calc: Bold and the other font attributes set on a cell also apply to parts of its text that were formatted by
   themselves, and Clear Direct Formatting clears those parts
