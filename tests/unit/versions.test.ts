@@ -102,7 +102,7 @@ describe('SaveTo_Impl', () => {
     const first = await load(await SaveTo_Impl((extra) => ExportODT(doc, extra), medium, { pVersionItem: 'x' }));
     expect(first.medium.GetVersionList().map((x) => [x.Identifier, x.Comment])).toEqual([['Version1', 'x']]);
     const second = await load(await SaveTo_Impl((extra) => ExportODT(doc, extra), medium, { pVersionItem: 'y', aVersionTime: { NanoSeconds: 0, Seconds: 0, Minutes: 0, Hours: 9, Day: 1, Month: 2, Year: 2025 } }));
-    expect(second.medium.GetVersionList().map((x) => [x.Identifier, x.Comment, x.TimeStamp.Year])).toEqual([['Version1', 'x', 2026], ['Version2', 'y', 2025]]);
+    expect(second.medium.GetVersionList().map((x) => [x.Identifier, x.Comment, x.TimeStamp.Year])).toEqual([['Version1', 'x', new Date().getFullYear()], ['Version2', 'y', 2025]]);
   });
 
   it('keeps "Always save a new version on closing" in settings.xml', async () => {
