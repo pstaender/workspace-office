@@ -8,12 +8,11 @@
 // (AlignToCursor, ScrollX/ScrollY), the block selection (InitBlockMode, MarkCursor, ExpandBlock),
 // marking whole columns, rows, the data area or everything, the reference input mode (formula
 // references picked with the mouse or keyboard), switching sheets (SetTabNo, SelectNextTab), and
-// freezing panes (FreezeSplitters). The windows (grid windows, headers, tab bar, scroll bars,
+// splitting the window (SplitAtCursor, DoHSplit, DoVSplit) and freezing panes (FreezeSplitters). The windows (grid windows, headers, tab bar, scroll bars,
 // overlays) are the web shell's: ScTabView tells them through its listeners that the cursor, the
 // selection or the visible area changed (CursorPosChanged, SelectionChanged, the paint calls).
 // Sheet protection's options to select locked or unlocked cells apply when moving the cursor; left
-// out: the same for extending the selection (moveCursorByProtRule), split windows that are
-// not frozen (SC_SPLIT_NORMAL), the LibreOfficeKit paths, the hint windows of
+// out: the same for extending the selection (moveCursorByProtRule), the LibreOfficeKit paths, the hint windows of
 // validation and the auto-fill mark's position caches. The page break preview keeps its page break
 // data (UpdatePageBreakData); the grid window paints it. The drawing objects' view (pDrawView,
 // MakeDrawView) drops its marks when the sheet changes.
@@ -30,7 +29,7 @@ import { ScDrawView } from './drawview.ts';
 import { Point, Rectangle } from '../../../../tools/source/generic/gen.ts';
 import {
   SC_SPLIT_BOTTOM, SC_SPLIT_BOTTOMLEFT, SC_SPLIT_BOTTOMRIGHT, SC_SPLIT_LEFT, SC_SPLIT_RIGHT, SC_SPLIT_TOP, SC_SPLIT_TOPLEFT, SC_SPLIT_TOPRIGHT,
-  ScFollowMode, ScRefType, ScSplitMode, ScViewData, WhichH, WhichV, type ScHSplitPos, type ScSplitPos, type ScVSplitPos,
+  SPLIT_MARGIN, ScFollowMode, ScRefType, ScSplitMode, ScViewData, WhichH, WhichV, type ScHSplitPos, type ScSplitPos, type ScVSplitPos,
 } from './viewdata.ts';
 
 const { SC_FOLLOW_NONE, SC_FOLLOW_LINE, SC_FOLLOW_FIX, SC_FOLLOW_JUMP, SC_FOLLOW_JUMP_END } = ScFollowMode;
@@ -1436,8 +1435,130 @@ export class ScTabView {
 
   // --- tabview.cxx ---
 
+  /** SplitHdl: the split was dragged to a position in the frame window (the logical one on a right-to-left sheet). */
+  SplitHdl(bHorizontal: boolean, nSplitPos: number): void {
+    if (bHorizontal) this.DoHSplit(nSplitPos);
+    else this.DoVSplit(nSplitPos);
+
+    if (this.HasFrozenPanes()) this.FreezeSplitters(true);
+
+    this.VisAreaChanged();
+  }
+
+  /** DoResize's check of the splits: one the window has become too small for is removed (upstream also unfreezes panes then). */
+  DoResize(): boolean {
+    const v = this.aViewData;
+    const aSize = v.GetFrameScrSize();
+    if (aSize.Width <= 0 || aSize.Height <= 0) return false; // bMinimized
+    let bChanged = false;
+    if (v.GetHSplitMode() === ScSplitMode.SC_SPLIT_NORMAL && v.GetHSplitPos() > aSize.Width - SPLIT_MARGIN) {
+      v.SetHSplitMode(ScSplitMode.SC_SPLIT_NONE);
+      if (WhichH(v.GetActivePart()) === SC_SPLIT_RIGHT) this.ActivatePart(SC_SPLIT_BOTTOMLEFT);
+      bChanged = true;
+    }
+    if (v.GetVSplitMode() === ScSplitMode.SC_SPLIT_NORMAL && v.GetVSplitPos() > aSize.Height - SPLIT_MARGIN) {
+      v.SetVSplitMode(ScSplitMode.SC_SPLIT_NONE);
+      if (WhichV(v.GetActivePart()) === SC_SPLIT_TOP) this.ActivatePart(SC_SPLIT_BOTTOMLEFT);
+      bChanged = true;
+    }
+    // a horizontal split alone has no top panes, a vertical one no right panes
+    if (bChanged) this.ActivatePart(v.GetTabData(v.GetTabNo()).SanitizeWhichActive());
+    return bChanged;
+  }
+
+  DoHSplit(nSplitPos: number): void {
+    //  nSplitPos is the real pixel position on the frame window,
+    //  mirroring for RTL is done by the caller.
+    const aWinStart = this.aViewData.GetWinStart();
+
+    let nMinPos = SPLIT_MARGIN;
+    if (aWinStart.X >= nMinPos) nMinPos = aWinStart.X + 1;
+    const nMaxPos = aWinStart.X + this.aViewData.GetFrameScrSize().Width - SPLIT_MARGIN;
+
+    const aOldMode = this.aViewData.GetHSplitMode();
+    let aNewMode: ScSplitMode = ScSplitMode.SC_SPLIT_NORMAL;
+
+    this.aViewData.SetHSplitPos(nSplitPos - aWinStart.X);
+    if (nSplitPos < nMinPos || nSplitPos > nMaxPos) aNewMode = ScSplitMode.SC_SPLIT_NONE;
+
+    this.aViewData.SetHSplitMode(aNewMode);
+
+    if (aNewMode === aOldMode) return;
+
+    if (aNewMode === ScSplitMode.SC_SPLIT_NONE) {
+      if (this.aViewData.GetActivePart() === SC_SPLIT_TOPRIGHT) this.ActivatePart(SC_SPLIT_TOPLEFT);
+      if (this.aViewData.GetActivePart() === SC_SPLIT_BOTTOMRIGHT) this.ActivatePart(SC_SPLIT_BOTTOMLEFT);
+    } else {
+      const nOldDelta = this.aViewData.GetPosX(SC_SPLIT_LEFT);
+      let nLeftWidth = nSplitPos - aWinStart.X;
+      if (nLeftWidth < 0) nLeftWidth = 0;
+      let nNewDelta = nOldDelta + this.aViewData.CellsAtX(nOldDelta, 1, SC_SPLIT_LEFT, nLeftWidth);
+
+      const rDoc = this.aViewData.GetDocument();
+      if (nNewDelta > rDoc.MaxCol()) nNewDelta = rDoc.MaxCol();
+      this.aViewData.SetPosX(SC_SPLIT_RIGHT, nNewDelta);
+      if (nNewDelta > this.aViewData.GetCurX())
+        this.ActivatePart(WhichV(this.aViewData.GetActivePart()) === SC_SPLIT_BOTTOM ? SC_SPLIT_BOTTOMLEFT : SC_SPLIT_TOPLEFT);
+      else
+        this.ActivatePart(WhichV(this.aViewData.GetActivePart()) === SC_SPLIT_BOTTOM ? SC_SPLIT_BOTTOMRIGHT : SC_SPLIT_TOPRIGHT);
+    }
+
+    this.VisAreaChanged();
+  }
+
+  DoVSplit(nSplitPos: number): void {
+    const aWinStart = this.aViewData.GetWinStart();
+    let nOldDelta: SCROW;
+
+    let nMinPos = SPLIT_MARGIN;
+    if (aWinStart.Y >= nMinPos) nMinPos = aWinStart.Y + 1;
+    const nMaxPos = aWinStart.Y + this.aViewData.GetFrameScrSize().Height - SPLIT_MARGIN;
+
+    const aOldMode = this.aViewData.GetVSplitMode();
+    let aNewMode: ScSplitMode = ScSplitMode.SC_SPLIT_NORMAL;
+
+    this.aViewData.SetVSplitPos(nSplitPos - aWinStart.Y);
+    if (nSplitPos < nMinPos || nSplitPos > nMaxPos) aNewMode = ScSplitMode.SC_SPLIT_NONE;
+
+    this.aViewData.SetVSplitMode(aNewMode);
+
+    if (aNewMode === aOldMode) return;
+
+    if (aNewMode === ScSplitMode.SC_SPLIT_NONE) {
+      nOldDelta = this.aViewData.GetPosY(SC_SPLIT_TOP);
+      this.aViewData.SetPosY(SC_SPLIT_BOTTOM, nOldDelta);
+
+      if (this.aViewData.GetActivePart() === SC_SPLIT_TOPLEFT) this.ActivatePart(SC_SPLIT_BOTTOMLEFT);
+      if (this.aViewData.GetActivePart() === SC_SPLIT_TOPRIGHT) this.ActivatePart(SC_SPLIT_BOTTOMRIGHT);
+    } else {
+      if (aOldMode === ScSplitMode.SC_SPLIT_NONE) nOldDelta = this.aViewData.GetPosY(SC_SPLIT_BOTTOM);
+      else nOldDelta = this.aViewData.GetPosY(SC_SPLIT_TOP);
+
+      this.aViewData.SetPosY(SC_SPLIT_TOP, nOldDelta);
+      let nTopHeight = nSplitPos - aWinStart.Y;
+      if (nTopHeight < 0) nTopHeight = 0;
+      let nNewDelta = nOldDelta + this.aViewData.CellsAtY(nOldDelta, 1, SC_SPLIT_TOP, nTopHeight);
+
+      const rDoc = this.aViewData.GetDocument();
+      if (nNewDelta > rDoc.MaxRow()) nNewDelta = rDoc.MaxRow();
+      this.aViewData.SetPosY(SC_SPLIT_BOTTOM, nNewDelta);
+      if (nNewDelta > this.aViewData.GetCurY())
+        this.ActivatePart(WhichH(this.aViewData.GetActivePart()) === SC_SPLIT_LEFT ? SC_SPLIT_TOPLEFT : SC_SPLIT_TOPRIGHT);
+      else
+        this.ActivatePart(WhichH(this.aViewData.GetActivePart()) === SC_SPLIT_LEFT ? SC_SPLIT_BOTTOMLEFT : SC_SPLIT_BOTTOMRIGHT);
+    }
+
+    this.VisAreaChanged();
+  }
+
+  /** A pane's horizontal position counted from its first column's side (GetScrPos mirrors it on a right-to-left sheet). */
+  private UnmirrorX(nPosX: number, ePos: ScSplitPos): number {
+    return this.aViewData.GetDocument().IsLayoutRTL(this.aViewData.CurrentTabForData()) ? this.aViewData.GetGridWidth(WhichH(ePos)) - 1 - nPosX : nPosX;
+  }
+
   FreezeSplitters(bFreeze: boolean, eSplitMethod: SplitMethod = SplitMethod.SC_SPLIT_METHOD_CURSOR, nFreezeIndex = -1): void {
-    if ((eSplitMethod === SplitMethod.SC_SPLIT_METHOD_COL || eSplitMethod === SplitMethod.SC_SPLIT_METHOD_ROW) && nFreezeIndex < 0) nFreezeIndex = 0;
+    const { SC_SPLIT_METHOD_ROW, SC_SPLIT_METHOD_COL, SC_SPLIT_METHOD_CURSOR } = SplitMethod;
+    if ((eSplitMethod === SC_SPLIT_METHOD_COL || eSplitMethod === SC_SPLIT_METHOD_ROW) && nFreezeIndex < 0) nFreezeIndex = 0;
 
     const eOldH = this.aViewData.GetHSplitMode();
     const eOldV = this.aViewData.GetVSplitMode();
@@ -1450,27 +1571,49 @@ export class ScTabView {
 
       let nPosX: SCCOL = 1;
       let nPosY: SCROW = 1;
-      switch (eSplitMethod) {
-        case SplitMethod.SC_SPLIT_METHOD_ROW:
-          nPosX = 0;
-          nPosY = nFreezeIndex;
-          break;
-        case SplitMethod.SC_SPLIT_METHOD_COL:
-          nPosX = nFreezeIndex;
-          nPosY = 0;
-          break;
-        case SplitMethod.SC_SPLIT_METHOD_CURSOR:
-          nPosX = this.aViewData.GetCurX();
-          nPosY = this.aViewData.GetCurY();
-          break;
+      if (eOldV !== ScSplitMode.SC_SPLIT_NONE || eOldH !== ScSplitMode.SC_SPLIT_NONE) {
+        const aSplit = { X: 0, Y: 0 };
+        if (eOldV !== ScSplitMode.SC_SPLIT_NONE && (eSplitMethod === SC_SPLIT_METHOD_ROW || eSplitMethod === SC_SPLIT_METHOD_CURSOR))
+          aSplit.Y = this.aViewData.GetVSplitPos();
+        if (eOldH !== ScSplitMode.SC_SPLIT_NONE && (eSplitMethod === SC_SPLIT_METHOD_COL || eSplitMethod === SC_SPLIT_METHOD_CURSOR))
+          aSplit.X = this.aViewData.GetHSplitPos();
+        aSplit.X = this.UnmirrorX(aSplit.X, ePos);
+
+        const aPos = this.aViewData.GetPosFromPixel(aSplit.X, aSplit.Y, ePos);
+        nPosX = aPos.rPosX;
+        nPosY = aPos.rPosY;
+        const { rLeft: bLeft, rTop: bTop } = this.aViewData.GetMouseQuadrant(aSplit, ePos, nPosX, nPosY);
+        if (eSplitMethod === SC_SPLIT_METHOD_COL) nPosX = nFreezeIndex;
+        else if (!bLeft) ++nPosX;
+        if (eSplitMethod === SC_SPLIT_METHOD_ROW) nPosY = nFreezeIndex;
+        else if (!bTop) ++nPosY;
+      } else {
+        switch (eSplitMethod) {
+          case SC_SPLIT_METHOD_ROW:
+            nPosX = 0;
+            nPosY = nFreezeIndex;
+            break;
+          case SC_SPLIT_METHOD_COL:
+            nPosX = nFreezeIndex;
+            nPosY = 0;
+            break;
+          case SC_SPLIT_METHOD_CURSOR:
+            nPosX = this.aViewData.GetCurX();
+            nPosY = this.aViewData.GetCurY();
+            break;
+        }
       }
 
-      const nTopPos = this.aViewData.GetPosY(SC_SPLIT_BOTTOM);
-      const nBottomPos = nPosY;
+      let nTopPos = this.aViewData.GetPosY(SC_SPLIT_BOTTOM);
+      let nBottomPos = nPosY;
       const nLeftPos = this.aViewData.GetPosX(SC_SPLIT_LEFT);
       let nRightPos = nPosX;
 
-      if (eSplitMethod === SplitMethod.SC_SPLIT_METHOD_ROW || eSplitMethod === SplitMethod.SC_SPLIT_METHOD_CURSOR) {
+      if (eSplitMethod === SC_SPLIT_METHOD_ROW || eSplitMethod === SC_SPLIT_METHOD_CURSOR) {
+        if (eOldV !== ScSplitMode.SC_SPLIT_NONE) {
+          nTopPos = this.aViewData.GetPosY(SC_SPLIT_TOP);
+          nBottomPos = Math.max(this.aViewData.GetPosY(SC_SPLIT_BOTTOM), nBottomPos);
+        }
         const aSplit = this.aViewData.GetScrPos(nPosX, nPosY, ePos, true);
         if (aSplit.Y > 0) {
           this.aViewData.SetVSplitMode(ScSplitMode.SC_SPLIT_FIX);
@@ -1481,21 +1624,21 @@ export class ScTabView {
         } else this.aViewData.SetVSplitMode(ScSplitMode.SC_SPLIT_NONE);
       }
 
-      if (eSplitMethod === SplitMethod.SC_SPLIT_METHOD_COL || eSplitMethod === SplitMethod.SC_SPLIT_METHOD_CURSOR) {
+      if (eSplitMethod === SC_SPLIT_METHOD_COL || eSplitMethod === SC_SPLIT_METHOD_CURSOR) {
         if (eOldH !== ScSplitMode.SC_SPLIT_NONE && this.aViewData.GetPosX(SC_SPLIT_RIGHT) > nRightPos) nRightPos = this.aViewData.GetPosX(SC_SPLIT_RIGHT);
-        const aSplit = this.aViewData.GetScrPos(nPosX, nPosY, ePos, true);
+        const nSplitX = this.UnmirrorX(this.aViewData.GetScrPos(nPosX, nPosY, ePos, true).X, ePos);
         if (nPosX > this.aViewData.GetPosX(SC_SPLIT_LEFT)) {
           this.aViewData.SetHSplitMode(ScSplitMode.SC_SPLIT_FIX);
-          this.aViewData.SetHSplitPos(aSplit.X);
+          this.aViewData.SetHSplitPos(nSplitX);
           this.aViewData.SetFixPosX(nPosX);
           this.aViewData.SetPosX(SC_SPLIT_LEFT, nLeftPos);
           this.aViewData.SetPosX(SC_SPLIT_RIGHT, nRightPos);
         } else this.aViewData.SetHSplitMode(ScSplitMode.SC_SPLIT_NONE);
       }
     } else {
-      // unfreeze: the web shell has no movable split (SC_SPLIT_NORMAL), so unfreezing removes it
-      this.RemoveSplit();
-      return;
+      // unfreeze
+      if (eOldH === ScSplitMode.SC_SPLIT_FIX) this.aViewData.SetHSplitMode(ScSplitMode.SC_SPLIT_NORMAL);
+      if (eOldV === ScSplitMode.SC_SPLIT_FIX) this.aViewData.SetVSplitMode(ScSplitMode.SC_SPLIT_NORMAL);
     }
 
     this.aViewData.SetActivePart(this.aViewData.GetTabData(this.aViewData.GetTabNo()).SanitizeWhichActive());
@@ -1505,23 +1648,25 @@ export class ScTabView {
   }
 
   RemoveSplit(): void {
-    const v = this.aViewData;
-    if (v.GetHSplitMode() === ScSplitMode.SC_SPLIT_FIX || v.GetVSplitMode() === ScSplitMode.SC_SPLIT_FIX) v.GetDocShell().SetDocumentModified();
-    // DoHSplit(0) and DoVSplit(0): the left/top position is kept for the whole window.
-    if (v.GetHSplitMode() !== ScSplitMode.SC_SPLIT_NONE) {
-      const nLeft = v.GetPosX(SC_SPLIT_LEFT);
-      v.SetHSplitMode(ScSplitMode.SC_SPLIT_NONE);
-      v.SetPosX(SC_SPLIT_RIGHT, nLeft);
-      v.SetPosX(SC_SPLIT_LEFT, nLeft);
-    }
-    if (v.GetVSplitMode() !== ScSplitMode.SC_SPLIT_NONE) {
-      const nTop = v.GetPosY(SC_SPLIT_TOP);
-      v.SetVSplitMode(ScSplitMode.SC_SPLIT_NONE);
-      v.SetPosY(SC_SPLIT_BOTTOM, nTop);
-      v.SetPosY(SC_SPLIT_TOP, nTop);
-    }
-    v.SetActivePart(SC_SPLIT_BOTTOMLEFT);
-    this.VisAreaChanged();
+    if (this.aViewData.GetHSplitMode() === ScSplitMode.SC_SPLIT_FIX || this.aViewData.GetVSplitMode() === ScSplitMode.SC_SPLIT_FIX)
+      this.aViewData.GetDocShell().SetDocumentModified();
+    this.DoHSplit(0);
+    this.DoVSplit(0);
+  }
+
+  SplitAtCursor(): void {
+    let ePos: ScSplitPos = SC_SPLIT_BOTTOMLEFT;
+    if (this.aViewData.GetVSplitMode() !== ScSplitMode.SC_SPLIT_NONE) ePos = SC_SPLIT_TOPLEFT;
+    const aWinStart = this.aViewData.GetWinStart();
+
+    const nPosX = this.aViewData.GetCurX();
+    const nPosY = this.aViewData.GetCurY();
+    const aSplit = this.aViewData.GetScrPos(nPosX, nPosY, ePos, true);
+    aSplit.X = this.UnmirrorX(aSplit.X, ePos);
+    if (nPosX > 0) this.DoHSplit(aSplit.X + aWinStart.X);
+    else this.DoHSplit(0);
+    if (nPosY > 0) this.DoVSplit(aSplit.Y + aWinStart.Y);
+    else this.DoVSplit(0);
   }
 
   /** Whether panes are frozen (FN_FREEZE's state). */
@@ -1533,7 +1678,7 @@ export class ScTabView {
   ZoomChanged(): void {
     const v = this.aViewData;
     // the split positions are pixels: recompute them from the fixed cells
-    if (v.GetHSplitMode() === ScSplitMode.SC_SPLIT_FIX) v.SetHSplitPos(v.GetScrPos(v.GetFixPosX(), 0, SC_SPLIT_TOPLEFT, true).X);
+    if (v.GetHSplitMode() === ScSplitMode.SC_SPLIT_FIX) v.SetHSplitPos(this.UnmirrorX(v.GetScrPos(v.GetFixPosX(), 0, SC_SPLIT_TOPLEFT, true).X, SC_SPLIT_TOPLEFT));
     if (v.GetVSplitMode() === ScSplitMode.SC_SPLIT_FIX) v.SetVSplitPos(v.GetScrPos(0, v.GetFixPosY(), SC_SPLIT_TOPLEFT, true).Y);
     this.AlignToCursor(v.GetCurX(), v.GetCurY(), SC_FOLLOW_LINE);
     this.VisAreaChanged();

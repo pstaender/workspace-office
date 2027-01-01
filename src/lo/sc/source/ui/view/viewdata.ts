@@ -57,6 +57,10 @@ export type ScFollowMode = (typeof ScFollowMode)[keyof typeof ScFollowMode];
 export const ScRefType = { SC_REFTYPE_NONE: 0, SC_REFTYPE_REF: 1, SC_REFTYPE_FILL: 2, SC_REFTYPE_EMBED_LT: 3, SC_REFTYPE_EMBED_RB: 4 } as const;
 export type ScRefType = (typeof ScRefType)[keyof typeof ScRefType];
 
+/** tabview.cxx: the narrowest pane and the width of the movable split between two panes. */
+export const SPLIT_MARGIN = 30;
+export const SPLIT_HANDLE_SIZE = 5;
+
 /** States GetSimpleArea() returns for the underlying selection marks. */
 export const ScMarkType = { SC_MARK_NONE: 0, SC_MARK_SIMPLE: 1, SC_MARK_FILTERED: 2, SC_MARK_SIMPLE_FILTERED: 3, SC_MARK_MULTI: 4 } as const;
 export type ScMarkType = (typeof ScMarkType)[keyof typeof ScMarkType];
@@ -75,6 +79,7 @@ export class ScViewDataTable {
   /** Offset in Pixels */
   nPixPosX: [number, number] = [0, 0];
   nPixPosY: [number, number] = [0, 0];
+  /** The left and top pane's size in pixels (upstream: the split's position in the frame window, GetWinStart() more). */
   nHSplitPos = 0;
   nVSplitPos = 0;
 
@@ -147,6 +152,7 @@ export class ScViewData {
 
   /** The size of the whole grid area (all panes), in pixels. */
   private aScrSize = { Width: 0, Height: 0 };
+  private aWinStart: Point = { X: 0, Y: 0 };
 
   /** default zoom for missing TabData */
   private aDefZoomX = 1;
@@ -358,6 +364,17 @@ export class ScViewData {
     return { Width: this.GetGridWidth(WhichH(eActive)), Height: this.GetGridHeight(WhichV(eActive)) };
   }
 
+  /** The whole grid area, all panes. */
+  GetFrameScrSize(): { Width: number; Height: number } { return this.aScrSize; }
+
+  /** Where the grid area starts in the frame window, after the outline bars and headers (the first grid window's GetPosPixel). */
+  SetWinStart(nX: number, nY: number): void { this.aWinStart = { X: nX, Y: nY }; }
+  GetWinStart(): Point { return this.aWinStart; }
+
+  /** ScTabView::DoResize's nSplitSizeX: the pixels between the panes (frozen ones touch each other). */
+  GetHSplitSize(): number { return this.pThisTab.eHSplitMode === ScSplitMode.SC_SPLIT_NORMAL ? SPLIT_HANDLE_SIZE : 0; }
+  GetVSplitSize(): number { return this.pThisTab.eVSplitMode === ScSplitMode.SC_SPLIT_NORMAL ? SPLIT_HANDLE_SIZE : 0; }
+
   /**
    * ScTabView::GetGridWidth: a pane's width. Split, the left pane is nHSplitPos wide and the right
    * one the rest; unsplit, the left pane is the whole window.
@@ -365,7 +382,7 @@ export class ScViewData {
   GetGridWidth(eWhich: ScHSplitPos): number {
     if (this.pThisTab.eHSplitMode !== ScSplitMode.SC_SPLIT_NONE) {
       const nSplit = Math.min(this.pThisTab.nHSplitPos, this.aScrSize.Width);
-      return eWhich === SC_SPLIT_LEFT ? nSplit : Math.max(0, this.aScrSize.Width - nSplit);
+      return eWhich === SC_SPLIT_LEFT ? nSplit : Math.max(0, this.aScrSize.Width - nSplit - this.GetHSplitSize());
     }
     return eWhich === SC_SPLIT_LEFT ? this.aScrSize.Width : 0;
   }
@@ -373,7 +390,7 @@ export class ScViewData {
   GetGridHeight(eWhich: ScVSplitPos): number {
     if (this.pThisTab.eVSplitMode !== ScSplitMode.SC_SPLIT_NONE) {
       const nSplit = Math.min(this.pThisTab.nVSplitPos, this.aScrSize.Height);
-      return eWhich === SC_SPLIT_TOP ? nSplit : Math.max(0, this.aScrSize.Height - nSplit);
+      return eWhich === SC_SPLIT_TOP ? nSplit : Math.max(0, this.aScrSize.Height - nSplit - this.GetVSplitSize());
     }
     return eWhich === SC_SPLIT_BOTTOM ? this.aScrSize.Height : 0;
   }

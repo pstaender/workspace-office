@@ -467,6 +467,19 @@ export const COMMANDS: CommandTable<Controller> = {
   '.uno:FootnoteCellStyles': cellStyle('Footnote'),
   '.uno:NoteCellStyles': cellStyle('Note'),
   // Sheet
+  // SID_WINDOW_SPLIT
+  '.uno:SplitWindow': {
+    exec: (c) => {
+      const { SC_SPLIT_NORMAL, SC_SPLIT_FIX } = ScSplitMode;
+      const vd = c.view.GetViewData();
+      const eHSplit = vd.GetHSplitMode(), eVSplit = vd.GetVSplitMode();
+      if (eHSplit === SC_SPLIT_NORMAL || eVSplit === SC_SPLIT_NORMAL) c.view.RemoveSplit(); // remove
+      else if (eHSplit === SC_SPLIT_FIX || eVSplit === SC_SPLIT_FIX) c.view.FreezeSplitters(false); // normal
+      else c.view.SplitAtCursor(); // create
+      c.notify();
+    },
+    checked: (c) => c.view.GetViewData().GetHSplitMode() === ScSplitMode.SC_SPLIT_NORMAL || c.view.GetViewData().GetVSplitMode() === ScSplitMode.SC_SPLIT_NORMAL,
+  },
   '.uno:FreezePanes': {
     exec: (c) => { if (c.view.HasFrozenPanes()) c.view.RemoveSplit(); else c.view.FreezeSplitters(true); },
     checked: (c) => c.view.HasFrozenPanes(),

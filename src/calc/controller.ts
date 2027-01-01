@@ -27,8 +27,9 @@ import { ScInputOptions } from '@lo/sc/inc/inputopt.ts';
 import { ScAppOptions } from '@lo/sc/inc/appoptio.ts';
 import { ScViewOptions, ViewOption } from '@lo/sc/inc/viewopti.ts';
 import { InsertDeleteFlags, ScDirection } from '@lo/sc/inc/global.ts';
+import { gridBorders } from './gridlayout.ts';
 import { ScTabViewShell } from '@lo/sc/source/ui/view/tabvwsh.ts';
-import { ScFollowMode, ScRefType, SC_SPLIT_BOTTOM, SC_SPLIT_LEFT, SC_SPLIT_RIGHT, SC_SPLIT_TOP, ScSplitMode } from '@lo/sc/source/ui/view/viewdata.ts';
+import { ScFollowMode, ScRefType, SC_SPLIT_BOTTOM, SC_SPLIT_LEFT, SC_SPLIT_RIGHT, SC_SPLIT_TOP, ScSplitMode, type ScSplitPos } from '@lo/sc/source/ui/view/viewdata.ts';
 import { GetAutoInputCompletion, GetRefString, GetReferenceAt, InitRangeFinder, IsFormulaText, IsRefInputPosition, type ScRangeFindList } from '@lo/sc/source/ui/app/inputhdl.ts';
 import { CELLTYPE_EDIT, CELLTYPE_FORMULA } from '@lo/sc/inc/cellvalue.ts';
 import { ScEditableTester, STR_MATRIXFRAGMENTERR, STR_PROTECTIONERR } from '@lo/sc/source/ui/docshell/editable.ts';
@@ -74,7 +75,9 @@ export type DialogId = ShellDialogId | 'formatcells' | 'insertcells' | 'deletece
 /** Where a spreadsheet was left: the shown sheet, and per sheet the cursor, scroll position, zoom and frozen panes. */
 export interface ViewPosition {
   tab: SCTAB;
-  sheets: { curX: SCCOL; curY: SCROW; posX: SCCOL; posY: SCROW; zoom: number; fixX?: SCCOL; fixY?: SCROW; posX0?: SCCOL; posY0?: SCROW; grid?: boolean }[];
+  sheets: { curX: SCCOL; curY: SCROW; posX: SCCOL; posY: SCROW; zoom: number; fixX?: SCCOL; fixY?: SCROW; posX0?: SCCOL; posY0?: SCROW; grid?: boolean;
+    /** a movable split's position in the frame window (as files have it) and the active pane */
+    splitX?: number; splitY?: number; active?: ScSplitPos }[];
 }
 
 const ODS_MIME = 'application/vnd.oasis.opendocument.spreadsheet';
@@ -603,15 +606,16 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
     out.GridColor = o.GetGridColor();
     for (let i = 0; i < rDoc.GetTableCount(); i++) {
       const d = v.GetTabData(i);
+      const aFrameSplit = this.frameSplitPos(i);
       const ts = DefaultViewSettingsTable();
       ts.CursorPositionX = d.nCurX;
       ts.CursorPositionY = d.nCurY;
       ts.HorizontalSplitMode = d.eHSplitMode;
       ts.VerticalSplitMode = d.eVSplitMode;
-      // freeze panes are written as the column and row of the split
-      ts.HorizontalSplitPosition = d.eHSplitMode === ScSplitMode.SC_SPLIT_FIX ? d.nFixPosX : 0;
-      ts.VerticalSplitPosition = d.eVSplitMode === ScSplitMode.SC_SPLIT_FIX ? d.nFixPosY : 0;
-      ts.ActiveSplitRange = d.eWhichActive;
+      // freeze panes are written as the column and row of the split, a movable split in pixels
+      ts.HorizontalSplitPosition = d.eHSplitMode === ScSplitMode.SC_SPLIT_FIX ? d.nFixPosX : aFrameSplit.X;
+      ts.VerticalSplitPosition = d.eVSplitMode === ScSplitMode.SC_SPLIT_FIX ? d.nFixPosY : aFrameSplit.Y;
+      ts.ActiveSplitRange = d.SanitizeWhichActive();
       ts.PositionLeft = d.nPosX[0];
       ts.PositionRight = d.nPosX[1];
       ts.PositionTop = d.nPosY[0];
@@ -625,16 +629,32 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
 
   // --- view position ---
 
+  /** A sheet's movable split in the frame window (0 without one): ScViewDataTable's position starts at the cells. */
+  private frameSplitPos(nTab: SCTAB): { X: number; Y: number } {
+    const v = this.view.GetViewData(), d = v.GetTabData(nTab);
+    const bH = d.eHSplitMode === ScSplitMode.SC_SPLIT_NORMAL, bV = d.eVSplitMode === ScSplitMode.SC_SPLIT_NORMAL;
+    if (!bH && !bV) return { X: 0, Y: 0 };
+    const nOld = v.GetTabNo();
+    if (nOld !== nTab) v.SetTabNo(nTab);
+    const b = gridBorders(v);
+    if (nOld !== nTab) v.SetTabNo(nOld);
+    return { X: bH ? d.nHSplitPos + b.olW + b.hdrW : 0, Y: bV ? d.nVSplitPos + b.olH + b.hdrH : 0 };
+  }
+
   protected currentViewPosition(): ViewPosition | null {
     const v = this.view.GetViewData();
     const rDoc = this.sh.GetDocument();
     const sheets: ViewPosition['sheets'] = [];
     for (let i = 0; i < rDoc.GetTableCount(); i++) {
       const d = v.GetTabData(i);
+      const aFrameSplit = this.frameSplitPos(i);
       sheets.push({
-        curX: d.nCurX, curY: d.nCurY, posX: d.nPosX[1], posY: d.nPosY[1], zoom: d.aZoomX,
+        curX: d.nCurX, curY: d.nCurY, posX: d.nPosX[d.eHSplitMode === ScSplitMode.SC_SPLIT_NONE ? SC_SPLIT_LEFT : SC_SPLIT_RIGHT], posY: d.nPosY[1], zoom: d.aZoomX,
         ...(d.eHSplitMode === ScSplitMode.SC_SPLIT_FIX ? { fixX: d.nFixPosX, posX0: d.nPosX[0] } : {}),
         ...(d.eVSplitMode === ScSplitMode.SC_SPLIT_FIX ? { fixY: d.nFixPosY, posY0: d.nPosY[0] } : {}),
+        ...(aFrameSplit.X ? { splitX: aFrameSplit.X, posX0: d.nPosX[0] } : {}),
+        ...(aFrameSplit.Y ? { splitY: aFrameSplit.Y, posY0: d.nPosY[0] } : {}),
+        ...(aFrameSplit.X || aFrameSplit.Y ? { active: d.SanitizeWhichActive() } : {}),
       });
     }
     return { tab: v.GetTabNo(), sheets };
@@ -650,10 +670,15 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
       if (!ts) return { curX: 0, curY: 0, posX: 0, posY: 0, zoom: vs.ZoomValue / 100 };
       const bH = ts.HorizontalSplitMode === ScSplitMode.SC_SPLIT_FIX && ts.HorizontalSplitPosition > 0;
       const bV = ts.VerticalSplitMode === ScSplitMode.SC_SPLIT_FIX && ts.VerticalSplitPosition > 0;
+      const bSplitH = ts.HorizontalSplitMode === ScSplitMode.SC_SPLIT_NORMAL && ts.HorizontalSplitPosition > 0;
+      const bSplitV = ts.VerticalSplitMode === ScSplitMode.SC_SPLIT_NORMAL && ts.VerticalSplitPosition > 0;
       return {
-        curX: ts.CursorPositionX, curY: ts.CursorPositionY, posX: bH ? ts.PositionRight : ts.PositionLeft, posY: ts.PositionBottom, zoom: (ts.ZoomValue || vs.ZoomValue || 100) / 100,
+        curX: ts.CursorPositionX, curY: ts.CursorPositionY, posX: bH || bSplitH ? ts.PositionRight : ts.PositionLeft, posY: ts.PositionBottom, zoom: (ts.ZoomValue || vs.ZoomValue || 100) / 100,
         ...(bH ? { fixX: ts.HorizontalSplitPosition, posX0: ts.PositionLeft } : {}),
         ...(bV ? { fixY: ts.VerticalSplitPosition, posY0: ts.PositionTop } : {}),
+        ...(bSplitH ? { splitX: ts.HorizontalSplitPosition, posX0: ts.PositionLeft } : {}),
+        ...(bSplitV ? { splitY: ts.VerticalSplitPosition, posY0: ts.PositionTop } : {}),
+        ...(bSplitH || bSplitV ? { active: ts.ActiveSplitRange } : {}),
         grid: ts.ShowGrid,
       };
     });
@@ -677,10 +702,19 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
       if (s.grid !== undefined) v.SetShowGrid(s.grid);
       if (s.fixX !== undefined) { v.SetHSplitMode(ScSplitMode.SC_SPLIT_FIX); v.SetFixPosX(s.fixX); v.SetPosX(SC_SPLIT_LEFT, s.posX0 ?? 0); }
       if (s.fixY !== undefined) { v.SetVSplitMode(ScSplitMode.SC_SPLIT_FIX); v.SetFixPosY(s.fixY); v.SetPosY(SC_SPLIT_TOP, s.posY0 ?? 0); }
-      v.SetPosX(s.fixX !== undefined ? SC_SPLIT_RIGHT : SC_SPLIT_LEFT, s.posX);
+      if (s.splitX !== undefined) { v.SetHSplitMode(ScSplitMode.SC_SPLIT_NORMAL); v.SetPosX(SC_SPLIT_LEFT, s.posX0 ?? 0); }
+      if (s.splitY !== undefined) { v.SetVSplitMode(ScSplitMode.SC_SPLIT_NORMAL); v.SetPosY(SC_SPLIT_TOP, s.posY0 ?? 0); }
+      v.SetPosX(s.fixX !== undefined || s.splitX !== undefined ? SC_SPLIT_RIGHT : SC_SPLIT_LEFT, s.posX);
       v.SetPosY(SC_SPLIT_BOTTOM, s.posY);
       if (s.fixX !== undefined) v.SetHSplitPos(v.GetScrPos(s.fixX, 0, 0, true).X);
       if (s.fixY !== undefined) v.SetVSplitPos(v.GetScrPos(0, s.fixY, 0, true).Y);
+      if (s.splitX !== undefined || s.splitY !== undefined) {
+        const b = gridBorders(v);
+        if (s.splitX !== undefined) v.SetHSplitPos(Math.max(1, s.splitX - b.olW - b.hdrW));
+        if (s.splitY !== undefined) v.SetVSplitPos(Math.max(1, s.splitY - b.olH - b.hdrH));
+        if (s.active !== undefined) v.SetActivePart(s.active);
+        v.SetActivePart(v.GetTabData(i).SanitizeWhichActive());
+      }
     });
     this.view.SetTabNo(Math.min(p.tab, rDoc.GetTableCount() - 1), true);
   }
