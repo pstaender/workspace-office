@@ -230,3 +230,70 @@ test('a closed dialog gives the focus to the sheet, but not when the user is in 
   expect(await close('name-box')).toBe('name-box');
   expect(errors).toEqual([]);
 });
+
+test('Shift+Enter inserts a line break while editing, in the cell and in the formula bar', async ({ page }) => {
+  const errors = await fresh(page);
+  const text = (row: number) => model<string>(page, `c.inputLineText(0, ${row}, 0)`);
+  await page.keyboard.type('onetwo');
+  for (let i = 0; i < 3; i++) await page.keyboard.press('Shift+ArrowLeft'); // replaced: the selected text
+  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.type('three');
+  expect(await model<boolean>(page, '!!c.edit')).toBe(true);
+  await page.keyboard.press('Enter');
+  expect(await text(0)).toBe('one\nthree');
+  await expect(page.getByTestId('name-box')).toHaveValue('A2');
+
+  // in the formula bar, also with Cmd or Ctrl
+  await page.getByTestId('input-line').click();
+  await page.keyboard.type('a');
+  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.type('b');
+  await page.keyboard.press(`${mod}+Enter`);
+  await page.keyboard.type('c');
+  await page.keyboard.press('Enter');
+  expect(await text(1)).toBe('a\nb\nc');
+
+  // in a formula, with the list of functions open
+  await page.keyboard.type('=1+SU');
+  await page.keyboard.press('Shift+Enter');
+  expect(await model<string>(page, 'c.edit.text')).toBe('=1+SU\n');
+  await page.keyboard.press('Escape');
+
+  // not editing, it moves the cursor up
+  await expect(page.getByTestId('name-box')).toHaveValue('A3');
+  await page.keyboard.press('Shift+Enter');
+  await expect(page.getByTestId('name-box')).toHaveValue('A2');
+  expect(errors).toEqual([]);
+});
+
+test('Cmd or Ctrl+Shift+Enter edits the cell in the formula bar, without Shift in the cell', async ({ page }) => {
+  const errors = await fresh(page);
+  const line = page.getByTestId('input-line');
+  const where = () => model<string | undefined>(page, 'c.edit?.where');
+  await typeDown(page, ['text', 'two']);
+  await goTo(page, 'A1');
+  await page.keyboard.press(`${mod}+Shift+Enter`);
+  expect(await where()).toBe('bar');
+  await expect(line).toBeFocused();
+  await page.keyboard.type('ed'); // the caret is at the end
+  await page.keyboard.press('Enter');
+  expect(await cell(page, 0, 0)).toBe('texted');
+  await expect(page.getByTestId('name-box')).toHaveValue('A2');
+
+  await page.keyboard.press(`${mod}+Enter`);
+  expect(await where()).toBe('cell');
+  await expect(page.getByTestId('cell-input')).toBeFocused();
+  await page.keyboard.press('Escape');
+
+  // the plain text input line too
+  await page.evaluate('globalThis.__calc.toggleRichInputLine()');
+  await page.getByTestId('cell-input').focus();
+  await page.keyboard.press(`${mod}+Shift+Enter`);
+  expect(await where()).toBe('bar');
+  await page.keyboard.type('!');
+  // while editing it enters an array formula, here just the text
+  await page.keyboard.press(`${mod}+Shift+Enter`);
+  expect(await where()).toBeUndefined();
+  expect(await cell(page, 0, 1)).toBe('two!');
+  expect(errors).toEqual([]);
+});

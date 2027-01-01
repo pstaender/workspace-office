@@ -208,9 +208,11 @@ export function FormulaBar({ c }: { c: Controller }) {
   const onKeyDown = (ev: ReactKeyboardEvent<HTMLElement>) => {
     if (assist.onKeyDown(ev)) return;
     if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey) && ev.shiftKey && !ev.altKey) { ev.preventDefault(); c.commitEdit('none', 'matrix'); } // an array formula
-    else if (ev.key === 'Enter' && !ev.altKey && !ev.ctrlKey) { ev.preventDefault(); c.commitEdit(ev.shiftKey ? 'shift-enter' : 'enter'); }
+    else if (ev.key === 'Enter' && !ev.shiftKey && !ev.altKey && !ev.ctrlKey && !ev.metaKey) { ev.preventDefault(); c.commitEdit('enter'); }
     else if (ev.key === 'Enter') {
+      // a line break, as in the cell
       ev.preventDefault();
+      assist.close();
       const ed = c.edit;
       if (ed) c.setEditText(ed.text.slice(0, ed.selStart) + '\n' + ed.text.slice(ed.selEnd), ed.selStart + 1);
     } else if (ev.key === 'Tab') { ev.preventDefault(); c.commitEdit(ev.shiftKey ? 'shift-tab' : 'tab'); }
