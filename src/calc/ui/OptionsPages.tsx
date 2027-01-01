@@ -6,7 +6,7 @@ import { t } from '@shell/i18n.ts';
 import type { OptionsPage } from '@shell/ui/registry.ts';
 import type { Controller } from '../controller.ts';
 import { ScDirection } from '@lo/sc/inc/global.ts';
-import { ViewOption } from '@lo/sc/inc/viewopti.ts';
+import { SC_STD_GRIDCOLOR, ViewOption } from '@lo/sc/inc/viewopti.ts';
 import { FormulaGrammar } from '@lo/include/formula/grammar.ts';
 
 const Check = ({ name, label, checked }: { name: string; label: string; checked: boolean }) => (
@@ -84,7 +84,7 @@ const VIEW: OptionsPage<Controller> = {
     o.SetOption(ViewOption.HEADER, f.get('calc-header') === 'on');
     o.SetOption(ViewOption.GRID, f.get('calc-grid') === 'on');
     o.SetOption(ViewOption.OUTLINER, f.get('calc-outline') === 'on');
-    o.SetGridColor(String(f.get('calc-gridcolor') ?? '#c0c0c0'), '');
+    o.SetGridColor(String(f.get('calc-gridcolor') ?? SC_STD_GRIDCOLOR), '');
     c.saveOptions();
   },
 };

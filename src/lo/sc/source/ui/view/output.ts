@@ -470,7 +470,7 @@ export class ScOutputData {
   readonly mnPPTY: number;
   readonly mpMeasurer: TextMeasurer;
 
-  maGridColor = '#c0c0c0';
+  maGridColor = '#e0e0e0';
   /** The size of a device pixel in output units (pDev->PixelToLogic(Size(1,1))): grid lines are this wide. */
   mnOneX = 1;
   mnOneY = 1;

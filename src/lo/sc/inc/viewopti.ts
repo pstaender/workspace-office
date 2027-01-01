@@ -33,8 +33,8 @@ export type ViewOption = (typeof ViewOption)[keyof typeof ViewOption];
 
 export const MAX_OPT = ViewOption.THEMEDCURSOR + 1;
 
-/** svtools::ColorConfig's CALCGRID default. */
-export const SC_STD_GRIDCOLOR = '#c0c0c0';
+/** The grid's default colour: lighter than svtools::ColorConfig's CALCGRID (#c0c0c0), see DIFFERENCES.md. */
+export const SC_STD_GRIDCOLOR = '#e0e0e0';
 
 export class ScViewOptions {
   private aOptArr: boolean[] = new Array<boolean>(MAX_OPT).fill(false);
@@ -89,11 +89,15 @@ export class ScViewOptions {
   }
 
   /** The options as plain data (the web shell's storage instead of ScViewCfg). */
-  toJSON(): { opts: boolean[]; grid: string } { return { opts: [...this.aOptArr], grid: this.aGridCol }; }
-  static fromJSON(o: { opts?: boolean[]; grid?: string } | null | undefined): ScViewOptions {
+  toJSON(): { opts: boolean[]; gridColor?: string } {
+    return { opts: [...this.aOptArr], ...(this.aGridCol !== SC_STD_GRIDCOLOR ? { gridColor: this.aGridCol } : {}) };
+  }
+  static fromJSON(o: { opts?: boolean[]; gridColor?: string; grid?: string } | null | undefined): ScViewOptions {
     const r = new ScViewOptions();
     if (o?.opts) for (let i = 0; i < MAX_OPT && i < o.opts.length; i++) r.aOptArr[i] = !!o.opts[i];
-    if (o?.grid) r.aGridCol = o.grid;
+    if (o?.gridColor) r.aGridCol = o.gridColor;
+    // earlier versions always stored the colour as `grid`, also when it was the former default
+    else if (o?.grid && o.grid !== '#c0c0c0') r.aGridCol = o.grid;
     return r;
   }
 }

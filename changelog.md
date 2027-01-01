@@ -7,6 +7,7 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
 
 ### Added
 
+- Calc: the grid lines are a more subtle gray (#E0E0E0) by default
 - Presentation: Slide > Insert Slide from File, Slide Show > Rehearse Timings, and In Front of Object, Behind Object
   and Reverse among the Arrange commands
 - Calc: Data > Multiple Operations and the MULTIPLE.OPERATIONS function; Excel's data tables are read as such
