@@ -608,6 +608,7 @@ const es: Catalogue = {
   "numbering.line.spacing": "Espaciado (cm)",
   "numbering.line.interval": "Intervalo (líneas)",
   "numbering.line.every": "Cada (líneas)",
+  "sort.notPossibleText": "No se puede ordenar la selección: contiene una tabla u objetos anclados, o se están registrando los cambios.",
 };
 
 export default es;

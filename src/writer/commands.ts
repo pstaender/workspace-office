@@ -5,6 +5,7 @@ import { CreateAutoContour } from '@lo/svx/source/dialog/_contdlg.ts';
 import type { SwGrfAttr } from '@lo/sw/inc/hintids.ts';
 import { TableMergeErr } from '@lo/sw/inc/doc.ts';
 import { t } from '@shell/i18n.ts';
+import { SwInputFieldSubType } from '@lo/sw/source/core/fields/expfld.ts';
 import { MakeDocInfoField, SwDocInfoSubType, SwDocStatSubType } from '@lo/sw/source/core/fields/docufld.ts';
 import { GetFormatIndex_1000DEC2, GetStandardFormat, SvNumFormatType } from '@lo/svl/source/numbers/zforlist.ts';
 import type { GraphicDrawMode } from '@lo/drawinglayer/source/primitive2d/graphicprimitivehelper2d.ts';
@@ -315,6 +316,28 @@ export const COMMANDS: Record<string, Command> = {
   '.uno:ProtectBookmarks': { exec: (c) => { const d = c.sh.m_pDoc; d.m_bProtectBookmarks = !d.m_bProtectBookmarks; }, checked: (c) => c.sh.m_pDoc.m_bProtectBookmarks },
   // FN_INSERT_REF_FIELD: the Fields dialog on its Cross-references page (SwFieldRefPage).
   '.uno:InsertReferenceField': { exec: (c) => c.setDialog('crossref') },
+  '.uno:FieldDialog': {
+    // SwFieldEditDlg; a text form field of a file is edited with the Input Field dialog, its group (Functions) is not ported.
+    exec: (c) => {
+      const f = c.sh.GetCurField()!, s = c.sh.m_pCursor.Start();
+      if (f.type === 'Input' && ((f.subType ?? 0) & 0x00ff) !== SwInputFieldSubType.User) c.StartInputFieldDlg(s.GetNodeIndex(), s.GetContentIndex());
+      else c.setDialog('fieldedit');
+    },
+    enabled: (c) => { const f = c.sh.GetCurField(); return !!f && f.type !== 'TableOfAuthorities' && f.type !== 'Fieldmark'; },
+  },
+  // Fields are up to date after every edit here; dates, times and a fixed point in time's values are calculated again.
+  '.uno:UpdateFields': { exec: (c) => c.sh.m_pDoc.UpdateFields() },
+  '.uno:UpdateSelectedField': { exec: (c) => c.sh.m_pDoc.UpdateFields(), enabled: (c) => !!c.sh.GetCurField() },
+  // FN_UPDATE_ALL: fields, then indexes (links and charts are not ported).
+  '.uno:UpdateAll': { exec: (c) => { c.sh.m_pDoc.UpdateFields(); c.sh.UpdateAllTableOf(); } },
+  '.uno:ConvertSelectedField': {
+    exec: (c) => c.sh.ConvertOneFieldToText(),
+    enabled: (c) => {
+      const f = c.sh.GetCurField(), n = c.sh.m_pCursor.GetPoint().GetNode();
+      if (!f || f.type === 'SetExp' || f.type === 'Sequence' || f.type === 'RefPageSet' || f.type === 'Input' || f.type === 'Fieldmark') return false;
+      return !(n.FindHeaderStartNode() || n.FindFooterStartNode()) || !['PageNumber', 'GetExp', 'RefPageGet', 'GetRef'].includes(f.type);
+    },
+  },
   '.uno:InsertField': { exec: (c) => c.setDialog('fields') },
   // SID_INSERT_SIGNATURELINE and SID_EDIT_SIGNATURELINE (SwView::ExecDlgExt): SignatureLineDialog.
   '.uno:InsertSignatureLine': { exec: (c) => c.setDialog('signatureline') },
@@ -676,6 +699,8 @@ export const COMMANDS: Record<string, Command> = {
   '.uno:ConvertTextToTable': { exec: (c) => c.setDialog('texttotable'), enabled: (c) => c.sh.HasSelection() && !c.sh.IsCursorInTable() },
   '.uno:ConvertTableToText': { exec: (c) => c.setDialog('tabletotext'), enabled: inTable },
   // FN_TABLE_SORT_DIALOG: a selection in a table.
+  '.uno:SortDialog': { exec: (c) => c.setDialog('tablesort'), enabled: (c) => c.sh.HasSelection() },
+  '.uno:CalculateSel': { exec: (c) => navigator.clipboard.writeText(c.sh.Calculate()), enabled: (c) => c.sh.HasSelection() },
   '.uno:TableSort': { exec: (c) => c.setDialog('tablesort'), enabled: (c) => c.sh.HasSelection() && inTable(c) },
   // Number formats (SwTableShell: FN_NUMBER_STANDARD … FN_NUMBER_TWODEC): the standard format of a type.
   '.uno:NumberFormatStandard': numberFormat(SvNumFormatType.NUMBER),

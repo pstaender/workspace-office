@@ -48,10 +48,10 @@ export function GetSubTypes(sh: SwWrtShell, nTypeId: SwFieldTypesEnum, aPageRefN
 
 /**
  * SwFieldMgr::InsertField for the Variables group: makes the field (and the type it needs) and
- * inserts it at the cursor. Returns the field, or null when it cannot be made (an empty variable,
+ * inserts it at the cursor, or with `pCur` puts it in the place of that field at the cursor. Returns the field, or null when it cannot be made (an empty variable,
  * a variable to show or ask for that does not exist).
  */
-export function InsertField(sh: SwWrtShell, rData: SwInsertField_Data): SwField | null {
+export function InsertField(sh: SwWrtShell, rData: SwInsertField_Data, pCur: SwField | null = null): SwField | null {
   const doc = sh.m_pDoc;
   let pField: SwField;
   switch (rData.m_nTypeId) {
@@ -120,7 +120,13 @@ export function InsertField(sh: SwWrtShell, rData: SwInsertField_Data): SwField 
       break;
     default: return null;
   }
-  sh.InsertFormatField(pField);
+  if (pCur) {
+    // SwFieldMgr::UpdateCurField: what the dialog does not show stays (a number range's number for
+    // references, an input field's value, that it asks for a text or a user field).
+    if (pCur.type === 'Sequence' && pField.type === 'Sequence' && pCur.seqNo !== undefined) pField.seqNo = pCur.seqNo;
+    if (pCur.type === 'SetExp' && pCur.input && pField.type === 'SetExp' && pField.input && pCur.name === pField.name) pField.formula = pCur.formula ?? '';
+    sh.UpdateCurField(pField);
+  } else sh.InsertFormatField(pField);
   return pField;
 }
 

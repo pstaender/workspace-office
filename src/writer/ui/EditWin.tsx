@@ -793,6 +793,18 @@ export function EditWin({ c, version }: { c: Controller; version: number }) {
     c.sh.SetCursor(toDoc(e), e.shiftKey);
     // SwEditWin::MouseButtonDown: a double click on a footnote anchor edits the footnote (FN_EDIT_FOOTNOTE).
     if (k.n === 2 && !e.shiftKey && c.sh.GetCurFootnote()) { moved(); c.setDialog('editfootnote'); return; }
+    // SwEditWin::MouseButtonDown: a double-click on a field edits it.
+    if (k.n === 2 && !e.shiftKey) {
+      const hit = c.sh.m_pRoot.GetModelPositionForViewPoint(toDoc(e));
+      const at = hit.node ? c.sh.GetFieldAtPoint(hit.node, hit.content, toDoc(e).X()) : null;
+      if (hit.node && at !== null) {
+        c.sh.SelectRange(hit.node, at, at + 1);
+        moved();
+        const cmd = c.sh.GetCurField()?.type === 'TableOfAuthorities' ? '.uno:AuthoritiesEntryDialog' : '.uno:FieldDialog';
+        dispatch(c, cmd);
+        return;
+      }
+    }
     if (k.n === 2) c.sh.SelWrd();
     else if (k.n >= 3) c.sh.SelPara();
     else dragging.current = true;

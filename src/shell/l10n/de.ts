@@ -2218,6 +2218,13 @@ const de: Catalogue = {
   "numbering.line.blank": "Leerzeilen",
   "numbering.line.frames": "Zeilen in Textrahmen",
   "numbering.line.restart": "Auf jeder Seite neu beginnen",
+  "fields.edit.title": "Feldbefehl bearbeiten",
+  "fields.edit.prev": "Vorherige",
+  "fields.edit.next": "Nächste",
+  "sort.separator": "Trennzeichen",
+  "sort.tabs": "Tabulatoren",
+  "sort.character": "Zeichen",
+  "sort.notPossibleText": "Die Auswahl kann nicht sortiert werden: Sie enthält eine Tabelle oder verankerte Objekte, oder Änderungen werden aufgezeichnet.",
 };
 
 export default de;

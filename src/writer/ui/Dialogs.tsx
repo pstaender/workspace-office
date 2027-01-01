@@ -38,7 +38,7 @@ import { SwCalc } from '@lo/sw/source/core/bastyp/calc.ts';
 import { GetSubTypes, InsertField, RemoveFieldType, SwFieldTypesEnum } from '@lo/sw/source/uibase/fldui/fldmgr.ts';
 import { GetFootnotes, GetNumItems, GetOutlineNodes, GetSeqCategories, GetSeqFields, RefFieldFormat, ReferencesSubtype } from '@lo/sw/source/core/fields/reffld.ts';
 import type { SwTextNode } from '@lo/sw/inc/ndtxt.ts';
-import type { MarkBase } from '@lo/sw/source/core/doc/docbm.ts';
+import { GetCrossRefHeadingBookmarkNamePrefix, GetCrossRefNumItemBookmarkNamePrefix, type MarkBase } from '@lo/sw/source/core/doc/docbm.ts';
 import { BookmarkTable, SwInsertBookmarkDlg, SwRenameXNamedDlg_ModifyHdl, SwRenameXNamedDlg_OkHdl, SwRenameXNamedDlg_TextFilter, type BookmarkRow } from '@lo/sw/source/ui/misc/bookmark.ts';
 import { IsGrammarArea, ProofreadingText } from '@lo/sw/source/core/txtnode/txtedt.ts';
 import { CreateSwPageNumberDlg, ExecutePageNumberWizard } from '@lo/sw/source/uibase/shells/textfld.ts';
@@ -62,7 +62,7 @@ import { SvxAutoCorrCfg } from '@lo/editeng/source/misc/acorrcfg.ts';
 import { ACFlags, LANGUAGE_UNDETERMINED, SvxAutocorrWord, type SvxAutoCorrLangData } from '@lo/editeng/source/misc/svxacorr.ts';
 import { KEY_END, KEY_RETURN, KEY_RIGHT, KEY_SPACE, KEY_TAB, type SvxSwAutoFormatFlag, type SvxSwAutoFormatFlags } from '@lo/editeng/source/misc/swafopt.ts';
 import { AUTOCORR_LANGUAGES, autoCompleteWords, ensureLists, listLanguage } from '../autocorrect.ts';
-import { POOL_DEFAULTS, type SvxParaBox, type FontLineStyle, type SvxCaseMap, type SvxAdjust, type SvxBreak, type SvxLineSpacing, type SwAttrs, type SwAttrSet, type SwCharAttrSet } from '@lo/sw/inc/hintids.ts';
+import { POOL_DEFAULTS, type SvxParaBox, type FontLineStyle, type SvxCaseMap, type SvxAdjust, type SvxBreak, type SvxLineSpacing, type SwField, type SwAttrs, type SwAttrSet, type SwCharAttrSet } from '@lo/sw/inc/hintids.ts';
 
 export { Field, Modal };
 
@@ -1323,61 +1323,76 @@ function RenameXNamedDialog({ c, pMark, onClose }: { c: Controller; pMark: MarkB
  */
 type RefType = 'setref' | 'getref' | 'heading' | 'numitem' | 'bookmark' | 'footnote' | 'endnote' | `seq:${string}`;
 const REF_FORMATS = ['page', 'chapter', 'content', 'updown', 'pagedesc', 'catnum', 'caption', 'numbering', 'number', 'numberNoContext', 'numberFullContext'] as const;
-function CrossReferencePage({ c }: { c: Controller }) {
+/** SwFieldRefPage::Reset: the type the field edited is listed under. */
+function refTypeOf(f: SwField): RefType {
+  switch (f.subType) {
+    case ReferencesSubtype.SetRefAttr: return 'getref';
+    case ReferencesSubtype.Footnote: return 'footnote';
+    case ReferencesSubtype.Endnote: return 'endnote';
+    case ReferencesSubtype.SequenceField: return `seq:${f.name ?? ''}`;
+    default: return f.name?.startsWith(GetCrossRefHeadingBookmarkNamePrefix()) ? 'heading' : f.name?.startsWith(GetCrossRefNumItemBookmarkNamePrefix()) ? 'numitem' : 'bookmark';
+  }
+}
+function CrossReferencePage({ c, edit }: { c: Controller; edit?: FieldEdit }) {
   const sh = c.sh, doc = sh.m_pDoc;
-  const [type, setType] = useState<RefType>('heading');
-  const [item, setItem] = useState(-1);
-  const [format, setFormat] = useState<number>(RefFieldFormat.Content);
-  const [name, setName] = useState('');
+  const [type, setType] = useState<RefType>(edit ? refTypeOf(edit.field) : 'heading');
+  const [itemSel, setItem] = useState<number | null>(edit ? null : -1);
+  const [format, setFormat] = useState<number>(edit?.field.format ?? RefFieldFormat.Content);
+  const [nameText, setName] = useState('');
   const [, setTick] = useState(0);
   const access = doc.getIDocumentMarkAccess();
   const nums = sh.m_pRoot.m_aNums;
   const label = (n: SwTextNode) => { const num = nums.get(n); const text = n.GetText().split('\u0001').join(''); return num?.counted && num.label ? `${num.label} ${text}` : text; };
   const categories = [...new Set([...CAPTION_CATEGORIES, ...GetSeqCategories(doc)])];
   const types: [RefType, string][] = [
-    ['setref', t('xref.setRef')], ['getref', t('xref.getRef')], ['heading', t('xref.headings')], ['numitem', t('xref.numItems')], ['bookmark', t('xref.bookmarks')],
+    ...(edit ? [] : [['setref', t('xref.setRef')] as [RefType, string]]), ['getref', t('xref.getRef')], ['heading', t('xref.headings')], ['numitem', t('xref.numItems')], ['bookmark', t('xref.bookmarks')],
     ...(GetFootnotes(doc, false).length ? [['footnote', t('xref.footnotes')] as [RefType, string]] : []),
     ...(GetFootnotes(doc, true).length ? [['endnote', t('xref.endnotes')] as [RefType, string]] : []),
     ...categories.map((k): [RefType, string] => [`seq:${k}`, k]),
   ];
   // SwFieldRefPage::UpdateSubType: the items of the type.
-  const items: { text: string; insert: () => void }[] = (() => {
-    const ref = (subType: number, extra: { name?: string; seqNo?: number } = {}, target?: { node: SwTextNode; bHeading: boolean }) => () => sh.InsertRefField({ subType, format, ...extra }, target);
+  const cur = edit?.field;
+  const markNode = cur ? access.findMark(cur.name ?? '')?.GetMarkStart().GetNode() : undefined;
+  // `cur`: the item the field edited refers to.
+  const items: { text: string; insert: () => void; cur: boolean }[] = (() => {
+    const ref = (subType: number, extra: { name?: string; seqNo?: number } = {}, target?: { node: SwTextNode; bHeading: boolean }) => () => sh.InsertRefField({ subType, format, ...extra }, target, !!edit);
     switch (type) {
-      case 'setref': case 'getref': return access.getRefMarks().map((m) => ({ text: m.GetName(), insert: ref(ReferencesSubtype.SetRefAttr, { name: m.GetName() }) }));
-      case 'heading': return GetOutlineNodes(doc).map((n) => ({ text: label(n), insert: ref(ReferencesSubtype.Bookmark, {}, { node: n, bHeading: true }) }));
-      case 'numitem': return GetNumItems(doc, nums).map((n) => ({ text: label(n), insert: ref(ReferencesSubtype.Bookmark, {}, { node: n, bHeading: false }) }));
-      case 'bookmark': return access.getBookmarks().map((m) => ({ text: m.GetName(), insert: ref(ReferencesSubtype.Bookmark, { name: m.GetName() }) }));
+      case 'setref': case 'getref': return access.getRefMarks().map((m) => ({ text: m.GetName(), insert: ref(ReferencesSubtype.SetRefAttr, { name: m.GetName() }), cur: m.GetName() === cur?.name }));
+      case 'heading': return GetOutlineNodes(doc).map((n) => ({ text: label(n), insert: ref(ReferencesSubtype.Bookmark, {}, { node: n, bHeading: true }), cur: n === markNode }));
+      case 'numitem': return GetNumItems(doc, nums).map((n) => ({ text: label(n), insert: ref(ReferencesSubtype.Bookmark, {}, { node: n, bHeading: false }), cur: n === markNode }));
+      case 'bookmark': return access.getBookmarks().map((m) => ({ text: m.GetName(), insert: ref(ReferencesSubtype.Bookmark, { name: m.GetName() }), cur: m.GetName() === cur?.name }));
       case 'footnote': case 'endnote': return GetFootnotes(doc, type === 'endnote').map((id) => {
         const sec = doc.GetNodes().FindFootnoteSection(id);
         const first = sec ? doc.GetNodes().GoNext(sec.GetIndex()) : null;
         // SwFormatFootnote::GetViewNumStr: the number, or the footnote's own mark.
-        return { text: `${c.sh.m_pRoot.m_aFootnoteNums.get(id) ?? ''}  ${first?.GetText() ?? ''}`, insert: ref(type === 'endnote' ? ReferencesSubtype.Endnote : ReferencesSubtype.Footnote, { name: id }) };
+        return { text: `${c.sh.m_pRoot.m_aFootnoteNums.get(id) ?? ''}  ${first?.GetText() ?? ''}`, insert: ref(type === 'endnote' ? ReferencesSubtype.Endnote : ReferencesSubtype.Footnote, { name: id }), cur: id === cur?.name };
       });
       default: {
         const cat = type.slice(4);
         return GetSeqFields(doc, cat).map(({ f, node }) => {
           const n = makeNumberingString((f.numType ?? NumberingType.ARABIC) as NumberingType, sh.m_pRoot.m_aSeqNums.get(f) ?? 1);
-          return { text: node.GetText().replace('\u0001', n).split('\u0001').join(''), insert: () => { if (f.seqNo === undefined) f.seqNo = doc.NextSeqNo(cat); sh.InsertRefField({ subType: ReferencesSubtype.SequenceField, format, name: cat, seqNo: f.seqNo }); } };
+          return { text: node.GetText().replace('\u0001', n).split('\u0001').join(''), insert: () => { if (f.seqNo === undefined) f.seqNo = doc.NextSeqNo(cat); sh.InsertRefField({ subType: ReferencesSubtype.SequenceField, format, name: cat, seqNo: f.seqNo }, undefined, !!edit); }, cur: f.seqNo !== undefined && f.seqNo === cur?.seqNo };
         });
       }
     }
   })();
+  const item = itemSel ?? items.findIndex((x) => x.cur);
+  const name = itemSel === null ? items[item]?.text ?? '' : nameText;
   // SwFieldRefPage::FillFormatLB: the formats of the type.
   const formats: number[] = type === 'setref' ? []
     : type === 'heading' || type === 'numitem' ? [0, 1, 2, 3, 4, 8, 9, 10]
     : type.startsWith('seq:') ? [0, 1, 2, 3, 4, 5, 6, 7] : [0, 1, 2, 3, 4];
   const chooseType = (k: RefType) => { setType(k); setItem(-1); setName(''); if (!(k.startsWith('seq:') ? [0, 1, 2, 3, 4, 5, 6, 7] : [0, 1, 2, 3, 4]).includes(format)) setFormat(RefFieldFormat.Content); };
   const canInsert = type === 'setref' ? !!name && !access.getRefMarks().some((m) => m.GetName() === name) : item >= 0 && item < items.length;
-  const submit = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
+  const insert = () => {
     if (!canInsert) return;
     if (type === 'setref') sh.SetRefMark(name);
     else items[item]!.insert();
-    setName('');
+    if (!edit) setName('');
     setTick((x) => x + 1);
     c.notify();
   };
+  const submit = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); insert(); if (edit) c.setDialog(null); };
   return (
     <form method="dialog" onSubmit={submit}>
       <div className="crossref">
@@ -1387,7 +1402,7 @@ function CrossReferencePage({ c }: { c: Controller }) {
           </select>
         </Field>
         <Field label={t('xref.selection')}>
-          <select size={10} value={item} onChange={(e) => { const k = Number(e.target.value); setItem(k); if (type !== 'setref') setName(items[k]?.text ?? ''); }} onDoubleClick={() => { if (canInsert) { items[item]!.insert(); c.notify(); } }}>
+          <select size={10} value={item} onChange={(e) => { const k = Number(e.target.value); setItem(k); if (type !== 'setref') setName(items[k]?.text ?? ''); }} onDoubleClick={() => { if (canInsert) { items[item]!.insert(); c.notify(); if (edit) c.setDialog(null); } }}>
             {items.map((x, k) => <option key={k} value={k}>{x.text}</option>)}
           </select>
         </Field>
@@ -1400,7 +1415,7 @@ function CrossReferencePage({ c }: { c: Controller }) {
           <input value={name} readOnly={type !== 'setref'} onChange={(e) => setName(e.target.value)} />
         </label>
       </div>
-      <footer><button type="button" onClick={() => c.setDialog(null)}>{t('common.close')}</button><button type="submit" className="primary" disabled={!canInsert}>{t('xref.insert')}</button></footer>
+      <FieldFooter c={c} edit={edit} disabled={!canInsert} apply={insert} />
     </form>
   );
 }
@@ -1411,6 +1426,21 @@ function CrossReferencePage({ c }: { c: Controller }) {
  * dialog open; Insert > Cross-reference opens it on its page.
  */
 type FieldPage = 'document' | 'ref' | 'docinfo' | 'var';
+/** What a page of the Fields dialog needs in the Edit Fields dialog: the field, and going on to another. */
+interface FieldEdit { field: SwField; go: (bNext: boolean) => void }
+/** A page's buttons: Insert and Close, or editing Previous, Next (both apply the changes first, as upstream), Cancel and OK. */
+function FieldFooter({ c, edit, disabled, apply }: { c: Controller; edit?: FieldEdit | undefined; disabled?: boolean; apply: () => void }) {
+  if (!edit) return <footer><button type="button" onClick={() => c.setDialog(null)}>{t('common.close')}</button><button type="submit" className="primary" disabled={disabled}>{t('xref.insert')}</button></footer>;
+  const go = (bNext: boolean) => { if (!disabled) apply(); edit.go(bNext); };
+  return (
+    <footer>
+      <button type="button" disabled={!c.sh.GoNextPrevField(false, false)} onClick={() => go(false)}>{t('fields.edit.prev')}</button>
+      <button type="button" disabled={!c.sh.GoNextPrevField(true, false)} onClick={() => go(true)}>{t('fields.edit.next')}</button>
+      <button type="button" onClick={() => c.setDialog(null)}>{t('common.cancel')}</button>
+      <button type="submit" className="primary" disabled={disabled}>{t('common.ok')}</button>
+    </footer>
+  );
+}
 function FieldDialog({ c, initial }: { c: Controller; initial: FieldPage }) {
   const [page, setPage] = useState<FieldPage>(initial);
   const pages: FieldPage[] = ['document', 'ref', 'docinfo', 'var'];
@@ -1423,6 +1453,16 @@ function FieldDialog({ c, initial }: { c: Controller; initial: FieldPage }) {
     </Modal>
   );
 }
+/** Edit > Fields (SwFieldEditDlg): the page of the field at the cursor (SwFieldMgr::GetGroup), showing the field. */
+function FieldEditDialog({ c }: { c: Controller }) {
+  const [nField, setField] = useState(0);
+  const field = c.sh.GetCurField();
+  if (!field) return null;
+  const edit: FieldEdit = { field, go: (bNext) => { c.sh.GoNextPrevField(bNext); setField((n) => n + 1); c.notify(); } };
+  const Page = field.type === 'GetRef' ? CrossReferencePage : field.type === 'DocInfo' ? FieldDocInfoPage
+    : ['Date', 'Time', 'PageNumber', 'PageCount', 'DocStat'].includes(field.type) ? FieldDocumentPage : FieldVarPage;
+  return <Modal c={c} title={t('fields.edit.title')} wide><Page key={nField} c={c} edit={edit} /></Modal>;
+}
 
 /** SVX_NUM_PAGEDESC in the format lists: the numbering of the page's style. */
 const AS_PAGE_STYLE = -1;
@@ -1431,12 +1471,13 @@ const AS_PAGE_STYLE = -1;
  * number, statistics (SwDocStatSubType, the pages being the page count field) and time. Author,
  * chapter, file name, sender and template fields, and the offsets, are not ported.
  */
-function FieldDocumentPage({ c }: { c: Controller }) {
+function FieldDocumentPage({ c, edit }: { c: Controller; edit?: FieldEdit }) {
   type DocType = 'date' | 'page' | 'stat' | 'time';
-  const [type, setType] = useState<DocType>('date');
-  const [sel, setSel] = useState(0);
-  const [fmt, setFmt] = useState(AS_PAGE_STYLE);
-  const types: [DocType, string][] = [['date', t('fields.date')], ['page', t('fields.page')], ['stat', t('fields.stat')], ['time', t('fields.time')]];
+  const cur = edit?.field;
+  const [type, setType] = useState<DocType>(cur?.type === 'Time' ? 'time' : cur?.type === 'PageNumber' ? 'page' : cur?.type === 'PageCount' || cur?.type === 'DocStat' ? 'stat' : 'date');
+  const [sel, setSel] = useState(cur?.fixed !== undefined ? 1 : cur?.type === 'DocStat' ? cur.subType ?? 0 : 0);
+  const [fmt, setFmt] = useState<number>(cur?.numType ?? (cur?.type === 'DocStat' && (cur.subType ?? 0) > SwDocStatSubType.PageRange ? NumberingType.ARABIC : AS_PAGE_STYLE));
+  const types = ([['date', t('fields.date')], ['page', t('fields.page')], ['stat', t('fields.stat')], ['time', t('fields.time')]] as [DocType, string][]).filter(([k]) => !cur || k === type);
   const selects = type === 'date' ? [t('fields.date'), t('fields.dateFixed')] : type === 'time' ? [t('fields.time'), t('fields.timeFixed')]
     : type === 'page' ? [t('fields.pageNumber')] : [0, 1, 2, 3, 4, 5, 6, 7].map((k) => t(`fields.stat.${k}`));
   // SwFieldMgr's format lists: the page numbers and counts may number as their page's style.
@@ -1448,15 +1489,17 @@ function FieldDocumentPage({ c }: { c: Controller }) {
     setSel(nSel);
     setFmt(k === 'page' || (k === 'stat' && nSel <= SwDocStatSubType.PageRange) ? AS_PAGE_STYLE : NumberingType.ARABIC);
   };
-  const submit = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
+  const insert = () => {
     const numType = fmt === AS_PAGE_STYLE ? {} : { numType: fmt };
-    if (type === 'date' || type === 'time') c.sh.InsertField(type === 'date' ? 'Date' : 'Time', sel === 1);
-    else if (type === 'page') c.sh.InsertFormatField({ type: 'PageNumber', ...numType });
-    else if (sel === SwDocStatSubType.Page) c.sh.InsertFormatField({ type: 'PageCount', ...numType });
-    else c.sh.InsertFormatField({ type: 'DocStat', subType: sel, ...numType });
+    let f: SwField;
+    if (type === 'date' || type === 'time') f = sel === 1 && cur?.fixed !== undefined ? cur : c.sh.MakeField(type === 'date' ? 'Date' : 'Time', sel === 1);
+    else if (type === 'page') f = { type: 'PageNumber', ...numType };
+    else if (sel === SwDocStatSubType.Page) f = { type: 'PageCount', ...numType };
+    else f = { type: 'DocStat', subType: sel, ...numType };
+    if (cur) c.sh.UpdateCurField(f); else c.sh.InsertFormatField(f);
     c.notify();
   };
+  const submit = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); insert(); if (edit) c.setDialog(null); };
   return (
     <form method="dialog" onSubmit={submit}>
       <div className="crossref">
@@ -1476,7 +1519,7 @@ function FieldDocumentPage({ c }: { c: Controller }) {
           </select>
         </Field>
       </div>
-      <footer><button type="button" onClick={() => c.setDialog(null)}>{t('common.close')}</button><button type="submit" className="primary">{t('xref.insert')}</button></footer>
+      <FieldFooter c={c} edit={edit} apply={insert} />
     </form>
   );
 }
@@ -1486,10 +1529,11 @@ function FieldDocumentPage({ c }: { c: Controller }) {
  * created, modified and printed ones by author, date or time, and the custom properties. Fixed
  * content keeps the property's text now. The date and time formats are not ported.
  */
-function FieldDocInfoPage({ c }: { c: Controller }) {
+function FieldDocInfoPage({ c, edit }: { c: Controller; edit?: FieldEdit }) {
   const props = c.sh.m_pDoc.m_xDocProps;
-  const [item, setItem] = useState(-1);
-  const [fixed, setFixed] = useState(false);
+  const cur = edit?.field;
+  const [itemSel, setItem] = useState<number | null>(null);
+  const [fixed, setFixed] = useState(cur?.fixed !== undefined);
   const parts = (nSub: number): { label: string; nSub: number }[] => [
     { label: t('fields.author'), nSub: nSub | SwDocInfoSubType.SubAuthor }, { label: t('fields.date'), nSub: nSub | SwDocInfoSubType.SubDate }, { label: t('fields.time'), nSub: nSub | SwDocInfoSubType.SubTime },
   ];
@@ -1507,18 +1551,23 @@ function FieldDocInfoPage({ c }: { c: Controller }) {
     { label: t('fields.info.edit'), items: [{ label: t('fields.info.edit'), nSub: SwDocInfoSubType.Edit }] },
   ].filter((g) => g.items.length);
   const flat = groups.flatMap((g) => g.items);
+  // The entry chosen; at first that of the field edited.
+  const nCur = cur ? flat.findIndex((x) => x.nSub === ((cur.subType ?? 0) & ~SwDocInfoSubType.SubFixed) && (x.name ?? '') === (cur.name ?? '')) : -1;
+  const item = itemSel ?? nCur;
   const insert = () => {
     const it = flat[item];
     if (!it) return;
-    c.sh.InsertFormatField(MakeDocInfoField(props, it.nSub, it.name, fixed));
+    // A fixed field left fixed keeps its text.
+    const f = cur && item === nCur && fixed && cur.fixed !== undefined ? cur : MakeDocInfoField(props, it.nSub, it.name, fixed);
+    if (cur) c.sh.UpdateCurField(f); else c.sh.InsertFormatField(f);
     c.notify();
   };
   let k = 0;
   return (
-    <form method="dialog" onSubmit={(e) => { e.preventDefault(); insert(); }}>
+    <form method="dialog" onSubmit={(e) => { e.preventDefault(); insert(); if (edit) c.setDialog(null); }}>
       <div className="crossref">
         <Field label={t('xref.type')}>
-          <select size={14} value={item} onChange={(e) => setItem(Number(e.target.value))} onDoubleClick={insert}>
+          <select size={14} value={item} onChange={(e) => setItem(Number(e.target.value))} onDoubleClick={() => { insert(); if (edit) c.setDialog(null); }}>
             {groups.map((g) => (g.items.length === 1 && g.items[0]!.label === g.label && g.items[0]!.name === undefined
               ? <option key={g.label} value={k++}>{g.label}</option>
               : <optgroup key={g.label} label={g.label}>{g.items.map((x) => <option key={`${g.label}:${x.label}`} value={k++}>{x.label}</option>)}</optgroup>))}
@@ -1529,7 +1578,7 @@ function FieldDocInfoPage({ c }: { c: Controller }) {
         </Field>
       </div>
       <label className="check"><input type="checkbox" checked={fixed} onChange={(e) => setFixed(e.target.checked)} /> {t('fields.fixed')}</label>
-      <footer><button type="button" onClick={() => c.setDialog(null)}>{t('common.close')}</button><button type="submit" className="primary" disabled={!flat[item]}>{t('xref.insert')}</button></footer>
+      <FieldFooter c={c} edit={edit} disabled={!flat[item]} apply={insert} />
     </form>
   );
 }
@@ -1543,30 +1592,57 @@ const VAR_FMT_TEXT = '\u0001text', VAR_FMT_CMD = '\u0001cmd', VAR_FMT_NAME = '\u
  * ported: DDE fields, a number range's chapter level and separator, and editing a field
  * (Edit > Fields).
  */
-function FieldVarPage({ c }: { c: Controller }) {
+/** SwFieldVarPage::Reset and SubTypeHdl for the field edited: what the Variables page shows for it. */
+function varPageState(c: Controller, f: SwField): { type: SwFieldTypesEnum; item: string | number; name: string; value: string; numFmt: string; fmt: number; invisible: boolean } {
+  const doc = c.sh.m_pDoc, nSub = f.subType ?? 0;
+  const r = { item: '' as string | number, name: '', value: '', numFmt: f.numFormat ?? 'General', fmt: f.numType ?? (NumberingType.ARABIC as number), invisible: false };
+  switch (f.type) {
+    case 'SetExp': {
+      const name = f.name ?? '', bString = !!((doc.m_aSetExpFieldTypes.get(name)?.GetType() ?? 0) & SwGetSetExpType.String);
+      return { ...r, type: f.input ? SwFieldTypesEnum.Input : SwFieldTypesEnum.Set, item: name, name, value: (f.input ? f.prompt : f.formula) ?? '', numFmt: bString ? VAR_FMT_TEXT : r.numFmt, invisible: !!(nSub & SwGetSetExpType.Invisible) };
+    }
+    case 'GetExp': {
+      const numFmt = nSub & SwGetSetExpType.Command ? VAR_FMT_NAME : r.numFmt;
+      if (nSub & SwGetSetExpType.Formula) return { ...r, type: SwFieldTypesEnum.Formel, value: f.formula ?? '', numFmt };
+      return { ...r, type: SwFieldTypesEnum.Get, item: f.formula ?? '', name: f.formula ?? '', numFmt };
+    }
+    case 'Input': return { ...r, type: SwFieldTypesEnum.Input, item: f.content ?? '', name: f.content ?? '', value: f.prompt ?? '' };
+    case 'Sequence': return { ...r, type: SwFieldTypesEnum.Sequence, item: f.name ?? '', name: f.name ?? '', value: f.formula ?? `${f.name ?? ''}+1` };
+    case 'RefPageSet': return { ...r, type: SwFieldTypesEnum.SetRefPage, item: nSub ? 1 : 0, value: nSub ? String(f.offset ?? 0) : '' };
+    case 'RefPageGet': return { ...r, type: SwFieldTypesEnum.GetRefPage, fmt: f.numType ?? AS_PAGE_STYLE };
+    default: {
+      const name = f.name ?? '', pType = doc.m_aUserFieldTypes.get(name);
+      return { ...r, type: SwFieldTypesEnum.User, item: name, name, value: pType?.GetInputOrDateTime() ?? '', numFmt: nSub & SwUserType.ShowCommand ? VAR_FMT_CMD : (pType?.GetType() ?? 0) & SwUserType.String ? VAR_FMT_TEXT : r.numFmt, invisible: !!(nSub & SwUserType.Invisible) };
+    }
+  }
+}
+function FieldVarPage({ c, edit }: { c: Controller; edit?: FieldEdit }) {
   const sh = c.sh, doc = sh.m_pDoc;
+  const [init] = useState(() => (edit ? varPageState(c, edit.field) : null));
   const lang = GetDocLanguage(doc);
-  const [type, setTypeState] = useState<SwFieldTypesEnum>(SwFieldTypesEnum.Set);
-  const [sel, setSel] = useState(-1);
-  const [name, setName] = useState('');
-  const [value, setValue] = useState('');
-  const [numFmt, setNumFmt] = useState('General');
-  const [fmt, setFmt] = useState<number>(NumberingType.ARABIC);
-  const [invisible, setInvisible] = useState(false);
+  const [type, setTypeState] = useState<SwFieldTypesEnum>(init?.type ?? SwFieldTypesEnum.Set);
+  const [selState, setSel] = useState<number | null>(edit ? null : -1);
+  const [name, setName] = useState(init?.name ?? '');
+  const [value, setValue] = useState(init?.value ?? '');
+  const [numFmt, setNumFmt] = useState(init?.numFmt ?? 'General');
+  const [fmt, setFmt] = useState<number>(init?.fmt ?? NumberingType.ARABIC);
+  const [invisible, setInvisible] = useState(init?.invisible ?? false);
   const [, setTick] = useState(0);
   const valueRef = useRef<HTMLTextAreaElement>(null);
-  const types: [SwFieldTypesEnum, string][] = [
+  const types = ([
     [SwFieldTypesEnum.Set, t('fields.var.set')], [SwFieldTypesEnum.Get, t('fields.var.get')], [SwFieldTypesEnum.Formel, t('fields.var.formula')],
     [SwFieldTypesEnum.Input, t('fields.var.input')], [SwFieldTypesEnum.Sequence, t('fields.var.sequence')], [SwFieldTypesEnum.SetRefPage, t('fields.var.setPage')],
     [SwFieldTypesEnum.GetRefPage, t('fields.var.getPage')], [SwFieldTypesEnum.User, t('fields.var.user')],
-  ];
+  ] as [SwFieldTypesEnum, string][]).filter(([k]) => !edit || k === type);
   // UpdateSubType: the sorted names of the type (Input without its [Text] entry).
   const subTypes = (k: SwFieldTypesEnum) => {
     const out = GetSubTypes(sh, k, [t('fields.var.off'), t('fields.var.on')]);
     if (k !== SwFieldTypesEnum.SetRefPage) out.sort((a, b) => a.localeCompare(b));
     return out;
   };
-  const items = subTypes(type);
+  // Editing, upstream offers only the field's own user field, variable or number range.
+  const items = subTypes(type).filter((x) => !edit || ![SwFieldTypesEnum.User, SwFieldTypesEnum.Set, SwFieldTypesEnum.Sequence, SwFieldTypesEnum.Input].some((k) => k === type) || x === init!.item);
+  const sel = selState ?? (typeof init!.item === 'number' ? init!.item : items.indexOf(init!.item));
   const selName = sel >= 0 ? items[sel] : undefined;
   const setVar = selName !== undefined ? doc.m_aSetExpFieldTypes.get(selName) : undefined;
   const bStringVar = !!setVar && !!(setVar.GetType() & SwGetSetExpType.String);
@@ -1584,6 +1660,7 @@ function FieldVarPage({ c }: { c: Controller }) {
     case SwFieldTypesEnum.SetRefPage: valueLabel = t('fields.var.offset'); bValue = sel === 1; break;
     default: break;
   }
+  if (edit) bName = false;
   // FillFormatLB: the number formats with the type's own entries first, or the numberings.
   const numbers: [string, string][] = GetBuiltInFormats(lang).NUMBER.map((code) => [code, code === 'General' ? t('fields.var.general') : GetOutputString(-1234.56789, code, lang).text]);
   const numFormats: [string, string][] = type === SwFieldTypesEnum.User ? [[VAR_FMT_TEXT, t('fields.var.text')], [VAR_FMT_CMD, t('fields.var.formulaLabel')], ...numbers]
@@ -1640,7 +1717,7 @@ function FieldVarPage({ c }: { c: Controller }) {
     if (type === SwFieldTypesEnum.Set || type === SwFieldTypesEnum.Sequence) {
       if (doc.m_aSetExpFieldTypes.has(sName)) {
         if (type === SwFieldTypesEnum.Set && !doc.IsUsed('SetExp', sName)) bDelete = true;
-        if (type === SwFieldTypesEnum.Sequence) bInsert = false;
+        if (type === SwFieldTypesEnum.Sequence && !edit) bInsert = false;
       } else if (type === SwFieldTypesEnum.Set && items.length && GetSubTypes(sh, SwFieldTypesEnum.Sequence).includes(sName)) bInsert = false;
       if (doc.m_aUserFieldTypes.has(sName)) bInsert = false;
     }
@@ -1691,14 +1768,16 @@ function FieldVarPage({ c }: { c: Controller }) {
       default: break;
     }
     const nNumType = type === SwFieldTypesEnum.Sequence || type === SwFieldTypesEnum.GetRefPage ? (shownFmt === AS_PAGE_STYLE ? undefined : shownFmt) : undefined;
-    const f = InsertField(sh, { m_nTypeId: type, m_nSubType: nSubType, m_sPar1: sName, m_sPar2: type === SwFieldTypesEnum.SetRefPage && sel !== 1 ? '' : value, m_sNumFormat: sNumFormat, m_nNumType: nNumType });
+    const f = InsertField(sh, { m_nTypeId: type, m_nSubType: nSubType, m_sPar1: sName, m_sPar2: type === SwFieldTypesEnum.SetRefPage && sel !== 1 ? '' : value, m_sNumFormat: sNumFormat, m_nNumType: nNumType }, edit?.field ?? null);
     refresh();
+    if (edit) return;
     // SwFieldMgr::InsertField: an input field asks for its value at once.
     if (f && (f.type === 'Input' || (f.type === 'SetExp' && f.input))) {
       const pos = sh.m_pCursor.GetPoint();
       c.StartInputFieldDlg(pos.GetNodeIndex(), pos.GetContentIndex() - 1);
     }
   };
+  const done = () => { insert(); if (edit && bInsert) c.setDialog(null); };
   /** SubTypeInsertHdl: for a formula, a double-clicked name goes into the formula. */
   const activate = (k: number) => {
     if (type === SwFieldTypesEnum.Formel && items[k] !== undefined) {
@@ -1707,13 +1786,13 @@ function FieldVarPage({ c }: { c: Controller }) {
       setValue(value.slice(0, a) + items[k] + value.slice(b));
       return;
     }
-    insert();
+    done();
   };
   return (
-    <form method="dialog" onSubmit={(e) => { e.preventDefault(); insert(); }}>
+    <form method="dialog" onSubmit={(e) => { e.preventDefault(); done(); }}>
       <div className="crossref">
         <Field label={t('xref.type')}>
-          <select size={10} value={type} onChange={(e) => chooseType(e.target.value as SwFieldTypesEnum)} onDoubleClick={insert}>
+          <select size={10} value={type} onChange={(e) => chooseType(e.target.value as SwFieldTypesEnum)} onDoubleClick={done}>
             {types.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
           </select>
         </Field>
@@ -1724,10 +1803,10 @@ function FieldVarPage({ c }: { c: Controller }) {
         </Field>
         <Field label={t('fields.format')}>
           {bNumFormat
-            ? <select size={10} value={shownNumFmt} onChange={(e) => setNumFmt(e.target.value)} onDoubleClick={insert}>
+            ? <select size={10} value={shownNumFmt} onChange={(e) => setNumFmt(e.target.value)} onDoubleClick={done}>
                 {numFormats.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
               </select>
-            : <select size={10} value={shownFmt} disabled={!formats.length} onChange={(e) => setFmt(Number(e.target.value))} onDoubleClick={insert}>
+            : <select size={10} value={shownFmt} disabled={!formats.length} onChange={(e) => setFmt(Number(e.target.value))} onDoubleClick={done}>
                 {formats.map(([k, l]) => <option key={k} value={k}>{l.startsWith('num.') ? t(l) : l}</option>)}
               </select>}
         </Field>
@@ -1746,7 +1825,7 @@ function FieldVarPage({ c }: { c: Controller }) {
         {type === SwFieldTypesEnum.Set && <button type="button" disabled={!bDelete} onClick={remove}>{t('fields.var.delete')}</button>}
         <label className="check"><input type="checkbox" checked={invisible} disabled={!bInvisible} onChange={(e) => setInvisible(e.target.checked)} /> {t('fields.var.invisible')}</label>
       </div>
-      <footer><button type="button" onClick={() => c.setDialog(null)}>{t('common.close')}</button><button type="submit" className="primary" disabled={!bInsert}>{t('xref.insert')}</button></footer>
+      <FieldFooter c={c} edit={edit} disabled={!bInsert} apply={insert} />
     </form>
   );
 }
@@ -2667,16 +2746,19 @@ function TableToTextDialog({ c }: { c: Controller }) {
 }
 
 /** Table > Sort (sw sortdialog.ui, SwSortDlg) for a table selection; the language list is the document's. */
+/** Tools > Sort and Table > Sort (SwSortDlg); outside tables the columns are those a separator makes. */
 function TableSortDialog({ c }: { c: Controller }) {
-  const cols = Math.max(1, ...c.sh.GetTableSelBoxes().reduce((m, b) => m.set(b.m_pUpper, (m.get(b.m_pUpper) ?? 0) + 1), new Map<unknown, number>()).values());
+  const bTable = c.sh.IsTableMode();
+  const [bTabs, setTabs] = useState(true);
+  const cols = !bTable ? 99 : Math.max(1, ...c.sh.GetTableSelBoxes().reduce((m, b) => m.set(b.m_pUpper, (m.get(b.m_pUpper) ?? 0) + 1), new Map<unknown, number>()).values());
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
     const aKeys = [1, 2, 3].filter((k) => f.get(`key${k}`)).map((k) => ({
       nColumnId: Math.max(1, parseInt(String(f.get(`col${k}`)), 10) || 1), bIsNumeric: f.get(`type${k}`) === 'num', eSortOrder: f.get(`order${k}`) === 'down' ? SwSortOrder.Descending : SwSortOrder.Ascending,
     }));
-    const ok = c.sh.SortTable({ aKeys, eDirection: f.get('dir') === 'cols' ? SwSortDirection.Columns : SwSortDirection.Rows, bIgnoreCase: !f.get('case'), nLanguage: c.sh.GetAttr('RES_CHRATR_LANGUAGE') });
-    if (!ok) c.setMessage(t('sort.notPossible'));
+    const ok = c.sh.Sort({ cDeli: bTabs ? '\t' : String(f.get('separator') ?? '')[0] ?? '\t', aKeys, eDirection: f.get('dir') === 'cols' ? SwSortDirection.Columns : SwSortDirection.Rows, bIgnoreCase: !f.get('case'), nLanguage: c.sh.GetAttr('RES_CHRATR_LANGUAGE') });
+    if (!ok) c.setMessage(t(bTable ? 'sort.notPossible' : 'sort.notPossibleText'));
     c.setDialog(null);
     c.notify();
   };
@@ -2687,16 +2769,21 @@ function TableSortDialog({ c }: { c: Controller }) {
           {[1, 2, 3].map((k) => (
             <div key={k} className="sort-key">
               <label className="check"><input type="checkbox" name={`key${k}`} defaultChecked={k === 1} /> {t('sort.key', { n: k })}</label>
-              <Field label={t('sort.column')}><input name={`col${k}`} type="number" min={1} max={cols} defaultValue={Math.min(k, cols)} /></Field>
+              <Field label={t('sort.column')}><input name={`col${k}`} type="number" min={1} max={cols} defaultValue={bTable ? Math.min(k, cols) : 1} /></Field>
               <Field label={t('sort.keyType')}><select name={`type${k}`} defaultValue="alpha"><option value="alpha">{t('sort.alphanumeric')}</option><option value="num">{t('sort.numeric')}</option></select></Field>
               <label className="check"><input type="radio" name={`order${k}`} value="up" defaultChecked /> {t('sort.ascending')}</label>
               <label className="check"><input type="radio" name={`order${k}`} value="down" /> {t('sort.descending')}</label>
             </div>
           ))}
         </fieldset>
-        <fieldset><legend>{t('sort.direction')}</legend>
+        <fieldset disabled={!bTable}><legend>{t('sort.direction')}</legend>
           <label className="check"><input type="radio" name="dir" value="rows" defaultChecked /> {t('sort.rows')}</label>
           <label className="check"><input type="radio" name="dir" value="cols" /> {t('sort.columns')}</label>
+        </fieldset>
+        <fieldset disabled={bTable}><legend>{t('sort.separator')}</legend>
+          <label className="check"><input type="radio" name="delim" checked={bTabs} onChange={() => setTabs(true)} /> {t('sort.tabs')}</label>
+          <label className="check"><input type="radio" name="delim" checked={!bTabs} onChange={() => setTabs(false)} /> {t('sort.character')}</label>
+          <input name="separator" maxLength={1} size={2} defaultValue=";" disabled={bTabs} aria-label={t('sort.character')} />
         </fieldset>
         <label className="check"><input type="checkbox" name="case" /> {t('sort.matchCase')}</label>
         <Actions c={c} />
@@ -3168,6 +3255,7 @@ export function Dialogs({ c }: { c: Controller }) {
     case 'linenumbering': return <LineNumbering c={c} />;
     case 'pagenumber': return <PageNumberDialog c={c} />;
     case 'crossref': return <FieldDialog c={c} initial="ref" />;
+    case 'fieldedit': return <FieldEditDialog c={c} />;
     case 'fields': return <FieldDialog c={c} initial="document" />;
     case 'bookmark': return <BookmarkDialog c={c} />;
     case 'fieldinput': return <FieldInputDialog c={c} />;

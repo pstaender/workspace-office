@@ -14,11 +14,11 @@
 // @upstream sw/source/uibase/uiview/view2.cxx partial
 import type { B2DPolygon } from '../../../../svx/source/customshapes/EnhancedCustomShape2d.ts';
 import { PolygonsToGeometry } from '../../../../xmloff/source/draw/ximpshap.ts';
-import { FindUserFieldType, SwInputFieldSubType } from '../../core/fields/expfld.ts';
+import { FindUserFieldType, SwExpFields, SwInputFieldSubType } from '../../core/fields/expfld.ts';
 import { BoxLanguage, BoxText, GetAutoSum, GetBoxName } from '../../core/fields/cellfml.ts';
 import { IsNumberFormat } from '../../../../svl/source/numbers/zforlist.ts';
 import type { SwTableAutoFormat } from '../../core/doc/tblafmt.ts';
-import { SortTable, type SwSortOptions } from '../../core/doc/docsort.ts';
+import { SortTable, SortText, type SwSortOptions } from '../../core/doc/docsort.ts';
 import { NormalizeGrfAttr, type SwGrfAttr } from '../../../inc/hintids.ts';
 import { DetectGraphic } from '../../../../vcl/source/filter/GraphicFormatDetector.ts';
 import type { TransliterationFlags } from '../../../../i18npool/source/transliteration/transliteration_body.ts';
@@ -1621,11 +1621,104 @@ export class SwWrtShell {
     this.place(node, at + 1, false);
   }
 
-  InsertField(type: SwField['type'], fixed = false): void {
+  /** SwDateTimeField as the Fields dialog makes it: with the current date or time when fixed. */
+  MakeField(type: SwField['type'], fixed = false): SwField {
     const field: SwField = { type };
     if (fixed && type === 'Date') field.fixed = new Date().toLocaleDateString();
     if (fixed && type === 'Time') field.fixed = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    this.InsertFormatField(field);
+    return field;
+  }
+  InsertField(type: SwField['type'], fixed = false): void { this.InsertFormatField(this.MakeField(type, fixed)); }
+
+  /** SwFieldMgr::UpdateCurField: `pNew` takes the place of the field at the cursor, which stays selected. */
+  UpdateCurField(pNew: SwField): void {
+    const s = this.m_pCursor.Start(), n = s.GetNode(), at = s.GetContentIndex();
+    const pOld = this.GetCurField();
+    if (!pOld) return;
+    this.SelectRange(n, at, at + 1);
+    if (JSON.stringify(Object.entries(pOld).sort()) === JSON.stringify(Object.entries(pNew).sort())) return;
+    this.m_pDoc.InsertAttr(this.m_pCursor, { RES_TXTATR_FIELD: pNew });
+    this.SelectRange(n, at, at + 1);
+  }
+
+  /**
+   * SwFieldMgr::GoNextPrev (SwCursorShell::MoveFieldType): selects the next or previous field of
+   * the type of the field at the cursor; input fields count as one type, whatever they ask for.
+   * With `bMove` off only tells whether there is one. The order is that of the document's nodes.
+   */
+  GoNextPrevField(bNext: boolean, bMove = true): boolean {
+    const pCur = this.GetCurField();
+    if (!pCur) return false;
+    const typ = (f: SwField): string => {
+      if (f.type === 'Input' || (f.type === 'SetExp' && f.input)) return 'Input';
+      if (f.type === 'Time') return 'Date'; // SwDateTimeFieldType
+      if (f.type === 'PageCount') return 'DocStat'; // SwDocStatFieldType
+      return f.type === 'SetExp' || f.type === 'User' || f.type === 'Sequence' ? `${f.type}:${f.name ?? ''}` : f.type;
+    };
+    const s = this.m_pCursor.Start(), nNode = s.GetNodeIndex(), nAt = s.GetContentIndex(), sTyp = typ(pCur);
+    const nodes = this.m_pDoc.GetNodes();
+    for (let i = nNode; i >= 0 && i < nodes.Count(); i += bNext ? 1 : -1) {
+      const n = nodes.node(i);
+      if (!n.IsTextNode()) continue;
+      const aHits = n.m_aHints.filter((h) => h.aAttrs.RES_TXTATR_FIELD && typ(h.aAttrs.RES_TXTATR_FIELD) === sTyp && (i !== nNode || (bNext ? h.nStart > nAt : h.nStart < nAt)))
+        .sort((a, b) => (bNext ? a.nStart - b.nStart : b.nStart - a.nStart));
+      if (!aHits.length) continue;
+      if (bMove) this.SelectRange(n, aHits[0]!.nStart, aHits[0]!.nStart + 1);
+      return true;
+    }
+    return false;
+  }
+
+  /** The text a field shows (SwField::ExpandField), from its portion in the layout. */
+  ExpandFieldAt(node: SwTextNode, at: number): string {
+    return this.m_pRoot.FindLine(node, at)?.line.portions.find((p) => p.kind === 'field' && p.nStart === at)?.aExpand ?? '';
+  }
+
+  /** The start of the field whose text is at a document position of a paragraph (GetContentAtPos with IsAttrAtPos::Field). */
+  GetFieldAtPoint(node: SwTextNode, pos: number, x: number): number | null {
+    for (const at of [pos, pos - 1]) {
+      if (!node.m_aHints.some((h) => h.nStart === at && h.nEnd === at + 1 && h.aAttrs.RES_TXTATR_FIELD)) continue;
+      const a = this.m_pRoot.GetCharRect(node, at), b = this.m_pRoot.GetCharRect(node, at + 1);
+      if (a && b && (a.Top() !== b.Top() || (x >= Math.min(a.Left(), b.Left()) && x <= Math.max(a.Left(), b.Left())))) return at;
+    }
+    return null;
+  }
+
+  /** SwEditShell::ConvertOneFieldToText: the field at the cursor becomes the text it shows. */
+  ConvertOneFieldToText(): void {
+    const s = this.m_pCursor.Start(), n = s.GetNode(), at = s.GetContentIndex();
+    if (!this.GetCurField()) return;
+    const aText = this.ExpandFieldAt(n, at);
+    const aAttrs: SwCharAttrSet = {};
+    for (const h of n.m_aHints) if (h.nStart <= at && h.nEnd > at) Object.assign(aAttrs, h.aAttrs);
+    delete aAttrs.RES_TXTATR_FIELD;
+    const nUndo = this.StartUndo();
+    this.SelectRange(n, at, at + 1);
+    this.DelSelection();
+    if (aText) this.m_pDoc.InsertString(this.m_pCursor, aText, aAttrs);
+    this.EndUndo(nUndo);
+  }
+
+  /**
+   * SwEditShell::Calculate: the result of the formula selected, with the variables and user fields
+   * as they are there; text that is no name or number is left to the calculator.
+   */
+  Calculate(): string {
+    const s = this.m_pCursor.Start(), e = this.m_pCursor.End();
+    const nodes = this.m_pDoc.GetNodes();
+    const st = (this.m_pRoot.m_aExpFields ?? new SwExpFields(this.m_pDoc)).StateAt(s.GetNodeIndex(), s.GetContentIndex());
+    const aPams: [SwTextNode, number, number][] = [];
+    if (this.IsTableMode()) {
+      for (const b of this.GetTableSelBoxes()) for (let i = b.m_pStartNode!.GetIndex() + 1; i < b.m_pStartNode!.EndOfSectionNode().GetIndex(); i++) { const n = nodes.node(i); if (n.IsTextNode()) aPams.push([n, 0, n.Len()]); }
+    } else for (let n: SwTextNode | null = s.GetNode(); n; n = n === e.GetNode() ? null : nodes.GoNext(n.GetIndex())) aPams.push([n, n === s.GetNode() ? s.GetContentIndex() : 0, n === e.GetNode() ? e.GetContentIndex() : n.Len()]);
+    let aFormel = '';
+    aPams.forEach(([n, a, b], i) => {
+      // Upstream joins paragraphs and cells as they are, making one number of 1 and 2; here two values are added.
+      let aStr = '';
+      for (let k = a; k < b; k++) aStr += n.GetText()[k] === CH_TXTATR_BREAKWORD ? this.ExpandFieldAt(n, k) : n.GetText()[k]!;
+      aFormel += (i && /[\p{L}\p{N})%]\s*$/u.test(aFormel) && /^\s*[\p{L}\p{N}(.]/u.test(aStr) ? '+' : ' ') + aStr;
+    });
+    return st.aCalc.GetStrResult(st.aCalc.Calculate(aFormel.toLowerCase()));
   }
 
   /** SwFieldMgr::InsertField with a field made by the caller: at the cursor, with the attributes pending there. */
@@ -2652,6 +2745,11 @@ export class SwWrtShell {
   /** SwEditShell::TableToText */
   TableToText(cCh: string): boolean { return this.m_pDoc.TableToText(this.m_pCursor, cCh); }
   /** SwEditShell::Sort for a table selection. */
+  /** SwEditShell::Sort: the boxes of a table selection, else the selected paragraphs. */
+  Sort(rOpt: SwSortOptions): boolean {
+    if (!this.HasSelection()) return false;
+    return this.IsTableMode() ? this.SortTable(rOpt) : SortText(this.m_pDoc, this.m_pCursor, rOpt);
+  }
   SortTable(rOpt: SwSortOptions): boolean { return SortTable(this.m_pDoc, this.m_pCursor, this.GetTableSelBoxes(), rOpt); }
 
   /**
@@ -2954,7 +3052,7 @@ export class SwWrtShell {
    * (`pTarget`) is referred to by its cross-reference bookmark, made on first use
    * (IDocumentMarkAccess::getMarkForTextNode); one undo step.
    */
-  InsertRefField(f: { subType: number; format: number; name?: string; seqNo?: number }, pTarget?: { node: SwTextNode; bHeading: boolean }): void {
+  InsertRefField(f: { subType: number; format: number; name?: string; seqNo?: number }, pTarget?: { node: SwTextNode; bHeading: boolean }, bUpdate = false): void {
     const nUndo = this.StartUndo();
     let name = f.name ?? '';
     if (pTarget) {
@@ -2965,8 +3063,11 @@ export class SwWrtShell {
     }
     const field: SwField = { type: 'GetRef', subType: f.subType, format: f.format, name };
     if (f.seqNo !== undefined) field.seqNo = f.seqNo;
-    if (this.HasSelection()) this.DelSelection();
-    this.InsertFormatField(field);
+    if (bUpdate) this.UpdateCurField(field);
+    else {
+      if (this.HasSelection()) this.DelSelection();
+      this.InsertFormatField(field);
+    }
     this.EndUndo(nUndo);
   }
 

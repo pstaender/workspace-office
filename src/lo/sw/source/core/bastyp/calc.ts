@@ -99,6 +99,20 @@ export class SwCalc {
     return { bRet: m[0].length === rStr.length, sValidName: m[2]! };
   }
 
+  /** SwCalc::GetStrResult: a number in the calculator's notation, or what went wrong. */
+  GetStrResult(nValue: number): string {
+    switch (this.m_eError) {
+      case SwCalcError.NONE: break;
+      case SwCalcError.Syntax: return '** Syntax Error **';
+      case SwCalcError.DivByZero: return '** Division by zero **';
+      case SwCalcError.FaultyBrackets: return '** Wrong use of brackets **';
+      case SwCalcError.OverflowInPower: return '** Square function overflow **';
+      case SwCalcError.Overflow: return '** Overflow **';
+      default: return '** Error **';
+    }
+    return String(Number(nValue.toPrecision(15))).replace('.', this.m_cDecimal);
+  }
+
   GetCalcError(): SwCalcError { return this.m_eError; }
   SetCalcError(e: SwCalcError = SwCalcError.Syntax): void { this.m_eError = e; }
   IsCalcError(): boolean { return this.m_eError !== SwCalcError.NONE; }
