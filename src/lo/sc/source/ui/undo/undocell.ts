@@ -8,7 +8,8 @@
 // inserted, edited or deleted), ScUndoShowHideNote and ScUndoRangeNames (one list of names replaced). Change tracking, the cursor movement of the
 // view, Repeat, the drawing undo actions of note captions (notes have no caption objects here) and
 // the LOK notifications are left out; the other actions of undocell.cxx (cursor attributes, print
-// zoom, thesaurus, detective) are not ported.
+// zoom, thesaurus) are not ported. ScUndoDetective keeps the operations and the sheet's circles of invalid
+// data instead of drawing undo actions: the arrows follow from them (detfunc.ts).
 import { EditTextObject } from '../../../../editeng/source/editeng/editobj.ts';
 import { ScAddress, ScRange, type SCTAB } from '../../../inc/address.ts';
 import { CELLTYPE_EDIT, CELLTYPE_FORMULA, CELLTYPE_NONE, CELLTYPE_STRING, CELLTYPE_VALUE, ScCellValue } from '../../../inc/cellvalue.ts';
@@ -19,6 +20,7 @@ import type { ScDocShell } from '../docshell/docsh.ts';
 import type { ScDocument } from '../../core/data/document.ts';
 import { ScSimpleUndo } from './undobase.ts';
 import type { ScRangeName } from '../../core/tool/rangenam.ts';
+import { ScDetOpData, ScDetOpType, type ScDetOpList } from '../../../inc/detdata.ts';
 import { STR_UNDO_RANGENAMES } from './undorangename.ts';
 
 /** STR_UNDO_ENTERDATA */
@@ -452,4 +454,73 @@ export class ScUndoRangeNames extends ScSimpleUndo {
     this.DoChange(false);
     this.EndRedo();
   }
+}
+
+export class ScUndoDetective extends ScSimpleUndo {
+  private readonly bIsDelete: boolean;
+  private readonly pOldList: ScDetOpList | null;
+  private readonly nAction: ScDetOpType = ScDetOpType.SCDETOP_ADDSUCC;
+  private readonly aPos: ScAddress;
+  private readonly bOldInvalid: boolean;
+
+  /** Without an operation: all traces of the sheet of rPos deleted, pUndoList and bOldInvalid as they were. */
+  constructor(rNewDocShell: ScDocShell, pOperation: ScDetOpData | null, rPos: ScAddress, pUndoList: ScDetOpList | null = null, bOldInvalid = false) {
+    super(rNewDocShell);
+    this.pOldList = pUndoList;
+    this.bOldInvalid = bOldInvalid;
+    this.bIsDelete = pOperation === null;
+    this.aPos = (pOperation?.GetPos() ?? rPos).clone();
+    if (pOperation) this.nAction = pOperation.GetOperation();
+  }
+
+  override GetComment(): string {
+    if (this.bIsDelete) return 'Remove all Traces'; // STR_UNDO_DETDELALL
+    switch (this.nAction) {
+      case ScDetOpType.SCDETOP_ADDSUCC: return 'Trace Dependents'; // STR_UNDO_DETADDSUCC
+      case ScDetOpType.SCDETOP_DELSUCC: return 'Remove Dependent'; // STR_UNDO_DETDELSUCC
+      case ScDetOpType.SCDETOP_ADDPRED: return 'Trace Precedents'; // STR_UNDO_DETADDPRED
+      case ScDetOpType.SCDETOP_DELPRED: return 'Remove Precedent'; // STR_UNDO_DETDELPRED
+      default: return 'Trace Error'; // STR_UNDO_DETADDERROR
+    }
+  }
+
+  override Undo(): void {
+    this.BeginUndo();
+    const rDoc = this.rDocShell.GetDocument();
+    if (this.bIsDelete) {
+      rDoc.SetDetOpList(this.pOldList?.clone() ?? null);
+      rDoc.FetchTable(this.aPos.Tab())!.m_bMarkInvalid = this.bOldInvalid;
+    } else {
+      // Remove entry from list
+      const rVec = rDoc.GetDetOpList()?.GetDataVector();
+      if (rVec?.length && rVec[rVec.length - 1]!.equals(new ScDetOpData(this.aPos, this.nAction))) rVec.pop();
+    }
+    this.EndUndo();
+    this.rDocShell.PostPaintGridAll();
+  }
+
+  override Redo(): void {
+    this.BeginRedo();
+    const rDoc = this.rDocShell.GetDocument();
+    if (this.bIsDelete) {
+      rDoc.GetDetOpList()?.DeleteOnTab(this.aPos.Tab());
+      rDoc.FetchTable(this.aPos.Tab())!.m_bMarkInvalid = false;
+    } else rDoc.AddDetectiveOperation(new ScDetOpData(this.aPos, this.nAction));
+    this.EndRedo();
+    this.rDocShell.PostPaintGridAll();
+  }
+}
+
+/** The circles around invalid data shown (upstream: the drawing layer's undo group, STR_UNDO_DETINVALID). */
+export class ScUndoDetectiveMarkInvalid extends ScSimpleUndo {
+  private readonly nTab: SCTAB;
+  constructor(rNewDocShell: ScDocShell, nT: SCTAB) { super(rNewDocShell); this.nTab = nT; }
+  override GetComment(): string { return 'Mark invalid data'; }
+  private DoChange(bShow: boolean): void {
+    this.rDocShell.GetDocument().FetchTable(this.nTab)!.m_bMarkInvalid = bShow;
+    this.EndUndo();
+    this.rDocShell.PostPaintGridAll();
+  }
+  override Undo(): void { this.BeginUndo(); this.DoChange(false); }
+  override Redo(): void { this.BeginUndo(); this.DoChange(true); }
 }

@@ -31,7 +31,7 @@ import type { ScDocument } from '../../core/data/document.ts';
 import { FillInfo } from '../../core/data/fillinfo.ts';
 import { SC_LAYER_BACK, SC_LAYER_HIDDEN, convertMm100ToTwip } from '../../core/data/drwlayer.ts';
 import { SdrObjKind, type SdrGraphic } from '../../../../svx/source/svdraw/svdobj.ts';
-import { PaintSdrObject } from './gridwin4.ts';
+import { DEFAULT_GRID_COLORS, DrawDetective, PaintSdrObject } from './gridwin4.ts';
 import { CalcFieldValue, ScHeaderFieldData } from '../../core/tool/editutil.ts';
 import type { ScDocShell } from '../docshell/docsh.ts';
 import type { ScPageBreakData } from '../docshell/pagedata.ts';
@@ -1121,6 +1121,24 @@ export class ScPrintFunc {
     if (this.aTableParam.bGrid) aOutputData.DrawGrid(true); // no page breaks
 
     this.PrintDrawingLayer(false, nX1, nY1, nX2, nY2, nScrX, nScrY);
+    this.PrintDetective(nX1, nY1, nX2, nY2, nScrX, nScrY);
+  }
+
+  /** PrintDrawingLayer(SC_LAYER_INTERN): the Detective's arrows and circles in the area. */
+  private PrintDetective(nX1: SCCOL, nY1: SCROW, nX2: SCCOL, nY2: SCROW, nScrX: number, nScrY: number): void {
+    const rDoc = this.rDoc, nTab = this.nPrintTab, ctx = this.pDev;
+    if (!ctx || !this.aTableParam.bDrawings) return;
+    const nOffX = rDoc.GetColOffset(nX1, nTab), nOffY = rDoc.GetRowOffset(nY1, nTab);
+    const nW = rDoc.GetColWidthRange(nX1, nX2, nTab), nH = rDoc.GetRowHeightRange(nY1, nY2, nTab);
+    const bRTL = rDoc.IsLayoutRTL(nTab);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(nScrX, nScrY, nW * this.nScaleX, nH * this.nScaleY);
+    ctx.clip();
+    DrawDetective(ctx, rDoc, nTab, this.nScaleX, DEFAULT_GRID_COLORS, (tx, ty) => ({
+      x: nScrX + (bRTL ? nW - (tx - nOffX) : tx - nOffX) * this.nScaleX, y: nScrY + (ty - nOffY) * this.nScaleY,
+    }));
+    ctx.restore();
   }
 
   /** Mirror margins? */

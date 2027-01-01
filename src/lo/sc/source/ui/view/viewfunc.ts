@@ -957,6 +957,17 @@ export class ScViewFunc extends ScTabView {
     if (bSuccess && bSetModified) this.UpdatePageBreakData(true); // for PageBreak-Mode
   }
 
+  // --- the Detective (viewfun6.cxx) ---
+
+  DetectiveAddPred(): void { this.aViewData.GetDocShell().GetDocFunc().DetectiveAddPred(this.DetectivePos()); }
+  DetectiveDelPred(): void { this.aViewData.GetDocShell().GetDocFunc().DetectiveDelPred(this.DetectivePos()); }
+  DetectiveAddSucc(): void { this.aViewData.GetDocShell().GetDocFunc().DetectiveAddSucc(this.DetectivePos()); }
+  DetectiveDelSucc(): void { this.aViewData.GetDocShell().GetDocFunc().DetectiveDelSucc(this.DetectivePos()); }
+  DetectiveAddError(): void { this.aViewData.GetDocShell().GetDocFunc().DetectiveAddError(this.DetectivePos()); }
+  DetectiveDelAll(): void { this.aViewData.GetDocShell().GetDocFunc().DetectiveDelAll(this.aViewData.CurrentTabForData()); }
+  DetectiveMarkInvalid(): void { this.aViewData.GetDocShell().GetDocFunc().DetectiveMarkInvalid(this.aViewData.CurrentTabForData()); }
+  private DetectivePos(): ScAddress { return new ScAddress(this.aViewData.GetCurX(), this.aViewData.GetCurY(), this.aViewData.CurrentTabForData()); }
+
   DeletePageBreak(bColumn: boolean, bRecord = true, pPos: ScAddress | null = null, bSetModified = true): void {
     const nTab = this.aViewData.CurrentTabForData();
     const aCursor = pPos ?? new ScAddress(this.aViewData.GetCurX(), this.aViewData.GetCurY(), nTab);

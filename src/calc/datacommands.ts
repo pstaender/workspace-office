@@ -168,6 +168,15 @@ const pivotEditable = (c: Controller): boolean => {
 };
 
 export const DATA_COMMANDS: CommandTable<Controller> = {
+  // the Detective (ScCellShell::ExecuteEdit's SID_DETECTIVE_*, cellsh1.cxx)
+  '.uno:ShowPrecedents': { exec: (c) => { c.view.DetectiveAddPred(); done(c); }, enabled: notEditing },
+  '.uno:ClearArrowPrecedents': { exec: (c) => { c.view.DetectiveDelPred(); done(c); }, enabled: notEditing },
+  '.uno:ShowDependents': { exec: (c) => { c.view.DetectiveAddSucc(); done(c); }, enabled: notEditing },
+  '.uno:ClearArrowDependents': { exec: (c) => { c.view.DetectiveDelSucc(); done(c); }, enabled: notEditing },
+  '.uno:ShowErrors': { exec: (c) => { c.view.DetectiveAddError(); done(c); }, enabled: notEditing },
+  '.uno:ShowInvalid': { exec: (c) => { c.view.DetectiveMarkInvalid(); done(c); }, enabled: notEditing },
+  '.uno:ClearArrows': { exec: (c) => { c.view.DetectiveDelAll(); done(c); }, enabled: notEditing },
+
   // SID_AUTO_FILTER
   '.uno:DataFilterAutoFilter': {
     exec: (c) => {

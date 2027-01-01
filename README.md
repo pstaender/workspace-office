@@ -77,6 +77,7 @@ with the pages as SVG) and PDF export, with Format > Page Style (paper, margins,
 fitting to pages, page order, headers and footers with their fields, grid and headers), print ranges and
 repeated rows and columns, manual page breaks and View > Page Break; View > Value Highlighting,
 Data > Calculate > Formula to Value, Data > Text to Columns, Edit > Select > Select Visible Rows and Columns, Tools > Goal Seek;
+Tools > Detective (tracing precedents, dependents and errors, marking invalid data), kept in ODS;
 the Function Wizard (Insert > Function and the fx button: categories, last used functions and favourites,
 search, the arguments with their results, nested functions, the structure tree, array formulas);
 array formulas (Ctrl+Shift+Enter);
@@ -108,6 +109,7 @@ exported as PDF, in ODS and XLSX.
 | View | Split windows that are not frozen, dragging page breaks in the page break view, page break lines in the normal view, print preview, the Navigator and the sidebar; the Function Wizard's similarity search, its Help button and selecting references in the sheet while it is open |
 | Charts | The chart edit mode with its element dialogs (fonts, colours, axis scales, number formats, positions), 3D, net, stock and bubble charts, combined chart types and secondary axes (a file's are shown as one type on one axis and reported), trend lines, error bars, data tables, the chart types new in Excel 2016; charts in Writer |
 | Drawing objects | Text editing in shapes (their text is shown, kept and saved), groups, text boxes, form controls, OLE objects other than charts, cropped or turned images (reported as lost when a file has them), rotating with the mouse, the Position and Size dialog, the sidebar's properties; in XLSX, rich text in shapes |
+| Detective | Jumping to precedents and dependents (Ctrl+[ and Ctrl+]), following an arrow by double-click |
 | Formula options | Other separators than Calc's own (the formula syntax can be chosen) |
 | Spelling | Spell checking while a cell is edited (the browser's own applies there), Tools > Thesaurus, Hangul/Hanja and Chinese conversion, the cell language in the status bar |
 

@@ -520,6 +520,10 @@
       "sc/inc/cellvalues.hxx": "352a152ec8919942c14a8133c502327735f24438",
       "sc/source/core/data/cellvalues.cxx": "d23d7a9eccca8b64a9dbb9de12c6c3208e599680"
     },
+    "src/lo/sc/inc/detdata.ts": {
+      "sc/inc/detdata.hxx": "40809f9f56fe3e530c79c36aebfea102b522c6d3",
+      "sc/source/core/tool/detdata.cxx": "3575b2d614a1e34065b875ed91a5ecfae3855145"
+    },
     "src/lo/sc/inc/docoptio.ts": {
       "sc/inc/docoptio.hxx": "020c7c742ee8af9a46c6abffbce528fdfeb9de74",
       "sc/source/core/tool/docoptio.cxx": "98c8bd7124d690bb503505c2597983740e4c6eb3"
@@ -824,6 +828,10 @@
       "sc/inc/dbdata.hxx": "6d80216b434e7a30d82a736b1b67de43ea1bd6ec",
       "sc/source/core/tool/dbdata.cxx": "b1d714c55efa7bfc787ec50d2ec88222c73c3bf4"
     },
+    "src/lo/sc/source/core/tool/detfunc.ts": {
+      "sc/source/core/data/formulaiter.cxx": "d7f183b2a0a20f2a7edc779d7acd6a69146bafdd",
+      "sc/source/core/tool/detfunc.cxx": "024d6b7c193b32d9c0e9db027ac1d4cad942c66f"
+    },
     "src/lo/sc/source/core/tool/doubleref.ts": {
       "sc/source/core/inc/doubleref.hxx": "cda9241590e6c7005e23ca3b7cd73342c49ea6cb",
       "sc/source/core/tool/doubleref.cxx": "6c34f4e2698abc0ecde72a592922064ef88f8a03"
@@ -1028,6 +1036,7 @@
       "sc/source/filter/xml/xmlbodyi.cxx": "2eec7feaab0fd5288802aa13151f7cbe478c2354",
       "sc/source/filter/xml/xmlcelli.cxx": "de7a16928f62a1319656ec1b69ca56942beb894c",
       "sc/source/filter/xml/xmlcoli.cxx": "7c0944b6bdc7e81f16c68d82a7b68f5cc09a1a0e",
+      "sc/source/filter/xml/XMLDetectiveContext.cxx": "b6e3af33ad9d21b39f9860dd1b3611bccc4aa46e",
       "sc/source/filter/xml/xmlexprt.cxx": "be9c27da34e3da9c8fc1db1c9f7836272fbaadf5",
       "sc/source/filter/xml/xmlimprt.cxx": "dd4fc2e27a1d89ef1fa3c633f1fbe906d1970da5",
       "sc/source/filter/xml/xmlnexpi.cxx": "b25920f1f54b778d1f66b46b77cc9217d49e4ae9",

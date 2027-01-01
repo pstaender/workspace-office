@@ -1808,6 +1808,7 @@ const en: Catalogue = {
   "calc.error.pivotError": "Error creating the pivot table.",
   "calc.error.pivotNoData": "The pivot table must contain at least one entry.",
   "calc.error.pivotNotFound": "No pivot table found at this position.",
+  "calc.error.detectiveOverflow": "The maximum number of invalid cells has been exceeded.\nNot all invalid cells have been marked.",
   "calc.error.pivotSource": "Pivot table source data is invalid.",
   "calc.pivotNotEmpty": "The destination range is not empty. Overwrite existing contents?",
   "calc.pivotSubtotalQuery": "The source range contains subtotals which may distort the results. Use it anyway?",

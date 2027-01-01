@@ -7,6 +7,8 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
 
 ### Added
 
+- Calc: Tools > Detective: arrows to the precedents and dependents of a cell and to the source of an error, and
+  circles around invalid data, on screen, in print and in ODS files
 - Writer: Edit > Fields (also by double-clicking a field), Convert Field to Text, Tools > Update; Tools > Sort
   for paragraphs, by columns between tabs or another character; Tools > Calculate
 - Writer: Tools > Heading Numbering, Line Numbering, and Footnotes and Endnotes (their settings), read from and

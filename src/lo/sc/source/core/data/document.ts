@@ -39,6 +39,7 @@ import { EditAction, FillCmd, FillDateCmd, FillDir, HasAttrFlags, InsertDeleteFl
 import type { TextMeasurer } from '../../../../vcl/source/outdev/text.ts';
 import { ScPrintRangeSaver } from '../../../inc/prnsave.ts';
 import { ScDBCollection, ScDBData, ScDBDataPortion, STR_DB_LOCAL_NONAME } from '../tool/dbdata.ts';
+import { ScDetOpList, type ScDetOpData } from '../../../inc/detdata.ts';
 import { ScTypedStrData, type ScFilterEntries } from '../../../inc/filterentries.ts';
 import { ScValidationDataList, type ScValidationData } from './validat.ts';
 import type { ScConditionalFormat, ScConditionalFormatList } from './conditio.ts';
@@ -112,6 +113,7 @@ export class ScDocument {
   private pRangeName: ScRangeName | null = null;
   private pDBCollection: ScDBCollection | null = null;
   private pDPCollection: ScDPCollection | null = null;
+  private pDetOpList: ScDetOpList | null = null;
   private mpDrawLayer: ScDrawLayer | null = null;
   /** SdrModel::getTheme of the draw layer, also without one: the document's theme, null when it has none of its own. */
   private mpTheme: Theme | null = null;
@@ -301,6 +303,7 @@ export class ScDocument {
     if (this.pRangeName) this.pRangeName.UpdateInsertTab(aCxt);
     this.pDBCollection?.UpdateReference(UpdateRefMode.URM_INSDEL, 0, 0, nPos, this.MaxCol(), this.MaxRow(), MAXTAB, 0, 0, 1);
     this.pDPCollection?.UpdateReference(UpdateRefMode.URM_INSDEL, aRange, 0, 0, 1);
+    this.pDetOpList?.UpdateReference(this, UpdateRefMode.URM_INSDEL, aRange, 0, 0, 1);
     for (const t of this.maTabs) t?.UpdateInsertTab(aCxt);
     this.maTabs.splice(nPos, 0, new ScTable(this, nPos, rName));
     for (let i = 0; i < this.maTabs.length; i++) this.maTabs[i]?.SetTab(i);
@@ -335,6 +338,10 @@ export class ScDocument {
     if (this.pDPCollection) {
       this.pDPCollection.DeleteOnTab(nTab);
       this.pDPCollection.UpdateReference(UpdateRefMode.URM_INSDEL, new ScRange(0, 0, nTab + 1, this.MaxCol(), this.MaxRow(), MAXTAB), 0, 0, -1);
+    }
+    if (this.pDetOpList) {
+      this.pDetOpList.DeleteOnTab(nTab);
+      this.pDetOpList.UpdateReference(this, UpdateRefMode.URM_INSDEL, new ScRange(0, 0, nTab + 1, this.MaxCol(), this.MaxRow(), MAXTAB), 0, 0, -1);
     }
     for (let i = 0; i < this.maTabs.length; i++) if (i !== nTab) this.maTabs[i]?.UpdateDeleteTab(aCxt);
     this.maTabs.splice(nTab, 1);
@@ -380,6 +387,7 @@ export class ScDocument {
     if (this.pRangeName) this.pRangeName.UpdateMoveTab(aCxt);
     this.pDBCollection?.UpdateMoveTab(nOldPos, nNewPos);
     this.pDPCollection?.UpdateReference(UpdateRefMode.URM_REORDER, new ScRange(0, 0, nOldPos, this.MaxCol(), this.MaxRow(), nOldPos), 0, 0, nNewPos - nOldPos);
+    this.pDetOpList?.UpdateReference(this, UpdateRefMode.URM_REORDER, new ScRange(0, 0, nOldPos, this.MaxCol(), this.MaxRow(), nOldPos), 0, 0, nNewPos - nOldPos);
     const aMoved = this.maTabs.splice(nOldPos, 1)[0]!;
     this.maTabs.splice(nNewPos, 0, aMoved);
     for (let i = 0; i < this.maTabs.length; i++) this.maTabs[i]?.UpdateMoveTab(aCxt, i);
@@ -1939,6 +1947,7 @@ export class ScDocument {
       this.pDBCollection.UpdateReference(rCxt.meMode, r.aStart.Col(), r.aStart.Row(), r.aStart.Tab(), r.aEnd.Col(), r.aEnd.Row(), r.aEnd.Tab(), rCxt.mnColDelta, rCxt.mnRowDelta, rCxt.mnTabDelta);
     }
     if (this.pDPCollection && rCxt.meMode !== UpdateRefMode.URM_REORDER) this.pDPCollection.UpdateReference(rCxt.meMode, rCxt.maRange, rCxt.mnColDelta, rCxt.mnRowDelta, rCxt.mnTabDelta);
+    this.pDetOpList?.UpdateReference(this, rCxt.meMode, rCxt.maRange, rCxt.mnColDelta, rCxt.mnRowDelta, rCxt.mnTabDelta);
     for (const t of this.maTabs) t?.UpdateReference(rCxt, pUndoDoc);
     // ScTable::UpdateDrawRef: the drawing objects' anchors in the moved block
     if (this.mpDrawLayer && rCxt.meMode === UpdateRefMode.URM_INSDEL) {
@@ -2365,6 +2374,17 @@ export class ScDocument {
     // (upstream creates it with the document; created on demand here)
     return (this.pDBCollection ??= new ScDBCollection(this));
   }
+  // --- the Detective's operations (documen3.cxx) ---
+
+  GetDetOpList(): ScDetOpList | null { return this.pDetOpList; }
+  SetDetOpList(pNew: ScDetOpList | null): void { this.pDetOpList = pNew; this.SetModified(); }
+  HasDetectiveOperations(): boolean { return !!this.pDetOpList && this.pDetOpList.Count() > 0; }
+  AddDetectiveOperation(rData: ScDetOpData): void {
+    (this.pDetOpList ??= new ScDetOpList()).Append(rData);
+    this.SetModified();
+  }
+  ClearDetectiveOperations(): void { this.SetDetOpList(null); } // deletes also the entries
+
   HasPivotTable(): boolean { return !!this.pDPCollection && this.pDPCollection.GetCount() > 0; }
 
   GetDPCollection(): ScDPCollection { return (this.pDPCollection ??= new ScDPCollection(this)); }

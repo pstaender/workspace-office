@@ -32,7 +32,7 @@ import { ScFollowMode, ScRefType, SC_SPLIT_BOTTOM, SC_SPLIT_LEFT, SC_SPLIT_RIGHT
 import { GetAutoInputCompletion, GetRefString, GetReferenceAt, InitRangeFinder, IsFormulaText, IsRefInputPosition, type ScRangeFindList } from '@lo/sc/source/ui/app/inputhdl.ts';
 import { CELLTYPE_EDIT, CELLTYPE_FORMULA } from '@lo/sc/inc/cellvalue.ts';
 import { ScEditableTester, STR_MATRIXFRAGMENTERR, STR_PROTECTIONERR } from '@lo/sc/source/ui/docshell/editable.ts';
-import { SCSTR_WRONGPASSWORD } from '@lo/sc/source/ui/docshell/docfunc.ts';
+import { SCSTR_WRONGPASSWORD, STR_DETINVALID_OVERFLOW } from '@lo/sc/source/ui/docshell/docfunc.ts';
 import { DefaultViewSettings, DefaultViewSettingsTable, ExportFODS, ExportODS, ImportFODS, ImportODS, type ScViewSettings } from '@lo/sc/source/filter/xml/ods.ts';
 import { ExportCSV, ImportCSV } from '@lo/sc/source/ui/docshell/impex.ts';
 import { RTL_TEXTENCODING_UNICODE, ScAsciiOptions, ScImportAsciiCall, TextEncodingToLabel } from '@lo/sc/source/ui/dbgui/asciiopt.ts';
@@ -50,6 +50,7 @@ const ERROR_KEYS: Record<string, string> = {
   [STR_PROTECTIONERR]: 'calc.error.protection',
   [STR_MATRIXFRAGMENTERR]: 'calc.error.matrixFragment',
   [SCSTR_WRONGPASSWORD]: 'calc.error.wrongPassword',
+  [STR_DETINVALID_OVERFLOW]: 'calc.error.detectiveOverflow',
   [STR_PIVOT_NODATA]: 'calc.error.pivotNoData',
   [STR_PIVOT_NOTFOUND]: 'calc.error.pivotNotFound',
   [STR_PIVOT_ERROR]: 'calc.error.pivotError',

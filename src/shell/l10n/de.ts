@@ -1805,6 +1805,7 @@ const de: Catalogue = {
   "calc.error.pivotError": "Fehler beim Erstellen der Pivot-Tabelle.",
   "calc.error.pivotNoData": "Die Pivot-Tabelle muss mindestens einen Eintrag enthalten.",
   "calc.error.pivotNotFound": "An dieser Position wurde keine Pivot-Tabelle gefunden.",
+  "calc.error.detectiveOverflow": "Die maximale Anzahl ungültiger Zellen wurde überschritten.\nEs wurden nicht alle ungültigen Zellen markiert.",
   "calc.error.pivotSource": "Die Quelldaten der Pivot-Tabelle sind ungültig.",
   "calc.pivotNotEmpty": "Der Zielbereich ist nicht leer. Vorhandene Inhalte überschreiben?",
   "calc.pivotSubtotalQuery": "Der Quellbereich enthält Teilergebnisse, die das Ergebnis verfälschen können. Trotzdem verwenden?",

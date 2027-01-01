@@ -14,7 +14,8 @@
 // (ScOutputData::DrawNoteMarks), the drawing objects (DrawRedraw of the back layer before the
 // cells, of the front layer after them: images and shapes with their text, see ScDrawView) with
 // the marked objects' handles and anchor (SdrMarkView's overlay) and the rectangle of an object
-// being drawn or dragged, and in place of their caption objects the note captions: those of
+// being drawn or dragged, the Detective's arrows, frames and circles (the internal layer,
+// DrawDetective with the geometry of detfunc.cxx), and in place of their caption objects the note captions: those of
 // shown notes and the temporary one of the note under the mouse (ScNoteOverlay, with the author
 // and date as ScNoteUtil::CreateTempCaption puts them). Left out: the page
 // break lines of the normal view, the visible formula marks, the pivot table buttons and the
@@ -39,6 +40,7 @@ import { PaintShape } from '../../../../svx/source/sdr/primitive2d/sdrcustomshap
 import { PaintChart, type ChartRenderContext, type ChartViewEnvironment } from '../../../../chart2/source/view/main/ChartView.ts';
 import { GetOutputString } from '../../../../svl/source/numbers/zforlist.ts';
 import type { ScDocument } from '../../core/data/document.ts';
+import { GetDetectiveObjects } from '../../core/tool/detfunc.ts';
 import { ScFillMode, ScRefType, WhichH, WhichV, type ScSplitPos, type ScViewData } from './viewdata.ts';
 
 /** A range shown in a colour (the range finder's references, ScRangeFindData). */
@@ -81,8 +83,8 @@ export interface ScGridWindowOverlays {
   drawDragRect?: { x: number; y: number; w: number; h: number } | null;
 }
 
-export interface ScGridColors { doc: string; grid: string; selection: string; selectionBorder: string; cursor: string; handle: string; buttonFace: string; buttonLine: string; buttonText: string }
-export const DEFAULT_GRID_COLORS: ScGridColors = { doc: '#ffffff', grid: '#c0c0c0', selection: 'rgba(42, 107, 201, 0.16)', selectionBorder: '#2a6bc9', cursor: '#000000', handle: '#2a6bc9', buttonFace: '#f0f0f0', buttonLine: '#7a7a7a', buttonText: '#202020' };
+export interface ScGridColors { doc: string; grid: string; selection: string; selectionBorder: string; cursor: string; handle: string; buttonFace: string; buttonLine: string; buttonText: string; detective: string; detectiveError: string }
+export const DEFAULT_GRID_COLORS: ScGridColors = { doc: '#ffffff', grid: '#c0c0c0', selection: 'rgba(42, 107, 201, 0.16)', selectionBorder: '#2a6bc9', cursor: '#000000', handle: '#2a6bc9', buttonFace: '#f0f0f0', buttonLine: '#7a7a7a', buttonText: '#202020', detective: '#0000ff', detectiveError: '#ff0000' };
 
 /** The AutoFill handle's size in pixels. */
 export const SC_AUTOFILL_HANDLE = 6;
@@ -200,6 +202,16 @@ export function DrawPane(ctx: ScRenderContext, rViewData: ScViewData, eWhich: Sc
 
   // the drawing objects in front of the cells
   if (o.drawView) DrawRedraw(ctx, o.drawView, eWhich, nPaneX, nPaneY, SC_LAYER_FRONT, pMeasurer, rViewData, o.graphic);
+
+  // the Detective's objects (SC_LAYER_INTERN)
+  {
+    const nSign = rDoc.IsLayoutRTL(nTab) ? -1 : 1;
+    DrawDetective(ctx, rDoc, nTab, rViewData.GetPPTX(), colors, (tx, ty) => {
+      const nCol = rDoc.GetColForWidth(nTab, Math.max(0, Math.floor(tx))), nRow = rDoc.GetRowForHeight(nTab, Math.max(0, Math.floor(ty)));
+      const p = rViewData.GetScrPos(nCol, nRow, eWhich, true);
+      return { x: nPaneX + p.X + nSign * (tx - rDoc.GetColOffset(nCol, nTab)) * rViewData.GetPPTX(), y: nPaneY + p.Y + (ty - rDoc.GetRowOffset(nRow, nTab)) * rViewData.GetPPTY() };
+    });
+  }
 
   // the note captions (the drawing layer's)
   DrawNoteCaptions(ctx, rViewData, eWhich, nX1, nY1, nX2, nY2, nPaneX, nPaneY, nPaneW, nPaneH, pMeasurer, o);
@@ -948,6 +960,83 @@ function DrawMarks(ctx: ScRenderContext, rDrawView: ScDrawView, eWhich: ScSplitP
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(hx - SDR_HDL_SIZE + 1, hy - SDR_HDL_SIZE + 1, 2 * SDR_HDL_SIZE - 1, 2 * SDR_HDL_SIZE - 1);
   }
+}
+
+/**
+ * The Detective's objects of a sheet, with the sizes ScDetectiveFunc and ScDetectiveData give them
+ * (in 1/100 mm). fnToPixel maps a position of the sheet in twips, counted from its first column.
+ */
+export function DrawDetective(ctx: ScRenderContext, rDoc: ScDocument, nTab: number, nPPTX: number, colors: { detective: string; detectiveError: string },
+  fnToPixel: (nTwipsX: number, nTwipsY: number) => { x: number; y: number }): void {
+  const aObjects = GetDetectiveObjects(rDoc, nTab);
+  if (!aObjects.length) return;
+  const mm = convertMm100ToTwip;
+  /** GetDrawPos with DrawPosMode::DetectiveArrow. */
+  const arrowPos = (a: ScAddress) => ({
+    tx: rDoc.GetColOffset(a.Col(), nTab) + rDoc.GetColWidth(a.Col(), nTab) / 4,
+    ty: rDoc.GetRowOffset(a.Row(), nTab) + rDoc.GetRowHeight(a.Row(), nTab) / 2,
+  });
+  const polygon = (aPoints: readonly { x: number; y: number }[]) => {
+    ctx.beginPath();
+    aPoints.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+    ctx.closePath();
+  };
+  const ellipse = (x: number, y: number, rx: number, ry: number) =>
+    polygon(Array.from({ length: 48 }, (_, i) => ({ x: x + rx * Math.cos((i * Math.PI) / 24), y: y + ry * Math.sin((i * Math.PI) / 24) })));
+  ctx.save();
+  ctx.setLineDash([]);
+  for (const o of aObjects) {
+    if (o.kind === 'box') {
+      const a = fnToPixel(rDoc.GetColOffset(o.aRef.aStart.Col(), nTab), rDoc.GetRowOffset(o.aRef.aStart.Row(), nTab));
+      const b = fnToPixel(rDoc.GetColOffset(o.aRef.aEnd.Col() + 1, nTab), rDoc.GetRowOffset(o.aRef.aEnd.Row() + 1, nTab));
+      ctx.strokeStyle = colors.detective;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.rect(Math.min(a.x, b.x), a.y, Math.abs(b.x - a.x), b.y - a.y);
+      ctx.stroke();
+      continue;
+    }
+    if (o.kind === 'circle') {
+      const r = ScDrawLayer.GetCellRect(rDoc, o.aPos, true); // the whole merged area
+      const nLeft = rDoc.GetColOffset(o.aPos.Col(), nTab), nTop = rDoc.GetRowOffset(o.aPos.Row(), nTab);
+      const a = fnToPixel(nLeft - mm(250), nTop - mm(70)), b = fnToPixel(nLeft + mm(r.GetWidth() + 250), nTop + mm(r.GetHeight() + 70));
+      ctx.strokeStyle = colors.detectiveError;
+      ctx.lineWidth = Math.max(1, mm(55) * nPPTX);
+      ellipse((a.x + b.x) / 2, (a.y + b.y) / 2, Math.abs(b.x - a.x) / 2, Math.abs(b.y - a.y) / 2);
+      ctx.stroke();
+      continue;
+    }
+    const s = o.aStart ? arrowPos(o.aStart) : arrowPos(o.aEnd!), e = o.aEnd ? arrowPos(o.aEnd) : arrowPos(o.aStart!);
+    if (!o.aStart) { // from another sheet
+      s.tx -= mm(1000);
+      s.ty -= mm(1000);
+      if (s.tx < 0) s.tx += mm(2000);
+      if (s.ty < 0) s.ty += mm(2000);
+    } else if (!o.aEnd) { // to another sheet
+      e.tx += mm(1000);
+      e.ty -= mm(1000);
+      if (e.ty < 0) e.ty += mm(2000);
+    }
+    const a = fnToPixel(s.tx, s.ty), b = fnToPixel(e.tx, e.ty);
+    const nLen = Math.hypot(b.x - a.x, b.y - a.y);
+    if (!nLen) continue;
+    const ux = (b.x - a.x) / nLen, uy = (b.y - a.y) / nLen;
+    const px = (n: number) => mm(n) * nPPTX;
+    /** A point n1 back from the end b (or from p) and n2 to its side. */
+    const at = (p: { x: number; y: number }, n1: number, n2: number) => ({ x: p.x - ux * n1 - uy * n2, y: p.y - uy * n1 + ux * n2 });
+    const square = (p: { x: number; y: number }, n1: number) => { const w = px(300); polygon([at(p, n1, -w / 2), at(p, n1, w / 2), at(p, n1 + w, w / 2), at(p, n1 + w, -w / 2)]); ctx.fill(); };
+    ctx.strokeStyle = ctx.fillStyle = o.bRed ? colors.detectiveError : colors.detective;
+    ctx.lineWidth = Math.max(1, o.bArea ? px(50) : 0);
+    // the line stops inside its end, whose tip is at the position
+    const aLineEnd = at(b, Math.min(nLen, px(200)), 0);
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(aLineEnd.x, aLineEnd.y);
+    ctx.stroke();
+    if (o.aStart) { ellipse(a.x, a.y, px(100), px(100)); ctx.fill(); } else square(a, -px(150));
+    if (o.aEnd) { polygon([b, at(b, px(300), px(100)), at(b, px(300), -px(100))]); ctx.fill(); } else square(b, 0);
+  }
+  ctx.restore();
 }
 
 /** The anchor symbol (SdrHdlKind::Anchor): a ring, a shank and arms, 11 pixels high. */
