@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { ScDocShell } from '../../src/lo/sc/source/ui/docshell/docsh.ts';
 import { ScAddress, ScRange } from '../../src/lo/sc/inc/address.ts';
+import { SC_STD_GRIDCOLOR, ScViewOptions } from '../../src/lo/sc/inc/viewopti.ts';
 import { ScInputOptions } from '../../src/lo/sc/inc/inputopt.ts';
 import { ScDirection, InsertDeleteFlags } from '../../src/lo/sc/inc/global.ts';
 import { ScTabViewShell } from '../../src/lo/sc/source/ui/view/tabvwsh.ts';
@@ -371,5 +372,15 @@ describe('the input handler', () => {
     v.EnterData(0, 2, 0, 'text');
     v.MarkRange(new ScRange(0, 0, 0, 0, 2, 0));
     expect(GetFunction(vd, (1 << 9) | (1 << 1) | (1 << 3))).toEqual([{ key: 'average', value: '3' }, { key: 'counta', value: '3' }, { key: 'sum', value: '6' }]);
+  });
+});
+
+describe('the grid colour', () => {
+  it('moves the former stored default to the current one and keeps a chosen colour', () => {
+    expect(ScViewOptions.fromJSON({ grid: '#c0c0c0' }).GetGridColor()).toBe(SC_STD_GRIDCOLOR);
+    expect(ScViewOptions.fromJSON({ grid: '#ff0000' }).GetGridColor()).toBe('#ff0000');
+    const o = new ScViewOptions();
+    o.SetGridColor('#c0c0c0', '');
+    expect(ScViewOptions.fromJSON(JSON.parse(JSON.stringify(o.toJSON()))).GetGridColor()).toBe('#c0c0c0');
   });
 });

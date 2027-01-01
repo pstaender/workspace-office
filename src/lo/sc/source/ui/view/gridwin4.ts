@@ -84,7 +84,7 @@ export interface ScGridWindowOverlays {
 }
 
 export interface ScGridColors { doc: string; /** Beyond the last column and row (svtools::APPBACKGROUND). */ appBackground: string; grid: string; selection: string; selectionBorder: string; cursor: string; handle: string; buttonFace: string; buttonLine: string; buttonText: string; detective: string; detectiveError: string }
-export const DEFAULT_GRID_COLORS: ScGridColors = { doc: '#ffffff', appBackground: '#dfdfde', grid: '#c0c0c0', selection: 'rgba(42, 107, 201, 0.16)', selectionBorder: '#2a6bc9', cursor: '#000000', handle: '#2a6bc9', buttonFace: '#f0f0f0', buttonLine: '#7a7a7a', buttonText: '#202020', detective: '#0000ff', detectiveError: '#ff0000' };
+export const DEFAULT_GRID_COLORS: ScGridColors = { doc: '#ffffff', appBackground: '#dfdfde', grid: '#e0e0e0', selection: 'rgba(42, 107, 201, 0.16)', selectionBorder: '#2a6bc9', cursor: '#000000', handle: '#2a6bc9', buttonFace: '#f0f0f0', buttonLine: '#7a7a7a', buttonText: '#202020', detective: '#0000ff', detectiveError: '#ff0000' };
 
 /** The AutoFill handle's size in pixels. */
 export const SC_AUTOFILL_HANDLE = 6;
