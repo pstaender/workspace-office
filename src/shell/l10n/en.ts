@@ -768,7 +768,7 @@ const en: Catalogue = {
   'color.document': 'Document Colors',
   'color.palette': 'Default Colors', 'color.gray': 'Gray', 'color.theme': 'Theme Colors', 'color.design': 'Design Colors',
   'color.name.red': 'Red', 'color.name.brick': 'Brick', 'color.name.orange': 'Orange', 'color.name.gold': 'Gold', 'color.name.yellow': 'Yellow', 'color.name.lime': 'Lime', 'color.name.green': 'Green',
-  'color.name.teal': 'Teal', 'color.name.cyan': 'Cyan', 'color.name.blue': 'Blue', 'color.name.indigo': 'Indigo', 'color.name.purple': 'Purple', 'color.name.white': 'White', 'color.name.black': 'Black',
+  'color.name.teal': 'Teal', 'color.name.cyan': 'Cyan', 'color.name.blue': 'Blue', 'color.name.purple': 'Purple', 'color.name.fuchsia': 'Fuchsia', 'color.name.white': 'White', 'color.name.black': 'Black',
   'color.theme.0': 'Dark 1', 'color.theme.1': 'Light 1', 'color.theme.2': 'Dark 2', 'color.theme.3': 'Light 2', 'color.theme.4': 'Accent 1', 'color.theme.5': 'Accent 2',
   'color.theme.6': 'Accent 3', 'color.theme.7': 'Accent 4', 'color.theme.8': 'Accent 5', 'color.theme.9': 'Accent 6', 'color.theme.10': 'Hyperlink', 'color.theme.11': 'Followed Hyperlink',
   'color.theme.lighter': '{theme}, {percentage}% Lighter', 'color.theme.darker': '{theme}, {percentage}% Darker',

@@ -17,12 +17,13 @@ export const DEFAULT_COLOR: Record<ColorKind, string> = { font: '#c9211e', highl
 export const PALETTE_COLUMNS = 12;
 
 /**
- * The default colours: the base hues of LibreOffice's standard palette (extras/source/palettes/standard.soc) from
- * red to purple, with cyan in Magenta's place. The names are the shell's texts `color.name.<name>`.
+ * The default colours, from red to purple and fuchsia: red to teal are base hues of LibreOffice's standard palette
+ * (extras/source/palettes/standard.soc), blue, purple and fuchsia are Tailwind CSS 4's blue-500, purple-600 and
+ * fuchsia-500, which are brighter than that palette's. The names are the shell's texts `color.name.<name>`.
  */
 export const DEFAULT_COLORS: readonly (readonly [name: string, color: string])[] = [
   ['red', '#ff0000'], ['brick', '#ff4000'], ['orange', '#ff8000'], ['gold', '#ffbf00'], ['yellow', '#ffff00'], ['lime', '#81d41a'],
-  ['green', '#00a933'], ['teal', '#158466'], ['cyan', '#00ffff'], ['blue', '#2a6099'], ['indigo', '#55308d'], ['purple', '#800080'],
+  ['green', '#00a933'], ['teal', '#158466'], ['cyan', '#00ffff'], ['blue', '#2b7fff'], ['purple', '#9810fa'], ['fuchsia', '#e12afb'],
 ];
 
 /** The greys: white, Tailwind CSS 4's neutral-100 to neutral-950, and black. */
