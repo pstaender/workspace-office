@@ -3,13 +3,14 @@
 // @upstream sc/source/ui/undo/undoblk3.cxx partial
 // The undo actions of deleting contents (ScUndoDeleteContents), applying attributes
 // (ScUndoSelectionAttr), filling (ScUndoAutoFill, also for Fill Down/Right and Fill Series) and
-// merging cells (ScUndoMerge) and filling sheets (ScUndoFillTable). Change tracking, the drawing layer, the edit data array of
-// ScUndoSelectionAttr (rich text attributes in edit cells), borders and Repeat are left out; the
+// merging cells (ScUndoMerge) and filling sheets (ScUndoFillTable). Change tracking, the drawing layer, borders and Repeat are left out; the
 // other actions of undoblk3.cxx (AutoFormat, replace, table of operations,
 // conversions, area links) are not ported.
-import { MAXTAB, ScRange, type SCCOL, type SCROW, type SCTAB } from '../../../inc/address.ts';
+import { MAXTAB, ScAddress, ScRange, type SCCOL, type SCROW, type SCTAB } from '../../../inc/address.ts';
 import { FillCmd, FillDateCmd, FillDir, HasAttrFlags, InsertDeleteFlags, ScPasteFunc } from '../../../inc/global.ts';
 import { ScMarkData } from '../../../inc/markdata.ts';
+import { ScEditDataArray } from '../../../inc/editdataarray.ts';
+import { CELLTYPE_EDIT } from '../../../inc/cellvalue.ts';
 import type { ScPatternAttr } from '../../../inc/patattr.ts';
 import type { ScDocument } from '../../core/data/document.ts';
 import { MAXDOUBLE } from '../../core/data/table4.ts';
@@ -111,6 +112,7 @@ export class ScUndoSelectionAttr extends ScSimpleUndo {
   private pUndoDoc: ScDocument;
   private bMulti: boolean;
   private aApplyPattern: ScPatternAttr;
+  private mpDataArray = new ScEditDataArray();
 
   constructor(rNewDocShell: ScDocShell, rMark: ScMarkData, nStartX: number, nStartY: number, nStartZ: number, nEndX: number, nEndY: number, nEndZ: number, pNewUndoDoc: ScDocument, bNewMulti: boolean, pNewApply: ScPatternAttr, pRangeCover?: ScRange | null) {
     super(rNewDocShell);
@@ -124,6 +126,8 @@ export class ScUndoSelectionAttr extends ScSimpleUndo {
 
   override GetComment(): string { return STR_UNDO_SELATTR; } // "Attribute"
 
+  GetDataArray(): ScEditDataArray { return this.mpDataArray; }
+
   private DoChange(bUndo: boolean): void {
     const rDoc = this.rDocShell.GetDocument();
 
@@ -131,6 +135,8 @@ export class ScUndoSelectionAttr extends ScSimpleUndo {
 
     const aEffRange = this.aRangeCover.clone();
     if (rDoc.HasAttrib(aEffRange, HasAttrFlags.Merged)) rDoc.ExtendMerge(aEffRange); // merged cells?
+
+    this.ChangeEditData(bUndo);
 
     if (bUndo) {
       // only for Undo
@@ -148,6 +154,18 @@ export class ScUndoSelectionAttr extends ScSimpleUndo {
 
     if (!this.rDocShell.AdjustRowHeight(aEffRange.aStart.Row(), aEffRange.aEnd.Row(), aEffRange.aStart.Tab()))
       /*A*/ this.rDocShell.PostPaint(aEffRange, PaintPartFlags.Grid | PaintPartFlags.Extras);
+  }
+
+  private ChangeEditData(bUndo: boolean): void {
+    const rDoc = this.rDocShell.GetDocument();
+    for (let pItem = this.mpDataArray.First(); pItem; pItem = this.mpDataArray.Next()) {
+      const aPos = new ScAddress(pItem.GetCol(), pItem.GetRow(), pItem.GetTab());
+      if (rDoc.GetCellType(aPos) !== CELLTYPE_EDIT) continue;
+
+      const pData = bUndo ? pItem.GetOldData() : pItem.GetNewData();
+      if (pData) rDoc.SetEditText(aPos, pData.Clone());
+      else rDoc.SetEmptyCell(aPos);
+    }
   }
 
   override Undo(): void {

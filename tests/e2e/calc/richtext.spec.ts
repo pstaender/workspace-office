@@ -95,3 +95,37 @@ test('a link into the document goes to its cell', async ({ page }) => {
   expect(await model<[number, number]>(page, '[v.GetCurX(), v.GetCurY()]')).toEqual([2, 4]);
   expect(errors).toEqual([]);
 });
+
+test('formatting a cell replaces the same formatting of parts of its text', async ({ page }) => {
+  const errors = await fresh(page);
+  // several lines, a word made bold and not bold again: it keeps an attribute of its own
+  await page.keyboard.press(`${mod}+Shift+Enter`);
+  await page.keyboard.type('one');
+  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.type('TODO');
+  for (let i = 0; i < 4; i++) await page.keyboard.press('Shift+ArrowLeft');
+  await page.keyboard.press(`${mod}+i`);
+  await page.keyboard.press(`${mod}+b`);
+  await page.keyboard.press(`${mod}+b`);
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('ArrowUp');
+  const second = () => model<Record<string, unknown>[]>(page, 'd.GetEditText({ Col: () => 0, Row: () => 0, Tab: () => 0 }).GetParagraph(1).maCharAttribs.map((a) => a.aAttribs)');
+  const bold = () => model<boolean>(page, "d.GetPattern(0, 0, 0).GetItem('ATTR_FONT_WEIGHT')");
+  const has = async (k: string) => (await second()).some((a) => k in a);
+  expect([await has('ATTR_FONT_WEIGHT'), await has('ATTR_FONT_POSTURE')]).toEqual([true, true]);
+
+  await page.keyboard.press(`${mod}+b`);
+  expect([await bold(), await has('ATTR_FONT_WEIGHT'), await has('ATTR_FONT_POSTURE')]).toEqual([true, false, true]);
+  await page.keyboard.press(`${mod}+z`);
+  expect([await bold(), await has('ATTR_FONT_WEIGHT')]).toEqual([false, true]);
+  await page.keyboard.press(`${mod}+Shift+z`);
+  expect([await bold(), await has('ATTR_FONT_WEIGHT')]).toEqual([true, false]);
+
+  // Clear Direct Formatting clears the cell and its text
+  await run(page, '.uno:ResetAttributes');
+  expect([await bold(), (await second()).length]).toEqual([false, 0]);
+  expect(await cell(page, 0, 0)).toBe('one\nTODO');
+  await page.keyboard.press(`${mod}+z`);
+  expect([await bold(), await has('ATTR_FONT_POSTURE')]).toEqual([true, true]);
+  expect(errors).toEqual([]);
+});

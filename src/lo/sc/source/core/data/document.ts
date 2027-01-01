@@ -66,6 +66,7 @@ import { CommentCaptionState, ScPostIt, type NoteEntry } from './postit.ts';
 import { ScFormulaCell, ScMatrixMode, ScRecursionHelper } from './formulacell.ts';
 import { ScDPCollection, type ScDPObject } from './dpobject.ts';
 import type { ScOutlineTable } from './olinetab.ts';
+import type { ScEditDataArray } from '../../../inc/editdataarray.ts';
 import { ScTable } from './table.ts';
 import { ScDrawLayer, convertMm100ToTwip, convertTwipToMm100 } from './drwlayer.ts';
 import { Rectangle } from '../../../../tools/source/generic/gen.ts';
@@ -1540,9 +1541,17 @@ export class ScDocument {
     for (const nTab of rMark) this.ApplyPatternAreaTab(nStartCol, nStartRow, nEndCol, nEndRow, nTab, rItems);
   }
 
-  /** Apply items to the marked ranges of the selected sheets (ApplySelectionPattern). */
-  ApplySelectionPattern(rItems: ScItemSet, rMark: ScMarkData): void {
-    for (const nTab of rMark) for (const r of rMark.GetMarkedRangesForTab(nTab)) this.ApplyPatternAreaTab(r.aStart.Col(), r.aStart.Row(), r.aEnd.Col(), r.aEnd.Row(), nTab, rItems);
+  /**
+   * Apply items to the marked ranges of the selected sheets (ApplySelectionPattern). With pDataArray
+   * (a change by the user, not undo or import) the cells' rich text loses these attributes.
+   */
+  ApplySelectionPattern(rItems: ScItemSet, rMark: ScMarkData, pDataArray: ScEditDataArray | null = null): void {
+    for (const nTab of rMark) {
+      for (const r of rMark.GetMarkedRangesForTab(nTab)) {
+        this.ApplyPatternAreaTab(r.aStart.Col(), r.aStart.Row(), r.aEnd.Col(), r.aEnd.Row(), nTab, rItems);
+        if (pDataArray) this.FetchTable(nTab)?.RemoveCellCharAttribs(r.aStart.Col(), r.aStart.Row(), r.aEnd.Col(), r.aEnd.Row(), rItems, pDataArray);
+      }
+    }
   }
 
   /** Set a whole pattern on a block (SetPatternAreaTab). */

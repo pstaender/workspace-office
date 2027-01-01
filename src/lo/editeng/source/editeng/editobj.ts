@@ -57,6 +57,28 @@ export class EditTextObject {
   /** Whether any paragraph carries character attributes. */
   HasCharAttribs(): boolean { return this.maContents.some((p) => p.maCharAttribs.length > 0); }
 
+  /** Remove one kind of character attribute, or without nWhich all of them (fields stay); whether there were any. */
+  RemoveCharAttribs(nWhich?: keyof EditCharAttribs): boolean {
+    let bChanged = false;
+    for (const rC of this.maContents) {
+      rC.maCharAttribs = rC.maCharAttribs.filter((rAttr) => {
+        for (const k of nWhich ? [nWhich] : Object.keys(rAttr.aAttribs) as (keyof EditCharAttribs)[]) {
+          if (!(k in rAttr.aAttribs) || (!nWhich && (k === 'URL' || k === 'FIELD'))) continue;
+          delete rAttr.aAttribs[k];
+          bChanged = true;
+        }
+        return Object.keys(rAttr.aAttribs).length > 0;
+      });
+    }
+    return bChanged;
+  }
+
+  /** EditEngine::RemoveFields: the fields become their text. */
+  RemoveFields(): void {
+    this.RemoveCharAttribs('URL');
+    this.RemoveCharAttribs('FIELD');
+  }
+
   /** Whether the text contains a field (URL). */
   HasField(): boolean { return this.maContents.some((p) => p.maCharAttribs.some((a) => a.aAttribs.URL !== undefined || a.aAttribs.FIELD !== undefined)); }
 

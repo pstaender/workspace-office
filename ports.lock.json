@@ -528,6 +528,10 @@
       "sc/inc/docoptio.hxx": "020c7c742ee8af9a46c6abffbce528fdfeb9de74",
       "sc/source/core/tool/docoptio.cxx": "98c8bd7124d690bb503505c2597983740e4c6eb3"
     },
+    "src/lo/sc/inc/editdataarray.ts": {
+      "sc/inc/editdataarray.hxx": "4e2e30b2c1eb86069be0bd8a87b95c3fc13c8ae8",
+      "sc/source/core/tool/editdataarray.cxx": "00a2b6c71dd1cfc2c47c769f24d2a26fd99ae0d9"
+    },
     "src/lo/sc/inc/fillinfo.ts": {
       "sc/inc/fillinfo.hxx": "3b4a9e808ca0df836a462fb161b0a60c6e94e33b"
     },

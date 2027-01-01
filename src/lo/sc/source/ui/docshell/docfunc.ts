@@ -20,6 +20,7 @@
 // breaks (InsertPageBreak, RemovePageBreak) are kept.
 // InsertCells and DeleteCells keep the unmerging and re-merging of merged areas that the
 // operation cuts.
+import type { ScEditDataArray } from '../../../inc/editdataarray.ts';
 import { EditTextObject } from '../../../../editeng/source/editeng/editobj.ts';
 import { FormulaError } from '../../../../include/formula/errorcodes.ts';
 import { FormulaGrammar } from '../../../../include/formula/grammar.ts';
@@ -873,15 +874,18 @@ export class ScDocFunc {
     const bMulti = rMark.IsMultiMarked();
     const aMultiRange = (bMulti ? rMark.GetMultiMarkArea() : rMark.GetMarkArea()).clone();
 
+    let pEditDataArray: ScEditDataArray | null = null;
     if (bRecord) {
       const pUndoDoc = new ScDocument(ScDocumentMode.SCDOCMODE_UNDO);
       pUndoDoc.InitUndo(rDoc, aMultiRange.aStart.Tab(), aMultiRange.aEnd.Tab());
       rDoc.CopyToDocument(aMultiRange, InsertDeleteFlags.ATTRIB, bMulti, pUndoDoc, rMark);
 
-      this.rDocShell.GetUndoManager().AddUndoAction(new ScUndoSelectionAttr(this.rDocShell, rMark, aMultiRange.aStart.Col(), aMultiRange.aStart.Row(), aMultiRange.aStart.Tab(), aMultiRange.aEnd.Col(), aMultiRange.aEnd.Row(), aMultiRange.aEnd.Tab(), pUndoDoc, bMulti, pPattern));
+      const pUndoAttr = new ScUndoSelectionAttr(this.rDocShell, rMark, aMultiRange.aStart.Col(), aMultiRange.aStart.Row(), aMultiRange.aStart.Tab(), aMultiRange.aEnd.Col(), aMultiRange.aEnd.Row(), aMultiRange.aEnd.Tab(), pUndoDoc, bMulti, pPattern);
+      this.rDocShell.GetUndoManager().AddUndoAction(pUndoAttr);
+      pEditDataArray = pUndoAttr.GetDataArray();
     }
 
-    rDoc.ApplySelectionPattern(pPattern.GetItemSet(), rMark);
+    rDoc.ApplySelectionPattern(pPattern.GetItemSet(), rMark, pEditDataArray);
 
     if (!this.AdjustRowHeight(aMultiRange, true, bApi)) this.rDocShell.PostPaint(aMultiRange, PaintPartFlags.Grid, SC_PF_LINES);
     else lcl_PaintAbove(this.rDocShell, aMultiRange); // because of lines above the range
