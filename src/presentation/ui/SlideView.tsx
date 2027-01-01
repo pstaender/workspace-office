@@ -101,6 +101,7 @@ function insideOf(rList: Iterable<SdrObject>, pObj: SdrObject): boolean {
 
 export function SlideView({ c, version }: { c: Controller; version: number }) {
   const wrap = useRef<HTMLDivElement>(null);
+  const [orderRef, setOrderRef] = useState<SdrObject | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const status = useRef<HTMLDivElement>(null);
@@ -387,6 +388,8 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
     const q = toSlide(e);
     const pt = new Point(Math.round(q.x), Math.round(q.y));
     const tol = HIT_TOL / fit.scale;
+    // In Front of Object and Behind Object: the object clicked (FuDisplayOrder)
+    if (c.displayOrder) { setOrderRef(null); c.applyDisplayOrder(c.view.PickObj(pt, tol)); return; }
     // a drawing tool: the object is drawn from here (FuConstruct)
     if (c.drawTool) {
       c.endTextEdit();
@@ -532,6 +535,7 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
     if (drag.current || e.buttons) return;
     const el = wrap.current!;
     const q = toSlide(e), pt = new Point(Math.round(q.x), Math.round(q.y));
+    if (c.displayOrder) { setOrderRef(c.view.PickObj(pt, HIT_TOL / fit.scale)); el.style.cursor = 'pointer'; return; }
     let cursor = '';
     if (c.drawTool) cursor = 'crosshair';
     else if (!c.textEdit) {
@@ -673,6 +677,7 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
     if (single instanceof SdrTableObj && !(e.key === 'Escape' && !c.tables.controller.isCellSelectionMode()) && !(mod && (e.key === 'Tab' || e.key === 'Enter'))
       && c.tables.onKeyInput({ key: e.key, bShift: e.shiftKey, bMod1: mod, bMod2: e.altKey })) { e.preventDefault(); return; }
     if (e.key === 'Escape' && !c.drawTool && c.view.IsGroupEntered() && !marked.length) { e.preventDefault(); c.view.LeaveOneGroup(); c.notify(); return; }
+    if (e.key === 'Escape' && c.displayOrder) { e.preventDefault(); setOrderRef(null); c.setDisplayOrder(null); return; }
     // Escape: the drawing tool, then the marks go
     if (e.key === 'Escape' && (c.drawTool || marked.length)) {
       e.preventDefault();
@@ -742,6 +747,8 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
   }
 
   const kind = pEdited ? c.slide().GetPresObjKind(pEdited) : null;
+  /** SdrDropMarkerOverlay: the frame around the object the marked ones would go next to. */
+  const refBox = (o: SdrObject) => { const r = o.GetSnapRect(); return { left: fit.x + r.Left() * fit.scale, top: fit.y + r.Top() * fit.scale, width: r.GetWidth() * fit.scale, height: r.GetHeight() * fit.scale }; };
   return (
     <div ref={wrap} className="slide-view" tabIndex={0} role="application" aria-label={t('presentation.slideView', { n: c.curPage + 1 })}
       data-testid="slide-view" onKeyDown={onKeyDown} onFocus={() => c.setSlidesFocused(false)} onMouseDown={onMouseDown} onMouseMove={onHover}
@@ -785,6 +792,7 @@ export function SlideView({ c, version }: { c: Controller; version: number }) {
       }}>
       <div className="slide-scroll" style={{ width: contentW, height: contentH }}>
         <canvas ref={canvas} className="slide-canvas" data-testid="slide-canvas" style={{ left: fit.x, top: fit.y }} />
+        {c.displayOrder && orderRef && <div className="order-ref" data-testid="order-ref" style={refBox(orderRef)} />}
         {inputBox && (
           <textarea ref={input} className="text-input" data-testid="text-editor" style={inputBox}
             aria-label={kind === PresObjKind.Title ? t('presentation.editTitle') : kind === PresObjKind.Outline ? t('presentation.editOutline') : t('presentation.editText')}

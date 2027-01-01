@@ -113,3 +113,6 @@
   & footer { align-items: center; }
 }
 dialog.wide:has(.calc-ti) { width: min(860px, 96vw); }
+
+.dup-list { max-height: 180px; overflow: auto; }
+.cons-actions { display: flex; gap: 6px; }

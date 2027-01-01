@@ -10,6 +10,7 @@
 // @upstream sc/source/filter/xml/xmlbodyi.cxx reduced
 // @upstream sc/source/filter/xml/xmlstyli.cxx reduced
 // @upstream sc/source/filter/xml/XMLStylesImportHelper.cxx reduced
+// @upstream sc/source/filter/xml/XMLDetectiveContext.cxx reduced
 // @upstream sc/source/ui/view/viewdata.cxx partial
 // OpenDocument spreadsheets (ODS, OTS templates, flat FODS): ScXMLImportWrapper's streams
 // (content.xml, styles.xml, meta.xml, settings.xml) read into an ScDocShell and written from one.
@@ -26,7 +27,8 @@
 // (meta.xml), the view settings (settings.xml, ScViewData's names) and the database ranges with
 // their AutoFilter and filter (xmldrani.ts), validity (xmlcvali.ts), conditional formats of cell
 // value and formula conditions (xmlcondformat.ts), and the outline groups of rows and columns
-// (table:table-row-group, table:table-column-group), document (structure) protection, and the
+// (table:table-row-group, table:table-column-group), the Detective's operations (its arrows are
+// written for other applications and follow from the operations on import), document (structure) protection, and the
 // drawing objects with their pictures and charts (XMLTableShapeImportHelper.ts, the chart objects
 // through xmloff's SchXMLImport and SchXMLExport). Not supported and reported
 // in `lost`: other embedded objects, form controls and the drawing objects that file lists, colour scales, data bars and icon sets,
@@ -38,6 +40,7 @@ import { ExportThemeElement, ImportThemeElement } from '../../../../xmloff/sourc
 import { child, childElements, escapeXml, parseXml, type XmlElement } from '../../../../xmloff/source/core/xmlparse.ts';
 import { ExportDatabaseRanges, ImportDatabaseRanges } from './xmldrani.ts';
 import { ImportDataPilotTables } from './xmldpimp.ts';
+import { ExportConsolidation, ImportConsolidation } from './XMLConsolidationContext.ts';
 import { ExportDataPilotTables } from './XMLExportDataPilot.ts';
 import { ExportValidations, ImportValidations, ValidationName } from './xmlcvali.ts';
 import { ExportConditionalFormat, ImportConditionalFormats } from './xmlcondformat.ts';
@@ -51,6 +54,8 @@ import { FormulaError } from '../../../../include/formula/errorcodes.ts';
 import { SvNumFormatType, SvNumberformat } from '../../../../svl/source/numbers/zformat.ts';
 import { GetStandardFormat } from '../../../../svl/source/numbers/zforlist.ts';
 import { EditTextObject, type EditCharAttribs } from '../../../../editeng/source/editeng/editobj.ts';
+import { ScDetOpData, type ScDetOpType } from '../../../inc/detdata.ts';
+import { GetDetectiveObjects } from '../../core/tool/detfunc.ts';
 import { ScAddress, ScRange, type SCCOL, type SCROW, type SCTAB } from '../../../inc/address.ts';
 import { CELLTYPE_EDIT, CELLTYPE_FORMULA, CELLTYPE_NONE, CELLTYPE_STRING, CELLTYPE_VALUE } from '../../../inc/cellvalue.ts';
 import { ScPatternAttr } from '../../../inc/patattr.ts';
@@ -130,6 +135,9 @@ export interface ScViewSettings {
 }
 
 /** The settings of a sheet in a new view (ScViewDataTable's constructor). */
+/** ScXMLConverter::GetStringFromDetOpType, by ScDetOpType. */
+const DET_OP_NAMES = ['trace-dependents', 'remove-dependents', 'trace-precedents', 'remove-precedents', 'trace-errors'];
+
 export function DefaultViewSettingsTable(): ScViewSettingsTable {
   return {
     CursorPositionX: 0, CursorPositionY: 0, HorizontalSplitMode: ScSplitMode.SC_SPLIT_NONE, VerticalSplitMode: ScSplitMode.SC_SPLIT_NONE,
@@ -541,6 +549,7 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
   doc.SetDocOptions(aOpt);
 
   let databaseRanges: XmlElement | undefined;
+  let consolidation: XmlElement | undefined;
   let dataPilotTables: XmlElement | undefined;
   let contentValidations: XmlElement | undefined;
   /** The cells naming a validation (table:content-validation-name), applied after the sheets. */
@@ -551,7 +560,7 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
       case 'table:label-ranges': if (childElements(e).length) lost.add('Label ranges'); break;
       case 'table:database-ranges': databaseRanges = e; break;
       case 'table:data-pilot-tables': dataPilotTables = e; break;
-      case 'table:consolidation': lost.add('Consolidation settings'); break;
+      case 'table:consolidation': consolidation = e; break;
       case 'table:dde-links': lost.add('DDE links'); break;
       case 'table:tracked-changes': if (childElements(e).length) lost.add('Tracked changes'); break;
       case 'calcext:data-streams': case 'table:data-streams': lost.add('Data streams'); break;
@@ -589,6 +598,9 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
     if (!doc.ValidNewTabName(name)) name = doc.CreateValidTabName(name);
     doc.InsertTab(nTab, name);
   });
+  /** ScMyImpDetectiveOpArray */
+  const detectiveOps: { nIndex: number; aData: ScDetOpData }[] = [];
+  let bDetectiveArrows = false;
   const pendingFormulas: { aPos: ScAddress; f: string; result: number | string | null; err?: FormulaError; nMatCols: number; nMatRows: number; cellEl: XmlElement }[] = [];
   const merges: ScRange[] = [];
   // XMLTableShapeImportHelper: the shapes of each sheet, put on its page when the sheet is read
@@ -747,7 +759,7 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
     const kids = childElements(el);
     for (const k of kids) {
       if (k.name.startsWith('draw:')) ImportTableShapes(shapeCxt, [k], nTab, new ScAddress(c.nCol, c.nRow, nTab), tableShapes);
-      else if (k.name === 'table:detective') lost.add('Detective marks');
+      else if (k.name === 'table:detective') ImportDetective(k, new ScAddress(c.nCol, c.nRow, nTab));
       else if (k.name === 'table:cell-range-source') lost.add('Linked sheets');
     }
     const sValidation = a('table:content-validation-name');
@@ -831,6 +843,19 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
       }
     }
   }
+  /** ScXMLDetectiveContext */
+  function ImportDetective(el: XmlElement, aPos: ScAddress): void {
+    for (const k of childElements(el)) {
+      if (k.name === 'table:highlighted-range') {
+        if (k.attrs.get('table:marked-invalid') === 'true') pTableOf(aPos.Tab()).m_bMarkInvalid = true;
+        else bDetectiveArrows = true;
+      } else if (k.name === 'table:operation') {
+        const nType = DET_OP_NAMES.indexOf(k.attrs.get('table:name') ?? ''), nIndex = Number(k.attrs.get('table:index') ?? -1);
+        if (nType >= 0 && nIndex >= 0) detectiveOps.push({ nIndex, aData: new ScDetOpData(aPos, nType as ScDetOpType) });
+      }
+    }
+  }
+
   function pTableOf(nTab: SCTAB) { return doc.FetchTable(nTab)!; }
 
   // Named ranges and expressions (ScXMLNamedExpressionsContext), before the formulas that use them.
@@ -897,6 +922,11 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
     const pCell = imp.setFormulaCell(p.aPos, formula, eGrammar, p.err !== undefined ? null : p.result);
     if (pCell && p.err !== undefined) { pCell.SetResultError(p.err); pCell.ResetDirty(); }
   }
+  if (consolidation) ImportConsolidation(doc, consolidation);
+  // the Detective's operations, in their order (ScXMLImport::SetDetectiveOperations… of ScMyImpDetectiveOpArray)
+  detectiveOps.sort((a, b) => a.nIndex - b.nIndex);
+  for (const o of detectiveOps) doc.AddDetectiveOperation(o.aData);
+  if (bDetectiveArrows && !detectiveOps.length) lost.add('Detective marks');
   for (const r of merges) doc.DoMerge(r.aStart.Col(), r.aStart.Row(), r.aEnd.Col(), r.aEnd.Row(), r.aStart.Tab());
   // #i37959# handle document protection after the sheet settings
   ImportDocProtection(doc, spreadsheet);
@@ -1176,7 +1206,7 @@ function ExportDocument(sh: ScDocShell, bTemplate: boolean, viewSettings: ScView
   const fontDecls = fonts.Export();
   const head = '<?xml version="1.0" encoding="UTF-8"?>';
   const mime = bTemplate ? MIME_TEMPLATE : MIME;
-  const bodyXml = `<office:body><office:spreadsheet${DocProtectionXml(doc)}>${calcSettings}${ExportValidations(doc)}${body}${namesXml}${ExportDatabaseRanges(doc)}${ExportDataPilotTables(doc)}</office:spreadsheet></office:body>`;
+  const bodyXml = `<office:body><office:spreadsheet${DocProtectionXml(doc)}>${calcSettings}${ExportValidations(doc)}${body}${namesXml}${ExportDatabaseRanges(doc)}${ExportDataPilotTables(doc)}${ExportConsolidation(doc)}</office:spreadsheet></office:body>`;
   const content = `${head}<office:document-content ${NS}>${fontDecls}<office:automatic-styles>${contentAutoAll}</office:automatic-styles>${bodyXml}</office:document-content>`;
   const styles = `${head}<office:document-styles ${NS}>${fontDecls}<office:styles>${stylesBody}</office:styles><office:automatic-styles>${stylesAuto}</office:automatic-styles><office:master-styles>${masterPages}</office:master-styles></office:document-styles>`;
   sh.m_xDocProps.setGenerator(GetGeneratorString());
@@ -1208,6 +1238,24 @@ function ExportDocument(sh: ScDocShell, bTemplate: boolean, viewSettings: ScView
   }
 
   /** ScXMLExport::WriteTable */
+  /** ScXMLExport::WriteDetective: the contents of table:detective by cell ("col,row"). */
+  function DetectiveXml(nTab: SCTAB): Map<string, string> {
+    const aCells = new Map<string, string>();
+    const add = (p: ScAddress, s: string) => { const k = `${p.Col()},${p.Row()}`; aCells.set(k, (aCells.get(k) ?? '') + s); };
+    for (const o of GetDetectiveObjects(doc, nTab)) {
+      if (o.kind === 'circle') add(o.aPos, '<table:highlighted-range table:marked-invalid="true"/>');
+      else if (o.kind === 'arrow') {
+        // (the position is the formula's, or for an arrow to another sheet its source's)
+        const sRange = o.aStart ? ` table:cell-range-address="${escapeXml(ScRangeStringConverter.GetStringFromRange(new ScRange(o.aRef.aStart.Col(), o.aRef.aStart.Row(), nTab, o.aRef.aEnd.Col(), o.aRef.aEnd.Row(), nTab), doc))}"` : '';
+        add((o.aEnd ?? o.aStart)!, `<table:highlighted-range${sRange} table:direction="${!o.aStart ? 'from-another-table' : !o.aEnd ? 'to-another-table' : 'from-same-table'}"${o.bRed ? ' table:contains-error="true"' : ''}/>`);
+      }
+    }
+    doc.GetDetOpList()?.GetDataVector().forEach((d, i) => {
+      if (d.GetPos().Tab() === nTab) add(d.GetPos(), `<table:operation table:name="${DET_OP_NAMES[d.GetOperation()]}" table:index="${i}"/>`);
+    });
+    return aCells;
+  }
+
   function ExportTable(nTab: SCTAB): string {
     const pTable = doc.FetchTable(nTab)!;
     const nMaxCol = doc.MaxCol(), nMaxRow = doc.MaxRow();
@@ -1244,6 +1292,14 @@ function ExportDocument(sh: ScDocShell, bTemplate: boolean, viewSettings: ScView
     const aShapes = ExportTableShapes(shapeCxt, nTab);
     const aShapeRows: number[] = [];
     for (const k of aShapes.aCellShapes.keys()) {
+      const [c, r] = k.split(',').map(Number) as [number, number];
+      nLastCol = Math.max(nLastCol, c);
+      nLastRow = Math.max(nLastRow, r);
+      aShapeRows.push(r);
+    }
+    // the cells of the Detective's objects and operations (ScMyDetectiveObjContainer, ScMyDetectiveOpContainer)
+    const aDetective = DetectiveXml(nTab);
+    for (const k of aDetective.keys()) {
       const [c, r] = k.split(',').map(Number) as [number, number];
       nLastCol = Math.max(nLastCol, c);
       nLastRow = Math.max(nLastRow, r);
@@ -1357,7 +1413,7 @@ function ExportDocument(sh: ScDocShell, bTemplate: boolean, viewSettings: ScView
         const sShapes = aShapes.aCellShapes.get(`${c},${nRow}`);
         // (replaced through functions: the shapes' XML may hold "$1", as a chart's ranges do)
         if (sShapes) xml = /\/>$/.test(xml) ? xml.replace(/^<(table:(?:covered-)?table-cell)([^>]*)\/>$/, (_m, n: string, a: string) => `<${n}${a}>${sShapes}</${n}>`) : xml.replace(/(<\/table:(?:covered-)?table-cell>)$/, (e: string) => `${sShapes}${e}`);
-        if (xml === prev && !/office:value-type|table:formula|office:annotation|spanned|<draw:/.test(xml)) prevCount++;
+        if (xml === prev && !/office:value-type|table:formula|office:annotation|table:detective|spanned|<draw:/.test(xml)) prevCount++;
         else { flush(); prev = xml; prevCount = 1; }
       }
       flush();
@@ -1390,6 +1446,8 @@ function ExportDocument(sh: ScDocShell, bTemplate: boolean, viewSettings: ScView
         const sDate = !aDate ? '' : /^\d{4}-\d{2}-\d{2}(T[\d:.]+)?$/.test(aDate) ? `<dc:date>${escapeXml(aDate)}</dc:date>` : `<meta:date-string>${escapeXml(aDate)}</meta:date-string>`;
         inner += `<office:annotation${note.IsCaptionShown() ? ' office:display="true"' : ''}>${note.GetAuthor() ? `<dc:creator>${escapeXml(note.GetAuthor())}</dc:creator>` : ''}${sDate}${note.GetText().split('\n').map((l) => `<text:p>${escapeXml(l)}</text:p>`).join('')}</office:annotation>`;
       }
+      const sDetective = aDetective.get(`${aPos.Col()},${aPos.Row()}`);
+      if (sDetective) inner += `<table:detective>${sDetective}</table:detective>`;
       const eType = doc.GetCellType(aPos);
       if (eType === CELLTYPE_NONE) return `<${tag}${attrs}>${inner}</${tag}>`.replace(`<${tag}${attrs}></${tag}>`, `<${tag}${attrs}/>`);
       const display = () => ParagraphsOf(doc.GetString(aPos));

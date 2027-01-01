@@ -77,6 +77,8 @@ with the pages as SVG) and PDF export, with Format > Page Style (paper, margins,
 fitting to pages, page order, headers and footers with their fields, grid and headers), print ranges and
 repeated rows and columns, manual page breaks and View > Page Break; View > Value Highlighting,
 Data > Calculate > Formula to Value, Data > Text to Columns, Edit > Select > Select Visible Rows and Columns, Tools > Goal Seek;
+Tools > Detective (tracing precedents, dependents and errors, marking invalid data), kept in ODS; Data > Consolidate (by position or labels, linked to the source
+data if wanted; its settings kept in ODS) and Data > Duplicates (removing or selecting repeated rows or columns);
 the Function Wizard (Insert > Function and the fx button: categories, last used functions and favourites,
 search, the arguments with their results, nested functions, the structure tree, array formulas);
 array formulas (Ctrl+Shift+Enter);
@@ -108,6 +110,7 @@ exported as PDF, in ODS and XLSX.
 | View | Split windows that are not frozen, dragging page breaks in the page break view, page break lines in the normal view, print preview, the Navigator and the sidebar; the Function Wizard's similarity search, its Help button and selecting references in the sheet while it is open |
 | Charts | The chart edit mode with its element dialogs (fonts, colours, axis scales, number formats, positions), 3D, net, stock and bubble charts, combined chart types and secondary axes (a file's are shown as one type on one axis and reported), trend lines, error bars, data tables, the chart types new in Excel 2016; charts in Writer |
 | Drawing objects | Text editing in shapes (their text is shown, kept and saved), groups, text boxes, form controls, OLE objects other than charts, cropped or turned images (reported as lost when a file has them), rotating with the mouse, the Position and Size dialog, the sidebar's properties; in XLSX, rich text in shapes |
+| Detective | Jumping to precedents and dependents (Ctrl+[ and Ctrl+]), following an arrow by double-click |
 | Formula options | Other separators than Calc's own (the formula syntax can be chosen) |
 | Spelling | Spell checking while a cell is edited (the browser's own applies there), Tools > Thesaurus, Hangul/Hanja and Chinese conversion, the cell language in the status bar |
 
@@ -170,8 +173,8 @@ skipping hidden slides, playing the animations click by click (`src/lo/slideshow
 the shapes' and paragraphs' visibility, position, size, rotation, opacity, colours and the
 transition filters' wipes), the slides' transitions (wipes, fades, cuts, push, cover, uncover, comb, random)
 and their automatic advance; Slide Show Settings (the range, in a window, looping with a pause, no automatic
-change, clicks, the mouse pointer) and custom slide shows, in ODP and PowerPoint files; the slides' size, orientation and margins
-(Slide Properties, their objects scaled along); Summary Slide and Expand Slide; printing the slides, or from the Notes view the notes pages; zoom; ODP and OTP open and save (slides, their names,
+change, clicks, the mouse pointer), Rehearse Timings and custom slide shows, in ODP and PowerPoint files; the slides' size, orientation and margins
+(Slide Properties, their objects scaled along); Summary Slide and Expand Slide; Slide > Insert Slide from File (from ODP and PowerPoint files); the objects' order (also In Front of Object, Behind Object and Reverse); printing the slides, or from the Notes view the notes pages; zoom; ODP and OTP open and save (slides, their names,
 layouts, hidden state, the placeholders' text and paragraph levels, the slide size, the presentation
 styles, notes text and the text's formatting, the drawing objects with their pictures, the groups, tables and charts, the animations, the transitions, the slide masters with their styles, objects, backgrounds, fields and the header and footer declarations), autosave and versions as in Writer; PowerPoint presentations (PPTX, PPTM, PPSX,
 and the templates POTX and POTM) open as copies kept as ODP (`src/lo/oox/source/ppt`: the slides
@@ -189,7 +192,7 @@ and Download As writes PowerPoint (.pptx) with the same content (`src/lo/sd/sour
 | Tables | Rotated tables, cells with gradient, pattern or picture fills, diagonal borders and stacked text (reported when a file has them), defining own table styles, the table designs of a PowerPoint file as designs (their look becomes the cells' own formatting) |
 | Charts | Rotated charts (reported when a PowerPoint file has them); the chart edit mode with its element dialogs, and the types and features Calc's charts lack too (see there); one text colour and typeface per chart, exploded pie slices, slanted axis labels; error bars and hierarchical categories in the data table; the embedded workbook of a PowerPoint chart (PowerPoint shows a chart written here, but cannot edit its data); replacement images of charts in ODP |
 | Text | The Styles dialogs of the presentation styles, links on objects and buttons (Interaction), graphic bullets, rotated and scaled characters, emphasis marks and relief, gradient-filled text, the Asian Typography page, spelling while editing in the edit view, Rotate Case; in Find and Replace regular expressions, formats and similarity search |
-| Slide show | The OpenGL transitions (3D, Fall, Vortex …: not offered, shown as a cut when a file has them), transition sounds, rehearse timings, the presenter console, the navigation bar, the mouse pointer as a pen, animated GIFs, the remote control, and of the settings the display, always on top and the logo in the pause (kept in the file) |
+| Slide show | The OpenGL transitions (3D, Fall, Vortex …: not offered, shown as a cut when a file has them), transition sounds, the presenter console, the navigation bar, the mouse pointer as a pen, animated GIFs, the remote control, and of the settings the display, always on top and the logo in the pause (kept in the file) |
 | Animations | Effects on events (a shape's click: interactive sequences are kept but not played), sounds and media in effects, physics effects, text animated by word or letter (it is animated as a whole), changes of character attributes (colour, size, weight, posture, underline are kept but not shown), formulas of values, the effect options dialog (sound, after-effect dimming, text grouping, repeat), motion path editing, automatic preview |
 | Files | The PowerPoint template and macro formats as export targets (POTX, PPTM, PPSX), the old binary format (PPT), PowerPoint content beyond the above (see Content and Text; shadowed text is not written, as in LibreOffice), PDF export, ODP features beyond the above (the handout master is not read), drawing objects on the notes master of a PowerPoint file (reported) |
 

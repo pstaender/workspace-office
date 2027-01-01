@@ -104,6 +104,12 @@ const order = (f: (c: Controller) => void, can: (c: Controller) => boolean): Com
   exec: (c) => { f(c); done(c); },
   enabled: (c) => marked(c) && can(c),
 });
+/** The marked objects in front of or behind the object clicked next (SID_BEFORE_OBJ, SID_BEHIND_OBJ). */
+const displayOrder = (e: 'front' | 'behind'): Command => ({
+  exec: (c) => c.setDisplayOrder(c.displayOrder === e ? null : e),
+  checked: (c) => c.displayOrder === e,
+  enabled: marked,
+});
 const mirror = (bHorizontal: boolean): Command => ({
   exec: (c) => { c.view.MirrorMarkedObj(bHorizontal); done(c); },
   enabled: (c) => marked(c) && c.view.IsMirrorAllowed(),
@@ -176,6 +182,7 @@ const PRESENTATION_COMMANDS: CommandTable<Controller> = {
   // Slide: new, duplicate, delete, rename, hide and show (DrawViewShell's SID_INSERTPAGE …)
   '.uno:InsertSlide': { exec: (c) => c.insertSlide(), enabled: onStandardPage },
   '.uno:InsertPage': { exec: (c) => c.insertSlide(), enabled: onStandardPage },
+  '.uno:ImportSlideFromFile': dialog('insertslides', onStandardPage),
   '.uno:DuplicateSlide': { exec: (c) => c.duplicateSlide(), enabled: onStandardPage },
   '.uno:DeleteSlide': { exec: (c) => c.deleteSlides(), enabled: (c) => onStandardPage(c) && c.canDeleteSlides() },
   '.uno:RenameSlide': { exec: (c) => { c.endTextEdit(); c.setDialog('renameslide'); }, enabled: (c) => onStandardPage(c) && (c.mainView !== 'sorter' || c.selectedSlides().length === 1) },
@@ -230,6 +237,7 @@ const PRESENTATION_COMMANDS: CommandTable<Controller> = {
   // Slide Show
   '.uno:Presentation': { exec: (c) => c.startShow(false), enabled: notShowing },
   '.uno:PresentationCurrentSlide': { exec: (c) => c.startShow(true), enabled: notShowing },
+  '.uno:RehearseTimings': { exec: (c) => c.rehearseTimings(), enabled: notShowing },
   '.uno:PresentationDialog': dialog('showsettings', notShowing),
   '.uno:CustomShowDialog': dialog('customshows', notShowing),
   // View > Zoom: the zoom steps from the zoom in use; Zoom Page fits the slide into the window
@@ -268,6 +276,9 @@ const PRESENTATION_COMMANDS: CommandTable<Controller> = {
   '.uno:Forward': order((c) => c.view.MovMarkedToTop(), (c) => c.view.IsToTopPossible()),
   '.uno:Backward': order((c) => c.view.MovMarkedToBtm(), (c) => c.view.IsToBtmPossible()),
   '.uno:SendToBack': order((c) => c.view.PutMarkedToBtm(), (c) => c.view.IsToBtmPossible()),
+  '.uno:BeforeObject': displayOrder('front'),
+  '.uno:BehindObject': displayOrder('behind'),
+  '.uno:ReverseOrder': order((c) => c.view.ReverseOrderOfMarked(), (c) => c.view.IsReverseOrderPossible()),
   '.uno:MirrorHorz': mirror(true),
   '.uno:MirrorVert': mirror(false),
   '.uno:OriginalSize': {

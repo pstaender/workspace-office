@@ -13,7 +13,7 @@
 // to replace a name asked through an asynchronous callback answering yes or no, InsertNameList).
 // Sheet and document protection (ProtectSheet, ProtectDocument, Protect, Unprotect); the editable
 // tests are ScEditableTester's. Left out: sheet views, change tracking, the drawing layer
-// and note captions' drawing undo, detective, validation circles, the formula AutoCorrection and its query
+// and note captions' drawing undo, the formula AutoCorrection and its query
 // dialog, the list of recent functions, EnterData's automatic formats (TestFormatArea /
 // DoAutoAttributes) and matrix expansion, the input handler notifications, paint extension
 // flags (UpdatePaintExt), outlines, AutoFilter buttons, scenarios, VBA and LOK. Manual page
@@ -27,6 +27,8 @@ import { GetType as NFGetType, IsNumberFormat, GetStandardFormat, SvNumFormatTyp
 import { MAXTAB, TABLEID_DOC, ScAddress, ScRange, ScRefFlags, type SCCOL, type SCCOLROW, type SCROW, type SCTAB } from '../../../inc/address.ts';
 import { CELLTYPE_EDIT, ScCellValue, type ScCellData } from '../../../inc/cellvalue.ts';
 import { DelCellCmd, EditAction, FillCmd, FillDateCmd, FillDir, HasAttrFlags, InsCellCmd, InsertDeleteFlags, ScBreakType, ScDirection, ScSizeMode } from '../../../inc/global.ts';
+import { ScDetOpData, ScDetOpType } from '../../../inc/detdata.ts';
+import { DetectiveRefresh, GetDetectiveObjects, ScDetectiveFunc } from '../../core/tool/detfunc.ts';
 import { ScMarkData } from '../../../inc/markdata.ts';
 import { ScDocProtection, ScTableProtection } from '../../../inc/tabprotection.ts';
 import { ScEditableTester, STR_PROTECTIONERR } from './editable.ts';
@@ -47,7 +49,7 @@ import { ScUndoConditionalFormat, ScUndoDeleteCells, ScUndoEnterMatrix, ScUndoIn
 import { ScUndoWidthOrHeight } from '../undo/undoblk2.ts';
 import type { TransliterationFlags } from '../../../../i18npool/source/transliteration/transliteration_body.ts';
 import { ScUndoAutoFill, ScUndoDeleteContents, ScUndoMerge, ScUndoSelectionAttr } from '../undo/undoblk3.ts';
-import { ScUndoEnterData, ScUndoEnterDataValue, ScUndoPageBreak, ScUndoRangeNames, ScUndoReplaceNote, ScUndoSetCell, ScUndoShowHideNote, UndoSetCells } from '../undo/undocell.ts';
+import { ScUndoDetective, ScUndoDetectiveMarkInvalid, ScUndoEnterData, ScUndoEnterDataValue, ScUndoPageBreak, ScUndoRangeNames, ScUndoReplaceNote, ScUndoSetCell, ScUndoShowHideNote, UndoSetCells } from '../undo/undocell.ts';
 import { ScUndoAllRangeNames } from '../undo/undorangename.ts';
 import { ScUndoListNames } from '../undo/undoblk.ts';
 import { ScRangeData, ScRangeData_QsortNameCompare, ScRangeDataType, type ScRangeName } from '../../core/tool/rangenam.ts';
@@ -75,6 +77,7 @@ const STR_TABINSERT_ERROR = 'The table could not be inserted.';
 const STR_UNDO_INSERTCELLS = 'Insert';
 const STR_UNDO_DELETECELLS = 'Delete';
 const STR_UNDO_ENTERDATA = 'Input';
+export const STR_DETINVALID_OVERFLOW = 'The maximum number of invalid cells has been exceeded.\nNot all invalid cells have been marked.';
 const STR_CREATENAME_REPLACE = 'Replace existing definition of #?';
 
 /** The format type and language of a cell's number format. */
@@ -245,6 +248,65 @@ export class ScDocFunc {
     if (bPaint && bChanged) this.rDocShell.PostPaint(new ScRange(0, nStartRow, nTab, rDoc.MaxCol(), rDoc.MaxRow(), nTab), PaintPartFlags.Grid | PaintPartFlags.Left);
 
     return bChanged;
+  }
+
+  // --- the Detective ---------------------------------------------------------------------------
+
+  DetectiveAddPred(rPos: ScAddress): boolean { return this.Detective(rPos, ScDetOpType.SCDETOP_ADDPRED); }
+  DetectiveDelPred(rPos: ScAddress): boolean { return this.Detective(rPos, ScDetOpType.SCDETOP_DELPRED); }
+  DetectiveAddSucc(rPos: ScAddress): boolean { return this.Detective(rPos, ScDetOpType.SCDETOP_ADDSUCC); }
+  DetectiveDelSucc(rPos: ScAddress): boolean { return this.Detective(rPos, ScDetOpType.SCDETOP_DELSUCC); }
+  DetectiveAddError(rPos: ScAddress): boolean { return this.Detective(rPos, ScDetOpType.SCDETOP_ADDERROR); }
+
+  /** The body of the five functions above, which differ in the operation. */
+  private Detective(rPos: ScAddress, eOperation: ScDetOpType): boolean {
+    const aModificator = new ScDocShellModificator(this.rDocShell);
+    const rDoc = this.rDocShell.GetDocument();
+    // (the operation is tried on the arrows shown now: they are calculated, not kept)
+    const bDone = DetectiveRefresh(rDoc, rPos.Tab()).Repeat(eOperation, rPos.Col(), rPos.Row());
+    if (bDone) {
+      const aOperation = new ScDetOpData(rPos, eOperation);
+      rDoc.AddDetectiveOperation(aOperation);
+      if (rDoc.IsUndoEnabled()) this.rDocShell.GetUndoManager().AddUndoAction(new ScUndoDetective(this.rDocShell, aOperation, rPos));
+      aModificator.SetDocumentModified();
+      this.rDocShell.PostPaintGridAll();
+    }
+    return bDone;
+  }
+
+  DetectiveMarkInvalid(nTab: SCTAB): boolean {
+    const aModificator = new ScDocShellModificator(this.rDocShell);
+    const rDoc = this.rDocShell.GetDocument();
+    const aFunc = new ScDetectiveFunc(rDoc, nTab);
+    const bOverflow = aFunc.MarkInvalid();
+    const bDone = aFunc.m_aObjects.length > 0;
+    const pTab = rDoc.FetchTable(nTab)!;
+    if (bDone && !pTab.m_bMarkInvalid) {
+      pTab.m_bMarkInvalid = true;
+      if (rDoc.IsUndoEnabled()) this.rDocShell.GetUndoManager().AddUndoAction(new ScUndoDetectiveMarkInvalid(this.rDocShell, nTab));
+      aModificator.SetDocumentModified();
+      this.rDocShell.PostPaintGridAll();
+    }
+    if (bOverflow) this.rDocShell.ErrorMessage(STR_DETINVALID_OVERFLOW);
+    return bDone;
+  }
+
+  DetectiveDelAll(nTab: SCTAB): boolean {
+    const rDoc = this.rDocShell.GetDocument();
+    const pTab = rDoc.FetchTable(nTab)!;
+    const bDone = GetDetectiveObjects(rDoc, nTab).length > 0 || pTab.m_bMarkInvalid;
+    if (bDone) {
+      const aModificator = new ScDocShellModificator(this.rDocShell);
+      const pUndoList = rDoc.GetDetOpList()?.clone() ?? null;
+      const bOldInvalid = pTab.m_bMarkInvalid;
+      // (upstream clears the operations of all sheets, whose arrows stay until they are refreshed)
+      rDoc.GetDetOpList()?.DeleteOnTab(nTab);
+      pTab.m_bMarkInvalid = false;
+      if (rDoc.IsUndoEnabled()) this.rDocShell.GetUndoManager().AddUndoAction(new ScUndoDetective(this.rDocShell, null, new ScAddress(0, 0, nTab), pUndoList, bOldInvalid));
+      aModificator.SetDocumentModified();
+      this.rDocShell.PostPaintGridAll();
+    }
+    return bDone;
   }
 
   // --- deleting contents -----------------------------------------------------------------------

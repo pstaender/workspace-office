@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 // @upstream sc/inc/paramisc.hxx partial
 // ScSolveParam (Goal Seek's formula cell, variable cell and target value) and ScGoalSeekSettings
-// (document.hxx: the dialog's last entries, kept with the document while it is open).
-import { ScAddress } from './address.ts';
+// (document.hxx: the dialog's last entries, kept with the document while it is open), and
+// ScConsolidateParam (its areas as ranges).
+import { ScAddress, type ScRange } from './address.ts';
+import { ScSubTotalFunc } from './global.ts';
 
 export class ScSolveParam {
   aRefFormulaCell: ScAddress;
@@ -34,3 +36,18 @@ export interface ScGoalSeekSettings {
   aVariableCell: ScAddress;
   sTargetValue: string;
 }
+
+export interface ScConsolidateParam {
+  /** Cursor Position / or start of destination area respectively */
+  nCol: number;
+  nRow: number;
+  nTab: number;
+  eFunction: ScSubTotalFunc;
+  pDataAreas: ScRange[];
+  bByCol: boolean;
+  bByRow: boolean;
+  /** reference source data */
+  bReferenceData: boolean;
+}
+export const DefaultConsolidateParam = (nCol = 0, nRow = 0, nTab = 0): ScConsolidateParam =>
+  ({ nCol, nRow, nTab, eFunction: ScSubTotalFunc.SUBTOTAL_FUNC_SUM, pDataAreas: [], bByCol: false, bByRow: false, bReferenceData: false });

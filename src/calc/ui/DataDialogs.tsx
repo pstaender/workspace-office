@@ -33,7 +33,7 @@ import { FormulaCompiler } from '@lo/formula/source/core/api/FormulaCompiler.ts'
 import { svString } from '@lo/formula/source/core/api/token.ts';
 
 /** A dialog with a form; submit returns false to stay open. */
-function FormDialog({ c, title, children, onSubmit, wide, ok, onCancel }: { c: Controller; title: string; children: ReactNode; onSubmit: (f: FormData) => boolean | void; wide?: boolean; ok?: string; onCancel?: () => void }) {
+export function FormDialog({ c, title, children, onSubmit, wide, ok, onCancel }: { c: Controller; title: string; children: ReactNode; onSubmit: (f: FormData) => boolean | void; wide?: boolean; ok?: string; onCancel?: () => void }) {
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (onSubmit(new FormData(e.currentTarget)) === false) return;
@@ -84,8 +84,8 @@ function AdvancedFilter({ c }: { c: Controller }) {
       p.bInplace = !copy;
       p.nDestTab = p.nDestCol = p.nDestRow = 0;
       if (copy) {
-        const sDest = String(f.get('dest') ?? ''), aDest = new ScRange();
-        if (!(aDest.Parse(sDest, rDoc) & ScRefFlags.VALID)) return invalid(sDest);
+        const sDest = String(f.get('dest') ?? ''), aDest = new ScRange(0, 0, nTab);
+        if (!(aDest.ParseAny(sDest, rDoc) & ScRefFlags.VALID)) return invalid(sDest);
         p.nDestTab = aDest.aStart.Tab();
         p.nDestCol = aDest.aStart.Col();
         p.nDestRow = aDest.aStart.Row();
@@ -180,8 +180,8 @@ function StandardFilter({ c }: { c: Controller }) {
       p.bInplace = !copy;
       p.bDestPers = f.get('persistent') === 'on';
       if (copy) {
-        const aDest = new ScRange();
-        if (!(aDest.Parse(String(f.get('dest') ?? ''), rDoc) & ScRefFlags.VALID)) {
+        const aDest = new ScRange(0, 0, nTab);
+        if (!(aDest.ParseAny(String(f.get('dest') ?? ''), rDoc) & ScRefFlags.VALID)) {
           c.setMessage(t('calc.invalidReference', { name: String(f.get('dest') ?? '') }));
           return false;
         }

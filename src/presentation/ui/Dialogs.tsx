@@ -11,6 +11,7 @@ import { MasterDialog } from './MasterDialogs.tsx';
 import { ObjectDialog } from './ObjectDialogs.tsx';
 import { TableDialog } from './TableDialogs.tsx';
 import { ChartDialog } from './ChartDialog.tsx';
+import { InsertSlidesDialog } from './InsertSlidesDialog.tsx';
 import { CustomShows, SlideShowSettings } from './ShowDialogs.tsx';
 import { SetPageSizeAndBorder } from '@lo/sd/source/ui/view/viewshe2.ts';
 import { Size } from '@lo/tools/source/generic/gen.ts';
@@ -207,6 +208,7 @@ function SlideSetup({ c }: { c: Controller }) {
 export function Dialogs({ c }: { c: Controller }) {
   switch (c.dialog) {
     case 'slidesetup': return <SlideSetup c={c} />;
+    case 'insertslides': return <InsertSlidesDialog c={c} />;
     case 'showsettings': return <SlideShowSettings c={c} />;
     case 'customshows': return <CustomShows c={c} />;
     case 'renameslide': return <RenameSlide c={c} />;

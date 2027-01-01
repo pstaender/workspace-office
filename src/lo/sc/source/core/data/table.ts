@@ -64,6 +64,8 @@ export class ScTable {
   private aTabBgColor: string | null = null;
   private bVisible = true;
   private bLayoutRTL = false;
+  /** Whether the cells with invalid data are circled (upstream: circle objects on the internal layer). */
+  m_bMarkInvalid = false;
   private pTabProtection: ScTableProtection | null = null;
   private mpRangeName: ScRangeName | null = null;
   private mpColWidth: ScFlatSegments<number>;

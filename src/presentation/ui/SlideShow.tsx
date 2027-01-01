@@ -147,6 +147,22 @@ export function SlideShow({ c, version }: { c: Controller; version: number }) {
     return () => clearTimeout(id);
   }, [s, c]);
 
+  // Rehearse Timings (RehearseTimingsActivity): the clock runs from the end of the slide's effects
+  const [clock, setClock] = useState<{ fStart: number; nSeconds: number } | null>(null);
+  useEffect(() => {
+    setClock(null);
+    if (!c.rehearsing || s.bEnd) return;
+    const anim = c.slideAnimations(s.nPage);
+    if (s.nClicks < anim.getClickCount()) return;
+    const nGroup = anim.getGroupAfterClicks(s.nClicks);
+    const fStart = s.fStart === -Infinity ? performance.now() : s.fStart + (nGroup >= 0 ? anim.getGroupDuration(nGroup) : 0) * 1000;
+    const tick = () => { const f = (performance.now() - fStart) / 1000; if (f >= 0) setClock({ fStart, nSeconds: Math.trunc(f) }); };
+    tick();
+    const id = setInterval(tick, 250);
+    return () => clearInterval(id);
+  }, [s, c]);
+  const clockText = (n: number) => [Math.trunc(n / 3600), Math.trunc((n % 3600) / 60), n % 60].map((x) => String(x).padStart(2, '0')).join(':');
+
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key;
@@ -175,6 +191,8 @@ export function SlideShow({ c, version }: { c: Controller; version: number }) {
     <div ref={wrap} className="slide-show" data-testid="slide-show" tabIndex={0} role="dialog" aria-label={t('presentation.slideShow')}
       onKeyDown={onKeyDown} onClick={onClick} onMouseMove={(e) => { const cur = linkUnder(e) ? 'pointer' : rSettings.mbMouseVisible ? 'default' : ''; if (e.currentTarget.style.cursor !== cur) e.currentTarget.style.cursor = cur; }} onContextMenu={(e) => { e.preventDefault(); c.showPrevious(); }}>
       <canvas ref={canvas} data-testid="show-canvas" data-end={s.bEnd || undefined} data-pause={s.bPause || undefined} />
+      {clock && !s.bEnd && <button type="button" className="rehearse-clock" data-testid="rehearse-clock" tabIndex={-1} title={t('presentation.rehearse.take')}
+        onMouseDown={(e) => e.preventDefault()} onClick={(e) => { e.stopPropagation(); c.takeRehearsedTime((performance.now() - clock.fStart) / 1000); }}>{clockText(clock.nSeconds)}</button>}
       {/* what the canvas shows, for a screen reader */}
       <div className="sr-only" role="status" aria-live="polite">{sScreen ?? t('presentation.slideOf', { n: s.nPage + 1, count: c.showSlideCount() })}</div>
     </div>

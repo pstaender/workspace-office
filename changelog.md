@@ -7,6 +7,11 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
 
 ### Added
 
+- Presentation: Slide > Insert Slide from File, Slide Show > Rehearse Timings, and In Front of Object, Behind Object
+  and Reverse among the Arrange commands
+- Calc: Data > Consolidate, and Data > Duplicates to remove or select repeated rows or columns
+- Calc: Tools > Detective: arrows to the precedents and dependents of a cell and to the source of an error, and
+  circles around invalid data, on screen, in print and in ODS files
 - Writer: Edit > Fields (also by double-clicking a field), Convert Field to Text, Tools > Update; Tools > Sort
   for paragraphs, by columns between tabs or another character; Tools > Calculate
 - Writer: Tools > Heading Numbering, Line Numbering, and Footnotes and Endnotes (their settings), read from and
@@ -206,6 +211,9 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
 
 ### Fixed
 
+- Calc: the Standard and Advanced Filter dialogs accept a single cell for "Copy results to", on the current sheet
+- Calc: the area beyond the last column and row is painted in the application's background colour; old cells
+  and cursors used to stay visible there
 - The dot for unsaved changes is shown only with autosave off
 - Calc: text typed right after Home (or another caret key) goes where the caret is; it sometimes went to
   the old place

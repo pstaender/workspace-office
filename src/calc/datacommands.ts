@@ -19,6 +19,7 @@ import { ScRange } from '@lo/sc/inc/address.ts';
 import { ScDPObject } from '@lo/sc/source/core/data/dpobject.ts';
 import { ScSheetSourceDesc } from '@lo/sc/source/core/data/dpshttab.ts';
 import { ScMarkType } from '@lo/sc/source/ui/view/viewdata.ts';
+import { duplicateRecordsRange } from './duplicates.ts';
 import { PivotLayout } from './pivotlayout.ts';
 import { ScDBDocFunc } from '@lo/sc/source/ui/docshell/dbdocfun.ts';
 import { ExecuteTextToColumns, IsTextToColumnsEnabled } from '@lo/sc/source/ui/view/cellsh2.ts';
@@ -168,6 +169,22 @@ const pivotEditable = (c: Controller): boolean => {
 };
 
 export const DATA_COMMANDS: CommandTable<Controller> = {
+  // SID_OPENDLG_CONSOLIDATE, and the duplicate records (tabvwsh3.cxx)
+  '.uno:DataConsolidate': { exec: (c) => c.setDialog('consolidate'), enabled: notEditing },
+  '.uno:HandleDuplicateRecords': {
+    exec: (c) => { if (duplicateRecordsRange(c)) c.setDialog('duplicaterecords'); else c.setMessage(t('calc.duplicates.noData')); },
+    enabled: (c) => notEditing(c) && !c.view.GetViewData().GetMarkData().IsMultiMarked(),
+  },
+
+  // the Detective (ScCellShell::ExecuteEdit's SID_DETECTIVE_*, cellsh1.cxx)
+  '.uno:ShowPrecedents': { exec: (c) => { c.view.DetectiveAddPred(); done(c); }, enabled: notEditing },
+  '.uno:ClearArrowPrecedents': { exec: (c) => { c.view.DetectiveDelPred(); done(c); }, enabled: notEditing },
+  '.uno:ShowDependents': { exec: (c) => { c.view.DetectiveAddSucc(); done(c); }, enabled: notEditing },
+  '.uno:ClearArrowDependents': { exec: (c) => { c.view.DetectiveDelSucc(); done(c); }, enabled: notEditing },
+  '.uno:ShowErrors': { exec: (c) => { c.view.DetectiveAddError(); done(c); }, enabled: notEditing },
+  '.uno:ShowInvalid': { exec: (c) => { c.view.DetectiveMarkInvalid(); done(c); }, enabled: notEditing },
+  '.uno:ClearArrows': { exec: (c) => { c.view.DetectiveDelAll(); done(c); }, enabled: notEditing },
+
   // SID_AUTO_FILTER
   '.uno:DataFilterAutoFilter': {
     exec: (c) => {

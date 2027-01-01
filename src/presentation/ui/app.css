@@ -143,3 +143,7 @@
   & .buttons { display: flex; flex-direction: column; gap: 6px; justify-content: center; }
 }
 .custom-shows .buttons { justify-content: start; }
+.order-ref { position: absolute; pointer-events: none; outline: 2px solid var(--accent); }
+.insert-slides-list { width: 100%; }
+.slide-show .rehearse-clock { position: fixed; left: 10px; bottom: 30px; padding: 4px 10px; border: 1px solid gray; border-radius: 0; background: white; color: black; font: 24px system-ui, sans-serif; font-variant-numeric: tabular-nums; cursor: pointer; }
+.slide-show .rehearse-clock:active { background: lightgray; }
