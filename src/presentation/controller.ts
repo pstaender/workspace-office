@@ -57,7 +57,7 @@ import { PresChange } from '@lo/sd/inc/diadef.ts';
 import { appKey, readSetting } from '@shell/settings.ts';
 
 export type DialogId = ShellDialogId | 'renameslide' | 'gotoslide' | 'slidesetup' | 'showsettings' | 'customshows' | 'headerfooter' | 'renamemaster' | 'masterlayouts' | 'presentationlayout' | 'character' | 'paragraph' | 'numbullet' | 'hyperlink' | 'specialchar' | 'find'
-  | 'transform' | 'textattributes' | 'cropimage' | 'objname' | 'alttext' | ShapeDialogId
+  | 'insertslides' | 'transform' | 'textattributes' | 'cropimage' | 'objname' | 'alttext' | ShapeDialogId
 
   | 'inserttable' | 'insertrows' | 'insertcolumns' | 'splitcell' | 'tableproperties' | 'tabledesign' | 'chart';
 
@@ -164,6 +164,10 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
   chartEdit: import('./charts.ts').SlideChartEdit | null = null;
   /** The drawing tool chosen (FuConstruct): a shape type, "line", or "text" for a text box; null to select. */
   drawTool: string | null = null;
+  /** Arrange > In Front of Object or Behind Object (FuDisplayOrder): the next click picks the object. */
+  displayOrder: 'front' | 'behind' | null = null;
+  /** Slide Show > Rehearse Timings: the show measures how long each slide is shown. */
+  rehearsing = false;
   /** The centre of the slide's visible part (1/100 mm), where Insert > Image puts an image (set by the view). */
   visibleCenter: () => { x: number; y: number } | null = () => null;
   private unsubscribeDoc: () => void = () => {};
@@ -642,8 +646,24 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
   downloadBlob(blob: Blob, filename: string): void { this.saveBlob(blob, filename); }
 
   /** Chooses a drawing tool (a shape, a line or a text box), or none to select objects. */
+  /** FuDisplayOrder, or none (Cancel). */
+  setDisplayOrder(eOrder: 'front' | 'behind' | null): void {
+    this.endTextEdit();
+    this.drawTool = null;
+    this.displayOrder = eOrder;
+    this.notify();
+  }
+  /** FuDisplayOrder::MouseButtonUp: the marked objects go in front of or behind the one clicked; a click elsewhere cancels. */
+  applyDisplayOrder(pRefObj: SdrObject | null): void {
+    const e = this.displayOrder;
+    this.displayOrder = null;
+    if (pRefObj) { if (e === 'front') this.view.PutMarkedInFrontOfObj(pRefObj); else this.view.PutMarkedBehindObj(pRefObj); }
+    this.notify();
+  }
+
   setDrawTool(sType: string | null): void {
     this.endTextEdit();
+    this.displayOrder = null;
     this.view.UnmarkAll();
     this.drawTool = this.drawTool === sType ? null : sType;
     this.notify();
@@ -764,8 +784,26 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
    * show's Start. From the first slide, the settings' range is shown: all slides, those from a
    * slide on, or a custom slide show (AnimationSlideController's modes); hidden slides are left out.
    */
+  /** Slide Show > Rehearse Timings: the show, with a clock on each slide whose click takes the slide's time. */
+  rehearseTimings(): void {
+    this.startShow(false);
+    if (this.slideShow) { this.rehearsing = true; this.notify(); }
+  }
+  /** A click on the clock (notifySlideEnded): the slide changes automatically after the time measured (seconds) from now on; the show goes on. */
+  takeRehearsedTime(fTime: number): void {
+    const s = this.slideShow;
+    if (!s || s.bEnd || !this.rehearsing) return;
+    const p = this.showSlide(s.nPage);
+    this.doc.BegUndo(sdTranslate(S.STR_UNDO_SLIDE_PARAMS));
+    p.SetPresChange(PresChange.Auto);
+    p.SetTime(Math.trunc(fTime));
+    this.doc.EndUndo();
+    this.showNext();
+  }
   startShow(bFromCurrent: boolean, pCustomShow?: SdCustomShow): void {
     this.endTextEdit();
+    this.displayOrder = null;
+    this.rehearsing = false;
     const rSettings = this.doc.getPresentationSettings();
     let shown = this.shownSlides();
     const pShow = pCustomShow ?? (!bFromCurrent && rSettings.mbCustomShow ? this.doc.GetCurCustomShow() : null);
@@ -804,7 +842,7 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
    */
   showAutomaticNext(): number | null {
     const s = this.slideShow;
-    if (!s || s.bEnd || s.bPause || !s.bForward || this.doc.getPresentationSettings().mbManual) return null;
+    if (!s || s.bEnd || s.bPause || !s.bForward || this.rehearsing || this.doc.getPresentationSettings().mbManual) return null;
     const p = this.showSlide(s.nPage);
     if (p.GetPresChange() !== PresChange.Auto || s.nClicks < this.slideAnimations(s.nPage).getClickCount()) return null;
     return p.GetTime();
@@ -850,7 +888,7 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
     const rSettings = this.doc.getPresentationSettings();
     if (s.nPos + 1 < s.aSlides.length) this.slideShow = this.enterSlide(s.aSlides[s.nPos + 1]!, s.nPage, s.aSlides, s.nPos + 1);
     // an endless show pauses, then starts again; without a pause at once
-    else if (rSettings.mbEndless) this.slideShow = rSettings.mnPauseTimeout > 0 ? { ...s, bPause: true, trans: null } : this.enterSlide(s.aSlides[0]!, s.nPage, s.aSlides, 0);
+    else if (rSettings.mbEndless && !this.rehearsing) this.slideShow = rSettings.mnPauseTimeout > 0 ? { ...s, bPause: true, trans: null } : this.enterSlide(s.aSlides[0]!, s.nPage, s.aSlides, 0);
     else this.slideShow = { ...s, bEnd: true, trans: null };
     this.notify();
   }
@@ -886,6 +924,7 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
     const s = this.slideShow;
     if (!s) return;
     this.slideShow = null;
+    this.rehearsing = false;
     if (document.fullscreenElement?.classList.contains('slide-show')) void document.exitFullscreen().catch(() => {});
     // (from the master view the show goes back to it)
     if (this.isMasterView()) this.nLeftSlide = s.nPage; else this.setCurrentSlide(s.nPage);

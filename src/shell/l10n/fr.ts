@@ -436,6 +436,8 @@ const fr: Catalogue = {
   // Presentation
   "app.presentation": "Présentation",
   "ribbon.newPresentation": "Nouvelle présentation",
+  "presentation.insertSlides.lost": "Non inséré, car non pris en charge : {what}",
+  "presentation.rehearse.take": "Utiliser cette durée pour la diapo et continuer",
   "presentation.cantOpen": "{name} : ce type de fichier ne peut pas encore être ouvert.",
   "presentation.image.unreadable": "Cette image n’a pas pu être lue. Présentation peut insérer des images PNG, JPEG, GIF, WebP, AVIF, SVG, BMP, TIFF, WMF et EMF.",
   "presentation.noSlidesToShow": "Toutes les diapositives sont masquées : il n’y a rien à montrer.",

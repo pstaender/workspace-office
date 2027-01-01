@@ -15,6 +15,7 @@ export const STR_EditMovToTop = 'Move %1 forward';
 export const STR_EditMovToBtm = 'Move %1 further back';
 export const STR_EditPutToTop = 'Move %1 to front';
 export const STR_EditPutToBtm = 'Move %1 to back';
+export const STR_EditRevOrder = 'Reverse order of %1';
 export const STR_EditMove = 'Move %1';
 export const STR_EditResize = 'Resize %1';
 export const STR_EditMirrorHori = 'Flip %1 horizontal';

@@ -7,6 +7,8 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
 
 ### Added
 
+- Presentation: Slide > Insert Slide from File, Slide Show > Rehearse Timings, and In Front of Object, Behind Object
+  and Reverse among the Arrange commands
 - Calc: Data > Consolidate, and Data > Duplicates to remove or select repeated rows or columns
 - Calc: Tools > Detective: arrows to the precedents and dependents of a cell and to the source of an error, and
   circles around invalid data, on screen, in print and in ODS files

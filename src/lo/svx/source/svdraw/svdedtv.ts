@@ -10,7 +10,8 @@
 // (MarkObj, UnmarkAll, MarkAllObj, CheckMarked), the hit test (PickObj), the handles of the marked
 // objects (SdrHdlList: the eight around their rectangle, or the two ends of a single line), and the
 // edits of the marked objects, each one undo action: DeleteMarked, MoveMarkedObj, SetMarkedObjRect
-// (ResizeMarkedObj), the order (PutMarkedToTop, MovMarkedToTop, MovMarkedToBtm, PutMarkedToBtm),
+// (ResizeMarkedObj), the order (PutMarkedToTop, MovMarkedToTop, MovMarkedToBtm, PutMarkedToBtm,
+// PutMarkedInFrontOfObj, PutMarkedBehindObj, ReverseOrderOfMarked),
 // the mirroring of shapes (MirrorMarkedObjHorizontal and Vertical) and attributes
 // (SetAttrToMarked), inserting (InsertObjectAtView, ReplaceObjectAtView), and groups: GroupMarked,
 // UnGroupMarked, and entering a group (SdrPageView's current group), whose objects are then the
@@ -421,6 +422,24 @@ export class SdrEditView {
       return a;
     });
   }
+  /** PutMarkedInFrontOfObj: the marked objects (but pRefObj) directly in front of an object. */
+  PutMarkedInFrontOfObj(pRefObj: SdrObject): void { this.PutMarkedNextTo(S.STR_EditPutToTop, pRefObj, 1); }
+  /** PutMarkedBehindObj: directly behind it. */
+  PutMarkedBehindObj(pRefObj: SdrObject): void { this.PutMarkedNextTo(S.STR_EditPutToBtm, pRefObj, 0); }
+  private PutMarkedNextTo(rStr: string, pRefObj: SdrObject, nAfter: 0 | 1): void {
+    this.Reorder(rStr, (_rest, marked, all) => {
+      if (!all.includes(pRefObj)) return all; // in another list, so don't change
+      const aMoved = marked.filter((o) => o !== pRefObj);
+      const a = all.filter((o) => !aMoved.includes(o));
+      a.splice(a.indexOf(pRefObj) + nAfter, 0, ...aMoved);
+      return a;
+    });
+  }
+  /** ReverseOrderOfMarked: the marked objects change places with each other, the last with the first. */
+  ReverseOrderOfMarked(): void {
+    this.Reorder(S.STR_EditRevOrder, (_rest, marked, all) => { const a = [...marked]; return all.map((o) => (this.IsObjMarked(o) ? a.pop()! : o)); });
+  }
+  IsReverseOrderPossible(): boolean { return this.maMarkList.length >= 2; }
   private Reorder(rStr: string, f: (rest: SdrObject[], marked: SdrObject[], all: SdrObject[]) => SdrObject[]): void {
     const pPage = this.GetObjList();
     if (!pPage || !this.maMarkList.length) return;
