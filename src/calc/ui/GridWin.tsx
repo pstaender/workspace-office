@@ -215,7 +215,7 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.textBaseline = 'alphabetic';
     const vd = v();
-    const colors = dark ? { doc: DARK_DOC, grid: '#3c3f44', cursor: '#e8e8e8', selection: 'rgba(122, 167, 230, 0.22)', selectionBorder: '#7aa7e6', handle: '#7aa7e6' } : {};
+    const colors = dark ? { doc: DARK_DOC, appBackground: '#333333', grid: '#3c3f44', cursor: '#e8e8e8', selection: 'rgba(122, 167, 230, 0.22)', selectionBorder: '#7aa7e6', handle: '#7aa7e6' } : {};
     const parts = c.view.GetVisibleParts();
     const editCell = c.edit && c.edit.nTab === vd.GetTabNo() ? { nCol: c.edit.nCol, nRow: c.edit.nRow } : null;
     // View > Page Break: the print ranges and their pages

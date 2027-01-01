@@ -212,6 +212,8 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
 ### Fixed
 
 - Calc: the Standard and Advanced Filter dialogs accept a single cell for "Copy results to", on the current sheet
+- Calc: the area beyond the last column and row is painted in the application's background colour; old cells
+  and cursors used to stay visible there
 - The dot for unsaved changes is shown only with autosave off
 - Calc: text typed right after Home (or another caret key) goes where the caret is; it sometimes went to
   the old place

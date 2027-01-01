@@ -83,8 +83,8 @@ export interface ScGridWindowOverlays {
   drawDragRect?: { x: number; y: number; w: number; h: number } | null;
 }
 
-export interface ScGridColors { doc: string; grid: string; selection: string; selectionBorder: string; cursor: string; handle: string; buttonFace: string; buttonLine: string; buttonText: string; detective: string; detectiveError: string }
-export const DEFAULT_GRID_COLORS: ScGridColors = { doc: '#ffffff', grid: '#c0c0c0', selection: 'rgba(42, 107, 201, 0.16)', selectionBorder: '#2a6bc9', cursor: '#000000', handle: '#2a6bc9', buttonFace: '#f0f0f0', buttonLine: '#7a7a7a', buttonText: '#202020', detective: '#0000ff', detectiveError: '#ff0000' };
+export interface ScGridColors { doc: string; /** Beyond the last column and row (svtools::APPBACKGROUND). */ appBackground: string; grid: string; selection: string; selectionBorder: string; cursor: string; handle: string; buttonFace: string; buttonLine: string; buttonText: string; detective: string; detectiveError: string }
+export const DEFAULT_GRID_COLORS: ScGridColors = { doc: '#ffffff', appBackground: '#dfdfde', grid: '#c0c0c0', selection: 'rgba(42, 107, 201, 0.16)', selectionBorder: '#2a6bc9', cursor: '#000000', handle: '#2a6bc9', buttonFace: '#f0f0f0', buttonLine: '#7a7a7a', buttonText: '#202020', detective: '#0000ff', detectiveError: '#ff0000' };
 
 /** The AutoFill handle's size in pixels. */
 export const SC_AUTOFILL_HANDLE = 6;
@@ -163,6 +163,22 @@ export function DrawPane(ctx: ScRenderContext, rViewData: ScViewData, eWhich: Sc
 
   const bGrid = rOpts.GetOption(ViewOption.GRID) && rViewData.IsGridMode();
   const bGridFirst = !rOpts.GetOption(ViewOption.GRID_ONTOP);
+
+  // app-background / document edge (area) (Pixel)
+  if (nX2 === rDoc.MaxCol() || nY2 === rDoc.MaxRow()) {
+    const bLayoutRTL = rDoc.IsLayoutRTL(nTab);
+    const nScrW = aOutputData.mnScrW, nEndX = nScrX + nScrW, nEndY = nPaneY + aOutputData.mnScrH;
+    ctx.fillStyle = colors.appBackground;
+    if (nX2 === rDoc.MaxCol()) {
+      const nLeft = bLayoutRTL ? nPaneX : nEndX, nRight = bLayoutRTL ? nScrX : nPaneX + nPaneW;
+      if (nRight > nLeft) ctx.fillRect(nLeft, nPaneY, nRight - nLeft, nPaneH);
+    }
+    if (nY2 === rDoc.MaxRow()) {
+      // no double painting of the corner
+      const nLeft = nX2 === rDoc.MaxCol() && bLayoutRTL ? nScrX : nPaneX, nRight = nX2 === rDoc.MaxCol() && !bLayoutRTL ? nEndX : nPaneX + nPaneW;
+      if (nPaneY + nPaneH > nEndY) ctx.fillRect(nLeft, nEndY, nRight - nLeft, nPaneY + nPaneH - nEndY);
+    }
+  }
 
   aOutputData.DrawDocumentBackground();
   // the drawing objects behind the cells
