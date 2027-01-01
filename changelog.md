@@ -7,6 +7,7 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
 
 ### Added
 
+- Calc: Ctrl+Shift+Enter (Cmd+Shift+Enter) edits the selected cell in the formula bar
 - Calc: Shift+Enter inserts a line break while a cell is edited, in the cell and in the formula bar; so does Cmd+Enter
   in the formula bar on a Mac
 - Start Center: the LibreOffice release the suite is based on, below the logo; the "Create:" heading is gone

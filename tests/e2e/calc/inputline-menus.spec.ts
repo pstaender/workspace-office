@@ -265,3 +265,35 @@ test('Shift+Enter inserts a line break while editing, in the cell and in the for
   await expect(page.getByTestId('name-box')).toHaveValue('A2');
   expect(errors).toEqual([]);
 });
+
+test('Cmd or Ctrl+Shift+Enter edits the cell in the formula bar, without Shift in the cell', async ({ page }) => {
+  const errors = await fresh(page);
+  const line = page.getByTestId('input-line');
+  const where = () => model<string | undefined>(page, 'c.edit?.where');
+  await typeDown(page, ['text', 'two']);
+  await goTo(page, 'A1');
+  await page.keyboard.press(`${mod}+Shift+Enter`);
+  expect(await where()).toBe('bar');
+  await expect(line).toBeFocused();
+  await page.keyboard.type('ed'); // the caret is at the end
+  await page.keyboard.press('Enter');
+  expect(await cell(page, 0, 0)).toBe('texted');
+  await expect(page.getByTestId('name-box')).toHaveValue('A2');
+
+  await page.keyboard.press(`${mod}+Enter`);
+  expect(await where()).toBe('cell');
+  await expect(page.getByTestId('cell-input')).toBeFocused();
+  await page.keyboard.press('Escape');
+
+  // the plain text input line too
+  await page.evaluate('globalThis.__calc.toggleRichInputLine()');
+  await page.getByTestId('cell-input').focus();
+  await page.keyboard.press(`${mod}+Shift+Enter`);
+  expect(await where()).toBe('bar');
+  await page.keyboard.type('!');
+  // while editing it enters an array formula, here just the text
+  await page.keyboard.press(`${mod}+Shift+Enter`);
+  expect(await where()).toBeUndefined();
+  expect(await cell(page, 0, 1)).toBe('two!');
+  expect(errors).toEqual([]);
+});

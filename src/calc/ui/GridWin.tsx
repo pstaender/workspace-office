@@ -1157,7 +1157,8 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
       e.preventDefault();
       // Ctrl+Enter (Cmd+Enter) edits the cell, as F2 does; upstream it does nothing
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey) { c.startEdit(undefined, 'cell'); return; }
-      if (mod) return;
+      // with Shift, in the formula bar
+      if (e.ctrlKey || e.metaKey) { c.startEdit(undefined, 'bar'); if (c.edit) c.focusInputLine(); return; }
       if (c.inputOptions.GetEnterEdit()) { c.startEdit(undefined, 'cell'); return; }
       c.view.MoveCursorEnter(e.shiftKey);
       return;
