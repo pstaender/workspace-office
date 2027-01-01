@@ -356,6 +356,11 @@ export const COMMANDS: CommandTable<Controller> = {
   '.uno:DeleteRowbreak': { exec: (c) => c.view.DeletePageBreak(false), enabled: (c) => notEditing(c) && breakState(c, false) === true },
   '.uno:DeleteColumnbreak': { exec: (c) => c.view.DeletePageBreak(true), enabled: (c) => notEditing(c) && breakState(c, true) === true },
   '.uno:DeleteAllBreaks': { exec: (c) => c.view.RemoveManualBreaks(), enabled: (c) => notEditing(c) && c.sh.GetDocument().HasManualBreaks(curTab(c)) },
+  // FID_RESET_PRINTZOOM: disabled if already set to default
+  '.uno:ResetPrintZoom': {
+    exec: (c) => { c.view.SetPrintZoom(100); c.view.UpdatePageBreakData(true); c.notify(); }, // 100%, not on pages
+    enabled: (c) => { const s = currentPageStyle(c); return notEditing(c) && !!s && !(s.GetItem('ATTR_PAGE_SCALE') === 100 && s.GetItem('ATTR_PAGE_SCALETOPAGES') === 0); },
+  },
   // View > Normal and Page Break (SID_VIEWSHELL0 / SID_VIEWSHELL1)
   '.uno:NormalViewMode': { exec: (c) => setPagebreakMode(c, false), checked: (c) => !c.view.GetViewData().IsPagebreakMode() },
   '.uno:PagebreakMode': { exec: (c) => setPagebreakMode(c, true), checked: (c) => c.view.GetViewData().IsPagebreakMode() },

@@ -37,6 +37,10 @@ import { CellParagraphs, type ShownMisspelling } from '@lo/sc/source/ui/view/spe
 import type { ScShownLink } from '@lo/sc/source/ui/view/output.ts';
 import { ScDrawView, type SdrHdlKind } from '@lo/sc/source/ui/view/drawview.ts';
 import { Rectangle } from '@lo/tools/source/generic/gen.ts';
+import {
+  HitPageBreak, ScPagebreakDrag, SC_PD_BREAK_H, SC_PD_BREAK_V, SC_PD_RANGE_B, SC_PD_RANGE_BL, SC_PD_RANGE_BR, SC_PD_RANGE_L, SC_PD_RANGE_R, SC_PD_RANGE_T, SC_PD_RANGE_TL,
+  SC_PD_RANGE_TR,
+} from '@lo/sc/source/ui/view/gridwin2.ts';
 import { createShape, graphicImage } from '../drawing.ts';
 import { iconSetImage } from '../iconsets.ts';
 
@@ -45,6 +49,15 @@ const HDL_CURSOR: Record<SdrHdlKind, string> = {
   UpperLeft: 'nwse-resize', LowerRight: 'nwse-resize', UpperRight: 'nesw-resize', LowerLeft: 'nesw-resize',
   Upper: 'ns-resize', Lower: 'ns-resize', Left: 'ew-resize', Right: 'ew-resize',
 };
+
+/** The pointer over a page break or a print range's edge in the page break view (ScGridWindow::HandleMouseMove). */
+const PAGEBREAK_CURSOR: Record<number, string> = {
+  [SC_PD_RANGE_L]: 'ew-resize', [SC_PD_RANGE_R]: 'ew-resize', [SC_PD_BREAK_H]: 'ew-resize',
+  [SC_PD_RANGE_T]: 'ns-resize', [SC_PD_RANGE_B]: 'ns-resize', [SC_PD_BREAK_V]: 'ns-resize',
+  [SC_PD_RANGE_TL]: 'nwse-resize', [SC_PD_RANGE_BR]: 'nwse-resize', [SC_PD_RANGE_TR]: 'nesw-resize', [SC_PD_RANGE_BL]: 'nesw-resize',
+};
+/** How often the sheet scrolls on while a page break is held outside the pane, in milliseconds. */
+const PAGEBREAK_SCROLL_MS = 50;
 
 /** The split boxes' size along the scroll bar. */
 const SPLIT_BOX_SIZE = 6;
@@ -142,6 +155,8 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     | { kind: 'colsel' | 'rowsel' }
     | { kind: 'resize'; bCol: boolean; nEntry: number; start: number; size: number; cols: number[] }
     | { kind: 'outline' }
+    // a page break or a print range's edge in the page break view (nPagebreakMouse); the pointer's last position, and the timer for scrolling
+    | { kind: 'pagebreak'; p: ScPagebreakDrag; x: number; y: number; timer: number }
     // the split between two panes (the frame window's position, as the mouse is)
     | { kind: 'split'; bH: boolean; pos: number; moved: boolean }
     // dragging the marked drawing objects or one's handle (SdrDragMove, SdrDragResize)
@@ -238,7 +253,7 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
         spellCheckCxt: c.spellCheckContext(), shownLinks: shownLinks.current,
         editCell, rangeFinder: c.rangeFinder?.maEntries, copySource: c.copySource, colors, pageBreakMode, listValPos: listValPos(),
         noteOverlay: c.noteOverlay?.aPos ?? null, noteEdit: c.noteEdit?.aPos ?? null, noteEditText: c.noteEdit?.text, formatNoteDate,
-        drawView: c.view.GetScDrawView(), graphic: (g) => graphicImage(c, g), iconSet: (s) => iconSetImage(c, s), drawDragRect: dragRect.current?.ePos === ePos ? dragRect.current.r : null,
+        drawView: c.view.GetScDrawView(), pagebreakDrag: drag.current?.kind === 'pagebreak' && drag.current.p.eWhich === ePos ? drag.current.p.GetDragRange() : null, graphic: (g) => graphicImage(c, g), iconSet: (s) => iconSetImage(c, s), drawDragRect: dragRect.current?.ePos === ePos ? dragRect.current.r : null,
       });
     }
     // the frozen panes' separating lines
@@ -562,6 +577,22 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     return Math.abs(x - hx) <= SC_AUTOFILL_HANDLE && Math.abs(y - hy) <= SC_AUTOFILL_HANDLE ? rRange : null;
   };
 
+  /** The page break or print range's edge at a point of a pane in the page break view. */
+  const pageBreakAt = (ePos: ScSplitPos, x: number, y: number) => {
+    const hit = v().IsPagebreakMode() ? HitPageBreak(c.view, { X: x, Y: y }, ePos) : null;
+    return hit?.nFound ? hit : null;
+  };
+  /** The dragged page break follows the pointer, and the sheet scrolls while it is held outside the pane. */
+  const pagebreakMove = (bUp: boolean) => {
+    const d = drag.current;
+    if (d?.kind !== 'pagebreak') return;
+    window.clearTimeout(d.timer);
+    if (!rootRef.current) return;
+    const { x, y } = inPane(d.x, d.y, d.p.eWhich), r = paneRect(d.p.eWhich);
+    if (d.p.PagebreakMove({ X: x, Y: y }, { Width: r.w, Height: r.h }, bUp)) d.timer = window.setTimeout(() => pagebreakMove(false), PAGEBREAK_SCROLL_MS);
+    schedule();
+  };
+
   /** The shown note whose caption is at a point of a pane. */
   const captionAt = (ePos: ScSplitPos, x: number, y: number): ScAddress | null => {
     const vd = v();
@@ -640,6 +671,15 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
       return;
     }
     if (!(c.edit && c.isRefInput())) {
+      // in the page break view, a page break or print range's edge (before the drawing objects, after the fill handle)
+      const aHit = pView.PickHandle(x, y, ePos) || onFillHandle(e.clientX, e.clientY) ? null : pageBreakAt(ePos, x, y);
+      if (aHit) {
+        if (c.edit) c.commitEdit('none');
+        setValList(null);
+        drag.current = { kind: 'pagebreak', p: new ScPagebreakDrag(c.view, ePos, aHit), x: e.clientX, y: e.clientY, timer: 0 };
+        pagebreakMove(false);
+        return;
+      }
       const pHdl = pView.PickHandle(x, y, ePos);
       const pObj = pHdl ? pView.GetMarkedObj() : pView.PickObj(x, y, ePos);
       if (pObj) {
@@ -875,7 +915,9 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
           const pv = c.view.GetScDrawView();
           const { ePos, x, y } = paneAt(px, py);
           const pHdl = pv.PickHandle(x, y, ePos);
+          const aHit = pHdl ? null : pageBreakAt(ePos, x, y);
           if (pHdl) cur = HDL_CURSOR[pHdl.eKind];
+          else if (aHit) cur = PAGEBREAK_CURSOR[aHit.nFound]!;
           else if (pv.PickObj(x, y, ePos)) cur = 'move';
         }
         // over a hyperlink: its tip, and the hand when a click opens it
@@ -923,6 +965,12 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
         const b = rootRef.current!.getBoundingClientRect();
         const pos = Math.round(d.bH ? Math.min(Math.max(e.clientX - b.left, 0), b.width) : Math.min(Math.max(e.clientY - b.top, 0), b.height));
         if (pos !== d.pos) { d.pos = pos; d.moved = true; schedule(); }
+        return;
+      }
+      if (d.kind === 'pagebreak') {
+        d.x = e.clientX;
+        d.y = e.clientY;
+        pagebreakMove(false);
         return;
       }
       if (d.kind === 'outline') {
@@ -1000,6 +1048,14 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
       c.view.SelectionChanged();
     };
     const up = (e: MouseEvent) => {
+      if (drag.current?.kind === 'pagebreak') {
+        drag.current.x = e.clientX;
+        drag.current.y = e.clientY;
+        pagebreakMove(true);
+        drag.current = null;
+        c.notify();
+        return;
+      }
       const d = drag.current;
       drag.current = null;
       if (!d) return;
@@ -1119,15 +1175,21 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
       rMark.ResetMark();
       c.view.MoveCursorAbs(nCol, nRow, ScFollowMode.SC_FOLLOW_NONE, false, false);
     }
-    // on a pivot table: the pivot shell's menu (ScPivotShell)
+    // on a pivot table: the pivot shell's menu (ScPivotShell); in the page break view ScPageBreakShell's
     const bPivot = vd.GetDocument().GetDPAtCursor(vd.GetCurX(), vd.GetCurY(), vd.CurrentTabForData()) !== null;
-    setCtxMenu({ name: bPivot ? 'pivot' : 'cell', x: e.clientX, y: e.clientY });
+    setCtxMenu({ name: bPivot ? 'pivot' : vd.IsPagebreakMode() ? 'pagebreak' : 'cell', x: e.clientX, y: e.clientY });
   };
 
   // --- keyboard ---
 
   const onKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     if (composing.current || e.nativeEvent.isComposing) return;
+    // while a page break is dragged: Escape cancels it, other keys wait (ScGridWindow::Tracking)
+    if (drag.current?.kind === 'pagebreak') {
+      e.preventDefault();
+      if (e.key === 'Escape') { window.clearTimeout(drag.current.timer); drag.current = null; schedule(); }
+      return;
+    }
     const mod = isMac ? e.metaKey : e.ctrlKey;
     const ed = c.edit;
     const vd = v();
@@ -1160,7 +1222,7 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
         setCtxMenu({ name: pView.HasMarkedGraphics() ? 'graphic' : pView.HasMarkedCharts() ? 'oleobject' : 'draw', x: b.left + r.x + q.x + 10, y: b.top + r.y + q.y + 10 });
         return;
       }
-      setCtxMenu({ name: 'cell', x: b.left + r.x + p.X + 10, y: b.top + r.y + p.Y + 10 });
+      setCtxMenu({ name: vd.IsPagebreakMode() ? 'pagebreak' : 'cell', x: b.left + r.x + p.X + 10, y: b.top + r.y + p.Y + 10 });
       return;
     }
     // drawing objects' keys (ScDrawView::KeyInput, FuDraw::KeyInput): Escape ends drawing or the

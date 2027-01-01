@@ -13,7 +13,7 @@
 // ErrorMessage stores the message id instead of showing a dialog. From docsh5.cxx
 // AdjustRowHeight, MoveTable and the database range functions (GetDBData, DBAreaDeleted, …)
 // are ported; from docsh4.cxx PageStyleModified and the end of ExecutePageStyle's Format > Page
-// Style (ModifyPageStyle: the dialog's items applied with undo). PaintPartFlags is from
+// Style (ModifyPageStyle: the dialog's items applied with undo), SetPrintZoom and AdjustPrintZoom. PaintPartFlags is from
 // sc/inc/global.hxx.
 import type { ScRange, SCCOL, SCROW, SCTAB } from '../../../inc/address.ts';
 import { ScAddress, ScRange as ScRangeClass } from '../../../inc/address.ts';
@@ -26,7 +26,8 @@ import { ScOutlineTable } from '../../core/data/olinetab.ts';
 import { ScUndoConsolidate, type ScConsolidateUndoData } from '../undo/undodat.ts';
 import { ScUndoCopyTab, ScUndoMoveTab } from '../undo/undotab.ts';
 import { ScStyleSaveData, ScUndoModifyStyle } from '../undo/undostyl.ts';
-import { ScPrintFunc } from '../view/printfun.ts';
+import { PRINT_HEADER_HEIGHT, PRINT_HEADER_WIDTH, ScPrintFunc, ZOOM_MIN } from '../view/printfun.ts';
+import { ScUndoPrintZoom } from '../undo/undocell.ts';
 import { SfxStyleFamily } from '../../../inc/stlsheet.ts';
 import type { ScItemSet } from '../../../inc/scitems.ts';
 import { SfxDocumentMetaData } from '../../../../sfx2/source/doc/SfxDocumentMetaData.ts';
@@ -298,6 +299,85 @@ export class ScDocShell {
 
     if (bChange) this.PostPaint(0, nStartRow, nTab, this.m_pDocument.MaxCol(), this.m_pDocument.MaxRow(), nTab, PaintPartFlags.Grid | PaintPartFlags.Left);
 
+    return bChange;
+  }
+
+  /** The page style's scale (nScale percent, or nPages to fit on) of a sheet, with undo. */
+  SetPrintZoom(nTab: SCTAB, nScale: number, nPages: number): void {
+    const aStyleName = this.m_pDocument.GetPageStyle(nTab);
+    const pStyleSheet = this.m_pDocument.GetStyleSheetPool().Find(aStyleName, SfxStyleFamily.Page);
+    if (!pStyleSheet) return;
+
+    const aModificator = new ScDocShellModificator(this);
+
+    const bUndo = this.m_pDocument.IsUndoEnabled();
+    if (bUndo) {
+      const nOldScale = pStyleSheet.GetItem('ATTR_PAGE_SCALE');
+      const nOldPages = pStyleSheet.GetItem('ATTR_PAGE_SCALETOPAGES');
+      this.GetUndoManager().AddUndoAction(new ScUndoPrintZoom(this, nTab, nOldScale, nOldPages, nScale, nPages));
+    }
+
+    pStyleSheet.SetItemSet({ ...pStyleSheet.GetItemSet(), ATTR_PAGE_SCALE: nScale, ATTR_PAGE_SCALETOPAGES: nPages });
+
+    const aPrintFunc = new ScPrintFunc(null, this, nTab);
+    aPrintFunc.UpdatePages();
+    this.PostPaintGridAll(); // (upstream in UpdatePages)
+    aModificator.SetDocumentModified();
+  }
+
+  /** Scale the page down so that the range fits on one page; false if nothing had to change. */
+  AdjustPrintZoom(rRange: ScRange): boolean {
+    let bChange = false;
+    const nTab = rRange.aStart.Tab();
+    const m_pDocument = this.m_pDocument;
+
+    const aStyleName = m_pDocument.GetPageStyle(nTab);
+    const pStyleSheet = m_pDocument.GetStyleSheetPool().Find(aStyleName, SfxStyleFamily.Page);
+    if (pStyleSheet) {
+      const bHeaders = pStyleSheet.GetItem('ATTR_PAGE_HEADERS');
+      const nOldScale = pStyleSheet.GetItem('ATTR_PAGE_SCALE');
+      const nOldPages = pStyleSheet.GetItem('ATTR_PAGE_SCALETOPAGES');
+      const oRepeatCol = m_pDocument.GetRepeatColRange(nTab);
+      const oRepeatRow = m_pDocument.GetRepeatRowRange(nTab);
+
+      //  calculate needed scaling for selection
+
+      let nNewScale = nOldScale;
+
+      let nBlkTwipsX = 0;
+      if (bHeaders) nBlkTwipsX += PRINT_HEADER_WIDTH;
+      let nStartCol = rRange.aStart.Col();
+      const nEndCol = rRange.aEnd.Col();
+      if (oRepeatCol && nStartCol >= oRepeatCol.aStart.Col()) {
+        for (let i = oRepeatCol.aStart.Col(); i <= oRepeatCol.aEnd.Col(); i++) nBlkTwipsX += m_pDocument.GetColWidth(i, nTab);
+        if (nStartCol <= oRepeatCol.aEnd.Col()) nStartCol = oRepeatCol.aEnd.Col() + 1;
+      }
+      for (let i = nStartCol; i <= nEndCol; i++) nBlkTwipsX += m_pDocument.GetColWidth(i, nTab);
+
+      let nBlkTwipsY = 0;
+      if (bHeaders) nBlkTwipsY += PRINT_HEADER_HEIGHT;
+      let nStartRow = rRange.aStart.Row();
+      const nEndRow = rRange.aEnd.Row();
+      if (oRepeatRow && nStartRow >= oRepeatRow.aStart.Row()) {
+        nBlkTwipsY += m_pDocument.GetRowHeightRange(oRepeatRow.aStart.Row(), oRepeatRow.aEnd.Row(), nTab);
+        if (nStartRow <= oRepeatRow.aEnd.Row()) nStartRow = oRepeatRow.aEnd.Row() + 1;
+      }
+      if (nStartRow <= nEndRow) nBlkTwipsY += m_pDocument.GetRowHeightRange(nStartRow, nEndRow, nTab);
+
+      const aOldPrFunc = new ScPrintFunc(null, this, nTab);
+      const { rPhysSize: aPhysPage, rDocHdr: nHdr, rDocFtr: nFtr } = aOldPrFunc.GetScaleData();
+      nBlkTwipsY += nHdr + nFtr;
+
+      if (nBlkTwipsX === 0) nBlkTwipsX = 1; // hidden columns/rows may lead to 0
+      if (nBlkTwipsY === 0) nBlkTwipsY = 1;
+
+      let nNeeded = Math.min(Math.trunc((aPhysPage.Width * 100) / nBlkTwipsX), Math.trunc((aPhysPage.Height * 100) / nBlkTwipsY));
+      if (nNeeded < ZOOM_MIN) nNeeded = ZOOM_MIN; // boundary
+      if (nNeeded < nNewScale) nNewScale = nNeeded;
+
+      bChange = nNewScale !== nOldScale || nOldPages !== 0;
+      if (bChange) this.SetPrintZoom(nTab, nNewScale, 0);
+    }
     return bChange;
   }
 

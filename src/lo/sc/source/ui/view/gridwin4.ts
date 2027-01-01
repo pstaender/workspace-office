@@ -79,6 +79,8 @@ export interface ScGridWindowOverlays {
   graphic?: (g: SdrGraphic) => CanvasImageSource | null;
   /** An icon set's icon by its name (ScIconSetFormat::getIconName), null while it loads. */
   iconSet?: (sName: string) => CanvasImageSource | null;
+  /** A page break or print range's edge being dragged (aPagebreakDrag). */
+  pagebreakDrag?: ScRange | null;
   /** The rectangle of an object being drawn, moved or resized, in the pane's pixels. */
   drawDragRect?: { x: number; y: number; w: number; h: number } | null;
 }
@@ -308,9 +310,53 @@ export function DrawPane(ctx: ScRenderContext, rViewData: ScViewData, eWhich: Sc
     ctx.restore();
   }
 
+  if (o.pagebreakDrag) DrawPagebreakDrag(ctx, rViewData, o.pagebreakDrag, eWhich, nPaneX, nPaneY, colors.cursor);
+
   // the marked drawing objects (SdrMarkView's handles) and an object being drawn or dragged
   if (o.drawView) DrawMarks(ctx, o.drawView, eWhich, nPaneX, nPaneY, colors, o.drawDragRect ?? null);
   ctx.restore();
+}
+
+/**
+ * ScGridWindow::UpdateDragRectOverlay for a dragged page break or print range: a frame of three pixels
+ * around the range, or a bar for a break (a range that ends before its start).
+ */
+function DrawPagebreakDrag(ctx: ScRenderContext, rViewData: ScViewData, rRange: ScRange, eWhich: ScSplitPos, nPaneX: number, nPaneY: number, color: string): void {
+  const nPosX = rViewData.GetPosX(WhichH(eWhich));
+  const nPosY = rViewData.GetPosY(WhichV(eWhich));
+  const bBreakX = rRange.aEnd.Col() < rRange.aStart.Col(), bBreakY = rRange.aEnd.Row() < rRange.aStart.Row();
+  const nX1 = Math.max(rRange.aStart.Col(), nPosX), nY1 = Math.max(rRange.aStart.Row(), nPosY);
+  const nX2 = Math.max(rRange.aEnd.Col(), nPosX), nY2 = Math.max(rRange.aEnd.Row(), nPosY);
+
+  const nLayoutSign = rViewData.GetDocument().IsLayoutRTL(rViewData.CurrentTabForData()) ? -1 : 1;
+  const nAdjust = 2;
+  const aScrPos = rViewData.GetScrPos(nX1, nY1, eWhich, true);
+  const aEnd = rViewData.GetScrPos(bBreakX ? nX1 : nX2 + 1, bBreakY ? nY1 : nY2 + 1, eWhich, true);
+  let nSizeXPix = Math.abs(aEnd.X - aScrPos.X);
+  let nSizeYPix = aEnd.Y - aScrPos.Y;
+  if (bBreakX) {
+    aScrPos.X -= nLayoutSign;
+    nSizeXPix += nAdjust;
+  }
+  if (bBreakY) {
+    aScrPos.Y -= 1;
+    nSizeYPix += nAdjust;
+  }
+
+  aScrPos.X -= nAdjust * nLayoutSign;
+  aScrPos.Y -= nAdjust;
+  const nEndX = aScrPos.X + (nSizeXPix + nAdjust) * nLayoutSign;
+  const l = Math.min(aScrPos.X, nEndX), r = Math.max(aScrPos.X, nEndX); // right to left: end position is left
+  const t = aScrPos.Y, b = aScrPos.Y + nSizeYPix + nAdjust;
+
+  ctx.fillStyle = color;
+  const Rect = (x1: number, y1: number, x2: number, y2: number) => ctx.fillRect(nPaneX + x1, nPaneY + y1, x2 - x1 + 1, y2 - y1 + 1);
+  Rect(l, t, l + 2, b);
+  Rect(r - 2, t, r, b);
+  if (r - 3 >= l + 3) {
+    Rect(l + 3, t, r - 3, t + 2);
+    Rect(l + 3, b - 2, r - 3, b);
+  }
 }
 
 /** The colours of page breaks (svtools::CALCPAGEBREAKMANUAL, svtools::CALCPAGEBREAK). */

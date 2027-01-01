@@ -42,7 +42,7 @@ const RANGENO_NORANGE = 0xffff;
 export const PRINT_HEADER_WIDTH = 567;
 /** 12.8 pt */
 export const PRINT_HEADER_HEIGHT = 256;
-const ZOOM_MIN = 10;
+export const ZOOM_MIN = 10;
 /** The size of a device pixel in page twips: a 300 dpi printer's (pDev->PixelToLogic(Size(1,1))). */
 const PRINTER_PIXEL_TWIPS = 1440 / 300;
 
@@ -937,6 +937,17 @@ export class ScPrintFunc {
     return {
       Width: this.aPageSize.Width - (this.nLeftMargin + this.nRightMargin),
       Height: this.aPageSize.Height - (this.nTopMargin + this.nBottomMargin) - (this.aHdr.nHeight + this.aFtr.nHeight),
+    };
+  }
+
+  GetScaleData(): { rPhysSize: { Width: number; Height: number }; rDocHdr: number; rDocFtr: number } {
+    return {
+      rPhysSize: {
+        Width: this.aPageSize.Width - (this.nLeftMargin + this.nRightMargin),
+        Height: this.aPageSize.Height - (this.nTopMargin + this.nBottomMargin),
+      },
+      rDocHdr: this.aHdr.nHeight,
+      rDocFtr: this.aFtr.nHeight,
     };
   }
 
