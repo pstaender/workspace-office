@@ -52,6 +52,8 @@ import { ScUndoAutoFill, ScUndoDeleteContents, ScUndoMerge, ScUndoSelectionAttr 
 import { ScUndoDetective, ScUndoDetectiveMarkInvalid, ScUndoEnterData, ScUndoEnterDataValue, ScUndoPageBreak, ScUndoRangeNames, ScUndoReplaceNote, ScUndoSetCell, ScUndoShowHideNote, UndoSetCells } from '../undo/undocell.ts';
 import { ScUndoAllRangeNames } from '../undo/undorangename.ts';
 import { ScUndoListNames } from '../undo/undoblk.ts';
+import { ScUndoTabOp } from '../undo/undodat.ts';
+import type { ScTabOpParam } from '../../../inc/paramisc.ts';
 import { ScRangeData, ScRangeData_QsortNameCompare, ScRangeDataType, type ScRangeName } from '../../core/tool/rangenam.ts';
 import { CreateNameFlags } from '../inc/scui_def.ts';
 import { ScNoteUtil } from '../../core/data/postit.ts';
@@ -1848,6 +1850,48 @@ export class ScDocFunc {
       this.rDocShell.PostPaint(nStartCol, nStartRow, nStartTab, nEndCol, nEndRow, nEndTab, PaintPartFlags.Grid);
       aModificator.SetDocumentModified();
 
+      bSuccess = true;
+    } else if (!bApi) this.rDocShell.ErrorMessage(aTester.GetMessageId());
+
+    return bSuccess;
+  }
+
+  /** Data > Multiple Operations. */
+  TabOp(rRange: ScRange, pTabMark: ScMarkData | null, rParam: ScTabOpParam, bRecord: boolean, bApi: boolean): boolean {
+    const aModificator = new ScDocShellModificator(this.rDocShell);
+
+    let bSuccess = false;
+    const rDoc = this.rDocShell.GetDocument();
+    const nStartCol = rRange.aStart.Col();
+    const nStartRow = rRange.aStart.Row();
+    const nStartTab = rRange.aStart.Tab();
+    const nEndCol = rRange.aEnd.Col();
+    const nEndRow = rRange.aEnd.Row();
+    const nEndTab = rRange.aEnd.Tab();
+
+    if (bRecord && !rDoc.IsUndoEnabled()) bRecord = false;
+
+    let aMark: ScMarkData;
+    if (pTabMark) aMark = pTabMark.clone();
+    else {
+      aMark = new ScMarkData(rDoc.GetSheetLimits());
+      for (let nTab = nStartTab; nTab <= nEndTab; nTab++) aMark.SelectTable(nTab, true);
+    }
+
+    const aTester = ScEditableTester.CreateAndTestSelectedBlock(rDoc, nStartCol, nStartRow, nEndCol, nEndRow, aMark);
+    if (aTester.IsEditable()) {
+      rDoc.SetDirty(rRange, false);
+      if (bRecord) {
+        //! take selected sheets into account also when undoing
+        const pUndoDoc = new ScDocument(ScDocumentMode.SCDOCMODE_UNDO);
+        pUndoDoc.InitUndo(rDoc, nStartTab, nEndTab);
+        rDoc.CopyToDocument(rRange, InsertDeleteFlags.ALL & ~InsertDeleteFlags.NOTE, false, pUndoDoc);
+
+        this.rDocShell.GetUndoManager().AddUndoAction(new ScUndoTabOp(this.rDocShell, rRange, pUndoDoc, rParam));
+      }
+      rDoc.InsertTableOp(rParam, nStartCol, nStartRow, nEndCol, nEndRow, aMark);
+      this.rDocShell.PostPaintGridAll();
+      aModificator.SetDocumentModified();
       bSuccess = true;
     } else if (!bApi) this.rDocShell.ErrorMessage(aTester.GetMessageId());
 

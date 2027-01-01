@@ -6,8 +6,8 @@
 // functions are added to the class by the other interpr*.ts files (as upstream splits them over
 // interpr1.cxx to interpr8.cxx): each assigns its methods to ScInterpreter.prototype under the
 // upstream names and registers the opcodes it implements with ScInterpreter.Register. An opcode
-// without an implementation yields Err:517 (UnknownOpCode). Left out: table operations, external
-// references and macros; add-in calls (ScExternal) are in sc/source/core/tool/addincol.ts.
+// without an implementation yields Err:517 (UnknownOpCode). Left out: external references
+// and macros; add-in calls (ScExternal) are in sc/source/core/tool/addincol.ts.
 import { CreateDoubleError, FormulaError, GetDoubleErrorValue } from '../../../../include/formula/errorcodes.ts';
 import type { OpCode } from '../../../../include/formula/opcode.ts';
 import * as OC from '../../../../include/formula/opcode.ts';
@@ -298,6 +298,30 @@ export class ScInterpreter {
     return { nCol, nRow, nTab };
   }
 
+  /** A cell that MULTIPLE.OPERATIONS replaces becomes the one it is replaced with. */
+  ReplaceCell(rPos: ScAddress): void {
+    for (const pTOp of this.mrDoc.m_TableOpList) {
+      if (rPos.equals(pTOp.aOld1)) {
+        rPos.assign(pTOp.aNew1);
+        return;
+      } else if (pTOp.aOld2 && rPos.equals(pTOp.aOld2)) {
+        rPos.assign(pTOp.aNew2!);
+        return;
+      }
+    }
+  }
+
+  IsTableOpInRange(rRange: ScRange): boolean {
+    if (rRange.aStart.equals(rRange.aEnd)) return false; // not considered to be a range in TableOp sense
+
+    // we can't replace a single cell in a range
+    for (const pTOp of this.mrDoc.m_TableOpList) {
+      if (rRange.Contains(pTOp.aOld1)) return true;
+      if (pTOp.aOld2 && rRange.Contains(pTOp.aOld2)) return true;
+    }
+    return false;
+  }
+
   PopSingleRef(): ScAddress {
     const rAdr = new ScAddress();
     if (this.sp) {
@@ -315,6 +339,7 @@ export class ScInterpreter {
           }
           const v = this.SingleRefToVars(pRefData);
           rAdr.Set(v.nCol, v.nRow, v.nTab);
+          if (this.mrDoc.m_TableOpList.length) this.ReplaceCell(rAdr);
           break;
         }
         default:
@@ -327,7 +352,9 @@ export class ScInterpreter {
   DoubleRefToRange(rCRef: ScComplexRefData): ScRange {
     const a = this.SingleRefToVars(rCRef.Ref1);
     const b = this.SingleRefToVars(rCRef.Ref2);
-    return new ScRange(Math.min(a.nCol, b.nCol), Math.min(a.nRow, b.nRow), Math.min(a.nTab, b.nTab), Math.max(a.nCol, b.nCol), Math.max(a.nRow, b.nRow), Math.max(a.nTab, b.nTab));
+    const rRange = new ScRange(Math.min(a.nCol, b.nCol), Math.min(a.nRow, b.nRow), Math.min(a.nTab, b.nTab), Math.max(a.nCol, b.nCol), Math.max(a.nRow, b.nRow), Math.max(a.nTab, b.nTab));
+    if (this.mrDoc.m_TableOpList.length && this.IsTableOpInRange(rRange)) this.SetError(FormulaError.IllegalParameter);
+    return rRange;
   }
 
   /** Pop a range; a reference list yields its ranges one by one (rRefInList counts, rParam is

@@ -26,6 +26,7 @@
 // read.
 import { FormulaGrammar } from '../../../../include/formula/grammar.ts';
 import { ScAddress, ScRange } from '../../../inc/address.ts';
+import { ScTabOpMode, ScTabOpParam } from '../../../inc/paramisc.ts';
 import { ScPatternAttr } from '../../../inc/patattr.ts';
 import { ScEnhancedProtection, ScPasswordHash, ScTableProtection, ScTableProtectionOption } from '../../../inc/tabprotection.ts';
 import { ScRangeList } from '../../../inc/rangelst.ts';
@@ -197,6 +198,7 @@ export class WorksheetFragment {
   private maSharedFormulas = new Map<number, SharedFormula>();
   private maSharedRefs: SharedFormulaRef[] = [];
   private maArrayFormulas: { aRange: ScRange; aFormula: string }[] = [];
+  private maTableOperations: { aRange: ScRange; aParam: ScTabOpParam }[] = [];
   private maBoolCells: ScAddress[] = [];
   private maHyperlinks: { aRange: ScRange; aTarget: string; aLocation: string }[] = [];
   private mnMaxUsedCol = -1;
@@ -607,8 +609,12 @@ export class WorksheetFragment {
           break;
         }
         case 'dataTable':
-          this.lose('Multiple operations (data tables; their results are kept as values)');
-          bHasFormula = false;
+          // set cell formatting, but do not set result as cell value
+          if (!this.createTableOperation(fa)) {
+            // (upstream drops the result of a table whose input cell was deleted)
+            this.lose('Data tables without their input cells (their results are kept as values)');
+            bHasFormula = false;
+          }
           break;
         default:
           bHasFormula = false;
@@ -905,6 +911,49 @@ export class WorksheetFragment {
       rDoc.FetchTable(this.mnTab)?.CreateColumnIfNotExists(ref.aPos.Col()).SetCellRaw(ref.aPos.Row(), pCell);
     }
     for (const { aRange, aFormula } of this.maArrayFormulas) this.mrCtx.docImport.setMatrixCells(aRange, aFormula, FormulaGrammar.GRAM_OOXML);
+    for (const { aRange, aParam } of this.maTableOperations) this.mrCtx.docImport.setTableOpCells(aRange, aParam);
+  }
+
+  /** A data table (importFormula, SheetDataBuffer::finalizeTableOperation) as Multiple Operations. A
+      table with one variable takes all its formulas; upstream takes the first and the next one. */
+  private createTableOperation(rAttribs: AttributeList): boolean {
+    const aRange = this.mrCtx.addressConverter.convertToCellRange(rAttribs.getString('ref', '')!, this.mnTab);
+    const cell = (sRef: string, sDeleted: string) => {
+      const p = rAttribs.getBool(sDeleted, false) ? null : parseOoxAddress2d(rAttribs.getString(sRef, '')!);
+      return p && this.mrCtx.doc.ValidColRow(p.nCol, p.nRow) ? p : null;
+    };
+    const aRef1 = cell('r1', 'del1');
+    if (!aRange || !aRef1 || aRange.aStart.Col() <= 0 || aRange.aStart.Row() <= 0) return false;
+    const nCol = aRange.aStart.Col(), nRow = aRange.aStart.Row(), nTab = this.mnTab;
+    const aParam = new ScTabOpParam();
+    if (rAttribs.getBool('dt2D', false)) {
+      // Two-variable data table.
+      const aRef2 = cell('r2', 'del2');
+      if (!aRef2) return false;
+      aParam.meMode = ScTabOpMode.Both;
+      aParam.aRefFormulaCell.Set(nCol - 1, nRow - 1, nTab, false, false, false);
+      aParam.aRefFormulaEnd = aParam.aRefFormulaCell;
+      // Ref1 is row input cell and Ref2 is column input cell.
+      aParam.aRefRowCell.Set(aRef1.nCol, aRef1.nRow, nTab, false, false, false);
+      aParam.aRefColCell.Set(aRef2.nCol, aRef2.nRow, nTab, false, false, false);
+      aRange.aStart.Set(nCol - 1, nRow - 1, nTab);
+    } else if (rAttribs.getBool('dtr', false)) {
+      // One-variable row input cell (horizontal).
+      aParam.meMode = ScTabOpMode.Row;
+      aParam.aRefRowCell.Set(aRef1.nCol, aRef1.nRow, nTab, false, false, false);
+      aParam.aRefFormulaCell.Set(nCol - 1, nRow, nTab, false, true, false);
+      aParam.aRefFormulaEnd.Set(nCol - 1, aRange.aEnd.Row(), nTab, false, true, false);
+      aRange.aStart.Set(nCol, nRow - 1, nTab);
+    } else {
+      // One-variable column input cell (vertical).
+      aParam.meMode = ScTabOpMode.Column;
+      aParam.aRefColCell.Set(aRef1.nCol, aRef1.nRow, nTab, false, false, false);
+      aParam.aRefFormulaCell.Set(nCol, nRow - 1, nTab, true, false, false);
+      aParam.aRefFormulaEnd.Set(aRange.aEnd.Col(), nRow - 1, nTab, true, false, false);
+      aRange.aStart.Set(nCol - 1, nRow, nTab);
+    }
+    this.maTableOperations.push({ aRange, aParam });
+    return true;
   }
 
   private finalizeHyperlinkRanges(): void {

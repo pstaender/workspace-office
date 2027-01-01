@@ -19,6 +19,8 @@ import { Date, DateDiff, DayOfWeek } from '../../../../tools/source/datetime/tda
 import { Duration } from '../../../../tools/source/datetime/duration.ts';
 import { Time } from '../../../../tools/source/datetime/ttime.ts';
 import { ScRange } from '../../../inc/address.ts';
+import { CELLTYPE_FORMULA } from '../../../inc/cellvalue.ts';
+import { ScInterpreterTableOpParams } from '../../../inc/tabopparams.ts';
 import { div } from '../../../inc/math.ts';
 import { ScValueIterator } from '../data/dociter.ts';
 import { KahanSum } from './kahan.ts';
@@ -2766,3 +2768,81 @@ ScInterpreter.prototype.ScHyperLink = function (this: ScInterpreter): void {
   this.PushMatrix(pResMat);
 };
 ScInterpreter.Register(OC.ocHyperLink, ScInterpreter.prototype.ScHyperLink);
+
+// --- MULTIPLE.OPERATIONS (interpr4.cxx) ----------------------------------------------------------
+
+declare module './interpr4.ts' {
+  interface ScInterpreter {
+    ScTableOp(): void;
+  }
+}
+
+/** The formula cell's result with one or two cells replaced by others. */
+ScInterpreter.prototype.ScTableOp = function (this: ScInterpreter): void {
+  const nParamCount = this.GetByte();
+  if (nParamCount !== 3 && nParamCount !== 5) {
+    this.PushIllegalParameter();
+    return;
+  }
+  const aTableOp = new ScInterpreterTableOpParams();
+  if (nParamCount === 5) {
+    aTableOp.aNew2 = this.PopSingleRef();
+    aTableOp.aOld2 = this.PopSingleRef();
+  }
+  aTableOp.aNew1 = this.PopSingleRef();
+  aTableOp.aOld1 = this.PopSingleRef();
+  aTableOp.aFormulaPos = this.PopSingleRef();
+  if (this.nGlobalError !== FormulaError.NONE) {
+    this.PushError(this.nGlobalError);
+    return;
+  }
+
+  const rDoc = this.mrDoc;
+  const aCell = rDoc.GetRefCellValue(aTableOp.aFormulaPos);
+  const pFCell = aCell.getType() === CELLTYPE_FORMULA ? aCell.getFormula() : null;
+  rDoc.m_TableOpList.push(aTableOp);
+  rDoc.IncInterpreterTableOpLevel();
+  try {
+    // broadcast and indirectly collect cell pointers and positions
+    rDoc.SetTableOpDirty(aTableOp.aOld1);
+    if (aTableOp.aOld2) rDoc.SetTableOpDirty(aTableOp.aOld2);
+    aTableOp.bCollectNotifications = false;
+
+    // (upstream shares the recursion helper: a dependency chain longer than its limit would be
+    // calculated after the replacement has ended)
+    rDoc.WithOwnRecursion(() => {
+      pFCell?.SetDirtyVar();
+      if (aCell.hasNumeric()) this.PushDouble(this.GetCellValue(aTableOp.aFormulaPos, aCell));
+      else this.PushString(this.GetCellString(aCell));
+    });
+  } finally {
+    const i = rDoc.m_TableOpList.indexOf(aTableOp);
+    if (i >= 0) rDoc.m_TableOpList.splice(i, 1);
+
+    // set dirty again once more to be able to recalculate original
+    const aCalculated = [...aTableOp.aNotifiedFormulaCells.keys()].filter((p) => !p.bTableOpDirty);
+    for (const pCell of aCalculated) pCell.bTableOpDirty = true;
+
+    rDoc.WithOwnRecursion(() => {
+      if (pFCell) {
+        pFCell.SetDirtyVar();
+        pFCell.GetErrCode(); // recalculate original
+      }
+      // A cell the original does not use (the other branch of an IF) would keep its result with the
+      // replaced values in upstream, which only resets its flag.
+      for (const pCell of aCalculated) {
+        if (!pCell.bTableOpDirty) continue;
+        const aBefore = aTableOp.aNotifiedFormulaCells.get(pCell)!;
+        if (aBefore.bDirty) pCell.SetDirtyVar();
+        else if (!aBefore.bTableOpDirty) pCell.Interpret();
+      }
+    });
+
+    // Reset all dirty flags so next incarnation does really collect all cell
+    // pointers during notifications and not just non-dirty ones, which may
+    // happen if a formula cell is used by more than one TableOp block.
+    for (const [pCell, aBefore] of aTableOp.aNotifiedFormulaCells) if (!aBefore.bTableOpDirty) pCell.bTableOpDirty = false;
+    rDoc.DecInterpreterTableOpLevel();
+  }
+};
+ScInterpreter.Register(OC.ocTableOp, ScInterpreter.prototype.ScTableOp);

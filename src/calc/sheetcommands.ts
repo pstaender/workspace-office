@@ -10,7 +10,7 @@ import { ScMarkType } from '@lo/sc/source/ui/view/viewdata.ts';
 const notEditing = (c: Controller) => !c.edit;
 
 /** FID_FILL_SERIES: a simple area of more than one cell that does not forbid filling. */
-function fillSeriesEnabled(c: Controller): boolean {
+export function fillSeriesEnabled(c: Controller): boolean {
   const v = c.view.GetViewData();
   const { eMarkType, rRange } = v.GetSimpleArea();
   const bSimpleArea = eMarkType === ScMarkType.SC_MARK_SIMPLE;

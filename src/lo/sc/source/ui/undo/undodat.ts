@@ -4,7 +4,7 @@
 // Undo of the database functions: the outline groups (ScUndoDoOutline, ScUndoMakeOutline,
 // ScUndoOutlineLevel, ScUndoOutlineBlock, ScUndoRemoveAllOutlines, ScUndoAutoOutline; their redo
 // calls ScOutlineDocFunc for the block instead of the view, which upstream selects first and
-// switches to the sheet), subtotals (ScUndoSubTotals), a filter (ScUndoQuery), showing or hiding the AutoFilter
+// switches to the sheet), subtotals (ScUndoSubTotals), Multiple Operations (ScUndoTabOp), a filter (ScUndoQuery), showing or hiding the AutoFilter
 // buttons (ScUndoAutoFilter), changes of the database ranges (ScUndoDBData) and of pivot tables (ScUndoDataPilot). Reduced: an
 // in-place filter keeps the sheet's hidden and filtered row states instead of an undo document
 // with the row flags; a filter's redo runs ScDBDocFunc::Query (upstream runs the view's Query,
@@ -13,7 +13,7 @@ import { ScAddress, ScRange, type SCCOL, type SCCOLROW, type SCROW, type SCTAB }
 import type { ScOutlineTable } from '../../core/data/olinetab.ts';
 import { ScOutlineDocFunc } from '../docshell/olinefun.ts';
 import { InsertDeleteFlags } from '../../../inc/global.ts';
-import type { ScConsolidateParam } from '../../../inc/paramisc.ts';
+import type { ScConsolidateParam, ScTabOpParam } from '../../../inc/paramisc.ts';
 import { ScQueryParam } from '../../../inc/queryparam.ts';
 import { ScSubTotalParam } from '../../../inc/subtotalparam.ts';
 import { ScMF } from '../../../inc/scitems.ts';
@@ -627,6 +627,39 @@ export class ScUndoConsolidate extends ScSimpleUndo {
   override Redo(): void {
     this.BeginRedo();
     this.rDocShell.DoConsolidate(this.aParam, false);
+    this.EndRedo();
+  }
+}
+
+/** Data > Multiple Operations. */
+export class ScUndoTabOp extends ScSimpleUndo {
+  private readonly aRange: ScRange;
+  private readonly pUndoDoc: ScDocument;
+  private readonly aParam: ScTabOpParam;
+
+  constructor(rNewDocShell: ScDocShell, rRange: ScRange, pNewUndoDoc: ScDocument, rParam: ScTabOpParam) {
+    super(rNewDocShell);
+    this.aRange = rRange.clone();
+    this.pUndoDoc = pNewUndoDoc;
+    this.aParam = rParam;
+  }
+
+  override GetComment(): string { return 'Multiple operations'; } // STR_UNDO_TABOP
+
+  override Undo(): void {
+    this.BeginUndo();
+    const rDoc = this.rDocShell.GetDocument();
+    rDoc.DeleteAreaTab(this.aRange, InsertDeleteFlags.ALL & ~InsertDeleteFlags.NOTE);
+    this.pUndoDoc.CopyToDocument(this.aRange, InsertDeleteFlags.ALL & ~InsertDeleteFlags.NOTE, false, rDoc);
+    this.BroadcastChanges(this.aRange);
+    this.rDocShell.PostPaint(this.aRange, PaintPartFlags.Grid);
+    this.rDocShell.PostDataChanged();
+    this.EndUndo();
+  }
+
+  override Redo(): void {
+    this.BeginRedo();
+    this.rDocShell.GetDocFunc().TabOp(this.aRange, null, this.aParam, false, false);
     this.EndRedo();
   }
 }

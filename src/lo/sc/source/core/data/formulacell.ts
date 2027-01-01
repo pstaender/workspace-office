@@ -10,8 +10,8 @@
 // detection (Err:522) and iteration with the document's count and epsilon (Err:523 when it does
 // not converge), the number format the result implies (mbNeedsNumberFormat), array (matrix)
 // formulas with their origin and ocMatRef cells, listening to the referenced cells and areas, and
-// the reference updates. Left out: formula groups (shared formulas, threading, OpenCL), table
-// operations (TableOpDirty), change tracking and the import's hybrid formulas compile.
+// the reference updates. Left out: formula groups (shared formulas, threading, OpenCL),
+// change tracking and the import's hybrid formulas compile.
 import { FormulaError, GetDoubleErrorValue } from '../../../../include/formula/errorcodes.ts';
 import { FormulaGrammar } from '../../../../include/formula/grammar.ts';
 import { ocMatRef } from '../../../../include/formula/opcode.ts';
@@ -82,6 +82,7 @@ export class ScFormulaCell {
   /** The number format code the result implies (for a date or currency result). */
   maFormatCode = '';
   bDirty = false; // Must be (re)calculated
+  bTableOpDirty = false; // Dirty flag for TableOp
   bChanged = false; // Whether something changed regarding display/representation
   bRunning = false; // Already interpreting right now
   bCompile = false; // Must be (re)compiled
@@ -241,12 +242,12 @@ export class ScFormulaCell {
     return { nCols: 0, nRows: 0 };
   }
 
-  ResetDirty(): void { this.bDirty = this.mbPostponedDirty = false; }
+  ResetDirty(): void { this.bDirty = this.bTableOpDirty = this.mbPostponedDirty = false; }
   SetNeedNumberFormat(bVal: boolean): void { this.mbNeedsNumberFormat = bVal; }
   NeedsNumberFormat(): boolean { return this.mbNeedsNumberFormat; }
   GetFormatType(): SvNumFormatType { return this.nFormatType; }
   GetDirty(): boolean { return this.bDirty; }
-  IsDirtyOrInTableOpDirty(): boolean { return this.bDirty; }
+  IsDirtyOrInTableOpDirty(): boolean { return this.bDirty || (this.bTableOpDirty && this.rDocument.IsInInterpreterTableOp()); }
   IsRunning(): boolean { return this.bRunning; }
   SetRunning(bVal: boolean): void { this.bRunning = bVal; }
   IsIterCell(): boolean { return this.bIsIterCell; }
@@ -316,7 +317,8 @@ export class ScFormulaCell {
     if (!this.IsDirtyOrInTableOpDirty() || rRecursionHelper.IsInReturn()) return false; // no double/triple processing
 
     if (this.bRunning) {
-      if (!this.rDocument.GetDocOptions().IsIter()) {
+      // (a cycle through MULTIPLE.OPERATIONS, which has its own stack, is not iterated)
+      if (!this.rDocument.GetDocOptions().IsIter() || !rRecursionHelper.aStack.includes(this)) {
         this.aResult.SetResultError(FormulaError.CircularReference);
         return false;
       }

@@ -120,8 +120,8 @@ export class ScBroadcastAreaSlotMachine {
   }
 
   /** The listeners of a changed cell: those of the cell, of the areas containing it, and the
-      always-listeners. */
-  CollectListeners(nTab: number, nCol: number, nRow: number, f: (p: ScListener) => void): void {
+      always-listeners unless bAlways is false. */
+  CollectListeners(nTab: number, nCol: number, nRow: number, f: (p: ScListener) => void, bAlways = true): void {
     const s = this.maCellListeners.get(cellKey(nTab, nCol, nRow));
     if (s) for (const p of s) f(p);
     const slot = this.maSlots.get(slotKey(nTab, Math.floor(nCol / SLOT_COLS), Math.floor(nRow / SLOT_ROWS)));
@@ -139,7 +139,7 @@ export class ScBroadcastAreaSlotMachine {
         if (r.aStart.Col() <= nCol && nCol <= r.aEnd.Col() && r.aStart.Row() <= nRow && nRow <= r.aEnd.Row()) for (const p of pArea.maListeners) f(p);
       }
     }
-    for (const p of this.maAlways) f(p);
+    if (bAlways) for (const p of this.maAlways) f(p);
   }
 
   /** The listeners of any cell of a changed range (AreaBroadcast for a range). */

@@ -24,16 +24,18 @@ import { EditTextObject } from '../../../../editeng/source/editeng/editobj.ts';
 import { ScChart2DataSequence } from '../../ui/unoobj/chart2uno.ts';
 import { FormulaError } from '../../../../include/formula/errorcodes.ts';
 import { FormulaGrammar } from '../../../../include/formula/grammar.ts';
-import { ocBad, ocColRowName, ocMatRef, ocName } from '../../../../include/formula/opcode.ts';
+import { FormulaCompiler } from '../../../../formula/source/core/api/FormulaCompiler.ts';
+import { ocBad, ocClose, ocColRowName, ocMatRef, ocName, ocOpen, ocSep, ocTableOp } from '../../../../include/formula/opcode.ts';
 import { GetStandardFormat as NFGetStandardFormat, IsNumberFormat, type SvNumFormatType } from '../../../../svl/source/numbers/zforlist.ts';
 import { approxFloor } from '../../../../sal/rtl/math.ts';
-import { MAXTAB, SC_TABSTART_NONE, ScAddress, ScRange, ValidTab, type SCCOL, type SCROW, type SCSIZE, type SCTAB } from '../../../inc/address.ts';
+import { MAXTAB, SC_TABSTART_NONE, ScAddress, ScRange, ScRefAddress, ValidTab, type SCCOL, type SCROW, type SCSIZE, type SCTAB } from '../../../inc/address.ts';
 import { CELLTYPE_EDIT, CELLTYPE_FORMULA, CELLTYPE_NONE, CELLTYPE_STRING, CELLTYPE_VALUE, ScCellValue, ScRefCellValue, type CellType, type ScCellData } from '../../../inc/cellvalue.ts';
 import { ScCellIterator } from './dociter.ts';
 import { TransliterateText } from '../../../../editeng/source/editeng/impedit4.ts';
 import { transliterate, type TransliterationFlags } from '../../../../i18npool/source/transliteration/transliteration_body.ts';
 import { TableValues } from '../../../inc/cellvalues.ts';
-import type { ScConsolidateParam, ScGoalSeekSettings } from '../../../inc/paramisc.ts';
+import { ScTabOpMode, type ScConsolidateParam, type ScGoalSeekSettings, type ScTabOpParam } from '../../../inc/paramisc.ts';
+import type { ScInterpreterTableOpParams } from '../../../inc/tabopparams.ts';
 import { ScDocOptions } from '../../../inc/docoptio.ts';
 import { EditAction, FillCmd, FillDateCmd, FillDir, HasAttrFlags, InsertDeleteFlags, ScBreakType, ScGlobal, ScPasteFunc, ScQueryConnect, type ScDirection } from '../../../inc/global.ts';
 import type { TextMeasurer } from '../../../../vcl/source/outdev/text.ts';
@@ -125,6 +127,9 @@ export class ScDocument {
   private mpCellAttributeHelper: CellAttributeHelper;
   private pBASM = new ScBroadcastAreaSlotMachine();
   private maRecursionHelper = new ScRecursionHelper();
+  /** The MULTIPLE.OPERATIONS being calculated, the innermost last. */
+  m_TableOpList: ScInterpreterTableOpParams[] = [];
+  private nInterpreterTableOpLevel = 0; // >0 if in interpreter TableOp
   private readonly bIsClip: boolean;
   private readonly bIsUndo: boolean;
   private bAutoCalc = true;
@@ -2056,6 +2061,15 @@ export class ScDocument {
   GetHardRecalcState(): number { return this.eHardRecalcState; }
   SetHardRecalcState(e: number): void { this.eHardRecalcState = e; }
   GetRecursionHelper(): ScRecursionHelper { return this.maRecursionHelper; }
+  /** Calculate f with a recursion of its own: when it returns nothing of it is postponed. */
+  WithOwnRecursion(f: () => void): void {
+    const aOld = this.maRecursionHelper;
+    this.maRecursionHelper = new ScRecursionHelper();
+    try { f(); } finally { this.maRecursionHelper = aOld; }
+  }
+  IsInInterpreterTableOp(): boolean { return this.nInterpreterTableOpLevel !== 0; }
+  IncInterpreterTableOpLevel(): void { this.nInterpreterTableOpLevel++; }
+  DecInterpreterTableOpLevel(): void { this.nInterpreterTableOpLevel--; }
   GetRecursionIteration(): number { return this.mnRecursionIteration; }
   SetRecursionIteration(n: number): void { this.mnRecursionIteration = n; }
   IncInterpretLevel(): void { this.nInterpretLevel++; }
@@ -2105,6 +2119,30 @@ export class ScDocument {
       this.maFormulaTrack.add(f);
     });
     this.TrackFormulas();
+  }
+
+  /** The formula cells depending on a cell MULTIPLE.OPERATIONS replaces are to be recalculated, and
+      are collected (ScDocument::SetTableOpDirty, ScFormulaCell::SetTableOpDirty and its tracking
+      with SfxHintId::ScTableOpDirty). Cells that only recalculate always do not depend on it. */
+  SetTableOpDirty(rAddr: ScAddress): void {
+    const aTrack: ScAddress[] = [rAddr];
+    const pCell = this.GetFormulaCell(rAddr);
+    if (pCell) this.AddTableOpFormulaCell(pCell);
+    for (let a = aTrack.pop(); a; a = aTrack.pop())
+      this.pBASM.CollectListeners(a.Tab(), a.Col(), a.Row(), (p) => {
+        const f = p as ScFormulaCell;
+        if (this.AddTableOpFormulaCell(f)) aTrack.push(f.aPos);
+      }, false);
+  }
+
+  /** Collect a notified cell; false if it is known already. (Upstream asks the cell's flag, which an
+      enclosing MULTIPLE.OPERATIONS may have set.) */
+  private AddTableOpFormulaCell(pCell: ScFormulaCell): boolean {
+    const p = this.m_TableOpList[this.m_TableOpList.length - 1];
+    if (!p?.bCollectNotifications || p.aNotifiedFormulaCells.has(pCell)) return false;
+    p.aNotifiedFormulaCells.set(pCell, { bDirty: pCell.GetDirty(), bTableOpDirty: pCell.bTableOpDirty });
+    pCell.bTableOpDirty = true;
+    return true;
   }
 
   /** A block changed (BroadcastCells). */
@@ -2236,6 +2274,53 @@ export class ScDocument {
       }
     }
     void ocMatRef;
+    this.SetModified();
+  }
+
+  /** Data > Multiple Operations (documen4.cxx): fill a block, whose first column or row (or both) holds
+      the values, with MULTIPLE.OPERATIONS formulas. */
+  InsertTableOp(rParam: ScTabOpParam, nCol1: SCCOL, nRow1: SCROW, nCol2: SCCOL, nRow2: SCROW, rMark: ScMarkData): void {
+    if (nCol2 < nCol1) [nCol1, nCol2] = [nCol2, nCol1];
+    if (nRow2 < nRow1) [nRow1, nRow2] = [nRow2, nRow1];
+    const nMax = this.GetTableCount();
+    const nTab1 = [...rMark].find((rTab) => rTab < nMax && this.HasTable(rTab));
+    if (nTab1 === undefined) return; // No table marked
+
+    const aRef = new ScRefAddress();
+    let aForString = '=' + FormulaCompiler.GetNativeSymbol(ocTableOp) + FormulaCompiler.GetNativeSymbol(ocOpen);
+
+    const sSep = FormulaCompiler.GetNativeSymbol(ocSep);
+    if (rParam.meMode === ScTabOpMode.Column) { // column only
+      aRef.Set(rParam.aRefFormulaCell.GetAddress(), true, false, false);
+      aForString += aRef.GetRefString(this, nTab1) + sSep + rParam.aRefColCell.GetRefString(this, nTab1) + sSep;
+      aRef.Set(nCol1, nRow1, nTab1, false, true, true);
+      aForString += aRef.GetRefString(this, nTab1);
+      nCol1++;
+      nCol2 = Math.min(nCol2, rParam.aRefFormulaEnd.Col() - rParam.aRefFormulaCell.Col() + nCol1 + 1);
+    } else if (rParam.meMode === ScTabOpMode.Row) { // row only
+      aRef.Set(rParam.aRefFormulaCell.GetAddress(), false, true, false);
+      aForString += aRef.GetRefString(this, nTab1) + sSep + rParam.aRefRowCell.GetRefString(this, nTab1) + sSep;
+      aRef.Set(nCol1, nRow1, nTab1, true, false, true);
+      aForString += aRef.GetRefString(this, nTab1);
+      nRow1++;
+      nRow2 = Math.min(nRow2, rParam.aRefFormulaEnd.Row() - rParam.aRefFormulaCell.Row() + nRow1 + 1);
+    } else { // both
+      aForString += rParam.aRefFormulaCell.GetRefString(this, nTab1) + sSep + rParam.aRefColCell.GetRefString(this, nTab1) + sSep;
+      aRef.Set(nCol1, nRow1 + 1, nTab1, false, true, true);
+      aForString += aRef.GetRefString(this, nTab1) + sSep + rParam.aRefRowCell.GetRefString(this, nTab1) + sSep;
+      aRef.Set(nCol1 + 1, nRow1, nTab1, true, false, true);
+      aForString += aRef.GetRefString(this, nTab1);
+      nCol1++; nRow1++;
+    }
+    aForString += FormulaCompiler.GetNativeSymbol(ocClose);
+
+    const aRefCell = new ScFormulaCell(this, new ScAddress(nCol1, nRow1, nTab1), aForString, FormulaGrammar.GRAM_NATIVE, ScMatrixMode.NONE);
+    for (let j = nCol1; j <= nCol2; j++)
+      for (let k = nRow1; k <= nRow2; k++)
+        for (const rTab of rMark) {
+          if (rTab >= nMax) break;
+          this.FetchTable(rTab)?.SetFormulaCell(j, k, aRefCell.Clone(new ScAddress(j, k, rTab)));
+        }
     this.SetModified();
   }
 

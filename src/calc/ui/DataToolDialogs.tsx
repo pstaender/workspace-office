@@ -1,4 +1,5 @@
-// Data > Consolidate (consolidatedialog.ui, ScConsolidateDlg) and Data > Handle Duplicate Records
+// Data > Consolidate (consolidatedialog.ui, ScConsolidateDlg), Data > Multiple Operations
+// (multipleoperationsdialog.ui, ScTabOpDlg) and Data > Handle Duplicate Records
 // (duplicaterecordsdlg.ui, ScDuplicateRecordsDlg).
 import { useState } from 'react';
 import type { Controller } from '../controller.ts';
@@ -10,6 +11,7 @@ import { t } from '@shell/i18n.ts';
 import { ScAddress, ScColToAlpha, ScRange, ScRefFlags } from '@lo/sc/inc/address.ts';
 import { ScSubTotalFunc } from '@lo/sc/inc/global.ts';
 import { DefaultConsolidateParam } from '@lo/sc/inc/paramisc.ts';
+import { ScTabOpDlg, ScTabOpErr } from '@lo/sc/source/ui/miscdlgs/tabopdlg.ts';
 import { FormDialog } from './DataDialogs.tsx';
 
 /** The functions in the order of the list (ScConsolidateDlg::LbPosToFunc). */
@@ -87,6 +89,41 @@ export function ConsolidateDialog({ c }: { c: Controller }) {
       </fieldset>
       <fieldset><legend>{t('calc.options')}</legend>
         <label className="check"><input type="checkbox" name="refs" defaultChecked={param.bReferenceData} /> {t('calc.consolidate.link')}</label>
+      </fieldset>
+    </FormDialog>
+  );
+}
+
+/** The errors of ScTabOpDlg::RaiseError. */
+const TABOP_ERRORS: Record<ScTabOpErr, string> = {
+  [ScTabOpErr.TABOPERR_NOFORMULA]: 'calc.multipleOperations.noFormula',
+  [ScTabOpErr.TABOPERR_NOCOLROW]: 'calc.multipleOperations.noColRow',
+  [ScTabOpErr.TABOPERR_WRONGFORMULA]: 'calc.multipleOperations.wrongFormula',
+  [ScTabOpErr.TABOPERR_WRONGROW]: 'calc.multipleOperations.wrongRowCol',
+  [ScTabOpErr.TABOPERR_NOCOLFORMULA]: 'calc.multipleOperations.noColFormula',
+  [ScTabOpErr.TABOPERR_WRONGCOL]: 'calc.multipleOperations.wrongRowCol',
+  [ScTabOpErr.TABOPERR_NOROWFORMULA]: 'calc.multipleOperations.noRowFormula',
+};
+
+export function TableOperationDialog({ c }: { c: Controller }) {
+  return (
+    <FormDialog c={c} title={t('calc.multipleOperations')} onSubmit={(f) => {
+      const dlg = new ScTabOpDlg(c.sh.GetDocument(), c.view.GetViewData().CurrentTabForData());
+      dlg.maFormulaRangeText = String(f.get('formulas') ?? '');
+      dlg.maRowCellText = String(f.get('row') ?? '');
+      dlg.maColCellText = String(f.get('col') ?? '');
+      const r = dlg.BtnHdl();
+      if ('eError' in r) { c.setMessage(t(TABOP_ERRORS[r.eError])); return false; }
+      if (!c.view.TabOp(r.aOutParam)) {
+        c.setMessage(errorText(c.sh.GetLastError() ?? ''));
+        c.sh.ClearLastError();
+        return false;
+      }
+    }}>
+      <fieldset><legend>{t('calc.goalSeek.defaults')}</legend>
+        <Field label={t('calc.multipleOperations.formulas')}><input name="formulas" autoFocus data-testid="tabop-formulas" /></Field>
+        <Field label={t('calc.multipleOperations.row')}><input name="row" data-testid="tabop-row" /></Field>
+        <Field label={t('calc.multipleOperations.col')}><input name="col" data-testid="tabop-col" /></Field>
       </fieldset>
     </FormDialog>
   );

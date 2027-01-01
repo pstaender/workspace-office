@@ -10,6 +10,7 @@ import type { FormulaGrammar } from '../../../../include/formula/grammar.ts';
 import type { EditTextObject } from '../../../../editeng/source/editeng/editobj.ts';
 import { ScAddress, ScRange } from '../../../inc/address.ts';
 import { ScMarkData } from '../../../inc/markdata.ts';
+import type { ScTabOpParam } from '../../../inc/paramisc.ts';
 import type { ScDocument } from './document.ts';
 import { ScFormulaCell } from './formulacell.ts';
 
@@ -57,10 +58,18 @@ export class ScDocumentImport {
     this.mrDoc.InsertMatrixFormula(rRange.aStart.Col(), rRange.aStart.Row(), rRange.aEnd.Col(), rRange.aEnd.Row(), aMark, rFormula, null, eGrammar);
   }
 
+  /** The MULTIPLE.OPERATIONS formulas of a data table (setTableOpCells), calculated after loading. */
+  setTableOpCells(rRange: ScRange, rParam: ScTabOpParam): void {
+    const aMark = new ScMarkData(this.mrDoc.GetSheetLimits());
+    aMark.SelectOneTable(rRange.aStart.Tab());
+    this.mrDoc.InsertTableOp(rParam, rRange.aStart.Col(), rRange.aStart.Row(), rRange.aEnd.Col(), rRange.aEnd.Row(), aMark);
+  }
+
   /** The import is complete: listening and the calculation of what has no result. */
   finalize(bHardRecalc = false): void {
     this.mrDoc.SetImportingXML(false);
-    this.mrDoc.SetAutoCalc(this.mbOldAutoCalc);
+    // listening first: MULTIPLE.OPERATIONS finds the cells to recalculate through the listeners
     this.mrDoc.CalcAfterLoad(true, bHardRecalc);
+    this.mrDoc.SetAutoCalc(this.mbOldAutoCalc);
   }
 }

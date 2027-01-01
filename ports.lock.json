@@ -631,6 +631,9 @@
       "sc/inc/subtotalparam.hxx": "df9f5ef390e3e64e384429ff6053d9c2e033316d",
       "sc/source/core/data/subtotalparam.cxx": "a056871be521a2d12e591f4ca66ba5876f1da209"
     },
+    "src/lo/sc/inc/tabopparams.ts": {
+      "sc/inc/tabopparams.hxx": "0ecd7271512c2c37855863a553eda5bedc3af538"
+    },
     "src/lo/sc/inc/tabprotection.ts": {
       "sc/inc/tabprotection.hxx": "8fc6705c617748c4c5180e40fdeeb5f0462f9184",
       "sc/source/core/data/tabprotection.cxx": "e2229e75a5fba664f1c8b3c057bfe3e9bdf495f9"
@@ -1170,6 +1173,10 @@
     "src/lo/sc/source/ui/miscdlgs/solvrdlg.ts": {
       "sc/source/ui/inc/solvrdlg.hxx": "8b5026ba2c5b2add0cbb8e14e1296c8500dee671",
       "sc/source/ui/miscdlgs/solvrdlg.cxx": "b05b243965cbd4b03df25895a8fff972ff5bf3a1"
+    },
+    "src/lo/sc/source/ui/miscdlgs/tabopdlg.ts": {
+      "sc/source/ui/inc/tabopdlg.hxx": "2e39e94d5f9551e24fbdca871469c958ce370a93",
+      "sc/source/ui/miscdlgs/tabopdlg.cxx": "56a1eb78c3ee183624396ff414867e5df07243e0"
     },
     "src/lo/sc/source/ui/namedlg/namedefdlg.ts": {
       "sc/source/ui/inc/namedefdlg.hxx": "63afb02645e33ea119d3d45c5037f3fd96be1482",
