@@ -2,9 +2,10 @@
 // hyphenation patterns (libhyphen's hyph_*.dic) of LibreOffice's dictionaries repository at the
 // pinned release, as their dictionaries.xcu files describe them (files and locales). The app
 // loads a dictionary's files on demand.
-import { readFileSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
+import { pin } from './lib.ts';
 
-const { tag } = JSON.parse(readFileSync('upstream.json', 'utf8')) as { tag: string };
+const { tag } = pin();
 const BASE = `https://cdn.jsdelivr.net/gh/LibreOffice/dictionaries@${tag}`;
 // jsDelivr serves files up to 20 MB; larger ones come from GitHub directly.
 const FALLBACK = `https://raw.githubusercontent.com/LibreOffice/dictionaries/${tag}`;

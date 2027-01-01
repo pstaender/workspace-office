@@ -15,7 +15,7 @@ body { margin: 0; }
   display: flex; flex-direction: column; align-items: center; text-align: center;
 }
 
-.logo { margin: 0 0 clamp(32px, 8vh, 64px); line-height: 0; }
+.logo { margin: 0 0 12px; line-height: 0; }
 .logo svg { width: min(440px, 85vw); height: auto; }
 /* The logo's lettering: "Workspace" has no fill of its own and takes the text colour, "Office" its grey
    the muted one, so both read in the dark theme. */
@@ -24,10 +24,7 @@ body { margin: 0; }
   .logo [style*='fill:rgb(93,93,93)'] { fill: var(--muted) !important; }
 }
 
-h2 {
-  margin: 0 0 16px; font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
-  color: var(--muted);
-}
+.based { margin: 0 0 clamp(32px, 8vh, 64px); color: var(--muted); }
 ul {
   list-style: none; margin: 0; padding: 0; width: 100%;
   display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(180px, 220px)); justify-content: center;

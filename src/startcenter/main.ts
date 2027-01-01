@@ -3,6 +3,7 @@
 import { APPS } from '@shell/apps.ts';
 import { t } from '@shell/i18n.ts';
 import { suiteUrl } from '@shell/paths.ts';
+import { version } from '../../upstream.json';
 // Inline, not an <img>, so the stylesheet can recolour its black for the dark theme.
 import logo from './workspace-office-logo.svg?raw';
 import './startcenter.css';
@@ -17,8 +18,9 @@ svg.setAttribute('role', 'img');
 svg.setAttribute('aria-label', t('startcenter.title'));
 svg.removeAttribute('width');
 svg.removeAttribute('height');
-const h2 = document.createElement('h2');
-h2.textContent = t('startcenter.create');
+const based = document.createElement('p');
+based.className = 'based';
+based.textContent = t('startcenter.based', { version });
 const list = document.createElement('ul');
 for (const app of APPS) {
   const a = document.createElement('a');
@@ -35,7 +37,7 @@ for (const app of APPS) {
   li.append(a);
   list.append(li);
 }
-root.append(h1, h2, list);
+root.append(h1, based, list);
 
 // Service workers need a secure context (HTTPS or localhost); elsewhere the suite simply runs online.
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {

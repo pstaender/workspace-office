@@ -1,6 +1,6 @@
 {
   "repository": "https://github.com/LibreOffice/core.git",
-  "tag": "libreoffice-26.2.7.3",
+  "version": "26.2.7.3",
   "commit": "08dfbf04dcac895fc3a8d30dbf5a00de1b9dda5e",
   "translations": {
     "repository": "https://github.com/LibreOffice/translations.git",
