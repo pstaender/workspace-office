@@ -25,6 +25,7 @@
 // written as a master each), embedded workbooks of the charts, transition sounds, comments, custom shows,
 // embedded fonts, VBA or modify verifier to write; the theme is the "LibreOffice" colour set with
 // the title's and outline's fonts; a placeholder's fill and line are none; notes pages' headers and footers are not written.
+import { convertToThemeColorType } from '../../../../docmodel/source/theme/ColorSet.ts';
 import { escapeXml } from '../../../../xmloff/source/core/xmlparse.ts';
 import { EXT_BY_MIME, MIME_BY_EXT } from '../../../../xmloff/source/core/xmluconv.ts';
 import { ExportGradFill } from '../../../../oox/source/drawingml/fillproperties.ts';
@@ -691,10 +692,12 @@ class PowerPointExport {
     return sMasterId;
   }
 
-  /** The master's theme: LibreOffice's colours, the title's font as the major, the outline's as the minor. */
+  /** The master's theme: its colours (LibreOffice's when it has none), the title's font as the major, the outline's as the minor. */
   private themeOf(pMaster: SdPage) {
+    const pTheme = pMaster.getSdrPageProperties().getTheme(), pColorSet = pTheme?.getColorSet();
     return {
-      aName: 'Office', aColorSetName: 'LibreOffice', aColors: LIBREOFFICE_COLOR_SET,
+      aName: pTheme?.GetName() || 'Office', aColorSetName: pColorSet?.getName() || 'LibreOffice',
+      aColors: pColorSet ? LIBREOFFICE_COLOR_SET.map((_, n) => pColorSet.getColor(convertToThemeColorType(n))) : LIBREOFFICE_COLOR_SET,
       aMajorLatin: this.styleItems(pMaster, PresObjKind.Title, 0).EE_CHAR_FONTINFO ?? '',
       aMinorLatin: this.styleItems(pMaster, PresObjKind.Outline, 0).EE_CHAR_FONTINFO ?? '',
     };

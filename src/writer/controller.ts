@@ -1,4 +1,5 @@
 // Owns the open document and everything the React tree renders from it.
+import type { ColorSet } from '@lo/docmodel/source/theme/ColorSet.ts';
 import { UpdateDocStat } from '@lo/sw/source/core/doc/DocumentStatisticsManager.ts';
 import {
   AppController, LOCAL_LANGUAGETOOL_URL, NOTICE_TIMEOUT, newId, type AppDescription, type AppFileType, type FileHandle, type LanguageToolSettings,
@@ -279,6 +280,8 @@ export class Controller extends AppController<SwDoc, Exclude<DialogId, null>, Vi
   }
 
   /** The font names the document uses: in its defaults, styles and text (for the font list). */
+  override GetThemeColors(): ColorSet | null { return this.sh.m_pDoc.m_pTheme?.getColorSet() ?? null; }
+
   override documentFonts(): Set<string> { return documentFontsOf(this.sh.m_pDoc); }
 
   /** A new document in the user's language, so that spelling uses their dictionary. */

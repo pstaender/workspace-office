@@ -25,7 +25,7 @@ import { ImportGradFill } from '../../../../oox/source/drawingml/fillproperties.
 import { ImportCustGeom } from '../../../../oox/source/drawingml/customshapegeometry.ts';
 import { readZip } from '../../../../package/source/zipapi/zip.ts';
 import { RecodeBullet } from '../../../../unotools/source/misc/fontcvt.ts';
-import { GetColor, ReadThemeColors } from '../../../../oox/source/drawingml/color.ts';
+import { GetColor, ReadTheme, ReadThemeColors } from '../../../../oox/source/drawingml/color.ts';
 import { GetCustomShapeContent } from '../../../../svx/source/customshapes/EnhancedCustomShapeGeometry.ts';
 import { child, childElements, parseXml, type XmlElement } from '../../../../xmloff/source/core/xmlparse.ts';
 import { GraphicDrawMode } from '../../../../drawinglayer/source/primitive2d/graphicprimitivehelper2d.ts';
@@ -341,6 +341,7 @@ export async function ImportDOCX(bytes: Uint8Array, bRepairPackage = false): Pro
   const theme = new Map<string, string>();
   const themeXml = xml('word/theme/theme1.xml');
   const themeColors = ReadThemeColors(themeXml);
+  doc.m_pTheme = ReadTheme(themeXml);
   const fontScheme = themeXml && childElements(themeXml)[0] && findDeep(childElements(themeXml)[0]!, 'a:fontScheme');
   for (const [k, tag] of [['major', 'a:majorFont'], ['minor', 'a:minorFont']] as const) {
     const latin = child(child(fontScheme, tag), 'a:latin')?.attrs.get('typeface');

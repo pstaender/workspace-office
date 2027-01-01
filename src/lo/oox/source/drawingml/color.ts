@@ -4,6 +4,8 @@
 // a:sysClr, a:prstClr, a:scrgbClr) and the lumMod, lumOff, shade and tint transformations, with
 // upstream's integer RGB, CRGB (gamma 2.3) and HSL conversions (toRgb, toCrgb, toHsl). Other
 // transformations are ignored; the alpha is GetTransparency's.
+import { ColorSet, convertToThemeColorType } from '../../../docmodel/source/theme/ColorSet.ts';
+import { Theme } from '../../../docmodel/source/theme/Theme.ts';
 import { child, childElements, type XmlElement } from '../../../xmloff/source/core/xmlparse.ts';
 
 const MAX_PERCENT = 100000;
@@ -221,6 +223,21 @@ export function ReadThemeColors(theme: XmlElement | undefined): ThemeColors {
     if (c) out[e.name.replace(/^a:/, '')] = c;
   }
   return out;
+}
+
+/** ThemeFragmentHandler, reduced: the theme's name and its colour scheme; null without colours. */
+export function ReadTheme(theme: XmlElement | undefined): Theme | null {
+  const aColors = ReadThemeColors(theme);
+  if (!Object.keys(aColors).length) return null;
+  const root = theme?.name === 'a:theme' ? theme : child(theme, 'a:theme');
+  const pTheme = new Theme(root?.attrs.get('name') ?? '');
+  const pColorSet = new ColorSet(child(child(root, 'a:themeElements'), 'a:clrScheme')?.attrs.get('name') ?? '');
+  // (in the order of ThemeColorType)
+  ['dk1', 'lt1', 'dk2', 'lt2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6', 'hlink', 'folHlink'].forEach((k, n) => {
+    if (aColors[k]) pColorSet.add(convertToThemeColorType(n), aColors[k].toLowerCase());
+  });
+  pTheme.setColorSet(pColorSet);
+  return pTheme;
 }
 
 /** Color::getTransparency of a colour element (or of an element holding one): percent, from its a:alpha, a:alphaMod and a:alphaOff. */

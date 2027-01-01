@@ -40,7 +40,7 @@
 import { BrokenPackageError, readZip } from '../../../package/source/zipapi/zip.ts';
 import { childElements, type XmlElement } from '../../../xmloff/source/core/xmlparse.ts';
 import { ReadAppProperties, ReadCoreProperties, ReadCustomProperties } from '../docprop/docprophandler.ts';
-import { GetColor, ReadThemeColors, type ThemeColors } from '../drawingml/color.ts';
+import { GetColor, ReadTheme, ReadThemeColors, type ThemeColors } from '../drawingml/color.ts';
 import { localName, OoxPackage } from '../core/relations.ts';
 import { ApplyTextParagraphProperties, HasBullet, ReadTextParagraphProperties, ToNumberFormat, ToParaItems, type TextParagraphProperties } from '../drawingml/textparagraphproperties.ts';
 import { KeepsTextColor, ReadHyperlink, ReadTextCharacterProperties } from '../drawingml/textcharacterproperties.ts';
@@ -832,6 +832,7 @@ function importMasterSlide(pDoc: SdDrawDocument, nIndex: number, m: MasterParts,
   const aLayoutCxt = shapeContext(m.aLayoutPath, theme, m.themeRoot), aMasterCxt = shapeContext(m.aMasterPath, theme, m.themeRoot);
   const aFill = (layoutRoot ? readBackground(layoutRoot, theme, m.themeRoot, aLayoutCxt, lost) : null) ?? readBackground(masterRoot, theme, m.themeRoot, aMasterCxt, lost);
   if (aFill) pPage.getSdrPageProperties().PutItemSet(aFill);
+  pPage.getSdrPageProperties().setTheme(ReadTheme(m.themeRoot));
 
   // createXShapes: the master's shapes (unless the layout hides them), then the layout's
   const bHideMaster = ['0', 'false'].includes(attr(layoutRoot, 'showMasterSp') ?? '');

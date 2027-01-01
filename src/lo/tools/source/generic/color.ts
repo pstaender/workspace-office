@@ -61,3 +61,25 @@ export function ApplyTintOrShade(c: string, n100thPercent: number): string {
 
   return hex(...(rgb.map((v) => Math.round(v * 255) & 0xff) as [number, number, number]));
 }
+
+/** Color::ApplyLumModOff: modulates and offsets the luminance (1/100 %). */
+export function ApplyLumModOff(c: string, nMod: number, nOff: number): string {
+  if (nMod === 10000 && nOff === 0) return c;
+  const clamp = (v: number) => Math.min(1.0, Math.max(0.0, v));
+  // Switch to HSL, where applying these transforms is easier.
+  const aBColor = rgb2hsl(getBColor(c));
+
+  // 50% is half luminance, 200% is double luminance. Unit is 100th percent.
+  aBColor[2] = clamp(aBColor[2] * nMod / 10000);
+  // If color changes to black or white, it will stay gray if luminance changes again.
+  if (aBColor[2] === 0.0 || aBColor[2] === 1.0) aBColor[1] = 0.0;
+
+  // Luminance offset means hue and saturation is left unchanged. Unit is 100th percent.
+  aBColor[2] = clamp(aBColor[2] + nOff / 10000);
+  // If color changes to black or white, it will stay gray if luminance changes again.
+  if (aBColor[2] === 0.0 || aBColor[2] === 1.0) aBColor[1] = 0.0;
+
+  // Switch back to RGB.
+  const rgb = hsl2rgb(aBColor);
+  return hex(...(rgb.map((v) => Math.round(v * 255)) as [number, number, number]));
+}

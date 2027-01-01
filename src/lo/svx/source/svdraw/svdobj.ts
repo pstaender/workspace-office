@@ -20,6 +20,7 @@
 // on it as a plain record (SetMergedItemSet's text and paragraph items), whether it is an empty
 // presentation object showing its prompt (SetEmptyPresObj), whether a master page shows it
 // (SetNotVisibleAsMaster) and its user call (the page that arranges it, SetUserCall).
+import type { Theme } from '../../../docmodel/source/theme/Theme.ts';
 import { Point, Rectangle } from '../../../tools/source/generic/gen.ts';
 import { TurnedCorners } from './svdtrans.ts';
 import type { SdrShape } from '../../../sw/inc/frmfmt.ts';
@@ -305,6 +306,10 @@ export class SdrPageProperties {
   ClearItem(): void { this.maItemSet = {}; }
   /** Whether the page has a fill of its own (a fill style other than none). */
   HasFill(): boolean { return !!this.maItemSet.XATTR_FILLSTYLE && this.maItemSet.XATTR_FILLSTYLE !== FillStyle.NONE; }
+  /** The theme of a master page (null: none of its own). */
+  private mpTheme: Theme | null = null;
+  setTheme(pTheme: Theme | null): void { this.mpTheme = pTheme; }
+  getTheme(): Theme | null { return this.mpTheme; }
 }
 
 /** SdrObjList: the objects of a page or of a group, the first at the back. */

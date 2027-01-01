@@ -11,9 +11,10 @@
 // attribute are not kept; the font classification by the glyphs a font has is not done.
 // Patterned fills other than solid and gradient fills are mixed into one colour as upstream does
 // and reported as lost.
+import type { Theme } from '../../../../docmodel/source/theme/Theme.ts';
 import { childElements, type XmlElement } from '../../../../xmloff/source/core/xmlparse.ts';
 import { AttributeList } from '../../../../oox/source/helper/attributelist.ts';
-import { GetColor, ReadThemeColors, type ThemeColors } from '../../../../oox/source/drawingml/color.ts';
+import { GetColor, ReadTheme, ReadThemeColors, type ThemeColors } from '../../../../oox/source/drawingml/color.ts';
 import { SC_POOL_DEFAULTS, ItemEquals, type ScItemId, type ScItemSet, type SvxBorderLine, type SvxBorderLineStyle, type SvxBoxItem, type SvxCellHorJustify, type SvxCellVerJustify, type FontLineStyle } from '../../../inc/scitems.ts';
 import type { EditCharAttribs } from '../../../../editeng/source/editeng/editobj.ts';
 import type { ScDocument } from '../../core/data/document.ts';
@@ -146,7 +147,9 @@ export class ColorPalette {
 /** ThemeBuffer, reduced to the colour scheme. */
 export class ThemeBuffer {
   maColors: ThemeColors = {};
-  importTheme(rTheme: XmlElement | undefined): void { this.maColors = ReadThemeColors(rTheme); }
+  /** The theme the document gets (ThemeBuffer::finalizeImport, oox::drawingml::Theme::addTheme). */
+  mpTheme: Theme | null = null;
+  importTheme(rTheme: XmlElement | undefined): void { this.maColors = ReadThemeColors(rTheme); this.mpTheme = ReadTheme(rTheme); }
 }
 
 /** Color::addExcelTintTransformation and getColor: a colour with the tint as lumMod/lumOff. */

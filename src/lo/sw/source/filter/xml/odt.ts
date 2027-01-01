@@ -18,6 +18,7 @@
 // @upstream xmloff/source/text/XMLSectionExport.cxx partial
 // Reads and writes paragraphs, spans, styles and page geometry. Unsupported content is reported
 // through `ImportResult.lost` so that callers can warn before a save would drop it.
+import { ExportThemeElement, ImportThemeElement } from '../../../../xmloff/source/style/XMLThemeContext.ts';
 import { GetExpand, RefFieldFormat, ReferencesSubtype, SetExpand } from '../../core/fields/reffld.ts';
 import { DocInfoExpandImpl, GetContent, SetContent, SwDocInfoSubType, SwDocStatSubType } from '../../core/fields/docufld.ts';
 import { ExportGradientStyle, ImportGradientStyle } from '../../../../xmloff/source/style/GradientStyle.ts';
@@ -572,6 +573,7 @@ export async function ImportODT(bytes: Uint8Array, bRepairPackage = false): Prom
     }
   };
   collect(child(stylesDoc, 'office:styles'));
+  doc.m_pTheme = ImportThemeElement(child(stylesDoc, 'office:styles'));
   // SvXMLNumFormatContext: the data styles of both files by name, as format codes.
   const numberStyles = ImportNumberStyles([child(stylesDoc, 'office:styles'), child(stylesDoc, 'office:automatic-styles'), child(content, 'office:automatic-styles')]);
   // The named gradients of draw:fill-gradient-name (XMLGradientStyleImport).
@@ -2849,7 +2851,7 @@ export async function ExportODT(doc: SwDoc, extra: readonly ZipEntry[] = [], bTe
     + `${rLine.m_bCountInFlys ? ' text:count-in-text-boxes="true"' : ''}${rLine.m_bRestartEachPage ? ' text:restart-on-page="true"' : ''}${rLine.m_nPosFromLeft ? ` text:offset="${twipsToCm(rLine.m_nPosFromLeft)}"` : ''}`
     + ` style:num-format="${escapeXml(numFormatOut(rLine.m_aType as NumberingType))}" text:number-position="${['left', 'right', 'inner', 'outer'][rLine.m_ePos]}" text:increment="${rLine.m_nCountBy}"`
     + `${rLine.m_aDivider ? `><text:linenumbering-separator text:increment="${rLine.m_nDividerCountBy}">${escapeXml(rLine.m_aDivider)}</text:linenumbering-separator></text:linenumbering-configuration>` : '/>'}`;
-  const stylesXml = `${head}<office:document-styles ${NS}>${fontDecls}<office:styles>${defaults}${named}${namedLists}${notesConfXml}${lineConfXml}${biblioConf}${[...markerStyles].map(([xml, name]) => xml.replace('%NAME%', name)).join('')}${[...gradientStyles].map(([xml, name]) => xml.replace('%NAME%', name)).join('')}</office:styles><office:automatic-styles>${pageLayouts}${[...stylesAuto.values()].map((e) => e.xml).join('')}</office:automatic-styles><office:master-styles>${masterPages}</office:master-styles></office:document-styles>`;
+  const stylesXml = `${head}<office:document-styles ${NS}>${fontDecls}<office:styles>${defaults}${named}${namedLists}${notesConfXml}${lineConfXml}${biblioConf}${[...markerStyles].map(([xml, name]) => xml.replace('%NAME%', name)).join('')}${[...gradientStyles].map(([xml, name]) => xml.replace('%NAME%', name)).join('')}${ExportThemeElement(doc.m_pTheme)}</office:styles><office:automatic-styles>${pageLayouts}${[...stylesAuto.values()].map((e) => e.xml).join('')}</office:automatic-styles><office:master-styles>${masterPages}</office:master-styles></office:document-styles>`;
   // SvXMLMetaExport: the document properties, with this application as their generator.
   doc.m_xDocProps.setGenerator(GetGeneratorString());
   const metaXml = `${head}<office:document-meta ${NS}>${doc.m_xDocProps.Write()}</office:document-meta>`;

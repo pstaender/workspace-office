@@ -37,6 +37,7 @@
 // size, alignment, font size and anchor) and drawing objects, the slides with their master, their
 // header and footer declarations (SdXMLExport::ImpPrepDrawPageInfos' hdr, ftr and dtd) and what
 // they show of the master, the texts with their fields. The handout master is written, but not read.
+import { ExportThemeElement, ImportThemeElement } from '../../../../xmloff/source/style/XMLThemeContext.ts';
 import { child, childElements, escapeXml, parseXml, type XmlElement } from '../../../../xmloff/source/core/xmlparse.ts';
 import { readZip, writeZip, type ZipEntry } from '../../../../package/source/zipapi/zip.ts';
 import { SfxDocumentMetaData } from '../../../../sfx2/source/doc/SfxDocumentMetaData.ts';
@@ -1226,6 +1227,7 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
     // the master's background (its drawing page style's fill)
     const aFill = ImportPageFill(pageProperties(rMasterShapes, attr(master, 'draw:style-name')), fnNamed, files, lost);
     if (aFill) pPage.getSdrPageProperties().PutItemSet(aFill);
+    pPage.getSdrPageProperties().setTheme(ImportThemeElement(master));
     // the presentation styles of the master's layout (SdXMLStylesContext::SetMasterPageStyles)
     importMasterStyles(sDisplay, sFile, sLayout);
     ImportShapes(pPage, master, rMasterShapes);
@@ -1702,7 +1704,7 @@ function ExportDocument(sh: DrawDocShell, bTemplate: boolean): { content: string
     const masterNotes = pNotesMaster
       ? `<presentation:notes style:page-layout-name="PM0">${ExportPageThumbnail(pNotesMaster, undefined, ` presentation:style-name="${sName}-title"`)}${masterObjects(pNotesMaster)}</presentation:notes>`
       : '';
-    return `<style:master-page style:name="${sName}"${sName === sDisplay ? '' : ` style:display-name="${escapeXml(sDisplay)}"`} style:page-layout-name="PM1" draw:style-name="Mdp${i + 1}">${masterObjects(p)}${masterNotes}</style:master-page>`;
+    return `<style:master-page style:name="${sName}"${sName === sDisplay ? '' : ` style:display-name="${escapeXml(sDisplay)}"`} style:page-layout-name="PM1" draw:style-name="Mdp${i + 1}">${ExportThemeElement(p.getSdrPageProperties().getTheme())}${masterObjects(p)}${masterNotes}</style:master-page>`;
   }).join('');
   const stylesAuto = (pNotesPage ? pageLayoutXml('PM0', pNotesPage) : '') + pageLayoutXml('PM1', pMaster)
     + aMasters.map((p, i) => `<style:style style:name="Mdp${i + 1}" style:family="drawing-page"><style:drawing-page-properties draw:background-size="border" ${p.getSdrPageProperties().HasFill() ? ExportPageFill(p.getSdrPageProperties().GetItemSet(), fnGradient, fnImage) : 'draw:fill="none" '}/></style:style>`).join('')

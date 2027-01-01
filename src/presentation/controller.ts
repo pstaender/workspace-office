@@ -2,6 +2,7 @@
 // current slide, the slide selection, the text being edited, the slide show and the dialogs.
 // The slide commands go through the sd ports (CreateOrDuplicatePage, AssignLayout, ...), as
 // DrawViewShell's slots do; pages are held by their number, as undo replaces the page objects.
+import type { ColorSet } from '@lo/docmodel/source/theme/ColorSet.ts';
 import {
   AppController, newId, type AppDescription, type AppFileType, type FileHandle, type PackageImport, type ShellDialogId,
 } from '@shell/appcontroller.ts';
@@ -351,6 +352,8 @@ export class Controller extends AppController<DrawDocShell, Exclude<DialogId, Sh
     this.notify();
   }
   /** The font names the presentation uses (its styles' and its texts'). */
+  override GetThemeColors(): ColorSet | null { return (this.slide().IsMasterPage() ? this.slide() : this.slide().TRG_GetMasterPage())?.getSdrPageProperties().getTheme()?.getColorSet() ?? null; }
+
   override documentFonts(): Set<string> {
     const out = new Set<string>();
     const bullets = (r: EditParaItems | undefined) => { for (const f of r?.EE_PARA_NUMBULLET ?? []) if (f.sBulletFont) out.add(f.sBulletFont); };
