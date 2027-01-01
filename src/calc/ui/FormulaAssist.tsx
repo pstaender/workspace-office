@@ -53,7 +53,8 @@ export function useFormulaAssist(c: Controller, where: 'cell' | 'bar'): FormulaA
         setList({ ...list, sel: (list.sel + (e.key === 'ArrowDown' ? 1 : n - 1)) % n });
         return true;
       }
-      if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); accept(list.names[list.sel]!); return true; }
+      // Shift+Enter is a line break
+      if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') { e.preventDefault(); accept(list.names[list.sel]!); return true; }
       if (e.key === 'Escape') { e.preventDefault(); setList(null); return true; }
       return false;
     },

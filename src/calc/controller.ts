@@ -1008,7 +1008,7 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
    * Ends the input (ScInputHandler::EnterHandler): the text goes into the cell (or the selection,
    * with Alt+Enter) through ScDocFunc, and the cursor moves as Enter's options say.
    */
-  commitEdit(move: 'enter' | 'shift-enter' | 'tab' | 'shift-tab' | 'none' | 'left' | 'right' | 'up' | 'down' = 'enter', bBlock: boolean | 'matrix' = false, bValidated = false): void {
+  commitEdit(move: 'enter' | 'tab' | 'shift-tab' | 'none' | 'left' | 'right' | 'up' | 'down' = 'enter', bBlock: boolean | 'matrix' = false, bValidated = false): void {
     const e = this.edit;
     if (!e) return;
     // Validity (ScInputHandler::EnterHandler): invalid input shows the error alert and is
@@ -1044,8 +1044,8 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
     else if (e.runs.length && !IsFormulaText(text)) this.view.EnterData(e.nCol, e.nRow, e.nTab, EditTextOf(text, e.completion ? RemapRuns(e.runs, e.text, text) : e.runs), true);
     else if (text !== this.inputLineText(e.nCol, e.nRow, e.nTab) || !e.bByTyping || e.bRunsChanged) this.view.EnterData(e.nCol, e.nRow, e.nTab, text);
     switch (move) {
-      case 'enter': case 'shift-enter':
-        if (!this.view.MoveCursorEnter(move === 'shift-enter')) this.notify();
+      case 'enter':
+        if (!this.view.MoveCursorEnter(false)) this.notify();
         break;
       case 'tab': case 'shift-tab': this.view.MoveCursorTab(move === 'shift-tab'); break;
       case 'left': this.view.MoveCursorRel(-1, 0, ScFollowMode.SC_FOLLOW_LINE, false); break;
@@ -1054,8 +1054,7 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
       case 'down': this.view.MoveCursorRel(0, 1, ScFollowMode.SC_FOLLOW_LINE, false); break;
       default: break;
     }
-    if (move === 'enter' || move === 'shift-enter') { /* the Tab start column stays for Enter */ } else if (move !== 'tab' && move !== 'shift-tab') v.SetTabStartCol(-1);
-    if (move === 'enter' || move === 'shift-enter') v.SetTabStartCol(-1);
+    if (move !== 'tab' && move !== 'shift-tab') v.SetTabStartCol(-1);
     this.notify();
     this.focusEditor();
   }

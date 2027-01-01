@@ -1093,9 +1093,11 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
         e.preventDefault();
         // Ctrl+Shift+Enter: an array formula (ScEnterMode::MATRIX)
         if (mod && e.shiftKey && !e.altKey) { assist.close(); c.commitEdit('none', 'matrix'); return; }
-        if (e.altKey || (mod && !e.shiftKey)) {
+        // Shift+Enter, Alt+Enter and Ctrl+Enter
+        if (e.altKey || e.shiftKey || mod) {
           if (e.altKey && e.shiftKey) { c.commitEdit('none', true); return; }
           // a line break in the cell
+          assist.close();
           const el = e.currentTarget;
           const a = el.selectionStart, b = el.selectionEnd;
           const s = ed.text.slice(0, a) + '\n' + ed.text.slice(Math.min(b, ed.text.length));
@@ -1103,7 +1105,7 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
           return;
         }
         assist.close();
-        c.commitEdit(e.shiftKey ? 'shift-enter' : 'enter');
+        c.commitEdit('enter');
         return;
       }
       if (e.key === 'Tab') { e.preventDefault(); assist.close(); c.commitEdit(e.shiftKey ? 'shift-tab' : 'tab'); return; }
