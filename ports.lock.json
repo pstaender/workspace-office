@@ -837,7 +837,8 @@
     },
     "src/lo/sc/source/core/tool/detfunc.ts": {
       "sc/source/core/data/formulaiter.cxx": "d7f183b2a0a20f2a7edc779d7acd6a69146bafdd",
-      "sc/source/core/tool/detfunc.cxx": "024d6b7c193b32d9c0e9db027ac1d4cad942c66f"
+      "sc/source/core/tool/detfunc.cxx": "024d6b7c193b32d9c0e9db027ac1d4cad942c66f",
+      "sc/source/core/tool/reftokenhelper.cxx": "03bf88f19df17d8657237fceeb6785c277579f8c"
     },
     "src/lo/sc/source/core/tool/doubleref.ts": {
       "sc/source/core/inc/doubleref.hxx": "cda9241590e6c7005e23ca3b7cd73342c49ea6cb",
@@ -1076,7 +1077,8 @@
     "src/lo/sc/source/filter/xml/xmldrani.ts": {
       "sc/source/filter/xml/xmldrani.cxx": "8a91e8d44959d30bfc4639b1521d8618370d13b2",
       "sc/source/filter/xml/XMLExportDatabaseRanges.cxx": "b93d54be867e2e6bd3b96d7dc8493e84580adbc4",
-      "sc/source/filter/xml/xmlfilti.cxx": "61f7cfe4a3495650272926e93f3c9e977a6e1be0"
+      "sc/source/filter/xml/xmlfilti.cxx": "61f7cfe4a3495650272926e93f3c9e977a6e1be0",
+      "sc/source/filter/xml/xmlsorti.cxx": "230e46ab7e6cc2b5564d1e5ea34fdaa52d89859f"
     },
     "src/lo/sc/source/filter/xml/XMLExportDataPilot.ts": {
       "sc/source/filter/xml/XMLConverter.cxx": "fd7dcb472847916b2afa2322a8e21ad9ac32fd12",

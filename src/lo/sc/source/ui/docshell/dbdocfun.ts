@@ -5,27 +5,28 @@
 // database range functions (AddDBRange, DeleteDBRange, RenameDBRange, ModifyDBData), with undo.
 // Query to another position (bInplace false) copies the matching rows there; the destination
 // range's "keep formatting" and "insert or delete cells" options (bKeepFmt, bDoSize) are left
-// out. DoSubTotals is without outlines. RepeatDB is not here. The pivot table functions
+// out. RepeatDB (Data - Refresh Range) takes the database range instead of its name, as the view calls it;
+// its undo keeps the whole sheets it changes. The pivot table functions
 // (DataPilotUpdate, CreatePivotTable, RemovePivotTable, UpdatePivotTable, RefreshPivotTables) ask
 // whether to overwrite a non-empty destination through fnQueryNotEmpty (none: overwrite); their
-// sheet view protection check, the pivot charts and the group tables are left out. Sorting to another position (bInplace false) moves the block first as
-// upstream does, with ScDocument::MoveBlock instead of ScDocFunc::MoveBlock (whose undo is not
-// ported, so that move has no undo). The "update references when sorting" option is false
+// sheet view protection check, the pivot charts and the group tables are left out. Sorting to another position (bInplace false) copies the block first as
+// upstream does, without an undo of its own (RepeatDB's covers it). The "update references when sorting" option is false
 // (the default), cell formats move with their cells.
 import { HasAttrFlags } from '../../../inc/global.ts';
 import { ScMF } from '../../../inc/scitems.ts';
 import { ScAddress, ScRange, type SCTAB } from '../../../inc/address.ts';
 import { ReorderParam, ScColorSortMode, ScSortParam } from '../../../inc/sortparam.ts';
 import { UndoSort } from '../undo/undosort.ts';
-import { ScUndoDataPilot, ScUndoDBData, ScUndoQuery, ScUndoSubTotals } from '../undo/undodat.ts';
+import { ScUndoDataPilot, ScUndoDBData, ScUndoQuery, ScUndoRepeatDB, ScUndoSubTotals, type ScRepeatDBUndoTab } from '../undo/undodat.ts';
 import { ScSubTotalParam } from '../../../inc/subtotalparam.ts';
 import { ScQueryParam } from '../../../inc/queryparam.ts';
 import { ScDBData, ScDBDataPortion, STR_DB_LOCAL_NONAME } from '../../core/tool/dbdata.ts';
 import { EditAction, InsertDeleteFlags, ScGetDBMode, ScGetDBSelection } from '../../../inc/global.ts';
-import { ScDocument, ScDocumentMode } from '../../core/data/document.ts';
+import { ScClipParam, ScDocument, ScDocumentMode } from '../../core/data/document.ts';
 import { PaintPartFlags, ScDocShellModificator, type ScDocShell } from './docsh.ts';
 import { ScCellIterator } from '../../core/data/dociter.ts';
 import { ScDPObject } from '../../core/data/dpobject.ts';
+import { ScMarkData } from '../../../inc/markdata.ts';
 import { ScEditableTester } from './editable.ts';
 
 import { STR_PIVOT_ERROR, STR_PIVOT_NOTEMPTY } from '../../core/data/dpstrings.ts';
@@ -36,6 +37,7 @@ const STR_SORT_ERR_MERGED = 'The range contains merged cells and cannot be sorte
 const STR_PASTE_FULL = 'Contents cannot be inserted here.';
 const STR_MSSG_INSERTCELLS_0 = 'Cannot insert into merged ranges.';
 const STR_MSSG_DOSUBTOTALS_2 = 'Unable to insert rows';
+const STR_MSSG_REPEATDB_0 = 'No operations to execute';
 
 /** Asks whether to overwrite a destination that is not empty (STR_PIVOT_NOTEMPTY's query box). */
 export type QueryNotEmpty = (aMessage: string) => Promise<boolean>;
@@ -121,6 +123,8 @@ export class ScDBDocFunc {
     const rDoc = this.rDocShell.GetDocument();
     if (bRecord && !rDoc.IsUndoEnabled()) bRecord = false;
 
+    const pDBData = rDoc.GetDBAtArea(nTab, rSortParam.nCol1, rSortParam.nRow1, rSortParam.nCol2, rSortParam.nRow2); // none: not remembered
+
     let bCopy = !rSortParam.bInplace;
     if (bCopy && rSortParam.nDestCol === rSortParam.nCol1 && rSortParam.nDestRow === rSortParam.nRow1 && rSortParam.nDestTab === nTab) bCopy = false;
 
@@ -128,7 +132,18 @@ export class ScDBDocFunc {
     if (bCopy) {
       // Copy the data range to the destination then move the sort range to it.
       const aSrcRange = new ScRange(rSortParam.nCol1, rSortParam.nRow1, nTab, rSortParam.nCol2, rSortParam.nRow2, nTab);
-      rDoc.MoveBlock(aSrcRange, rSortParam.nDestCol - rSortParam.nCol1, rSortParam.nDestRow - rSortParam.nRow1, rSortParam.nDestTab - nTab);
+      const aMark = new ScMarkData(rDoc.GetSheetLimits());
+      aMark.SelectOneTable(nTab);
+      const pClipDoc = new ScDocument(ScDocumentMode.SCDOCMODE_CLIP);
+      rDoc.CopyToClip(new ScClipParam(aSrcRange, false), pClipDoc, aMark);
+      const aDestRange = new ScRange(rSortParam.nDestCol, rSortParam.nDestRow, rSortParam.nDestTab,
+        rSortParam.nDestCol + rSortParam.nCol2 - rSortParam.nCol1, rSortParam.nDestRow + rSortParam.nRow2 - rSortParam.nRow1, rSortParam.nDestTab);
+      if (!rDoc.ValidRange(aDestRange)) {
+        if (!bApi) this.rDocShell.ErrorMessage(STR_PASTE_FULL);
+        return false;
+      }
+      aMark.SelectOneTable(rSortParam.nDestTab);
+      rDoc.CopyFromClip(aDestRange, aMark, InsertDeleteFlags.ALL, null, pClipDoc);
 
       aLocalParam.MoveToDest();
       nTab = aLocalParam.nDestTab;
@@ -184,6 +199,12 @@ export class ScDBDocFunc {
     if (bRecord) {
       // Set up an undo object.
       this.rDocShell.GetUndoManager().AddUndoAction(new UndoSort(this.rDocShell, aUndoParam));
+    }
+
+    if (pDBData) {
+      pDBData.SetSortParam(rSortParam);
+      // Remember additional settings on anonymous database ranges.
+      if (pDBData.GetName() === STR_DB_LOCAL_NONAME) pDBData.UpdateFromSortParam(rSortParam);
     }
 
     if (nStartRow <= aLocalParam.nRow2) {
@@ -534,7 +555,7 @@ export class ScDBDocFunc {
     const aDirtyRange = new ScRange(aNewParam.nCol1, aNewParam.nRow1, nTab, aNewParam.nCol2, aNewParam.nRow2, nTab);
     rDoc.SetDirty(aDirtyRange, true);
 
-    if (bRecord && pUndoDoc) this.rDocShell.GetUndoManager().AddUndoAction(new ScUndoSubTotals(this.rDocShell, nTab, rParam, pUndoDoc, aRowState, pUndoDB));
+    if (bRecord && pUndoDoc) this.rDocShell.GetUndoManager().AddUndoAction(new ScUndoSubTotals(this.rDocShell, nTab, rParam, aNewParam.nRow2, pUndoDoc, aRowState, pUndoDB));
 
     if (!bSuccess) {
       // "Cannot insert rows"
@@ -547,6 +568,87 @@ export class ScDBDocFunc {
 
     this.rDocShell.PostPaint(new ScRange(0, 0, nTab, rDoc.MaxCol(), rDoc.MaxRow(), nTab), PaintPartFlags.Grid | PaintPartFlags.Left | PaintPartFlags.Top | PaintPartFlags.Size);
     aModificator.SetDocumentModified();
+  }
+
+  /** Data - Refresh Range (RepeatDB, also ScDBFunc::RepeatDB): the sorting, the filter and the
+      subtotals of a database range done again. */
+  RepeatDB(pDBData: ScDBData, bRecord: boolean, bApi: boolean): boolean {
+    let bDone = false;
+    const rDoc = this.rDocShell.GetDocument();
+    if (bRecord && !rDoc.IsUndoEnabled()) bRecord = false;
+
+    let aQueryParam = pDBData.GetQueryParam();
+    const bQuery = aQueryParam.GetEntry(0).bDoQuery;
+
+    let aSortParam = pDBData.GetSortParam();
+    const bSort = pDBData.HasSortParam();
+
+    let aSubTotalParam = pDBData.GetSubTotalParam();
+    const bSubTotal = aSubTotalParam.aGroups[0]!.bActive && !aSubTotalParam.bRemoveOnly;
+
+    if (bQuery || bSort || bSubTotal) {
+      const aBlock = pDBData.GetArea();
+      const nTab = aBlock.aStart.Tab();
+
+      const aUndoTabs: ScRepeatDBUndoTab[] = [];
+      let pUndoRange = null;
+      let pUndoDB = null;
+
+      if (bRecord) {
+        // the sheets with the results: the range's, and those the filter and the sorting copy to
+        const aTabs = new Set([nTab]);
+        if (bQuery && !aQueryParam.bInplace) aTabs.add(aQueryParam.nDestTab);
+        if (bSort && !aSortParam.bInplace) aTabs.add(aSortParam.nDestTab);
+        for (const t of aTabs) {
+          if (!rDoc.HasTable(t)) continue;
+          const pUndoDoc = new ScDocument(ScDocumentMode.SCDOCMODE_UNDO);
+          pUndoDoc.InitUndo(rDoc, t, t, false, true);
+          rDoc.CopyToDocument(new ScRange(0, 0, t, rDoc.MaxCol(), rDoc.MaxRow(), t), InsertDeleteFlags.ALL, false, pUndoDoc);
+          aUndoTabs.push({ nTab: t, pUndoDoc, aRowState: rDoc.GetRowFilterState(t) });
+        }
+
+        // data base and other ranges
+        const pDocRange = rDoc.GetRangeName();
+        if (pDocRange && !pDocRange.empty()) pUndoRange = pDocRange.clone(rDoc);
+        pUndoDB = rDoc.GetDBCollection().clone();
+      }
+
+      if (bSort && bSubTotal) {
+        // sort without subtotals
+
+        aSubTotalParam.bRemoveOnly = true; // is reset below
+        this.DoSubTotals(nTab, aSubTotalParam, false, bApi);
+      }
+
+      if (bSort) {
+        aSortParam = pDBData.GetSortParam(); // range may have changed
+        this.Sort(nTab, aSortParam, false, false, bApi);
+      }
+      if (bQuery) {
+        aQueryParam = pDBData.GetQueryParam(); // range may have changed
+        const aAdvSource = pDBData.GetAdvancedQuerySource();
+        if (aAdvSource) {
+          rDoc.CreateQueryParam(aAdvSource, aQueryParam);
+          this.Query(nTab, aQueryParam, aAdvSource, false, bApi);
+        } else this.Query(nTab, aQueryParam, null, false, bApi);
+
+        // at not inplace the table may have been converted
+      }
+      if (bSubTotal) {
+        aSubTotalParam = pDBData.GetSubTotalParam(); // range may have changed
+        aSubTotalParam.bRemoveOnly = false;
+        this.DoSubTotals(nTab, aSubTotalParam, false, bApi);
+      }
+
+      if (bRecord) this.rDocShell.GetUndoManager().AddUndoAction(new ScUndoRepeatDB(this.rDocShell, aBlock, pDBData.GetArea().aEnd.Row(), aUndoTabs, pUndoRange, pUndoDB));
+
+      this.rDocShell.PostPaint(new ScRange(0, 0, nTab, rDoc.MaxCol(), rDoc.MaxRow(), nTab), PaintPartFlags.Grid | PaintPartFlags.Left | PaintPartFlags.Top | PaintPartFlags.Size);
+      bDone = true;
+    } else if (!bApi)
+      // "Don't execute any operations"
+      this.rDocShell.ErrorMessage(STR_MSSG_REPEATDB_0);
+
+    return bDone;
   }
 
   /** Replaces pOldObj by pNewObj, creates pNewObj (no pOldObj) or removes pOldObj (no pNewObj). */

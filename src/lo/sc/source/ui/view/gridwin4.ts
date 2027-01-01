@@ -162,6 +162,7 @@ export function DrawPane(ctx: ScRenderContext, rViewData: ScViewData, eWhich: Sc
   if (o.pageBreakMode) aOutputData.SetPagebreakMode(o.pageBreakMode.pPageData);
 
   const bGrid = rOpts.GetOption(ViewOption.GRID) && rViewData.IsGridMode();
+  const bPage = rOpts.GetOption(ViewOption.PAGEBREAKS);
   const bGridFirst = !rOpts.GetOption(ViewOption.GRID_ONTOP);
 
   // app-background / document edge (area) (Pixel)
@@ -194,7 +195,7 @@ export function DrawPane(ctx: ScRenderContext, rViewData: ScViewData, eWhich: Sc
   aLayout.DrawStrings();
   aLayout.DrawEdit(); // rotated and overflowing edit text hides grid lines too
   // grid lines first: cell backgrounds cover them
-  if (bGridFirst && bGrid) aOutputData.DrawGrid(true);
+  if (bGridFirst && (bGrid || bPage)) aOutputData.DrawGrid(bGrid, bPage);
   aOutputData.DrawBackground();
   aOutputData.DrawFrame();
   // the clip marks were set while laying out; the real drawing sets them again
@@ -205,7 +206,7 @@ export function DrawPane(ctx: ScRenderContext, rViewData: ScViewData, eWhich: Sc
   aOutputData.DrawStrings();
   aOutputData.DrawEdit();
   aOutputData.DrawClipMarks();
-  if (!bGridFirst && bGrid) aOutputData.DrawGrid(true);
+  if (!bGridFirst && (bGrid || bPage)) aOutputData.DrawGrid(bGrid, bPage);
 
   if (o.pageBreakMode?.pPageData) DrawPagePreview(ctx, rViewData, eWhich, nX1, nY1, nX2, nY2, nPaneX, nPaneY, nPaneW, nPaneH, o.pageBreakMode.pPageData, o.pageBreakMode.aPageStr, pMeasurer);
   DrawButtons(ctx, rViewData, eWhich, nX1, nX2, aTabInfo, nPaneX, nPaneY, colors, o.listValPos ?? null, pMeasurer);
@@ -221,12 +222,8 @@ export function DrawPane(ctx: ScRenderContext, rViewData: ScViewData, eWhich: Sc
 
   // the Detective's objects (SC_LAYER_INTERN)
   {
-    const nSign = rDoc.IsLayoutRTL(nTab) ? -1 : 1;
-    DrawDetective(ctx, rDoc, nTab, rViewData.GetPPTX(), colors, (tx, ty) => {
-      const nCol = rDoc.GetColForWidth(nTab, Math.max(0, Math.floor(tx))), nRow = rDoc.GetRowForHeight(nTab, Math.max(0, Math.floor(ty)));
-      const p = rViewData.GetScrPos(nCol, nRow, eWhich, true);
-      return { x: nPaneX + p.X + nSign * (tx - rDoc.GetColOffset(nCol, nTab)) * rViewData.GetPPTX(), y: nPaneY + p.Y + (ty - rDoc.GetRowOffset(nRow, nTab)) * rViewData.GetPPTY() };
-    });
+    const toPixel = TwipsToPixel(rViewData, eWhich);
+    DrawDetective(ctx, rDoc, nTab, rViewData.GetPPTX(), colors, (tx, ty) => { const p = toPixel(tx, ty); return { x: nPaneX + p.x, y: nPaneY + p.y }; });
   }
 
   // the note captions (the drawing layer's)
@@ -978,6 +975,57 @@ function DrawMarks(ctx: ScRenderContext, rDrawView: ScDrawView, eWhich: ScSplitP
   }
 }
 
+/** Maps a position of the shown sheet in twips to a pane's pixels. */
+function TwipsToPixel(rViewData: ScViewData, eWhich: ScSplitPos): (nTwipsX: number, nTwipsY: number) => { x: number; y: number } {
+  const rDoc = rViewData.GetDocument(), nTab = rViewData.CurrentTabForData();
+  const nSign = rDoc.IsLayoutRTL(nTab) ? -1 : 1;
+  return (tx, ty) => {
+    const nCol = rDoc.GetColForWidth(nTab, Math.max(0, Math.floor(tx))), nRow = rDoc.GetRowForHeight(nTab, Math.max(0, Math.floor(ty)));
+    const p = rViewData.GetScrPos(nCol, nRow, eWhich, true);
+    return { x: p.X + nSign * (tx - rDoc.GetColOffset(nCol, nTab)) * rViewData.GetPPTX(), y: p.Y + (ty - rDoc.GetRowOffset(nRow, nTab)) * rViewData.GetPPTY() };
+  };
+}
+
+/** ScDetectiveFunc::GetDrawPos with DrawPosMode::DetectiveArrow, in twips. */
+const DetectiveArrowPos = (rDoc: ScDocument, a: ScAddress, nTab: number) => ({
+  tx: rDoc.GetColOffset(a.Col(), nTab) + rDoc.GetColWidth(a.Col(), nTab) / 4,
+  ty: rDoc.GetRowOffset(a.Row(), nTab) + rDoc.GetRowHeight(a.Row(), nTab) / 2,
+});
+
+const HITPIX = 2; // hit tolerance in pixels (ScDrawView's SetHitTolerancePixel)
+
+/**
+ * FuSelection::TestDetective: where a double-click at a position of the pane goes along the
+ * Detective's arrow there: to its farther end, or, with the cursor at one end, to the other. null
+ * without an arrow; arrows from or to other sheets are not followed.
+ */
+export function TestDetective(rViewData: ScViewData, eWhich: ScSplitPos, x: number, y: number): ScAddress | null {
+  const rDoc = rViewData.GetDocument(), nTab = rViewData.CurrentTabForData();
+  const toPixel = TwipsToPixel(rViewData, eWhich);
+  for (const o of GetDetectiveObjects(rDoc, nTab)) {
+    if (o.kind !== 'arrow' || !o.aStart || !o.aEnd) continue; // IsNonAlienArrow
+    const s = DetectiveArrowPos(rDoc, o.aStart, nTab), e = DetectiveArrowPos(rDoc, o.aEnd, nTab);
+    const a = toPixel(s.tx, s.ty), b = toPixel(e.tx, e.ty);
+    const nLen = Math.hypot(b.x - a.x, b.y - a.y);
+    if (!nLen) continue;
+    // the distance from the line, widened at its ends by the circle and the arrowhead (see DrawDetective)
+    const px = (n: number) => convertMm100ToTwip(n) * rViewData.GetPPTX();
+    const t = Math.min(nLen, Math.max(0, ((x - a.x) * (b.x - a.x) + (y - a.y) * (b.y - a.y)) / nLen));
+    const nDist = Math.hypot(x - (a.x + ((b.x - a.x) * t) / nLen), y - (a.y + ((b.y - a.y) * t) / nLen));
+    const nHead = nLen - t < px(300) ? (px(100) * (nLen - t)) / px(300) : 0;
+    const bHit = nDist <= HITPIX + Math.max(o.bArea ? px(25) : 0, nHead) || Math.hypot(x - a.x, y - a.y) <= px(100) + HITPIX;
+    if (!bHit) continue;
+
+    const Diff = (p: { x: number; y: number }) => Math.abs(x - p.x) + Math.abs(y - p.y);
+    let bStart = Diff(a) > Diff(b);
+    const nCurX = rViewData.GetCurX(), nCurY = rViewData.GetCurY();
+    if (nCurX === o.aStart.Col() && nCurY === o.aStart.Row()) bStart = false;
+    else if (nCurX === o.aEnd.Col() && nCurY === o.aEnd.Row()) bStart = true;
+    return bStart ? o.aStart : o.aEnd;
+  }
+  return null;
+}
+
 /**
  * The Detective's objects of a sheet, with the sizes ScDetectiveFunc and ScDetectiveData give them
  * (in 1/100 mm). fnToPixel maps a position of the sheet in twips, counted from its first column.
@@ -987,11 +1035,7 @@ export function DrawDetective(ctx: ScRenderContext, rDoc: ScDocument, nTab: numb
   const aObjects = GetDetectiveObjects(rDoc, nTab);
   if (!aObjects.length) return;
   const mm = convertMm100ToTwip;
-  /** GetDrawPos with DrawPosMode::DetectiveArrow. */
-  const arrowPos = (a: ScAddress) => ({
-    tx: rDoc.GetColOffset(a.Col(), nTab) + rDoc.GetColWidth(a.Col(), nTab) / 4,
-    ty: rDoc.GetRowOffset(a.Row(), nTab) + rDoc.GetRowHeight(a.Row(), nTab) / 2,
-  });
+  const arrowPos = (a: ScAddress) => DetectiveArrowPos(rDoc, a, nTab);
   const polygon = (aPoints: readonly { x: number; y: number }[]) => {
     ctx.beginPath();
     aPoints.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));

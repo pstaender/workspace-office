@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: MPL-2.0
 // @upstream sc/source/core/tool/detfunc.cxx reduced
 // @upstream sc/source/core/data/formulaiter.cxx reduced
+// @upstream sc/source/core/tool/reftokenhelper.cxx reduced
 // ScDetectiveFunc: the arrows from a formula's cells (trace precedents), to the formulas using a
 // cell (trace dependents) and along errors, and the circles around invalid data. The searches are
 // upstream's. Reduced: the arrows, frames and circles are not objects of the drawing layer but
 // entries naming their cells, and they are not kept: GetDetectiveObjects derives them from the
 // document's list of operations (ScDetOpList) whenever the document changed, which is what
 // DetectiveRefresh does upstream after every change. The colours are the defaults of the
-// application colours. Not ported: the fill mode, selecting the traced cells (GetAllPreds,
-// GetAllSuccs) and going along an arrow by double-click.
+// application colours. GetAllPreds and GetAllSuccs list ranges instead of reference tokens, joined as
+// reftokenhelper.cxx does; references to other documents are left out. Not ported: the fill mode.
 import { FormulaError } from '../../../../include/formula/errorcodes.ts';
 import { ScAddress, ScRange, type SCCOL, type SCROW, type SCTAB } from '../../../inc/address.ts';
 import { ScDetOpType, SC_DET_MAXCIRCLE } from '../../../inc/detdata.ts';
@@ -45,6 +46,43 @@ function* ScDetectiveRefIter(rDoc: ScDocument, pCell: ScFormulaCell): Generator<
 
 const Intersect = (c1: SCCOL, r1: SCROW, c2: SCCOL, r2: SCROW, r: ScRange): boolean =>
   c2 >= r.aStart.Col() && r.aEnd.Col() >= c1 && r2 >= r.aStart.Row() && r.aEnd.Row() >= r1;
+
+/** Whether two one-dimensional ranges overlap or touch (JoinRefTokenRanges::overlaps). */
+const overlaps = (nMin1: number, nMax1: number, nMin2: number, nMax2: number): boolean => !(nMin1 - nMax2 > 1) && !(nMin2 - nMax1 > 1);
+
+/** ScRefTokenHelper::join: adds a range, joined with an adjacent one of the list as far as possible. */
+function join(rRanges: ScRange[], aNew: ScRange): void {
+  let bJoined = false;
+  for (let i = 0; i < rRanges.length; i++) {
+    const aOld = rRanges[i]!;
+    if (aNew.aStart.Tab() !== aOld.aStart.Tab() || aNew.aEnd.Tab() !== aOld.aEnd.Tab())
+      // Sheet ranges differ.
+      continue;
+
+    if (aOld.Contains(aNew))
+      // This new range is part of an existing range.  Skip it.
+      return;
+
+    const bSameRows = aNew.aStart.Row() === aOld.aStart.Row() && aNew.aEnd.Row() === aOld.aEnd.Row();
+    const bSameCols = aNew.aStart.Col() === aOld.aStart.Col() && aNew.aEnd.Col() === aOld.aEnd.Col();
+    if ((bSameRows && overlaps(aNew.aStart.Col(), aNew.aEnd.Col(), aOld.aStart.Col(), aOld.aEnd.Col()))
+      || (!bSameRows && bSameCols && overlaps(aNew.aStart.Row(), aNew.aEnd.Row(), aOld.aStart.Row(), aOld.aEnd.Row()))) {
+      rRanges[i] = new ScRange(Math.min(aNew.aStart.Col(), aOld.aStart.Col()), Math.min(aNew.aStart.Row(), aOld.aStart.Row()), aOld.aStart.Tab(),
+        Math.max(aNew.aEnd.Col(), aOld.aEnd.Col()), Math.max(aNew.aEnd.Row(), aOld.aEnd.Row()), aOld.aEnd.Tab());
+      bJoined = true;
+      break;
+    }
+  }
+
+  if (bJoined) {
+    if (rRanges.length === 1)
+      // There is only one left.  No need to do more joining.
+      return;
+
+    // Pop the last token from the list, and keep joining recursively.
+    join(rRanges, rRanges.pop()!);
+  } else rRanges.push(aNew);
+}
 
 export class ScDetectiveFunc {
   private readonly rDoc: ScDocument;
@@ -350,6 +388,23 @@ export class ScDetectiveFunc {
       }
     }
     return nInsCount >= SC_DET_MAXCIRCLE;
+  }
+
+  /** The ranges the formulas in the area refer to, added to the list. */
+  GetAllPreds(nCol1: SCCOL, nRow1: SCROW, nCol2: SCCOL, nRow2: SCROW, rRefTokens: ScRange[]): void {
+    for (const c of new ScCellIterator(this.rDoc, new ScRange(nCol1, nRow1, this.nTab, nCol2, nRow2, this.nTab)).cells()) {
+      if (!(c.pData instanceof ScFormulaCell)) continue;
+      for (const aRef of ScDetectiveRefIter(this.rDoc, c.pData)) join(rRefTokens, aRef);
+    }
+  }
+
+  /** The formulas of the sheet referring to the area, added to the list. */
+  GetAllSuccs(nCol1: SCCOL, nRow1: SCROW, nCol2: SCCOL, nRow2: SCROW, rRefTokens: ScRange[]): void {
+    const aSrcRange = new ScRange(nCol1, nRow1, this.nTab, nCol2, nRow2, this.nTab);
+    for (const c of new ScCellIterator(this.rDoc, new ScRange(0, 0, this.nTab, this.rDoc.MaxCol(), this.rDoc.MaxRow(), this.nTab)).cells()) {
+      if (!(c.pData instanceof ScFormulaCell)) continue;
+      for (const aRef of ScDetectiveRefIter(this.rDoc, c.pData)) if (aRef.Intersects(aSrcRange)) join(rRefTokens, new ScRange(c.nCol, c.nRow, c.nTab));
+    }
   }
 
   /** An operation of the list, as ScDocFunc::DetectiveRefresh repeats it. */

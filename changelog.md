@@ -11,6 +11,11 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
 - Calc: the grid lines are a more subtle gray (#E0E0E0) by default
 - Presentation: Slide > Insert Slide from File, Slide Show > Rehearse Timings, and In Front of Object, Behind Object
   and Reverse among the Arrange commands
+- Calc: Ctrl+[ and Ctrl+] (Cmd+[ and Cmd+]) select the precedents and the dependents of the selected cells, and a
+  double-click on an arrow of Tools > Detective goes to its other end
+- Calc: Data > Refresh Range sorts, filters and calculates the subtotals of a database range again; a range remembers
+  how it was sorted, and ODS files keep the sorting and the subtotals
+- Calc: page breaks show as dashed lines in the normal view (Tools > Options > LibreOffice Calc > View > Page breaks)
 - Calc: Data > Multiple Operations and the MULTIPLE.OPERATIONS function; Excel's data tables are read as such
 - Calc: Data > Consolidate, and Data > Duplicates to remove or select repeated rows or columns
 - Calc: Tools > Detective: arrows to the precedents and dependents of a cell and to the source of an error, and
@@ -214,6 +219,7 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
 
 ### Fixed
 
+- Calc: undoing Data > Subtotals also restores the references to cells below the range
 - Calc: the Standard and Advanced Filter dialogs accept a single cell for "Copy results to", on the current sheet
 - Calc: the area beyond the last column and row is painted in the application's background colour; old cells
   and cursors used to stay visible there

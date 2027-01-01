@@ -7,9 +7,12 @@ import { GetDetectiveObjects } from '../../src/lo/sc/source/core/tool/detfunc.ts
 import { ScConditionMode } from '../../src/lo/sc/source/core/data/conditio.ts';
 import { ScValidationData, ScValidationMode } from '../../src/lo/sc/source/core/data/validat.ts';
 import { ScDocShell } from '../../src/lo/sc/source/ui/docshell/docsh.ts';
-import { DrawDetective } from '../../src/lo/sc/source/ui/view/gridwin4.ts';
+import { DrawDetective, TestDetective } from '../../src/lo/sc/source/ui/view/gridwin4.ts';
 import type { ScRenderContext } from '../../src/lo/sc/source/ui/view/output.ts';
 import { ExportFODS, ExportODS, ImportFODS, ImportODS } from '../../src/lo/sc/source/filter/xml/ods.ts';
+import { ScInputOptions } from '../../src/lo/sc/inc/inputopt.ts';
+import { SC_SPLIT_BOTTOMLEFT } from '../../src/lo/sc/source/ui/view/viewdata.ts';
+import { ScTabViewShell } from '../../src/lo/sc/source/ui/view/tabvwsh.ts';
 import { addr, putAll } from './calchelper.ts';
 
 function shell(cells: Record<string, string | number>, nTabs = 1) {
@@ -139,5 +142,48 @@ describe('Detective', () => {
     expect(aMoves[0]).toEqual([doc.GetColWidth(0, 0) / 4, doc.GetRowHeight(0, 0) / 2]);
     expect(aMoves[2]).toEqual([doc.GetColOffset(1, 0) + doc.GetColWidth(1, 0) / 4, doc.GetRowHeight(0, 0) / 2]);
     expect(shown(sh)).toEqual(['A1>B1']);
+  });
+
+  const view = (sh: ScDocShell) => {
+    const v = new ScTabViewShell(sh, () => new ScInputOptions());
+    const vd = v.GetViewData(), doc = sh.GetDocument();
+    /** The shown sheet, the cursor and the marked ranges. */
+    const sel = () => `${vd.GetTabNo()} ${name(new ScAddress(vd.GetCurX(), vd.GetCurY(), 0))} ${[...vd.GetMarkData().GetMarkedRanges()].map((r) => r.aStart.equals(r.aEnd) ? name(r.aStart) : `${name(r.aStart)}:${name(r.aEnd)}`).sort().join(' ')}`.trim();
+    const go = (s: string) => { const a = addr(doc, s); v.SetTabNo(a.Tab()); v.MoveCursorAbs(a.Col(), a.Row(), 0, false, false); };
+    return { v, vd, sel, go };
+  };
+
+  it('selects the precedents and the dependents', () => {
+    const { sh } = shell({ A1: 1, A2: 2, A3: 3, C1: '=SUM(A1:A2)+A3+B5', C2: '=A1', C4: '=A1+Sheet2.A1', D9: '=Sheet2.B2+A1', 'Sheet2.C3': '=Sheet1.A1' }, 2);
+    const { v, sel, go } = view(sh);
+    go('C1');
+    v.DetectiveMarkPred();
+    expect(sel()).toBe('0 A1 A1:A3 B5'); // adjacent references are joined
+    go('A1');
+    v.DetectiveMarkSucc();
+    expect(sel()).toBe('0 C1 C1:C2 C4 D9'); // this sheet's formulas
+    go('D9');
+    v.DetectiveMarkPred(); // the first one is on another sheet
+    expect(sel()).toBe('1 B2');
+    v.DetectiveMarkPred(); // no formula: nothing happens
+    expect(sel()).toBe('1 B2');
+  });
+
+  it('follows an arrow to its other end', () => {
+    const { sh, doc, f, at } = shell({ A1: 1, D5: '=A1', E1: '=Sheet2.A1' }, 2);
+    const { vd, go } = view(sh);
+    f.DetectiveAddPred(at('D5'));
+    f.DetectiveAddPred(at('E1'));
+    const pos = (s: string) => { const a = at(s), p = vd.GetScrPos(a.Col(), a.Row(), SC_SPLIT_BOTTOMLEFT, true); return [p.X + doc.GetColWidth(a.Col(), 0) / 4 * vd.GetPPTX(), p.Y + doc.GetRowHeight(a.Row(), 0) / 2 * vd.GetPPTY()] as const; };
+    const [x1, y1] = pos('A1'), [x2, y2] = pos('D5');
+    const test = (t: number, dy = 0) => name(TestDetective(vd, SC_SPLIT_BOTTOMLEFT, x1 + (x2 - x1) * t, y1 + (y2 - y1) * t + dy));
+    go('C9');
+    expect([test(0.2), test(0.8), test(0.5, 10)]).toEqual(['D5', 'A1', '*']); // the farther end
+    go('A1');
+    expect([test(0.2), test(0.8)]).toEqual(['D5', 'D5']);
+    go('D5');
+    expect([test(0.2), test(0.8)]).toEqual(['A1', 'A1']);
+    const [x, y] = pos('E1');
+    expect(name(TestDetective(vd, SC_SPLIT_BOTTOMLEFT, x - 3, y))).toBe('*'); // from another sheet
   });
 });

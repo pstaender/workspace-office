@@ -30,7 +30,7 @@ import { ScAddress, type SCCOL, type SCROW, type SCSIZE, type SCTAB } from '../.
 import { CELLTYPE_EDIT, CELLTYPE_FORMULA, CELLTYPE_STRING, CELLTYPE_VALUE, ScRefCellValue } from '../../../inc/cellvalue.ts';
 import { ScClipMark, type RowInfo, type ScDataBarInfo, type ScIconSetInfo, type ScTableInfo } from '../../../inc/fillinfo.ts';
 import { ScIconSetFormat } from '../../core/data/colorscale.ts';
-import { HasAttrFlags } from '../../../inc/global.ts';
+import { HasAttrFlags, ScBreakType } from '../../../inc/global.ts';
 import { ScRotateDir, SvxCellOrientation, type ScPatternAttr } from '../../../inc/patattr.ts';
 import { ScMF, type SvxBorderLine, type SvxCellHorJustify, type SvxCellVerJustify, type SvxMarginItem } from '../../../inc/scitems.ts';
 import { FormulaError } from '../../../../include/formula/errorcodes.ts';
@@ -70,6 +70,11 @@ export interface ScRenderContext {
 
 export const ScOutputType = { OUTTYPE_WINDOW: 0, OUTTYPE_PRINTER: 1 } as const;
 export type ScOutputType = (typeof ScOutputType)[keyof typeof ScOutputType];
+
+/** The colours of the page breaks in the normal view (svtools::CALCPAGEBREAKMANUAL and CALCPAGEBREAKAUTOMATIC). */
+const CALCPAGEBREAKMANUAL = '#2300dc', CALCPAGEBREAKAUTOMATIC = '#666666';
+/** gridmerg.cxx: their dashes. */
+const PAGEBREAK_LINE_DISTANCE_PIXEL = 5, PAGEBREAK_LINE_DASH_LEN_PIXEL = 5;
 
 /** The background of the cells outside the print ranges in the page break mode (svtools::CALCPROTECTEDBACKGROUND). */
 const PROTECTED_BACKGROUND = '#c0c0c0';
@@ -647,15 +652,47 @@ export class ScOutputData {
 
   // --- output.cxx ---------------------------------------------------------------------------
 
-  DrawGrid(bGrid: boolean): void {
+  /** The grid lines (bGrid), and the page breaks as dashed lines in their colours (bPage). */
+  DrawGrid(bGrid: boolean, bPage: boolean): void {
     const ctx = this.mpDev;
     const nOneX = this.mnOneX, nOneY = this.mnOneY;
     const nLayoutSign = this.mbLayoutRTL ? -1 : 1;
     const nSignedOneX = nOneX * nLayoutSign;
-    if (!bGrid) return; // simple grid only if set that way
+    let nBreak: ScBreakType = ScBreakType.NONE;
+    let nBreakOld: ScBreakType = ScBreakType.NONE;
+
+    let bDashed = false;
+
+    if (this.mbPagebreakMode) bPage = false; // no "normal" breaks over the whole width/height
+
+    const aPageColor = this.meType === ScOutputType.OUTTYPE_WINDOW ? CALCPAGEBREAKAUTOMATIC : this.maGridColor;
+    const aManualColor = this.meType === ScOutputType.OUTTYPE_WINDOW ? CALCPAGEBREAKMANUAL : this.maGridColor;
+
     ctx.fillStyle = this.maGridColor;
-    const AddVerLine = (nX: number, nY1: number, nY2: number) => ctx.fillRect(nX, nY1, nOneX, nY2 - nY1 + nOneY);
-    const AddHorLine = (nX1: number, nX2: number, nY: number) => ctx.fillRect(Math.min(nX1, nX2), nY, Math.abs(nX2 - nX1) + nOneX, nOneY);
+    // ScGridMerger::AddVerLine and AddHorLine
+    const nDash = PAGEBREAK_LINE_DASH_LEN_PIXEL, nDashStep = nDash + PAGEBREAK_LINE_DISTANCE_PIXEL;
+    const AddVerLine = (nX: number, nY1: number, nY2: number) => {
+      const nEnd = nY2 + nOneY;
+      if (!bDashed) ctx.fillRect(nX, nY1, nOneX, nEnd - nY1);
+      else for (let y = nY1; y < nEnd; y += nDashStep) ctx.fillRect(nX, y, nOneX, Math.min(nDash, nEnd - y));
+    };
+    const AddHorLine = (nX1: number, nX2: number, nY: number) => {
+      const nStart = Math.min(nX1, nX2), nEnd = Math.max(nX1, nX2) + nOneX;
+      if (!bDashed) ctx.fillRect(nStart, nY, nEnd - nStart, nOneY);
+      else for (let x = nStart; x < nEnd; x += nDashStep) ctx.fillRect(x, nY, Math.min(nDash, nEnd - x), nOneY);
+    };
+    /** The line's colour and style when the kind of break changed. */
+    const SetBreak = () => {
+      if (nBreak === nBreakOld) return;
+      if (nBreak) {
+        ctx.fillStyle = nBreak & ScBreakType.Manual ? aManualColor : aPageColor;
+        bDashed = true;
+      } else {
+        ctx.fillStyle = this.maGridColor;
+        bDashed = false;
+      }
+      nBreakOld = nBreak;
+    };
 
     // vertical lines
 
@@ -666,6 +703,19 @@ export class ScOutputData {
       const nWidth = this.mpRowInfo[0]!.basicCellInfo(nX).nWidth;
       if (nWidth) {
         nPosX += nWidth * nLayoutSign;
+
+        if (bPage) {
+          // Search also in hidden part for page breaks
+          nBreak = ScBreakType.NONE;
+          for (let nCol = nX + 1; nCol <= this.mpDoc.MaxCol(); ++nCol) {
+            nBreak = this.mpDoc.HasColBreak(nCol, this.mnTab);
+            if (nBreak !== ScBreakType.NONE || !this.mpDoc.ColHidden(nCol, this.mnTab)) break;
+          }
+          SetBreak();
+        }
+
+        const bDraw = bGrid || nBreakOld !== ScBreakType.NONE; // simple grid only if set that way
+        if (!bDraw) continue;
 
         const nWidthXplus1 = this.mpRowInfo[0]!.basicCellInfo(nX + 1).nWidth;
         let bSingle = false; //! get into Fillinfo !!!!!
@@ -705,6 +755,10 @@ export class ScOutputData {
 
     // horizontal lines
 
+    // below the last break no row needs to be looked at, which matters for large hidden segments
+    let nLastRowBreak = -1;
+    if (bPage) for (const nRow of this.mpDoc.GetAllRowBreaks(this.mnTab, true, true)) nLastRowBreak = Math.max(nLastRowBreak, nRow);
+
     let nPosY = this.mnScrY;
     for (let nArrY = 1; nArrY + 1 < this.mnArrCount; nArrY++) {
       const nArrYplus1 = nArrY + 1;
@@ -713,6 +767,18 @@ export class ScOutputData {
       nPosY += this.mpRowInfo[nArrY]!.nHeight;
 
       if (this.mpRowInfo[nArrY]!.bChanged) {
+        if (bPage) {
+          nBreak = ScBreakType.NONE;
+          for (let i = nYplus1; i <= nLastRowBreak; ++i) {
+            nBreak = this.mpDoc.HasRowBreak(i, this.mnTab);
+            if (nBreak !== ScBreakType.NONE || !this.mpDoc.RowHidden(i, this.mnTab)) break;
+          }
+          SetBreak();
+        }
+
+        const bDraw = bGrid || nBreakOld !== ScBreakType.NONE; // simple grid only if set so
+        if (!bDraw) continue;
+
         const bNextYisNextRow = this.mpRowInfo[nArrYplus1]!.nRowNo === nYplus1;
         let bSingle = !bNextYisNextRow; // Hidden
         for (let i = this.mnX1; i <= this.mnX2 && !bSingle; i++) {

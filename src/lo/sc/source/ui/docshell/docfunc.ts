@@ -293,6 +293,20 @@ export class ScDocFunc {
     return bDone;
   }
 
+  DetectiveCollectAllPreds(rSrcRanges: ScRangeList): ScRange[] { return this.lcl_collectAllPredOrSuccRanges(rSrcRanges, true); }
+  DetectiveCollectAllSuccs(rSrcRanges: ScRangeList): ScRange[] { return this.lcl_collectAllPredOrSuccRanges(rSrcRanges, false); }
+
+  private lcl_collectAllPredOrSuccRanges(rSrcRanges: ScRangeList, bPred: boolean): ScRange[] {
+    const aRefTokens: ScRange[] = [];
+    if (rSrcRanges.empty()) return aRefTokens;
+    const aDetFunc = new ScDetectiveFunc(this.rDocShell.GetDocument(), rSrcRanges.at(0)!.aStart.Tab());
+    for (const r of rSrcRanges) {
+      if (bPred) aDetFunc.GetAllPreds(r.aStart.Col(), r.aStart.Row(), r.aEnd.Col(), r.aEnd.Row(), aRefTokens);
+      else aDetFunc.GetAllSuccs(r.aStart.Col(), r.aStart.Row(), r.aEnd.Col(), r.aEnd.Row(), aRefTokens);
+    }
+    return aRefTokens;
+  }
+
   DetectiveDelAll(nTab: SCTAB): boolean {
     const rDoc = this.rDocShell.GetDocument();
     const pTab = rDoc.FetchTable(nTab)!;

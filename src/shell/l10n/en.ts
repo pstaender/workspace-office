@@ -1687,6 +1687,7 @@ const en: Catalogue = {
   "calc.opt.windows": "Window",
   "calc.opt.headers": "Column/row headers",
   "calc.opt.grid": "Grid lines",
+  "calc.opt.pageBreaks": "Page breaks",
   "calc.opt.gridColor": "Grid color",
   "calc.opt.calculate": "Calc: Calculate",
   "calc.opt.iterations": "Iterative References",
