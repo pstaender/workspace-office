@@ -628,6 +628,7 @@ test('the colour window offers the design palette', async ({ page }) => {
   await page.keyboard.type('colour');
   await page.keyboard.press(`${mod}+a`);
   await page.locator('.color-control').first().click();
+  await page.locator('.color-window').getByRole('combobox', { name: 'Palette' }).selectOption('design');
   const palette = page.locator('.color-window').getByRole('region', { name: 'Design Colors' });
   await expect(palette.getByRole('button')).toHaveCount(96);
   await palette.getByRole('button', { name: 'blue-500 (#2b7fff)' }).click();

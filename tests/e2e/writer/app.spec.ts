@@ -2448,12 +2448,20 @@ test('the colour window sets a custom colour at once, offers it again, and remov
   expect(await at('RES_CHRATR_BACKGROUND')).toBeNull();
   // The palettes: twelve colours in a row, the document's theme's (LibreOffice's for a new document) among them.
   win = await open('Font Color');
+  // Theme and design colours share a place: a list chooses between them, and the choice is kept.
+  const list = (w: typeof win) => w.getByRole('combobox', { name: 'Palette' });
+  await expect(list(win)).toHaveValue('theme');
   for (const [name, n] of [['Default Colors', 12], ['Gray', 12], ['Theme Colors', 72], ['Design Colors', 96]] as const) {
+    if (name === 'Design Colors') {
+      await list(win).selectOption({ label: name });
+      await expect(win.getByRole('region', { name: 'Theme Colors', exact: true })).toHaveCount(0);
+    }
     const colors = win.getByRole('region', { name, exact: true }).getByRole('button');
     await expect(colors).toHaveCount(n);
     const first = (await colors.first().boundingBox())!, last = (await colors.nth(11).boundingBox())!;
     expect(last.y).toBe(first.y);
   }
+  await list(win).selectOption({ label: 'Theme Colors' });
   await win.getByRole('button', { name: 'Accent 1, 80% Lighter' }).click();
   expect(await at('RES_CHRATR_COLOR')).toBe('#c4febb');
   win = await open('Font Color');
@@ -2462,13 +2470,17 @@ test('the colour window sets a custom colour at once, offers it again, and remov
   win = await open('Font Color');
   await expect(win.getByRole('button', { name: 'Light Red (#ffccd3)', exact: true })).toBeVisible();
   await expect(win.getByRole('button', { name: 'Dark Blue (#1447e6)', exact: true })).toBeVisible();
+  await expect(win.getByRole('button', { name: 'Cyan (#53eafd)', exact: true })).toBeVisible();
+  await expect(win.getByRole('button', { name: 'Conditional Formatting...' })).toHaveCount(0);
   await win.getByRole('button', { name: 'Fuchsia (#e12afb)', exact: true }).click();
   expect(await at('RES_CHRATR_COLOR')).toBe('#e12afb');
   win = await open('Font Color');
+  await list(win).selectOption({ label: 'Design Colors' });
   await win.getByRole('button', { name: 'blue-500 (#2b7fff)' }).click();
   expect(await at('RES_CHRATR_COLOR')).toBe('#2b7fff');
   // Its lighter and darker shades are above and below, in the same column.
   win = await open('Font Color');
+  await expect(list(win)).toHaveValue('design');
   const shade = async (name: RegExp) => (await win.getByRole('button', { name }).boundingBox())!;
   const [lightest, light, normal, dark] = [await shade(/^blue-100/), await shade(/^blue-300/), await shade(/^blue-500/), await shade(/^blue-800/)];
   expect([lightest.x, light.x, dark.x]).toEqual([normal.x, normal.x, normal.x]);

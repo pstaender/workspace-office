@@ -306,11 +306,34 @@ test('the colour windows offer the design palette', async ({ page }) => {
   const errors = await fresh(page);
   for (const [name, item] of [['Font Color', 'ATTR_FONT_COLOR'], ['Background Color', 'ATTR_BACKGROUND']] as const) {
     await page.locator('.color-control').and(page.getByRole('button', { name })).first().click();
+    if (item === 'ATTR_FONT_COLOR') await page.locator('.color-window').getByRole('combobox', { name: 'Palette' }).selectOption('design');
     const palette = page.locator('.color-window').getByRole('region', { name: 'Design Colors' });
     await expect(palette.getByRole('button')).toHaveCount(96);
     await palette.getByRole('button', { name: 'blue-500 (#2b7fff)' }).click();
     expect(await model(page, `c.view.GetSelectionPattern().GetItem('${item}')`)).toBe('#2b7fff');
   }
+  expect(errors).toEqual([]);
+});
+
+test('the colour windows lead to conditional formatting: a new one, or the cell\'s own', async ({ page }) => {
+  const errors = await fresh(page);
+  const open = async (name: string) => {
+    await page.locator('.color-control').and(page.getByRole('button', { name })).first().click();
+    await page.locator('.color-window').getByRole('button', { name: 'Conditional Formatting...' }).click();
+    await expect(page.locator('.color-window')).toHaveCount(0);
+    return page.getByRole('dialog');
+  };
+  const key = () => model<number>(page, 'c.sh.GetDocument().GetAttr(0, 0, 0, "ATTR_CONDITIONAL")[0] ?? 0');
+  let dlg = await open('Background Color');
+  await expect(dlg).toBeVisible();
+  expect(await model<number>(page, 'c.condFormatKey')).toBe(0);
+  await dlg.getByRole('button', { name: 'OK', exact: true }).click();
+  await expect(dlg).toHaveCount(0);
+  const n = await key();
+  expect(n).toBeGreaterThan(0);
+  dlg = await open('Font Color');
+  await expect(dlg).toBeVisible();
+  expect(await model<number>(page, 'c.condFormatKey')).toBe(n);
   expect(errors).toEqual([]);
 });
 
