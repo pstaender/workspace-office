@@ -481,7 +481,7 @@ const en: Catalogue = {
   'workspace.import.failed': 'The workspace could not be imported: {error}',
   'about.title': 'About {product}',
   'about.text': '{product} is a browser-native port of LibreOffice. For now it is Writer; Calc and Impress may follow.',
-  'about.based': 'Based on {tag}. Licensed under the Mozilla Public License 2.0. Most desktop features are not ported yet; those appear greyed out in the menus.',
+  'about.based': 'Based on LibreOffice v{version}. Licensed under the Mozilla Public License 2.0. Most desktop features are not ported yet; those appear greyed out in the menus.',
   'cleardata.title': 'Clear Data?',
   'cleardata.text': 'Delete all documents stored in this browser and reset all settings?',
   'cleardata.secondary': 'Every document and its versions, the settings, the user dictionary and the downloaded fonts and dictionaries are removed from this browser. Files on your computer are not touched. This cannot be undone.',
@@ -1005,7 +1005,7 @@ const en: Catalogue = {
   'authtype.21': 'User-defined5', 'authtarget.0': 'Open Display URL', 'authtarget.1': 'Open Target URL', 'authtarget.2': 'None',
   'authtarget.3': 'Jump to Bibliography Table Row',
   // The suite's Start Center (src/startcenter) and its apps (src/shell/apps.ts).
-  'startcenter.title': 'Workspace Office', 'startcenter.create': 'Create:',
+  'startcenter.title': 'Workspace Office', 'startcenter.based': 'based on LibreOffice v{version}',
   'app.writer': 'Writer Document',
   'app.calc': 'Calc Spreadsheet',
   // Calc

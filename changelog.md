@@ -7,6 +7,7 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
 
 ### Added
 
+- Start Center: the LibreOffice release the suite is based on, below the logo; the "Create:" heading is gone
 - Calc: the grid lines are a more subtle gray (#E0E0E0) by default
 - Presentation: Slide > Insert Slide from File, Slide Show > Rehearse Timings, and In Front of Object, Behind Object
   and Reverse among the Arrange commands

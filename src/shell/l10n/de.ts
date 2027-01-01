@@ -478,7 +478,7 @@ const de: Catalogue = {
   'workspace.import.failed': 'Der Arbeitsbereich konnte nicht importiert werden: {error}',
   'about.title': 'Über {product}',
   'about.text': '{product} ist eine browser-native Portierung von LibreOffice. Vorerst ist es Writer; Calc und Impress könnten folgen.',
-  'about.based': 'Basiert auf {tag}. Lizenziert unter der Mozilla Public License 2.0. Die meisten Desktop-Funktionen sind noch nicht portiert; sie erscheinen in den Menüs ausgegraut.',
+  'about.based': 'Basiert auf LibreOffice v{version}. Lizenziert unter der Mozilla Public License 2.0. Die meisten Desktop-Funktionen sind noch nicht portiert; sie erscheinen in den Menüs ausgegraut.',
   'cleardata.title': 'Daten löschen?',
   'cleardata.text': 'Alle in diesem Browser gespeicherten Dokumente löschen und alle Einstellungen zurücksetzen?',
   'cleardata.secondary': 'Alle Dokumente mit ihren Versionen, die Einstellungen, das Benutzerwörterbuch und die heruntergeladenen Schriften und Wörterbücher werden aus diesem Browser entfernt. Dateien auf Ihrem Computer bleiben unberührt. Dies kann nicht rückgängig gemacht werden.',
@@ -1002,7 +1002,7 @@ const de: Catalogue = {
   'authtype.17': 'Benutzerdefiniert1', 'authtype.18': 'Benutzerdefiniert2', 'authtype.19': 'Benutzerdefiniert3', 'authtype.20': 'Benutzerdefiniert4',
   'authtype.21': 'Benutzerdefiniert5', 'authtarget.0': 'Anzeige-URL öffnen', 'authtarget.1': 'Ziel-URL öffnen', 'authtarget.2': 'Keins',
   'authtarget.3': 'Zur Zeile im Literaturverzeichnis springen',
-  'startcenter.title': 'Workspace Office', 'startcenter.create': 'Erstellen:',
+  'startcenter.title': 'Workspace Office', 'startcenter.based': 'basiert auf LibreOffice v{version}',
   'app.writer': 'Writer-Dokument',
   'app.calc': 'Calc-Tabelle',
   // Calc

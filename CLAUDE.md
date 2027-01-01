@@ -155,7 +155,7 @@ in the generated `shell` part (LibreOffice's translation of the same English tex
 
 1. `npm run upstream:migrate -- <tag> --diff` lists each affected TypeScript file with its C++ diff.
 2. Apply those diffs to the matching ports.
-3. Update `tag` and `commit` in `upstream.json`, and `translations.commit` to the translations repository's
+3. Update `version` (the release, `26.2.7.3`; the git tag follows from it and the apps show it) and `commit` in `upstream.json`, and `translations.commit` to the translations repository's
    commit of the same tag (`git ls-remote https://github.com/LibreOffice/translations.git 'refs/tags/<tag>^{}'`),
    then run `upstream:fetch`, `upstream:gen`, `upstream:check`.
 4. Run the tests and add an entry to `changelog.md`.

@@ -9,7 +9,7 @@ README (Status, Known limitations), not here.
 
 | LibreOffice | Here | Why |
 | --- | --- | --- |
-| One program: the Start Center opens when no document is open, and each module (Writer, Calc, Impress) opens documents in a window of its own. | The suite's address shows the **Start Center**, which lists the apps; each app is a page of its own below it (Writer at `writer/`), installable on its own. The Start Center has no recent documents or templates yet: Writer's File > Open lists its stored documents. | In a browser each app is a page; a page per app keeps an app's download to what it needs. |
+| One program: the Start Center opens when no document is open, and each module (Writer, Calc, Impress) opens documents in a window of its own. | The suite's address shows the **Start Center**, which lists the apps; each app is a page of its own below it (Writer at `writer/`), installable on its own. Below its logo it names the LibreOffice release the suite is based on. The Start Center has no recent documents or templates yet: Writer's File > Open lists its stored documents. | In a browser each app is a page; a page per app keeps an app's download to what it needs. |
 
 ## Files and storage
 

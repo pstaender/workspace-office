@@ -13,7 +13,7 @@ import type { StoredDocInfo } from '../storage.ts';
 import { storedSummary, type WorkspaceAppSummary, type WorkspaceFile, type WorkspaceOptions } from '../workspace.ts';
 import { APPS } from '../apps.ts';
 import { appKey } from '../settings.ts';
-import upstream from '../../../upstream.json';
+import { version as libreOfficeVersion } from '../../../upstream.json';
 import { getDisplayVersion, getProductName } from '@lo/unotools/source/config/configmgr.ts';
 import { FontNameField } from './FontBoxes.tsx';
 import { appRegistry } from './registry.ts';
@@ -128,7 +128,7 @@ export function About({ c }: { c: Controller }) {
     <Modal c={c} title={t('about.title', { product: getProductName() })}>
       <p><strong>{getProductName()} {getDisplayVersion()}</strong></p>
       <p>{t('about.text', { product: getProductName() })}</p>
-      <p className="muted">{t('about.based', { tag: upstream.tag })}</p>
+      <p className="muted">{t('about.based', { version: libreOfficeVersion })}</p>
       <footer><button onClick={() => c.setDialog(null)}>Close</button></footer>
     </Modal>
   );

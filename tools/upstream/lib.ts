@@ -14,8 +14,12 @@ export interface LockFile { commit: string; tag: string; ports: Record<string, R
 
 /** LibreOffice's translations (the `translations` repository at core's tag), for tools/upstream/gen-l10n.ts. */
 export interface TranslationsPin { repository: string; commit: string; sparse: string[] }
-export const pin = (): { repository: string; tag: string; commit: string; translations: TranslationsPin } =>
-  JSON.parse(readFileSync(join(ROOT, 'upstream.json'), 'utf8'));
+export interface CorePin { repository: string; version: string; tag: string; commit: string; translations: TranslationsPin }
+/** upstream.json: its `version` is the LibreOffice release, which the apps show too; the git tag follows from it. */
+export const pin = (): CorePin => {
+  const p = JSON.parse(readFileSync(join(ROOT, 'upstream.json'), 'utf8')) as Omit<CorePin, 'tag'>;
+  return { ...p, tag: `libreoffice-${p.version}` };
+};
 export const TRANSLATIONS = join(ROOT, 'upstream/translations');
 
 /**
