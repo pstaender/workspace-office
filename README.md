@@ -77,7 +77,8 @@ with the pages as SVG) and PDF export, with Format > Page Style (paper, margins,
 fitting to pages, page order, headers and footers with their fields, grid and headers), print ranges and
 repeated rows and columns, manual page breaks and View > Page Break; View > Value Highlighting,
 Data > Calculate > Formula to Value, Data > Text to Columns, Edit > Select > Select Visible Rows and Columns, Tools > Goal Seek;
-Tools > Detective (tracing precedents, dependents and errors, marking invalid data), kept in ODS;
+Tools > Detective (tracing precedents, dependents and errors, marking invalid data), kept in ODS; Data > Consolidate (by position or labels, linked to the source
+data if wanted; its settings kept in ODS) and Data > Duplicates (removing or selecting repeated rows or columns);
 the Function Wizard (Insert > Function and the fx button: categories, last used functions and favourites,
 search, the arguments with their results, nested functions, the structure tree, array formulas);
 array formulas (Ctrl+Shift+Enter);

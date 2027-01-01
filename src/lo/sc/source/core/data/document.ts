@@ -33,7 +33,7 @@ import { ScCellIterator } from './dociter.ts';
 import { TransliterateText } from '../../../../editeng/source/editeng/impedit4.ts';
 import { transliterate, type TransliterationFlags } from '../../../../i18npool/source/transliteration/transliteration_body.ts';
 import { TableValues } from '../../../inc/cellvalues.ts';
-import type { ScGoalSeekSettings } from '../../../inc/paramisc.ts';
+import type { ScConsolidateParam, ScGoalSeekSettings } from '../../../inc/paramisc.ts';
 import { ScDocOptions } from '../../../inc/docoptio.ts';
 import { EditAction, FillCmd, FillDateCmd, FillDir, HasAttrFlags, InsertDeleteFlags, ScBreakType, ScGlobal, ScPasteFunc, ScQueryConnect, type ScDirection } from '../../../inc/global.ts';
 import type { TextMeasurer } from '../../../../vcl/source/outdev/text.ts';
@@ -1098,6 +1098,11 @@ export class ScDocument {
   }
 
   /** Delete one cell's content (SetEmptyCell). */
+  /** The Consolidate dialog's settings (kept in ODF files). */
+  private pConsolidateDlgData: ScConsolidateParam | null = null;
+  SetConsolidateDlgData(pData: ScConsolidateParam | null): void { this.pConsolidateDlgData = pData; }
+  GetConsolidateDlgData(): ScConsolidateParam | null { return this.pConsolidateDlgData; }
+
   private maGoalSeekSettings: ScGoalSeekSettings = { bDefined: false, aFormulaCell: new ScAddress(), aVariableCell: new ScAddress(), sTargetValue: '' };
   GetGoalSeekSettings(): ScGoalSeekSettings { return this.maGoalSeekSettings; }
   SetGoalSeekSettings(rNewSettings: ScGoalSeekSettings): void { this.maGoalSeekSettings = rNewSettings; }

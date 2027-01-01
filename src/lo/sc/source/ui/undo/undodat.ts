@@ -13,6 +13,7 @@ import { ScAddress, ScRange, type SCCOL, type SCCOLROW, type SCROW, type SCTAB }
 import type { ScOutlineTable } from '../../core/data/olinetab.ts';
 import { ScOutlineDocFunc } from '../docshell/olinefun.ts';
 import { InsertDeleteFlags } from '../../../inc/global.ts';
+import type { ScConsolidateParam } from '../../../inc/paramisc.ts';
 import { ScQueryParam } from '../../../inc/queryparam.ts';
 import { ScSubTotalParam } from '../../../inc/subtotalparam.ts';
 import { ScMF } from '../../../inc/scitems.ts';
@@ -573,6 +574,59 @@ export class ScUndoSubTotals extends ScDBFuncUndo {
   override Redo(): void {
     this.BeginRedo();
     new ScDBDocFunc(this.rDocShell).DoSubTotals(this.nTab, this.aParam, false, true);
+    this.EndRedo();
+  }
+}
+
+/** What ScUndoConsolidate restores. */
+export interface ScConsolidateUndoData {
+  /** The output area, and with references the whole rows of it. */
+  aDestArea: ScRange;
+  xUndoDoc: ScDocument;
+  /** With references: the rows inserted for them, the outlines and the rows' state. */
+  xRefs: { nInsertCount: SCROW; xUndoTab: ScOutlineTable | null; aRowState: ScRowFilterState | null } | null;
+  /** The database range at the destination, and the collection as it was. */
+  xOldRange: ScRange | null;
+  xUndoDB: ScDBCollection | null;
+}
+
+export class ScUndoConsolidate extends ScSimpleUndo {
+  private readonly aParam: ScConsolidateParam;
+  private readonly d: ScConsolidateUndoData;
+
+  constructor(rNewDocShell: ScDocShell, rPar: ScConsolidateParam, d: ScConsolidateUndoData) {
+    super(rNewDocShell);
+    this.aParam = { ...rPar, pDataAreas: [...rPar.pDataAreas] };
+    this.d = d;
+  }
+
+  override GetComment(): string { return 'Consolidate'; } // STR_UNDO_CONSOLIDATE
+
+  override Undo(): void {
+    this.BeginUndo();
+    const rDoc = this.rDocShell.GetDocument();
+    const { aDestArea, xUndoDoc, xRefs, xOldRange, xUndoDB } = this.d;
+    const nTab = aDestArea.aStart.Tab();
+    if (xRefs) {
+      rDoc.DeleteRow(0, nTab, rDoc.MaxCol(), nTab, aDestArea.aStart.Row(), xRefs.nInsertCount);
+      rDoc.SetOutlineTable(nTab, xRefs.xUndoTab);
+      // Row status
+      if (xRefs.aRowState) rDoc.SetRowFilterState(nTab, xRefs.aRowState);
+    }
+    // Data and references
+    xUndoDoc.UndoToDocument(aDestArea, InsertDeleteFlags.ALL, false, rDoc);
+    // Original range
+    if (xOldRange) xUndoDoc.UndoToDocument(xOldRange, InsertDeleteFlags.ALL, false, rDoc);
+    // Adjust Database range again
+    if (xUndoDB) rDoc.SetDBCollection(xUndoDB.clone(), true);
+
+    this.rDocShell.PostPaint(new ScRange(0, 0, nTab, rDoc.MaxCol(), rDoc.MaxRow(), nTab), PaintPartFlags.Grid | PaintPartFlags.Left | PaintPartFlags.Size);
+    this.EndUndo();
+  }
+
+  override Redo(): void {
+    this.BeginRedo();
+    this.rDocShell.DoConsolidate(this.aParam, false);
     this.EndRedo();
   }
 }

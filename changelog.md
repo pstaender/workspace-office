@@ -7,6 +7,7 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
 
 ### Added
 
+- Calc: Data > Consolidate, and Data > Duplicates to remove or select repeated rows or columns
 - Calc: Tools > Detective: arrows to the precedents and dependents of a cell and to the source of an error, and
   circles around invalid data, on screen, in print and in ODS files
 - Writer: Edit > Fields (also by double-clicking a field), Convert Field to Text, Tools > Update; Tools > Sort
@@ -208,6 +209,7 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
 
 ### Fixed
 
+- Calc: the Standard and Advanced Filter dialogs accept a single cell for "Copy results to", on the current sheet
 - The dot for unsaved changes is shown only with autosave off
 - Calc: text typed right after Home (or another caret key) goes where the caret is; it sometimes went to
   the old place

@@ -44,12 +44,14 @@ import type { AutoFilterData, DPFieldPopupData } from '@lo/sc/source/ui/view/gri
 import type { ScValidationError } from '@lo/sc/source/core/data/validat.ts';
 import { SetUserFullName } from '@lo/sc/source/core/data/postit.ts';
 import { CheckValidity } from './datacommands.ts';
+import { STR_CONSOLIDATE_ERR1 } from '@lo/sc/source/ui/docshell/docsh.ts';
 
 /** The translations of ScDocShell::ErrorMessage's upstream messages. */
 const ERROR_KEYS: Record<string, string> = {
   [STR_PROTECTIONERR]: 'calc.error.protection',
   [STR_MATRIXFRAGMENTERR]: 'calc.error.matrixFragment',
   [SCSTR_WRONGPASSWORD]: 'calc.error.wrongPassword',
+  [STR_CONSOLIDATE_ERR1]: 'calc.consolidate.aboveSource',
   [STR_DETINVALID_OVERFLOW]: 'calc.error.detectiveOverflow',
   [STR_PIVOT_NODATA]: 'calc.error.pivotNoData',
   [STR_PIVOT_NOTFOUND]: 'calc.error.pivotNotFound',
@@ -66,7 +68,7 @@ export type DialogId = ShellDialogId | 'formatcells' | 'insertcells' | 'deletece
   | 'optimalrowheight' | 'optimalcolwidth' | 'insertsheet' | 'renamesheet' | 'movesheet' | 'tabcolor' | 'sort' | 'find' | 'pastespecial' | 'textimport'
   | 'fillseries' | 'definename' | 'managenames' | 'insertname' | 'createnames' | 'gotocell' | 'print' | 'exportpdf' | 'pagestyle' | 'headerfooter' | 'printranges'
   | 'standardfilter' | 'advancedfilter' | 'definedb' | 'selectdb' | 'subtotals' | 'validation' | 'condformat' | 'condformatmanager' | 'validityerror'
-  | 'chart' | 'group' | 'ungroup' | 'appendsheet' | 'gototab' | 'filltable' | 'randomnumber' | 'insertsheetfile' | 'goalseek'
+  | 'chart' | 'group' | 'ungroup' | 'appendsheet' | 'gototab' | 'filltable' | 'randomnumber' | 'insertsheetfile' | 'goalseek' | 'consolidate' | 'duplicaterecords'
   | 'protectsheet' | 'protectpassword' | 'spelling' | 'hyperlink' | 'specialchar' | 'pivotsource' | 'pivotlayout' | 'functionwizard' | 'objname' | 'alttext' | ShapeDialogId;
 
 /** Where a spreadsheet was left: the shown sheet, and per sheet the cursor, scroll position, zoom and frozen panes. */

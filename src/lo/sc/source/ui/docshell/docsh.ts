@@ -17,17 +17,21 @@
 // sc/inc/global.hxx.
 import type { ScRange, SCCOL, SCROW, SCTAB } from '../../../inc/address.ts';
 import { ScAddress, ScRange as ScRangeClass } from '../../../inc/address.ts';
-import { ScDocument } from '../../core/data/document.ts';
+import { ScDocument, ScDocumentMode } from '../../core/data/document.ts';
 import { SfxUndoManager } from '../../../../svl/source/undo/undo.ts';
 import { ScDocFunc } from './docfunc.ts';
+import { ScConsData } from '../../core/tool/consoli.ts';
+import type { ScConsolidateParam } from '../../../inc/paramisc.ts';
+import { ScOutlineTable } from '../../core/data/olinetab.ts';
+import { ScUndoConsolidate, type ScConsolidateUndoData } from '../undo/undodat.ts';
 import { ScUndoCopyTab, ScUndoMoveTab } from '../undo/undotab.ts';
 import { ScStyleSaveData, ScUndoModifyStyle } from '../undo/undostyl.ts';
 import { ScPrintFunc } from '../view/printfun.ts';
 import { SfxStyleFamily } from '../../../inc/stlsheet.ts';
 import type { ScItemSet } from '../../../inc/scitems.ts';
 import { SfxDocumentMetaData } from '../../../../sfx2/source/doc/SfxDocumentMetaData.ts';
-import { ScDBData, STR_DB_LOCAL_NONAME } from '../../core/tool/dbdata.ts';
-import { ScGetDBMode, ScGetDBSelection } from '../../../inc/global.ts';
+import { ScDBData, ScDBDataPortion, STR_DB_LOCAL_NONAME } from '../../core/tool/dbdata.ts';
+import { InsertDeleteFlags, ScGetDBMode, ScGetDBSelection } from '../../../inc/global.ts';
 import { ScMF } from '../../../inc/scitems.ts';
 import { ScQueryParam } from '../../../inc/queryparam.ts';
 import { ScSortParam } from '../../../inc/sortparam.ts';
@@ -57,6 +61,8 @@ export interface ScPaintHint {
   aRange: ScRange;
   nParts: PaintPartFlags;
 }
+
+export const STR_CONSOLIDATE_ERR1 = 'References can not be inserted above the source data.';
 
 /** The default number of undo steps (Tools - Options - LibreOffice - Advanced - Undo). */
 const DEFAULT_UNDO_COUNT = 100;
@@ -205,6 +211,81 @@ export class ScDocShell {
   SetDrawModified(): void {
     this.SetModified();
     this.PostPaintGridAll();
+  }
+
+  /** Data > Consolidate; false (with STR_CONSOLIDATE_ERR1) when the references would move their source. */
+  DoConsolidate(rParam: ScConsolidateParam, bRecord = true): boolean {
+    const aData = new ScConsData();
+    const rDoc = this.m_pDocument;
+
+    let nColSize = 0;
+    let nRowSize = 0;
+    let bErr = false;
+    for (const rArea of rParam.pDataAreas) {
+      nColSize = Math.max(nColSize, rArea.aEnd.Col() - rArea.aStart.Col() + 1);
+      nRowSize = Math.max(nRowSize, rArea.aEnd.Row() - rArea.aStart.Row() + 1);
+
+      // test if source data were moved
+      if (rParam.bReferenceData) if (rArea.aStart.Tab() === rParam.nTab && rArea.aEnd.Row() >= rParam.nRow) bErr = true;
+    }
+
+    if (bErr) {
+      this.ErrorMessage(STR_CONSOLIDATE_ERR1);
+      return false;
+    }
+
+    //      execute
+
+    const aModificator = new ScDocShellModificator(this);
+
+    const pDestData = rDoc.GetDBAtCursor(rParam.nCol, rParam.nRow, rParam.nTab, ScDBDataPortion.TOP_LEFT);
+    const aOldDest = pDestData?.GetArea() ?? null;
+
+    aData.SetSize(nColSize, nRowSize);
+    aData.SetFlags(rParam.eFunction, rParam.bByCol, rParam.bByRow, rParam.bReferenceData);
+    if (rParam.bByCol || rParam.bByRow) {
+      for (const { aStart, aEnd } of rParam.pDataAreas) aData.AddFields(rDoc, aStart.Tab(), aStart.Col(), aStart.Row(), aEnd.Col(), aEnd.Row());
+    }
+    aData.DoneFields();
+    for (const { aStart, aEnd } of rParam.pDataAreas) {
+      aData.AddData(rDoc, aStart.Tab(), aStart.Col(), aStart.Row(), aEnd.Col(), aEnd.Row());
+      // lcl_GetAreaName
+      aData.AddName(rDoc.GetDBAtArea(aStart.Tab(), aStart.Col(), aStart.Row(), aEnd.Col(), aEnd.Row())?.GetName() ?? rDoc.GetName(aStart.Tab()) ?? '');
+    }
+
+    ({ rCols: nColSize, rRows: nRowSize } = aData.GetSize());
+    // (upstream adds the column of row labels for bByCol and the row of column labels for bByRow, so that its undo may miss one)
+    const nDestEndCol = Math.min(rDoc.MaxCol(), rParam.nCol + Math.max(nColSize, 1) - 1 + (rParam.bByRow ? 1 : 0));
+    const nDestEndRow = Math.min(rDoc.MaxRow(), rParam.nRow + Math.max(nRowSize, 1) - 1 + (rParam.bByCol ? 1 : 0));
+    if (bRecord && nColSize > 0 && nRowSize > 0) {
+      const nTab = rParam.nTab;
+      const bRefs = rParam.bReferenceData;
+      // (with references: complete output rows)
+      const aDestArea = new ScRangeClass(bRefs ? 0 : rParam.nCol, rParam.nRow, nTab, bRefs ? rDoc.MaxCol() : nDestEndCol, nDestEndRow, nTab);
+      const pUndoDoc = new ScDocument(ScDocumentMode.SCDOCMODE_UNDO);
+      pUndoDoc.InitUndo(rDoc, nTab, nTab, false, bRefs);
+      rDoc.CopyToDocument(aDestArea, InsertDeleteFlags.ALL, false, pUndoDoc);
+      // old output range
+      if (aOldDest) rDoc.CopyToDocument(aOldDest, InsertDeleteFlags.ALL, false, pUndoDoc);
+      const pTable = bRefs ? rDoc.GetOutlineTable(nTab) : null;
+      const d: ScConsolidateUndoData = {
+        aDestArea, xUndoDoc: pUndoDoc, xOldRange: aOldDest, xUndoDB: pDestData ? rDoc.GetDBCollection().clone() : null,
+        xRefs: bRefs ? { nInsertCount: aData.GetInsertCount(), xUndoTab: pTable ? new ScOutlineTable(pTable) : null, aRowState: rDoc.GetRowFilterState(nTab) } : null,
+      };
+      this.GetUndoManager().AddUndoAction(new ScUndoConsolidate(this, rParam, d));
+    }
+
+    if (pDestData && aOldDest) { // delete / adjust destination range
+      rDoc.DeleteAreaTab(aOldDest, InsertDeleteFlags.CONTENTS);
+      pDestData.SetArea(rParam.nTab, rParam.nCol, rParam.nRow, rParam.nCol + nColSize - 1, rParam.nRow + nRowSize - 1);
+      pDestData.SetHeader(rParam.bByRow);
+    }
+
+    aData.OutputToDocument(rDoc, rParam.nCol, rParam.nRow, rParam.nTab);
+
+    this.PostPaint(0, 0, rParam.nTab, rDoc.MaxCol(), rDoc.MaxRow(), rParam.nTab, PaintPartFlags.Grid | (rParam.bReferenceData ? PaintPartFlags.Left | PaintPartFlags.Size : 0));
+    aModificator.SetDocumentModified();
+    return true;
   }
 
   /** ErrorMessage: remembered for the UI instead of a message box. */

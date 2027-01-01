@@ -40,6 +40,7 @@ import { ExportThemeElement, ImportThemeElement } from '../../../../xmloff/sourc
 import { child, childElements, escapeXml, parseXml, type XmlElement } from '../../../../xmloff/source/core/xmlparse.ts';
 import { ExportDatabaseRanges, ImportDatabaseRanges } from './xmldrani.ts';
 import { ImportDataPilotTables } from './xmldpimp.ts';
+import { ExportConsolidation, ImportConsolidation } from './XMLConsolidationContext.ts';
 import { ExportDataPilotTables } from './XMLExportDataPilot.ts';
 import { ExportValidations, ImportValidations, ValidationName } from './xmlcvali.ts';
 import { ExportConditionalFormat, ImportConditionalFormats } from './xmlcondformat.ts';
@@ -548,6 +549,7 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
   doc.SetDocOptions(aOpt);
 
   let databaseRanges: XmlElement | undefined;
+  let consolidation: XmlElement | undefined;
   let dataPilotTables: XmlElement | undefined;
   let contentValidations: XmlElement | undefined;
   /** The cells naming a validation (table:content-validation-name), applied after the sheets. */
@@ -558,7 +560,7 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
       case 'table:label-ranges': if (childElements(e).length) lost.add('Label ranges'); break;
       case 'table:database-ranges': databaseRanges = e; break;
       case 'table:data-pilot-tables': dataPilotTables = e; break;
-      case 'table:consolidation': lost.add('Consolidation settings'); break;
+      case 'table:consolidation': consolidation = e; break;
       case 'table:dde-links': lost.add('DDE links'); break;
       case 'table:tracked-changes': if (childElements(e).length) lost.add('Tracked changes'); break;
       case 'calcext:data-streams': case 'table:data-streams': lost.add('Data streams'); break;
@@ -920,6 +922,7 @@ function ImportDocument(styles: XmlElement | undefined, content: XmlElement | un
     const pCell = imp.setFormulaCell(p.aPos, formula, eGrammar, p.err !== undefined ? null : p.result);
     if (pCell && p.err !== undefined) { pCell.SetResultError(p.err); pCell.ResetDirty(); }
   }
+  if (consolidation) ImportConsolidation(doc, consolidation);
   // the Detective's operations, in their order (ScXMLImport::SetDetectiveOperations… of ScMyImpDetectiveOpArray)
   detectiveOps.sort((a, b) => a.nIndex - b.nIndex);
   for (const o of detectiveOps) doc.AddDetectiveOperation(o.aData);
@@ -1203,7 +1206,7 @@ function ExportDocument(sh: ScDocShell, bTemplate: boolean, viewSettings: ScView
   const fontDecls = fonts.Export();
   const head = '<?xml version="1.0" encoding="UTF-8"?>';
   const mime = bTemplate ? MIME_TEMPLATE : MIME;
-  const bodyXml = `<office:body><office:spreadsheet${DocProtectionXml(doc)}>${calcSettings}${ExportValidations(doc)}${body}${namesXml}${ExportDatabaseRanges(doc)}${ExportDataPilotTables(doc)}</office:spreadsheet></office:body>`;
+  const bodyXml = `<office:body><office:spreadsheet${DocProtectionXml(doc)}>${calcSettings}${ExportValidations(doc)}${body}${namesXml}${ExportDatabaseRanges(doc)}${ExportDataPilotTables(doc)}${ExportConsolidation(doc)}</office:spreadsheet></office:body>`;
   const content = `${head}<office:document-content ${NS}>${fontDecls}<office:automatic-styles>${contentAutoAll}</office:automatic-styles>${bodyXml}</office:document-content>`;
   const styles = `${head}<office:document-styles ${NS}>${fontDecls}<office:styles>${stylesBody}</office:styles><office:automatic-styles>${stylesAuto}</office:automatic-styles><office:master-styles>${masterPages}</office:master-styles></office:document-styles>`;
   sh.m_xDocProps.setGenerator(GetGeneratorString());
