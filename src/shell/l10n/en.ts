@@ -2226,6 +2226,13 @@ const en: Catalogue = {
   "numbering.line.blank": "Blank lines",
   "numbering.line.frames": "Lines in text frames",
   "numbering.line.restart": "Restart every new page",
+  "fields.edit.title": "Edit Fields",
+  "fields.edit.prev": "Previous",
+  "fields.edit.next": "Next",
+  "sort.separator": "Separator",
+  "sort.tabs": "Tabs",
+  "sort.character": "Character",
+  "sort.notPossibleText": "The selection cannot be sorted: it contains a table or anchored objects, or changes are being tracked.",
 };
 
 export default en;

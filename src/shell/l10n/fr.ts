@@ -608,6 +608,7 @@ const fr: Catalogue = {
   "numbering.line.spacing": "Espacement (cm)",
   "numbering.line.interval": "Intervalle (lignes)",
   "numbering.line.every": "Toutes les (lignes)",
+  "sort.notPossibleText": "La sélection ne peut pas être triée : elle contient un tableau ou des objets ancrés, ou le suivi des modifications est actif.",
 };
 
 export default fr;
