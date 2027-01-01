@@ -1118,7 +1118,7 @@ export class ScPrintFunc {
       aOutputData.DrawEdit();
     }
 
-    if (this.aTableParam.bGrid) aOutputData.DrawGrid(true); // no page breaks
+    if (this.aTableParam.bGrid) aOutputData.DrawGrid(true, false); // no page breaks
 
     this.PrintDrawingLayer(false, nX1, nY1, nX2, nY2, nScrX, nScrY);
     this.PrintDetective(nX1, nY1, nX2, nY2, nScrX, nScrY);

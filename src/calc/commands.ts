@@ -217,6 +217,7 @@ function quickSort(c: Controller, bAscending: boolean): void {
   }
   p.bHasHeader = bHeader;
   p.maKeyState = [{ nField: Math.min(Math.max(v.GetCurX(), p.nCol1), p.nCol2), bDoSort: true, bAscending, aColorSortMode: ScColorSortMode.None, aColorSortColor: null }];
+  view.GetDBData(false); // the range that remembers the sorting
   view.Sort(p);
 }
 

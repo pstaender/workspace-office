@@ -974,6 +974,68 @@ export class ScViewFunc extends ScTabView {
   DetectiveAddError(): void { this.aViewData.GetDocShell().GetDocFunc().DetectiveAddError(this.DetectivePos()); }
   DetectiveDelAll(): void { this.aViewData.GetDocShell().GetDocFunc().DetectiveDelAll(this.aViewData.CurrentTabForData()); }
   DetectiveMarkInvalid(): void { this.aViewData.GetDocShell().GetDocFunc().DetectiveMarkInvalid(this.aViewData.CurrentTabForData()); }
+
+  /** lcl_jumpToRange: SID_CURRENTCELL with the existing selection removed. */
+  private JumpToRange(rRange: ScRange): void {
+    if (rRange.aStart.equals(rRange.aEnd)) {
+      this.SetTabNo(rRange.aStart.Tab());
+      this.MoveCursorAbs(rRange.aStart.Col(), rRange.aStart.Row(), ScFollowMode.SC_FOLLOW_JUMP, false, false);
+    } else this.MarkRange(rRange);
+  }
+
+  MarkAndJumpToRanges(rRanges: readonly ScRange[]): void {
+    // Collect only those ranges that are on the same sheet as the current
+    // cursor.
+    const nTab = this.aViewData.CurrentTabForData();
+    const aRangesToMark = rRanges.filter((r) => r.aStart.Tab() === nTab);
+
+    if (!aRangesToMark.length) return;
+
+    // Jump to the first range of all precedent ranges.
+    this.JumpToRange(aRangesToMark[0]!);
+
+    for (const r of aRangesToMark) this.MarkRange(r, false, true);
+  }
+
+  /** The marked ranges, or the cursor's cell. */
+  private DetectiveRanges(): ScRangeList {
+    const rMarkData = this.aViewData.GetMarkData();
+    const aRanges = new ScRangeList();
+    if (rMarkData.IsMarked() || rMarkData.IsMultiMarked()) rMarkData.FillRangeListWithMarks(aRanges, false, this.aViewData.CurrentTabForData());
+    else aRanges.push_back(new ScRange(this.DetectivePos()));
+    return aRanges;
+  }
+
+  /** Selects the cells the formulas refer to (a reference to another document is not followed). */
+  DetectiveMarkPred(): void {
+    const aRefTokens = this.aViewData.GetDocShell().GetDocFunc().DetectiveCollectAllPreds(this.DetectiveRanges());
+
+    if (!aRefTokens.length)
+      // No precedents found.  Nothing to do.
+      return;
+
+    const aRange = aRefTokens[0]!;
+    if (aRange.aStart.Tab() !== this.aViewData.CurrentTabForData()) {
+      // The first precedent range is on a different sheet.  Jump to it
+      // immediately and forget the rest.
+      this.JumpToRange(aRange);
+      return;
+    }
+
+    this.MarkAndJumpToRanges(aRefTokens);
+  }
+
+  /** Selects the formulas that refer to the cells. */
+  DetectiveMarkSucc(): void {
+    const aRefTokens = this.aViewData.GetDocShell().GetDocFunc().DetectiveCollectAllSuccs(this.DetectiveRanges());
+
+    if (!aRefTokens.length)
+      // No dependents found.  Nothing to do.
+      return;
+
+    this.MarkAndJumpToRanges(aRefTokens);
+  }
+
   private DetectivePos(): ScAddress { return new ScAddress(this.aViewData.GetCurX(), this.aViewData.GetCurY(), this.aViewData.CurrentTabForData()); }
 
   DeletePageBreak(bColumn: boolean, bRecord = true, pPos: ScAddress | null = null, bSetModified = true): void {

@@ -65,6 +65,8 @@ export class ScDBFunc extends ScViewFunc {
     const { eMarkType, rRange } = v.GetSimpleArea();
     const bOnlyCursor = eMarkType === ScMarkType.SC_MARK_SIMPLE && !v.GetMarkData().IsMarked();
     if (!bOnlyCursor) return rRange;
+    const pDBData = this.GetDBData(false, ScGetDBMode.SC_DB_OLD);
+    if (pDBData) return pDBData.GetArea();
     const nTab = v.GetTabNo();
     const r = v.GetDocument().GetDataArea(nTab, v.GetCurX(), v.GetCurY(), v.GetCurX(), v.GetCurY(), false, false);
     return new ScRange(r.nStartCol, r.nStartRow, nTab, r.nEndCol, r.nEndRow, nTab);
@@ -137,6 +139,16 @@ export class ScDBFunc extends ScViewFunc {
       this.MarkRange(aFound, false);
     }
     return pData;
+  }
+
+  /** Data - Refresh Range: the operations of the database range at the cursor done again. */
+  RepeatDB(bRecord = true): void {
+    const pDBData = this.GetDBData(true, ScGetDBMode.SC_DB_OLD);
+    if (!pDBData) return;
+    if (!new ScDBDocFunc(this.GetViewData().GetDocShell()).RepeatDB(pDBData, bRecord, false)) return;
+    this.MarkRange(pDBData.GetArea(), false); // the size may have changed
+    this.CellContentChanged();
+    this.VisAreaChanged();
   }
 
   /** The global anonymous database range of the selection (GetAnonymousDBData). */

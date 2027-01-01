@@ -596,6 +596,7 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
     const o = this.viewOptions;
     out.ShowZeroValues = o.GetOption(ViewOption.NULLVALS);
     out.ShowGrid = o.GetOption(ViewOption.GRID);
+    out.ShowPageBreaks = o.GetOption(ViewOption.PAGEBREAKS);
     out.HasColumnRowHeaders = o.GetOption(ViewOption.HEADER);
     out.IsOutlineSymbolsSet = o.GetOption(ViewOption.OUTLINER);
     out.IsValueHighlightingEnabled = o.GetOption(ViewOption.SYNTAX);

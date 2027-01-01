@@ -73,6 +73,7 @@ const VIEW: OptionsPage<Controller> = {
         <Check name="calc-header" label={t('calc.opt.headers')} checked={o.GetOption(ViewOption.HEADER)} />
         <Check name="calc-grid" label={t('calc.opt.grid')} checked={o.GetOption(ViewOption.GRID)} />
         <Check name="calc-outline" label={t('calc.opt.outline')} checked={o.GetOption(ViewOption.OUTLINER)} />
+        <Check name="calc-pagebreaks" label={t('calc.opt.pageBreaks')} checked={o.GetOption(ViewOption.PAGEBREAKS)} />
         <label className="field"><span>{t('calc.opt.gridColor')}</span><input type="color" name="calc-gridcolor" defaultValue={o.GetGridColor()} /></label>
       </fieldset>
     </>;
@@ -83,6 +84,7 @@ const VIEW: OptionsPage<Controller> = {
     o.SetOption(ViewOption.NULLVALS, f.get('calc-nullvals') === 'on');
     o.SetOption(ViewOption.HEADER, f.get('calc-header') === 'on');
     o.SetOption(ViewOption.GRID, f.get('calc-grid') === 'on');
+    o.SetOption(ViewOption.PAGEBREAKS, f.get('calc-pagebreaks') === 'on');
     o.SetOption(ViewOption.OUTLINER, f.get('calc-outline') === 'on');
     o.SetGridColor(String(f.get('calc-gridcolor') ?? SC_STD_GRIDCOLOR), '');
     c.saveOptions();

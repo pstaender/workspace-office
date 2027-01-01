@@ -4,7 +4,7 @@
 // Undo of the database functions: the outline groups (ScUndoDoOutline, ScUndoMakeOutline,
 // ScUndoOutlineLevel, ScUndoOutlineBlock, ScUndoRemoveAllOutlines, ScUndoAutoOutline; their redo
 // calls ScOutlineDocFunc for the block instead of the view, which upstream selects first and
-// switches to the sheet), subtotals (ScUndoSubTotals), Multiple Operations (ScUndoTabOp), a filter (ScUndoQuery), showing or hiding the AutoFilter
+// switches to the sheet), subtotals (ScUndoSubTotals), Refresh Range (ScUndoRepeatDB, which restores the whole sheets it changed), Multiple Operations (ScUndoTabOp), a filter (ScUndoQuery), showing or hiding the AutoFilter
 // buttons (ScUndoAutoFilter), changes of the database ranges (ScUndoDBData) and of pivot tables (ScUndoDataPilot). Reduced: an
 // in-place filter keeps the sheet's hidden and filtered row states instead of an undo document
 // with the row flags; a filter's redo runs ScDBDocFunc::Query (upstream runs the view's Query,
@@ -19,12 +19,14 @@ import { ScSubTotalParam } from '../../../inc/subtotalparam.ts';
 import { ScMF } from '../../../inc/scitems.ts';
 import type { ScDocument } from '../../core/data/document.ts';
 import { ScDPObject } from '../../core/data/dpobject.ts';
+import type { ScRangeName } from '../../core/tool/rangenam.ts';
 import { ScDBDataPortion, STR_DB_LOCAL_NONAME, type ScDBCollection, type ScDBData } from '../../core/tool/dbdata.ts';
 import { ScDBDocFunc } from '../docshell/dbdocfun.ts';
 import { PaintPartFlags, SC_PF_LINES, type ScDocShell } from '../docshell/docsh.ts';
 import { ScDBFuncUndo, ScSimpleUndo } from './undobase.ts';
 
 const STR_UNDO_QUERY = 'Filter';
+const STR_UNDO_REPEATDB = 'Refresh range';
 const STR_UNDO_DBDATA = 'Change Database Range';
 const STR_UNDO_DOOUTLINE = 'Show outline';
 const STR_UNDO_REDOOUTLINE = 'Hide outline';
@@ -541,16 +543,24 @@ export class ScUndoDBData extends ScSimpleUndo {
 
 /** Undo of Data - Subtotals (ScUndoSubTotals, reduced: the whole sheet, with its outline
     table and column and row states, and the database ranges are kept). */
+/** The rows that subtotals inserted below a range or removed from it taken back, with the references to what follows. */
+function UndoResultRows(rDoc: ScDocument, nTab: SCTAB, nEndRow: SCROW, nNewEndRow: SCROW): void {
+  if (nNewEndRow > nEndRow) rDoc.DeleteRow(0, nTab, rDoc.MaxCol(), nTab, nEndRow + 1, nNewEndRow - nEndRow);
+  else if (nNewEndRow < nEndRow) rDoc.InsertRow(0, nTab, rDoc.MaxCol(), nTab, nNewEndRow + 1, nEndRow - nNewEndRow);
+}
+
 export class ScUndoSubTotals extends ScDBFuncUndo {
   private nTab: SCTAB;
+  private nNewEndRow: SCROW;
   private aParam: ScSubTotalParam;
   private xUndoDoc: ScDocument;
   private aRowState: ScRowFilterState | null;
   private xUndoDB: ScDBCollection | null;
 
-  constructor(rNewDocShell: ScDocShell, nNewTab: SCTAB, rNewParam: ScSubTotalParam, pNewUndoDoc: ScDocument, aRowState: ScRowFilterState | null, pNewUndoDB: ScDBCollection | null) {
+  constructor(rNewDocShell: ScDocShell, nNewTab: SCTAB, rNewParam: ScSubTotalParam, nNewEndY: SCROW, pNewUndoDoc: ScDocument, aRowState: ScRowFilterState | null, pNewUndoDB: ScDBCollection | null) {
     super(rNewDocShell, new ScRange(rNewParam.nCol1, rNewParam.nRow1, nNewTab, rNewParam.nCol2, rNewParam.nRow2, nNewTab));
     this.nTab = nNewTab;
+    this.nNewEndRow = nNewEndY;
     this.aParam = new ScSubTotalParam(rNewParam);
     this.xUndoDoc = pNewUndoDoc;
     this.aRowState = aRowState;
@@ -562,6 +572,7 @@ export class ScUndoSubTotals extends ScDBFuncUndo {
   override Undo(): void {
     this.BeginUndo();
     const rDoc = this.rDocShell.GetDocument();
+    UndoResultRows(rDoc, this.nTab, this.aParam.nRow2, this.nNewEndRow);
     const aAll = new ScRange(0, 0, this.nTab, rDoc.MaxCol(), rDoc.MaxRow(), this.nTab);
     this.xUndoDoc.UndoToDocument(aAll, InsertDeleteFlags.ALL, false, rDoc);
     if (this.aRowState) rDoc.SetRowFilterState(this.nTab, this.aRowState);
@@ -574,6 +585,66 @@ export class ScUndoSubTotals extends ScDBFuncUndo {
   override Redo(): void {
     this.BeginRedo();
     new ScDBDocFunc(this.rDocShell).DoSubTotals(this.nTab, this.aParam, false, true);
+    this.EndRedo();
+  }
+}
+
+// Refresh a database range
+
+/** A sheet as it was before the refresh. */
+export interface ScRepeatDBUndoTab { nTab: SCTAB; pUndoDoc: ScDocument; aRowState: ScRowFilterState | null }
+
+export class ScUndoRepeatDB extends ScSimpleUndo {
+  private aBlock: ScRange;
+  private nNewEndRow: SCROW;
+  private aUndoTabs: ScRepeatDBUndoTab[];
+  private xUndoRange: ScRangeName | null;
+  private xUndoDB: ScDBCollection | null;
+
+  constructor(rNewDocShell: ScDocShell, rBlock: ScRange, nResultEndRow: SCROW, aUndoTabs: ScRepeatDBUndoTab[], pNewUndoRange: ScRangeName | null, pNewUndoDB: ScDBCollection | null) {
+    super(rNewDocShell);
+    this.aBlock = rBlock.clone();
+    this.nNewEndRow = nResultEndRow;
+    this.aUndoTabs = aUndoTabs;
+    this.xUndoRange = pNewUndoRange;
+    this.xUndoDB = pNewUndoDB;
+  }
+
+  override GetComment(): string { return STR_UNDO_REPEATDB; }
+
+  override Undo(): void {
+    this.BeginUndo();
+
+    const rDoc = this.rDocShell.GetDocument();
+    UndoResultRows(rDoc, this.aBlock.aStart.Tab(), this.aBlock.aEnd.Row(), this.nNewEndRow);
+
+    //  Original data, column/row status and references
+    for (const { nTab, pUndoDoc, aRowState } of this.aUndoTabs) {
+      const aAll = new ScRange(0, 0, nTab, rDoc.MaxCol(), rDoc.MaxRow(), nTab);
+      pUndoDoc.UndoToDocument(aAll, InsertDeleteFlags.ALL, false, rDoc);
+      if (aRowState) rDoc.SetRowFilterState(nTab, aRowState);
+    }
+
+    if (this.xUndoRange) rDoc.SetRangeName(this.xUndoRange.clone(rDoc));
+    if (this.xUndoDB) rDoc.SetDBCollection(this.xUndoDB.clone(), true);
+
+    for (const { nTab } of this.aUndoTabs) {
+      const aAll = new ScRange(0, 0, nTab, rDoc.MaxCol(), rDoc.MaxRow(), nTab);
+      rDoc.SetDirty(aAll, true);
+      this.rDocShell.PostPaint(aAll, PaintPartFlags.Grid | PaintPartFlags.Left | PaintPartFlags.Top | PaintPartFlags.Size);
+    }
+    this.rDocShell.PostDataChanged();
+
+    this.EndUndo();
+  }
+
+  override Redo(): void {
+    this.BeginRedo();
+
+    const r = this.aBlock;
+    const pDBData = this.rDocShell.GetDocument().GetDBAtArea(r.aStart.Tab(), r.aStart.Col(), r.aStart.Row(), r.aEnd.Col(), r.aEnd.Row());
+    if (pDBData) new ScDBDocFunc(this.rDocShell).RepeatDB(pDBData, false, true);
+
     this.EndRedo();
   }
 }

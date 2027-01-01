@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: MPL-2.0
 // @upstream sc/source/filter/xml/xmldrani.cxx reduced
 // @upstream sc/source/filter/xml/xmlfilti.cxx reduced
+// @upstream sc/source/filter/xml/xmlsorti.cxx reduced
 // @upstream sc/source/filter/xml/XMLExportDatabaseRanges.cxx reduced
 // Database ranges in ODF (table:database-ranges): their area, header, AutoFilter buttons and the
 // filter (table:filter with table:filter-and / table:filter-or, table:filter-condition and
 // table:filter-set-item), read into ScDBData (ScXMLDatabaseRangeContext, ScXMLFilterContext,
-// ScXMLConditionContext) and written from them (ScXMLExportDatabaseRanges). Reduced: the sort
-// (table:sort) and subtotal rules (table:subtotal-rules) and the database import
-// (table:database-source-*) are neither read nor written but reported as lost on import;
+// ScXMLConditionContext) and written from them (ScXMLExportDatabaseRanges). The sort
+// (table:sort: ScXMLSortContext, writeSort) and the subtotals (table:subtotal-rules:
+// ScXMLSubTotalRulesContext, writeSubtotals) go the same way. Reduced: the database import
+// (table:database-source-*) is neither read nor written but reported as lost on import;
 // filtering by colour is not kept either. The filtered rows themselves are the rows' visibility.
 import { childElements, escapeXml, type XmlElement } from '../../../../xmloff/source/core/xmlparse.ts';
 import { ScAddress, type ScRange, type SCTAB } from '../../../inc/address.ts';
@@ -15,6 +17,9 @@ import { ScQueryConnect, ScQueryOp } from '../../../inc/global.ts';
 import { ScQueryEntry, ScQueryEntryItem } from '../../../inc/queryentry.ts';
 import { ScQueryParam } from '../../../inc/queryparam.ts';
 import { ScMF } from '../../../inc/scitems.ts';
+import { ScColorSortMode, ScSortNumberBehavior, ScSortParam } from '../../../inc/sortparam.ts';
+import { MAXSUBTOTAL, ScSubTotalParam } from '../../../inc/subtotalparam.ts';
+import { GetFunctionFromString, GetStringFromFunction } from './XMLConsolidationContext.ts';
 import { SearchType } from '../../../../unotools/source/i18n/textsearch.ts';
 import type { ScDocument } from '../../core/data/document.ts';
 import { ScDBData, STR_DB_GLOBAL_NONAME, STR_DB_LOCAL_NONAME } from '../../core/tool/dbdata.ts';
@@ -135,6 +140,75 @@ function ReadConditions(e: XmlElement, rParam: ScQueryParam, pFilterContext: Con
   }
 }
 
+const SC_USERLIST = 'UserList';
+
+/** ScXMLSortContext with its ScXMLSortByContexts: table:sort. Fields count from the range's first column or row, nStartPos. */
+function ReadSort(rDoc: ScDocument, e: XmlElement, bByRow: boolean, nStartPos: number): ScSortParam {
+  const aParam = new ScSortParam();
+  aParam.bByRow = bByRow;
+  aParam.aDataAreaExtras.mbCellFormats = e.attrs.get('table:bind-styles-to-content') !== 'false';
+  const sDest = e.attrs.get('table:target-range-address');
+  const aDest = sDest ? ScRangeStringConverter.GetRangeFromString(sDest, rDoc)?.aStart ?? ScRangeStringConverter.GetAddressFromString(sDest, rDoc) : null;
+  if (aDest) {
+    aParam.bInplace = false;
+    aParam.nDestTab = aDest.Tab();
+    aParam.nDestCol = aDest.Col();
+    aParam.nDestRow = aDest.Row();
+  }
+  aParam.bCaseSens = e.attrs.get('table:case-sensitive') === 'true';
+  const sNumberBehavior = e.attrs.get('table:embedded-number-behavior');
+  aParam.eSortNumberBehavior = sNumberBehavior === 'double' ? ScSortNumberBehavior.DOUBLE : sNumberBehavior === 'integer' ? ScSortNumberBehavior.INTEGER : ScSortNumberBehavior.ALPHA_NUMERIC;
+  const sLanguage = e.attrs.get('table:language'), sCountry = e.attrs.get('table:country');
+  aParam.aCollatorLocale = e.attrs.get('table:rfc-language-tag') ?? (sLanguage ? sLanguage + (sCountry ? `-${sCountry}` : '') : '');
+  aParam.aCollatorAlgorithm = e.attrs.get('table:algorithm') ?? '';
+  aParam.maKeyState = [];
+  for (const k of childElements(e)) {
+    if (k.name !== 'table:sort-by') continue;
+    // ScXMLSortContext::AddSortField
+    const sDataType = k.attrs.get('table:data-type') ?? 'automatic';
+    if (sDataType.startsWith(SC_USERLIST)) {
+      aParam.bUserDef = true;
+      aParam.nUserIndex = parseInt(sDataType.substring(SC_USERLIST.length), 10) || 0;
+    }
+    aParam.maKeyState.push({
+      nField: Number(k.attrs.get('table:field-number') ?? 0) + nStartPos, bDoSort: true, bAscending: (k.attrs.get('table:order') ?? 'ascending') === 'ascending',
+      aColorSortMode: ScColorSortMode.None, aColorSortColor: null,
+    });
+  }
+  // the dialogs and the AutoFilter expect keys
+  while (aParam.maKeyState.length < 3) aParam.maKeyState.push({ nField: 0, bDoSort: false, bAscending: true, aColorSortMode: ScColorSortMode.None, aColorSortColor: null });
+  return aParam;
+}
+
+/** ScXMLSubTotalRulesContext, ScXMLSortGroupsContext, ScXMLSubTotalRuleContext and ScXMLSubTotalFieldContext: table:subtotal-rules. */
+function ReadSubTotalRules(e: XmlElement): ScSubTotalParam {
+  const aParam = new ScSubTotalParam();
+  aParam.bIncludePattern = e.attrs.get('table:bind-styles-to-content') === 'true';
+  aParam.bPagebreak = e.attrs.get('table:page-breaks-on-group-change') === 'true';
+  aParam.bCaseSens = e.attrs.get('table:case-sensitive') === 'true';
+  aParam.bSummaryBelow = e.attrs.get('loext:summary-below') !== 'false';
+  aParam.bDoSort = false;
+  let nPos = 0;
+  for (const k of childElements(e)) {
+    if (k.name === 'table:sort-groups') {
+      aParam.bDoSort = true;
+      const sDataType = k.attrs.get('table:data-type') ?? '';
+      if (sDataType.startsWith(SC_USERLIST)) {
+        aParam.bUserDef = true;
+        aParam.nUserIndex = parseInt(sDataType.substring(SC_USERLIST.length), 10) || 0;
+      }
+      aParam.bAscending = (k.attrs.get('table:order') ?? 'ascending') === 'ascending';
+    } else if (k.name === 'table:subtotal-rule' && nPos < MAXSUBTOTAL) {
+      const group = aParam.aGroups[nPos++]!;
+      group.bActive = true;
+      group.nField = Number(k.attrs.get('table:group-by-field-number') ?? 0);
+      const aFields = childElements(k).filter((f) => f.name === 'table:subtotal-field');
+      aParam.SetSubTotals(nPos, aFields.map((f) => Number(f.attrs.get('table:field-number') ?? 0)), aFields.map((f) => GetFunctionFromString(f.attrs.get('table:function') ?? '')), aFields.length);
+    }
+  }
+  return aParam;
+}
+
 /** Read table:database-ranges (ScXMLDatabaseRangesContext and ScXMLDatabaseRangeContext). */
 export function ImportDatabaseRanges(rDoc: ScDocument, e: XmlElement, lost: Set<string>): void {
   const pColl = rDoc.GetDBCollection();
@@ -182,8 +256,8 @@ export function ImportDatabaseRanges(rDoc: ScDocument, e: XmlElement, lost: Set<
           if (sCond) pData.SetAdvancedQuerySource(ScRangeStringConverter.GetRangeFromString(sCond, rDoc));
           break;
         }
-        case 'table:sort': lost.add('Sort settings of database ranges'); break;
-        case 'table:subtotal-rules': lost.add('Subtotal settings of database ranges'); break;
+        case 'table:sort': pData.SetSortParam(ReadSort(rDoc, k, bByRow, bByRow ? aRange.aStart.Col() : aRange.aStart.Row())); break;
+        case 'table:subtotal-rules': pData.SetSubTotalParam(ReadSubTotalRules(k)); break;
         case 'table:database-source-sql': case 'table:database-source-table': case 'table:database-source-query': lost.add('Database import ranges'); break;
         default: break;
       }
@@ -337,6 +411,60 @@ function writeFilter(rDoc: ScDocument, rData: ScDBData): string {
   return `<table:filter${attrs}>${s}</table:filter>`;
 }
 
+function writeSort(rDoc: ScDocument, rData: ScDBData): string {
+  const aParam = rData.GetSortParam();
+  // Count sort items first.
+  let nSortCount = 0;
+  for (; nSortCount < aParam.GetSortKeyCount(); ++nSortCount) if (!aParam.maKeyState[nSortCount]!.bDoSort) break;
+
+  if (!nSortCount)
+    // Nothing to export.
+    return '';
+
+  let attrs = '';
+  if (!aParam.aDataAreaExtras.mbCellFormats) attrs += ' table:bind-styles-to-content="false"';
+  if (!aParam.bInplace) attrs += ` table:target-range-address="${escapeXml(ScRangeStringConverter.GetStringFromAddress(new ScAddress(aParam.nDestCol, aParam.nDestRow, aParam.nDestTab), rDoc))}"`;
+  if (aParam.bCaseSens) attrs += ' table:case-sensitive="true"';
+  if (aParam.eSortNumberBehavior !== ScSortNumberBehavior.ALPHA_NUMERIC) attrs += ` table:embedded-number-behavior="${aParam.eSortNumberBehavior === ScSortNumberBehavior.DOUBLE ? 'double' : 'integer'}"`;
+  const [sLanguage, sCountry, ...aRest] = aParam.aCollatorLocale.split('-');
+  if (aRest.length) attrs += ` table:rfc-language-tag="${escapeXml(aParam.aCollatorLocale)}"`;
+  if (sLanguage) attrs += ` table:language="${escapeXml(sLanguage)}"${sCountry && !aRest.length ? ` table:country="${escapeXml(sCountry)}"` : ''}`;
+  if (aParam.aCollatorAlgorithm) attrs += ` table:algorithm="${escapeXml(aParam.aCollatorAlgorithm)}"`;
+
+  const aRange = rData.GetArea();
+  const nFieldStart = aParam.bByRow ? aRange.aStart.Col() : aRange.aStart.Row();
+
+  let s = '';
+  for (let i = 0; i < nSortCount; ++i) {
+    // Convert field value from absolute to relative.
+    const nField = aParam.maKeyState[i]!.nField - nFieldStart;
+    s += `<table:sort-by table:field-number="${nField}"${aParam.maKeyState[i]!.bAscending ? '' : ' table:order="descending"'} table:data-type="${aParam.bUserDef ? SC_USERLIST + aParam.nUserIndex : 'automatic'}"/>`;
+  }
+  return `<table:sort${attrs}>${s}</table:sort>`;
+}
+
+function writeSubtotals(rData: ScDBData): string {
+  const aParam = rData.GetSubTotalParam();
+  if (!aParam.aGroups[0]!.bActive) return '';
+
+  let attrs = '';
+  if (!aParam.bIncludePattern) attrs += ' table:bind-styles-to-content="false"';
+  if (aParam.bPagebreak) attrs += ' table:page-breaks-on-group-change="true"';
+  if (aParam.bCaseSens) attrs += ' table:case-sensitive="true"';
+  if (!aParam.bSummaryBelow) attrs += ' loext:summary-below="false"';
+
+  let s = '';
+  if (aParam.bDoSort) s += `<table:sort-groups${aParam.bAscending ? '' : ' table:order="descending"'}${aParam.bUserDef ? ` table:data-type="${SC_USERLIST}${aParam.nUserIndex}"` : ''}/>`;
+  for (const group of aParam.aGroups) {
+    if (!group.bActive)
+      // We're done!
+      break;
+    const fields = group.subtotals().map(([nCol, eFunc]) => `<table:subtotal-field table:field-number="${nCol}" table:function="${GetStringFromFunction(eFunc)}"/>`).join('');
+    s += `<table:subtotal-rule table:group-by-field-number="${group.nField}">${fields}</table:subtotal-rule>`;
+  }
+  return `<table:subtotal-rules${attrs}>${s}</table:subtotal-rules>`;
+}
+
 function write(rDoc: ScDocument, rName: string, rData: ScDBData): string {
   const aRange: ScRange = rData.GetArea();
   let attrs = ` table:name="${escapeXml(rName)}" table:target-range-address="${escapeXml(ScRangeStringConverter.GetStringFromRange(aRange, rDoc))}"`;
@@ -350,7 +478,7 @@ function write(rDoc: ScDocument, rName: string, rData: ScDBData): string {
   if (!aQueryParam.bHasHeader) attrs += ' table:contains-header="false"';
   if (aQueryParam.bHasTotals) attrs += ' calcext:contains-footer="true"';
   if (!rData.GetSortParam().bByRow) attrs += ' table:orientation="column"';
-  return `<table:database-range${attrs}>${writeFilter(rDoc, rData)}</table:database-range>`;
+  return `<table:database-range${attrs}>${writeFilter(rDoc, rData)}${writeSort(rDoc, rData)}${writeSubtotals(rData)}</table:database-range>`;
 }
 
 /** The table:database-ranges element of the document, '' without database ranges. */

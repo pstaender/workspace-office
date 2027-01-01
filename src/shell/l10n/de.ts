@@ -1684,6 +1684,7 @@ const de: Catalogue = {
   "calc.opt.windows": "Fenster",
   "calc.opt.headers": "Spalten-/Zeilenköpfe",
   "calc.opt.grid": "Gitterlinien",
+  "calc.opt.pageBreaks": "Seitenumbrüche",
   "calc.opt.gridColor": "Farbe der Gitterlinien",
   "calc.opt.calculate": "Calc: Berechnen",
   "calc.opt.iterations": "Zirkuläre Bezüge",

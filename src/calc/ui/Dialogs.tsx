@@ -272,7 +272,7 @@ function Sort({ c }: { c: Controller }) {
         const k = String(f.get(`key${i}`) ?? '');
         return k === '' ? [] : [{ nField: parseInt(k, 10), bDoSort: true, bAscending: f.get(`dir${i}`) !== 'desc', aColorSortMode: ScColorSortMode.None, aColorSortColor: null }];
       });
-      if (p.maKeyState.length) view.Sort(p);
+      if (p.maKeyState.length) { view.GetDBData(false); view.Sort(p); } // the range remembers the sorting
     }}>
       {key(0)}{key(1)}{key(2)}
       <label className="check"><input type="checkbox" checked={header} onChange={(e) => setHeader(e.target.checked)} /> {t('calc.rangeHasHeaders')}</label>

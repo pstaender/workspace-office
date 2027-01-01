@@ -188,6 +188,18 @@ export const DATA_COMMANDS: CommandTable<Controller> = {
   '.uno:ShowInvalid': { exec: (c) => { c.view.DetectiveMarkInvalid(); done(c); }, enabled: notEditing },
   '.uno:ClearArrows': { exec: (c) => { c.view.DetectiveDelAll(); done(c); }, enabled: notEditing },
 
+  '.uno:MarkPrecedents': { exec: (c) => { c.view.DetectiveMarkPred(); done(c); }, enabled: notEditing },
+  '.uno:MarkDependents': { exec: (c) => { c.view.DetectiveMarkSucc(); done(c); }, enabled: notEditing },
+
+  // SID_REFRESH_DBAREA
+  '.uno:DataAreaRefresh': {
+    exec: (c) => { c.view.RepeatDB(); done(c); },
+    enabled: (c) => {
+      const pDBData = notEditing(c) ? c.view.GetDBData(false, ScGetDBMode.SC_DB_OLD) : null;
+      return !!pDBData && (pDBData.HasQueryParam() || pDBData.HasSortParam() || pDBData.HasSubTotalParam());
+    },
+  },
+
   // SID_AUTO_FILTER
   '.uno:DataFilterAutoFilter': {
     exec: (c) => {

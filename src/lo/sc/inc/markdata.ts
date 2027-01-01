@@ -192,13 +192,13 @@ export class ScMarkData {
       for (const r of this.maMulti) {
         const a = r.clone();
         if (nForTab >= 0) { a.aStart.SetTab(nForTab); a.aEnd.SetTab(nForTab); }
-        pList.push_back(a);
+        pList.Join(a);
       }
     }
     if (this.bMarked) {
       const a = this.aMarkRange.clone();
       if (nForTab >= 0) { a.aStart.SetTab(nForTab); a.aEnd.SetTab(nForTab); }
-      if (!this.bMultiMarked) pList.push_back(a);
+      pList.push_back(a);
     }
   }
 

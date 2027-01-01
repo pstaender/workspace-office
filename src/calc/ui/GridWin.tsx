@@ -5,7 +5,7 @@
 // textarea is the keyboard's target and becomes the cell editor when typing starts.
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { Controller } from '../controller.ts';
-import { DrawPane, SC_AUTOFILL_HANDLE, GetCellPixelRect, GetListValButtonRect, GetNoteCaption, GetRangePixelRect, NOTE_COLORS } from '@lo/sc/source/ui/view/gridwin4.ts';
+import { DrawPane, TestDetective, SC_AUTOFILL_HANDLE, GetCellPixelRect, GetListValButtonRect, GetNoteCaption, GetRangePixelRect, NOTE_COLORS } from '@lo/sc/source/ui/view/gridwin4.ts';
 import { ScHeaderControl, DEFAULT_HEADER_COLORS, type ScHeaderColors } from '@lo/sc/source/ui/view/hdrcont.ts';
 import { ScOutlineWindow, ScOutlineMode } from '@lo/sc/source/ui/view/olinewin.ts';
 import { editChart } from '../chart.ts';
@@ -581,6 +581,14 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
         c.EditNote();
       }
       return;
+    }
+    // a double-click on an arrow of the Detective goes to its other end (FuSelection::TestDetective)
+    if (!c.edit && e.detail === 2) {
+      const aEnd = TestDetective(vd, ePos, x, y);
+      if (aEnd) {
+        c.view.MoveCursorAbs(aEnd.Col(), aEnd.Row(), ScFollowMode.SC_FOLLOW_JUMP, false, false);
+        return;
+      }
     }
     // the AutoFilter button of a header cell (DoAutoFilterButton)
     if (!c.edit && DoAutoFilterButton(vd, nCol, nRow, ePos, x, y)) {

@@ -11,6 +11,8 @@ import { ScRangeStringConverter } from '../../core/tool/rangeutl.ts';
 
 /** ScXMLConverter::GetStringFromFunction, by ScSubTotalFunc (upstream writes CNT2, which counts texts too, as countnums). */
 const FUNCTIONS = ['none', 'average', 'count', 'countnums', 'max', 'min', 'product', 'stdev', 'stdevp', 'sum', 'var', 'varp'];
+export const GetStringFromFunction = (eFunction: ScSubTotalFunc): string => FUNCTIONS[eFunction] ?? 'none';
+export const GetFunctionFromString = (sFunction: string): ScSubTotalFunc => Math.max(0, FUNCTIONS.indexOf(sFunction)) as ScSubTotalFunc;
 
 export function ImportConsolidation(pDoc: ScDocument, el: XmlElement): void {
   const a = (n: string) => el.attrs.get(`table:${n}`) ?? '';
