@@ -74,3 +74,24 @@ test('Advanced Filter copies its result to a single cell', async ({ page }) => {
   await cell(page, 'E3', '3');
   expect(errors).toEqual([]);
 });
+
+test('Data > Multiple Operations calculates a formula for several values', async ({ page }) => {
+  const errors = await open(page);
+  await type(page, ['2', '=A1*10', '3', '4', '5']);
+  const box = page.getByTestId('name-box');
+  await box.fill('A3:B5');
+  await box.press('Enter');
+  await dataMenu(page, /^Multiple Operations/);
+  await page.getByTestId('tabop-formulas').fill('A2');
+  await page.getByRole('button', { name: 'OK' }).click();
+  await expect(page.getByText('Neither row or column specified.')).toBeVisible();
+  await page.getByTestId('tabop-col').fill('A1');
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-tabop.png` });
+  await page.getByRole('button', { name: 'OK' }).click();
+  await expect(page.getByTestId('tabop-col')).toHaveCount(0);
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-tabop2.png` });
+  await cell(page, 'B5', '=MULTIPLE.OPERATIONS(A$2,$A$1,$A5)');
+  await page.keyboard.press('ControlOrMeta+z');
+  await cell(page, 'B5', '');
+  expect(errors).toEqual([]);
+});

@@ -9,6 +9,7 @@ import type { CommandTable } from '@shell/commands.ts';
 import { t } from '@shell/i18n.ts';
 import { ScTableProtectionOption } from '@lo/sc/inc/tabprotection.ts';
 import { errorText, type Controller } from './controller.ts';
+import { fillSeriesEnabled } from './sheetcommands.ts';
 import type { CondFormatDialogType } from './ui/DataDialogs.tsx';
 import { ScGetDBMode, ScGetDBSelection } from '@lo/sc/inc/global.ts';
 import { ScDBDataPortion } from '@lo/sc/source/core/tool/dbdata.ts';
@@ -171,6 +172,8 @@ const pivotEditable = (c: Controller): boolean => {
 export const DATA_COMMANDS: CommandTable<Controller> = {
   // SID_OPENDLG_CONSOLIDATE, and the duplicate records (tabvwsh3.cxx)
   '.uno:DataConsolidate': { exec: (c) => c.setDialog('consolidate'), enabled: notEditing },
+  // SID_OPENDLG_TABOP (enabled as Fill Series, cellsh.cxx)
+  '.uno:TableOperationDialog': { exec: (c) => c.setDialog('tableoperation'), enabled: (c) => notEditing(c) && fillSeriesEnabled(c) },
   '.uno:HandleDuplicateRecords': {
     exec: (c) => { if (duplicateRecordsRange(c)) c.setDialog('duplicaterecords'); else c.setMessage(t('calc.duplicates.noData')); },
     enabled: (c) => notEditing(c) && !c.view.GetViewData().GetMarkData().IsMultiMarked(),

@@ -79,6 +79,7 @@ repeated rows and columns, manual page breaks and View > Page Break; View > Valu
 Data > Calculate > Formula to Value, Data > Text to Columns, Edit > Select > Select Visible Rows and Columns, Tools > Goal Seek;
 Tools > Detective (tracing precedents, dependents and errors, marking invalid data), kept in ODS; Data > Consolidate (by position or labels, linked to the source
 data if wanted; its settings kept in ODS) and Data > Duplicates (removing or selecting repeated rows or columns);
+Data > Multiple Operations (a formula for a series of values of one or two of its cells), in ODS, and read from Excel's data tables;
 the Function Wizard (Insert > Function and the fx button: categories, last used functions and favourites,
 search, the arguments with their results, nested functions, the structure tree, array formulas);
 array formulas (Ctrl+Shift+Enter);
@@ -108,6 +109,7 @@ exported as PDF, in ODS and XLSX.
 | Data | Pivot tables from a database or an external source (Select Source offers the selection and named ranges), field groups (Group and Show Details), in the table the compact layout's multi-field popup, the expand/collapse buttons and dragging fields, the Filter button and Pivot Table Filter, the field dialog's Options (sort, layout, AutoShow, hidden items), the table styles of pivot tables in XLSX, filtering by colour and the date tree in the AutoFilter, Refresh Range (RepeatDB), the output of a filter elsewhere keeping the formats and sizing the range, sort and import settings of database ranges in ODS |
 | Sheet | Define Label Range (and labels in formulas), Insert External Data, Sheet Events (macros); Insert Sheet from File cannot link the sheets to the file; Fill Sheets without its operations and Skip empty cells |
 | View | Split windows that are not frozen, dragging page breaks in the page break view, page break lines in the normal view, print preview, the Navigator and the sidebar; the Function Wizard's similarity search, its Help button and selecting references in the sheet while it is open |
+| Excel's data tables | Writing them to XLSX: Multiple Operations are written as `MULTIPLE.OPERATIONS` formulas, as LibreOffice does, which Excel does not know |
 | Charts | The chart edit mode with its element dialogs (fonts, colours, axis scales, number formats, positions), 3D, net, stock and bubble charts, combined chart types and secondary axes (a file's are shown as one type on one axis and reported), trend lines, error bars, data tables, the chart types new in Excel 2016; charts in Writer |
 | Drawing objects | Text editing in shapes (their text is shown, kept and saved), groups, text boxes, form controls, OLE objects other than charts, cropped or turned images (reported as lost when a file has them), rotating with the mouse, the Position and Size dialog, the sidebar's properties; in XLSX, rich text in shapes |
 | Detective | Jumping to precedents and dependents (Ctrl+[ and Ctrl+]), following an arrow by double-click |

@@ -2,8 +2,8 @@
 // @upstream sc/inc/paramisc.hxx partial
 // ScSolveParam (Goal Seek's formula cell, variable cell and target value) and ScGoalSeekSettings
 // (document.hxx: the dialog's last entries, kept with the document while it is open), and
-// ScConsolidateParam (its areas as ranges).
-import { ScAddress, type ScRange } from './address.ts';
+// ScConsolidateParam (its areas as ranges), ScTabOpParam (Multiple Operations).
+import { ScAddress, ScRefAddress, type ScRange } from './address.ts';
 import { ScSubTotalFunc } from './global.ts';
 
 export class ScSolveParam {
@@ -51,3 +51,14 @@ export interface ScConsolidateParam {
 }
 export const DefaultConsolidateParam = (nCol = 0, nRow = 0, nTab = 0): ScConsolidateParam =>
   ({ nCol, nRow, nTab, eFunction: ScSubTotalFunc.SUBTOTAL_FUNC_SUM, pDataAreas: [], bByCol: false, bByRow: false, bReferenceData: false });
+
+export const ScTabOpMode = { Column: 0, Row: 1, Both: 2 } as const;
+export type ScTabOpMode = (typeof ScTabOpMode)[keyof typeof ScTabOpMode];
+
+export class ScTabOpParam {
+  aRefFormulaCell = new ScRefAddress();
+  aRefFormulaEnd = new ScRefAddress();
+  aRefRowCell = new ScRefAddress();
+  aRefColCell = new ScRefAddress();
+  meMode: ScTabOpMode = ScTabOpMode.Column;
+}

@@ -48,7 +48,7 @@ import { ScRangeData, ScRangeDataType } from '../../core/tool/rangenam.ts';
 import { CreateNameFlags } from '../inc/scui_def.ts';
 import { FormulaError } from '../../../../include/formula/errorcodes.ts';
 import { ScCellValue } from '../../../inc/cellvalue.ts';
-import type { ScSolveParam } from '../../../inc/paramisc.ts';
+import type { ScSolveParam, ScTabOpParam } from '../../../inc/paramisc.ts';
 import { ScUndoEnterData, ScUndoEnterDataValue, ScUndoEnterValue } from '../undo/undocell.ts';
 import type { EditTextObject } from '../../../../editeng/source/editeng/editobj.ts';
 import { ScEditableTester } from '../docshell/editable.ts';
@@ -287,6 +287,14 @@ export class ScViewFunc extends ScTabView {
     else aMsgStr = STR_MSSG_SOLVE_2 + STR_MSSG_SOLVE_3 + aResStr + STR_MSSG_SOLVE_4;
 
     return { bExact, nSolveResult, aMsgStr };
+  }
+
+  /** Data > Multiple Operations on the selection; false with an error when it cannot be filled. */
+  TabOp(rParam: ScTabOpParam, bRecord = true): boolean {
+    const { eMarkType, rRange } = this.aViewData.GetSimpleArea();
+    if (eMarkType === ScMarkType.SC_MARK_SIMPLE) return this.aViewData.GetDocFunc().TabOp(rRange, this.aViewData.GetMarkData(), rParam, bRecord, false);
+    this.aViewData.GetDocShell().ErrorMessage(STR_NOMULTISELECT);
+    return false;
   }
 
   /** CellContentChanged: the cells changed (the input line, the status bar). */
