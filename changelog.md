@@ -223,6 +223,8 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
 ### Fixed
 
 - Calc: undoing Data > Subtotals also restores the references to cells below the range
+- Calc: Bold and the other font attributes set on a cell also apply to parts of its text that were formatted by
+  themselves, and Clear Direct Formatting clears those parts
 - Calc: the Standard and Advanced Filter dialogs accept a single cell for "Copy results to", on the current sheet
 - Calc: the area beyond the last column and row is painted in the application's background colour; old cells
   and cursors used to stay visible there

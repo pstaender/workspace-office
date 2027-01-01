@@ -438,7 +438,7 @@ export const COMMANDS: CommandTable<Controller> = {
   '.uno:CommonAlignBottom': verJustify('Bottom'),
   '.uno:IncrementIndent': { exec: (c) => c.view.ApplyAttributes({ ATTR_INDENT: attr(c, 'ATTR_INDENT') + 200, ATTR_HOR_JUSTIFY: attr(c, 'ATTR_HOR_JUSTIFY') === 'Right' ? 'Right' : 'Left' }) },
   '.uno:DecrementIndent': { exec: (c) => c.view.ApplyAttributes({ ATTR_INDENT: Math.max(0, attr(c, 'ATTR_INDENT') - 200) }) },
-  '.uno:ResetAttributes': { exec: (c) => { c.view.DeleteContents(InsertDeleteFlags.ATTRIB & ~InsertDeleteFlags.STYLES); } },
+  '.uno:ResetAttributes': { exec: (c) => { c.view.DeleteContents(InsertDeleteFlags.HARDATTR | InsertDeleteFlags.EDITATTR); } },
   '.uno:NumberFormatStandard': numFormat(SvNumFormatType.NUMBER, 'General'),
   '.uno:NumberFormatCurrency': numFormat(SvNumFormatType.CURRENCY),
   '.uno:NumberFormatPercent': numFormat(SvNumFormatType.PERCENT),

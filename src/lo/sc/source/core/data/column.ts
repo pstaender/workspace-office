@@ -10,6 +10,8 @@
 // row range is a slice. Cell notes are a map by row. The broadcasters of the cells live in the
 // document's ScBroadcastAreaSlotMachine. Left out: shared formula groups, sparklines, the cell
 // text attributes cache (script type, text width) and the draw objects.
+import type { ScEditDataArray } from '../../../inc/editdataarray.ts';
+import { RemoveCharAttribs } from '../tool/editutil.ts';
 import { EditTextObject } from '../../../../editeng/source/editeng/editobj.ts';
 import { IsNumberFormat, GetType as NFGetType, GetOutputString, GetStandardFormat, SvNumFormatType } from '../../../../svl/source/numbers/zforlist.ts';
 import { FormulaError } from '../../../../include/formula/errorcodes.ts';
@@ -519,6 +521,35 @@ export class ScColumn {
     for (const p of this.maCells) if (p instanceof ScFormulaCell) yield p;
   }
 
+  /**
+   * ScAttrArray::RemoveCellCharAttribs: the attributes applied to whole cells are removed from their
+   * edit texts. The cells get new objects, as texts are shared with undo documents here.
+   */
+  RemoveCellCharAttribs(nStartRow: SCROW, nEndRow: SCROW, rItems: ScItemSet, pDataArray: ScEditDataArray): void {
+    const { aRows, aCells } = this.GetCellsInRange(nStartRow, nEndRow);
+    for (let i = 0; i < aRows.length; i++) {
+      const pOldData = aCells[i]!;
+      if (!(pOldData instanceof EditTextObject)) continue;
+      const pNewData = pOldData.Clone();
+      RemoveCharAttribs(pNewData, rItems);
+      this.SetCellRaw(aRows[i]!, pNewData);
+      pDataArray.AddItem(this.nTab, this.nCol, aRows[i]!, pOldData, pNewData);
+    }
+  }
+
+  /** Remove all character attributes and fields of edit cells; those of one paragraph become strings (column2.cxx). */
+  private RemoveEditAttribs(nStartRow: SCROW, nEndRow: SCROW): void {
+    const { aRows, aCells } = this.GetCellsInRange(nStartRow, nEndRow);
+    for (let i = 0; i < aRows.length; i++) {
+      const pObj = aCells[i]!;
+      if (!(pObj instanceof EditTextObject)) continue;
+      const pNew = pObj.Clone();
+      pNew.RemoveCharAttribs();
+      pNew.RemoveFields();
+      this.SetCellRaw(aRows[i]!, pNew.GetParagraphCount() > 1 ? pNew : pNew.GetString());
+    }
+  }
+
   /** Delete the content of rows nStartRow..nEndRow by flags (DeleteArea). */
   DeleteArea(nStartRow: SCROW, nEndRow: SCROW, nDelFlag: InsertDeleteFlags, bBroadcast = true): void {
     const nContMask = InsertDeleteFlags.CONTENTS & ~(InsertDeleteFlags.NOTE | InsertDeleteFlags.OUTLINE | InsertDeleteFlags.SPARKLINES);
@@ -552,6 +583,7 @@ export class ScColumn {
     if (nDelFlag & InsertDeleteFlags.NOTE) {
       for (const nRow of [...this.maNotes.keys()]) if (nRow >= nStartRow && nRow <= nEndRow) this.maNotes.delete(nRow);
     }
+    if (nDelFlag & InsertDeleteFlags.EDITATTR) this.RemoveEditAttribs(nStartRow, nEndRow);
     // Delete attributes just now
     if ((nDelFlag & InsertDeleteFlags.ATTRIB) === InsertDeleteFlags.ATTRIB) this.pAttrArray.DeleteArea(nStartRow, nEndRow);
     else if (nDelFlag & InsertDeleteFlags.HARDATTR) this.pAttrArray.DeleteHardAttr(nStartRow, nEndRow);

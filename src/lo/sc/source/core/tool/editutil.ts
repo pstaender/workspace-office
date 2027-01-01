@@ -5,11 +5,27 @@
 // sheet name, title, file names, date and time) and ScHeaderEditEngine::CalcFieldValue, which
 // gives a field's text. The page numbering type is the ODF style:num-format the page style
 // keeps ('1', 'A', 'a', 'I', 'i', '' for none) instead of SvxNumType. The date and time use the
-// en-US locale's standard formats (LocaleDataWrapper::getDate/getTime). The edit engines
+// en-US locale's standard formats (LocaleDataWrapper::getDate/getTime). RemoveCharAttribs clears
+// what is set on a whole cell from its edit text. The edit engines
 // themselves (ScEditEngineDefaulter, ScFieldEditEngine) are not ported.
-import type { SvxFieldKind } from '../../../../editeng/source/editeng/editobj.ts';
+import type { EditCharAttribs, EditTextObject, SvxFieldKind } from '../../../../editeng/source/editeng/editobj.ts';
+import type { ScItemSet } from '../../../inc/scitems.ts';
 import { toRoman } from '../../../../i18npool/source/defaultnumberingprovider/defaultnumberingprovider.ts';
 import { GetOutputString } from '../../../../svl/source/numbers/zforlist.ts';
+
+/**
+ * ScEditUtil::RemoveCharAttribs: the character attributes set on the whole cell are removed from its
+ * edit text, where they would hide them. The attributes' names are the same in both.
+ */
+export function RemoveCharAttribs(rEditText: EditTextObject, rAttr: ScItemSet): void {
+  const AttrTypeMap: (keyof ScItemSet & keyof EditCharAttribs)[] = [
+    'ATTR_FONT', 'ATTR_FONT_HEIGHT', 'ATTR_FONT_WEIGHT', 'ATTR_FONT_POSTURE', 'ATTR_FONT_COLOR', 'ATTR_FONT_UNDERLINE', 'ATTR_FONT_CROSSEDOUT',
+  ];
+
+  for (const nType of AttrTypeMap) {
+    if (nType in rAttr) rEditText.RemoveCharAttribs(nType);
+  }
+}
 
 export class ScHeaderFieldData {
   /** title or file name (if no title) */

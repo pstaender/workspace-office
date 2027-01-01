@@ -19,6 +19,7 @@
 // deleted rows and columns. Sheet protection (table5.cxx's, table2.cxx's IsBlockEditable,
 // table7.cxx's IsEditActionAllowed) without scenarios and the lock count; matrix fragments are
 // found from the array formulas' ranges. Scenarios and draw objects are left out.
+import type { ScEditDataArray } from '../../../inc/editdataarray.ts';
 import { EditTextObject } from '../../../../editeng/source/editeng/editobj.ts';
 import { FormulaGrammar } from '../../../../include/formula/grammar.ts';
 import { ScAddress, ScRange, type SCCOL, type SCROW, type SCTAB } from '../../../inc/address.ts';
@@ -1603,6 +1604,11 @@ export class ScTable {
   ApplyPatternArea(nStartCol: SCCOL, nStartRow: SCROW, nEndCol: SCCOL, nEndRow: SCROW, rItems: ScItemSet): void {
     if (!this.ValidColRow(nStartCol, nStartRow) || !this.ValidColRow(nEndCol, nEndRow)) return;
     for (let i = nStartCol; i <= nEndCol; i++) this.CreateColumnIfNotExists(i).ApplyPatternArea(nStartRow, nEndRow, rItems);
+  }
+
+  /** Remove the applied character attributes from the edit cells of a block (ScAttrArray::RemoveCellCharAttribs). */
+  RemoveCellCharAttribs(nStartCol: SCCOL, nStartRow: SCROW, nEndCol: SCCOL, nEndRow: SCROW, rItems: ScItemSet, pDataArray: ScEditDataArray): void {
+    for (let i = nStartCol; i <= this.ClampToAllocatedColumns(nEndCol); i++) this.aCol[i]!.RemoveCellCharAttribs(nStartRow, nEndRow, rItems, pDataArray);
   }
 
   SetPatternArea(nStartCol: SCCOL, nStartRow: SCROW, nEndCol: SCCOL, nEndRow: SCROW, pPattern: ScPatternAttr): void {
