@@ -4,10 +4,11 @@
 // ScPatternAttr: the hard attributes of a cell range on top of a cell style, and the
 // CellAttributeHelper that keeps one shared instance per distinct pattern (the pool's
 // registration). Patterns are immutable once registered; changing attributes makes a new pattern.
-// Left out: the font and colour conversions for output devices (GetFont, FillEditItemSet), the
+// Left out: the font conversions for output devices (GetFont, FillEditItemSet; fillColor is there), the
 // conditional set argument, and the item set's which-range machinery.
 import { IsMerged, ItemEquals, SC_ITEM_IDS, SC_POOL_DEFAULTS, ScMF, type ScItemId, type ScItems, type ScItemSet } from './scitems.ts';
 import type { ScStyleSheet } from './stlsheet.ts';
+import { IsDark } from '../../tools/source/generic/color.ts';
 
 /** How the text rotated with ATTR_ROTATE_VALUE leaves its cell. */
 export const ScRotateDir = { NONE: 0, Standard: 1, Left: 2, Right: 3, Center: 4 } as const;
@@ -83,6 +84,18 @@ export class ScPatternAttr {
       if (!ItemEquals(this.maItems[k], inherited)) (n as Record<string, unknown>)[k] = this.maItems[k];
     }
     return new ScPatternAttr(this.pStyle, n);
+  }
+
+  /**
+   * The font colour; an automatic one is white on a dark background and black on others (fillColor
+   * with ScAutoFontColorMode::Display). rBackConfigColor is the document's background, white in print.
+   */
+  fillColor(rBackConfigColor: string): string {
+    const aColor = this.GetItem('ATTR_FONT_COLOR');
+    if (aColor) return aColor;
+    //  if background color attribute is transparent, use window color for brightness comparisons
+    const aBackColor = this.GetItem('ATTR_BACKGROUND') ?? rBackConfigColor;
+    return IsDark(aBackColor) ? '#ffffff' : '#000000';
   }
 
   /** The number format code, from the pattern (ATTR_VALUE_FORMAT). */

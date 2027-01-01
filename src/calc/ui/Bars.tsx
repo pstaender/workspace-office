@@ -16,6 +16,7 @@ import { toolbars, tooltip } from './labels.ts';
 import { SfxStyleFamily } from '@lo/sc/inc/stlsheet.ts';
 import { ScAddress, ScRange, ScRefFlags } from '@lo/sc/inc/address.ts';
 import { ScFollowMode } from '@lo/sc/source/ui/view/viewdata.ts';
+import { IsDark } from '@lo/tools/source/generic/color.ts';
 import { IsFormulaText } from '@lo/sc/source/ui/app/inputhdl.ts';
 import { useFormulaAssist } from './FormulaAssist.tsx';
 import { RichInputLine } from './RichInputLine.tsx';
@@ -77,7 +78,7 @@ export function StyleApplyButton({ c, cmd }: { c: Controller; cmd: string }) {
   const s = c.sh.GetDocument().GetStyleSheetPool().Find(style);
   return (
     <button className={`tool style-apply${cur === style ? ' on' : ''}`} aria-pressed={cur === style} title={style}
-      style={{ background: s?.GetItem('ATTR_BACKGROUND') ?? undefined, color: s?.GetItem('ATTR_FONT_COLOR') ?? undefined, fontWeight: s?.GetItem('ATTR_FONT_WEIGHT') ? 600 : undefined }}
+      style={{ background: s?.GetItem('ATTR_BACKGROUND') ?? undefined, color: s?.GetItem('ATTR_FONT_COLOR') ?? (s?.GetItem('ATTR_BACKGROUND') ? IsDark(s.GetItem('ATTR_BACKGROUND')!) ? '#ffffff' : '#000000' : undefined), fontWeight: s?.GetItem('ATTR_FONT_WEIGHT') ? 600 : undefined }}
       onMouseEnter={() => c.previewCellStyle(style)} onMouseLeave={() => c.endCellStylePreview()}
       onMouseDown={(e) => e.preventDefault()} onClick={() => { c.endCellStylePreview(); c.view.SetStyleSheetToMarked(style); c.focusEditor(); }}>{style}</button>
   );

@@ -39,6 +39,7 @@ import type { ScDocument } from '../../core/data/document.ts';
 import { GetType, SvNumFormatType } from '../../../../svl/source/numbers/zforlist.ts';
 import type { FontDesc, TextMeasurer } from '../../../../vcl/source/outdev/text.ts';
 import { cssFont } from '../../../../vcl/source/outdev/text.ts';
+import { IsDark } from '../../../../tools/source/generic/color.ts';
 import type { ScPageBreakData } from '../docshell/pagedata.ts';
 import type { SpellCheckContext } from './spellcheckcontext.ts';
 import type { EditCharAttrib, EditCharAttribs } from '../../../../editeng/source/editeng/editobj.ts';
@@ -209,21 +210,11 @@ export class Rect {
   }
 }
 
-/** Whether a colour is dark (Color::IsDark), for the automatic font colour. */
-export function IsDark(c: string | null): boolean {
-  if (!c || c.length < 7) return false;
-  const r = parseInt(c.slice(1, 3), 16), g = parseInt(c.slice(3, 5), 16), b = parseInt(c.slice(5, 7), 16);
-  // Color::GetLuminance
-  return (b * 29 + g * 151 + r * 76) >> 8 <= 62;
-}
-
 /** The text of a cell with its font and alignment (ScDrawStringsVars, reduced). */
 class ScDrawStringsVars {
   private readonly pOutput: ScOutputData;
   pPattern: ScPatternAttr | null = null;
   aFont: FontDesc = { family: 'Liberation Sans', size: 200, bold: false, italic: false };
-  /** The font colour; null: automatic. */
-  aFontColor: string | null = null;
   /** The colour of the number format's section ([RED]). */
   aFormatColor: string | null = null;
   eAttrHorJust: SvxCellHorJustify = 'Standard';
@@ -259,7 +250,6 @@ class ScDrawStringsVars {
     this.pPattern = pNew;
     // font
     this.aFont = { family: pNew.GetItem('ATTR_FONT'), size: pNew.GetItem('ATTR_FONT_HEIGHT'), bold: pNew.GetItem('ATTR_FONT_WEIGHT'), italic: pNew.GetItem('ATTR_FONT_POSTURE') };
-    this.aFontColor = pNew.GetItem('ATTR_FONT_COLOR');
 
     //  alignment
     this.eAttrHorJust = pNew.GetItem('ATTR_HOR_JUSTIFY');
@@ -1558,9 +1548,7 @@ export class ScOutputData {
       if (aColor) return aColor;
     }
     if (aVars.aFormatColor) return aVars.aFormatColor;
-    if (aVars.aFontColor) return aVars.aFontColor;
-    const back = pPattern.GetItem('ATTR_BACKGROUND') ?? this.maDocColor;
-    return IsDark(back) ? '#ffffff' : '#000000';
+    return pPattern.fillColor(this.maDocColor);
   }
 
   /** The part of the inner loop of LayoutStrings that positions, clips and draws the text. */
@@ -1686,9 +1674,11 @@ export class ScOutputData {
   DrawEdit(): void {
     const aVars = new ScDrawStringsVars(this);
     for (const { nX, nArrY, nPosX, nPosY, nCellX, nCellY } of this.maEditCells) {
-      const aCell = nCellY === this.mpRowInfo[nArrY]!.nRowNo && nCellX >= this.mnX1 && nCellX <= this.mnX2 ? this.mpRowInfo[nArrY]!.cellInfo(nCellX).maCell : this.GetVisibleCell(nCellX, nCellY, this.mnTab);
+      const pInfo = nCellY === this.mpRowInfo[nArrY]!.nRowNo && nCellX >= this.mnX1 && nCellX <= this.mnX2 ? this.mpRowInfo[nArrY]!.cellInfo(nCellX) : null;
+      const aCell = pInfo ? pInfo.maCell : this.GetVisibleCell(nCellX, nCellY, this.mnTab);
       if (aCell.isEmpty()) continue;
-      let pPattern = this.mpDoc.GetPattern(nCellX, nCellY, this.mnTab);
+      // with the conditional format's style, which the cell info's pattern has
+      let pPattern = pInfo?.getPatternAttr() ?? this.mpDoc.GetPattern(nCellX, nCellY, this.mnTab);
       if (aCell.hasNumeric() && pPattern.GetItem('ATTR_LINEBREAK')) pPattern = pPattern.PutItems({ ATTR_LINEBREAK: false });
       aVars.SetPattern(pPattern);
       const aString = aCell.getType() === CELLTYPE_EDIT || aCell.getType() === CELLTYPE_STRING ? aCell.getString() : (aVars.SetText(aCell), aVars.GetString());

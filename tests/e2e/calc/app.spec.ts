@@ -313,3 +313,25 @@ test('the colour windows offer the design palette', async ({ page }) => {
   }
   expect(errors).toEqual([]);
 });
+
+test('Ctrl+Enter edits the selected cell, in white on a dark background', async ({ page }) => {
+  const errors = await fresh(page);
+  const input = page.getByTestId('cell-input');
+  await page.keyboard.type('abc');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('ArrowUp');
+  await page.evaluate(() => (globalThis as unknown as { __dispatch: (c: string, a: Record<string, number>) => boolean }).__dispatch('.uno:BackgroundColor', { BackgroundColor: 0x4472c4 }));
+  await input.focus();
+  await page.keyboard.press(`${mod}+Enter`);
+  await expect(input).toHaveClass(/editing/);
+  await expect(input).toHaveValue('abc');
+  await expect(input).toHaveCSS('background-color', 'rgb(68, 114, 196)');
+  await expect(input).toHaveCSS('color', 'rgb(255, 255, 255)');
+  // while editing it is still a line break
+  await page.keyboard.press(`${mod}+Enter`);
+  await page.keyboard.type('d');
+  await expect(input).toHaveValue('abc\nd');
+  await page.keyboard.press('Enter');
+  await page.locator('.calc-grid').screenshot({ path: 'test-results/calc-auto-font-color.png' });
+  expect(errors).toEqual([]);
+});

@@ -19,7 +19,6 @@ import type { ScItemSet, SvxRotateMode, SvxBorderLine, SvxBorderLineStyle, SvxCe
 import { GenerateFormat, GetFormatSpecialInfo, GetOutputString, GetStandardFormat, GetType, SvNumFormatType } from '@lo/svl/source/numbers/zforlist.ts';
 import { getLastClip } from '../clipboard.ts';
 import type { ScSearchItem } from '@lo/sc/source/ui/view/viewfunc.ts';
-import { IsDark } from '@lo/sc/source/ui/view/output.ts';
 import { ExportPDFDialog, HeaderFooterDialog, PageStyleDialog, PrintDialog, PrintRangesDialog } from './PrintDialogs.tsx';
 import { DataDialogs } from './DataDialogs.tsx';
 import { NameDialogs } from './NameDialogs.tsx';
@@ -620,5 +619,3 @@ export function Dialogs({ c }: { c: Controller }) {
     default: return <ShellDialogs c={c} />;
   }
 }
-
-export { IsDark };

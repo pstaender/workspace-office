@@ -13,6 +13,10 @@ import { ScOutputData, ScOutputType, type ScRenderContext, BreakLines } from '..
 import type { TextMeasurer } from '../../src/lo/vcl/source/outdev/text.ts';
 import { GetArgumentsTip, GetAutoInputCompletion, GetAutoSumArea, GetFunctionAtCaret, GetReferenceAt, InitRangeFinder, IsRefInputPosition, UseFormulaData } from '../../src/lo/sc/source/ui/app/inputhdl.ts';
 import { ToggleRel } from '../../src/lo/sc/source/core/tool/reffind.ts';
+import { IsDark } from '../../src/lo/tools/source/generic/color.ts';
+import { ScCondFormatEntry, ScConditionMode, ScConditionalFormat } from '../../src/lo/sc/source/core/data/conditio.ts';
+import { ScDocFunc } from '../../src/lo/sc/source/ui/docshell/docfunc.ts';
+import { ScRangeList } from '../../src/lo/sc/inc/rangelst.ts';
 import { GetFunction } from '../../src/lo/sc/source/ui/view/tabvwsha.ts';
 
 const { SC_FOLLOW_LINE, SC_FOLLOW_JUMP } = ScFollowMode;
@@ -80,6 +84,54 @@ describe('ScViewData', () => {
     expect(vd.GetMergeSizePixel(1, 1)).toEqual({ rSizeXPix: 170, rSizeYPix: 51, bMerged: true });
     // a click in the merged area lands on its origin
     expect(vd.GetPosFromPixel(200, 60, SC_SPLIT_BOTTOMLEFT)).toEqual({ rPosX: 1, rPosY: 1 });
+  });
+});
+
+describe('the automatic font colour', () => {
+  /** The colours the texts are painted in, by text. */
+  function colors(doc: ReturnType<typeof view>['doc'], rDocColor = '#ffffff') {
+    const info = new ScTableInfo(0, 9);
+    FillInfo(doc, info, 0, 0, 3, 9, 0, 1 / 15, 1 / 15, false, false);
+    const ctx = nullContext();
+    const aColors: Record<string, string> = {};
+    ctx.fillText = (t: string) => { aColors[t] = String(ctx.fillStyle); };
+    const out = new ScOutputData(ctx, ScOutputType.OUTTYPE_WINDOW, info, doc, 0, 0, 0, 0, 0, 3, 9, 1 / 15, 1 / 15, measurer);
+    out.maDocColor = rDocColor;
+    out.DrawStrings();
+    out.DrawEdit();
+    return aColors;
+  }
+
+  it('Color::IsDark compares the WCAG luminance', () => {
+    for (const c of ['#000000', '#808080', '#ff0000', '#0000ff', '#4472c4', '#2a6099', '#00a933', '#158466']) expect(IsDark(c), c).toBe(true);
+    // #729fcf (the default shape filling) is the exception that counts as light
+    for (const c of ['#ffffff', '#ffff00', '#00ff00', '#ff8000', '#b2b2b2', '#729fcf', '#729FCF']) expect(IsDark(c), c).toBe(false);
+  });
+
+  it('is white on a dark background; a colour set stays', () => {
+    const { doc } = view();
+    ['#4472c4', '#ffff00', null].forEach((bg, r) => {
+      doc.SetString(new ScAddress(0, r, 0), `t${r}`);
+      doc.ApplyPatternAreaTab(0, r, 0, r, 0, { ATTR_BACKGROUND: bg });
+    });
+    doc.SetString(new ScAddress(0, 3, 0), 't3');
+    doc.ApplyPatternAreaTab(0, 3, 0, 3, 0, { ATTR_BACKGROUND: '#4472c4', ATTR_FONT_COLOR: '#000000' });
+    expect(colors(doc)).toEqual({ t0: '#ffffff', t1: '#000000', t2: '#000000', t3: '#000000' });
+    // the window's dark document background counts where the cell has none
+    expect(colors(doc, '#1e1f22')).toEqual({ t0: '#ffffff', t1: '#000000', t2: '#ffffff', t3: '#000000' });
+  });
+
+  it("follows a conditional format's background, in a wrapped cell too", () => {
+    const { sh, doc } = view();
+    doc.GetStyleSheetPool().Find('Good')!.GetItemSet().ATTR_BACKGROUND = '#2a6099';
+    doc.GetStyleSheetPool().Find('Good')!.GetItemSet().ATTR_FONT_COLOR = null;
+    doc.SetString(new ScAddress(0, 0, 0), 'one');
+    doc.SetString(new ScAddress(0, 1, 0), 'two');
+    doc.ApplyPatternAreaTab(0, 1, 0, 1, 0, { ATTR_LINEBREAK: true });
+    const pFormat = new ScConditionalFormat(0, doc);
+    pFormat.AddEntry(new ScCondFormatEntry(ScConditionMode.Direct, '1=1', '', doc, new ScAddress(0, 0, 0), 'Good'));
+    new ScDocFunc(sh).ReplaceConditionalFormat(0, pFormat, 0, new ScRangeList(new ScRange(0, 0, 0, 0, 1, 0)));
+    expect(colors(doc)).toEqual({ one: '#ffffff', two: '#ffffff' });
   });
 });
 
