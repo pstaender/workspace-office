@@ -2460,6 +2460,8 @@ test('the colour window sets a custom colour at once, offers it again, and remov
   await win.getByRole('button', { name: 'Red (#ff0000)', exact: true }).click();
   expect(await at('RES_CHRATR_COLOR')).toBe('#ff0000');
   win = await open('Font Color');
+  await expect(win.getByRole('button', { name: 'Light Red (#ffccd3)', exact: true })).toBeVisible();
+  await expect(win.getByRole('button', { name: 'Dark Blue (#1447e6)', exact: true })).toBeVisible();
   await win.getByRole('button', { name: 'Fuchsia (#e12afb)', exact: true }).click();
   expect(await at('RES_CHRATR_COLOR')).toBe('#e12afb');
   win = await open('Font Color');
