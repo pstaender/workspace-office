@@ -89,5 +89,6 @@ describe('the theme of a document', () => {
 
 it('has palettes of twelve colours in a row', () => {
   for (const p of [DEFAULT_COLORS, GRAY_PALETTE]) expect(p).toHaveLength(PALETTE_COLUMNS);
+  expect(DEFAULT_COLORS.map(([, c]) => c)).toEqual(['#ffccd3', '#ff0000', '#ff8000', '#ffdf20', '#81d41a', '#00a933', '#00bba7', '#53eafd', '#2b7fff', '#1447e6', '#9810fa', '#e12afb']);
   expect(DESIGN_PALETTE).toHaveLength(2 * PALETTE_COLUMNS);
 });
