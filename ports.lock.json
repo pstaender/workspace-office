@@ -974,6 +974,10 @@
     "src/lo/sc/source/filter/excel/xeview.ts": {
       "sc/source/filter/excel/xeview.cxx": "eb73aa67af96b5d4ec87e6a74036ac2665edaf0b"
     },
+    "src/lo/sc/source/filter/excel/xlformula.ts": {
+      "sc/source/filter/excel/xlformula.cxx": "742557f0f8228e24723c7907fc592d8972d0da10",
+      "sc/source/filter/inc/xlformula.hxx": "43f220bd64c715d1b543894626882f13e2d735f7"
+    },
     "src/lo/sc/source/filter/oox/addressconverter.ts": {
       "sc/source/filter/oox/addressconverter.cxx": "35e7ee9c5da281ad5247e109e2198fcddc516e10"
     },

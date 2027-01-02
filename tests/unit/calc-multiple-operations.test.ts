@@ -13,6 +13,7 @@ import { ScTabOpDlg, ScTabOpErr } from '../../src/lo/sc/source/ui/miscdlgs/tabop
 import { ScTabViewShell } from '../../src/lo/sc/source/ui/view/tabvwsh.ts';
 import { ExportFODS, ImportFODS } from '../../src/lo/sc/source/filter/xml/ods.ts';
 import { ExportXLSX, ImportXLSX } from '../../src/lo/sc/source/filter/oox/xlsx.ts';
+import { readZip } from '../../src/lo/package/source/zipapi/zip.ts';
 import { putAll } from './calchelper.ts';
 
 const A = (s: string) => { const a = new ScAddress(); a.Parse(s, new ScDocShell().GetDocument()); return a; };
@@ -174,5 +175,63 @@ describe('Data tables in XLSX', () => {
   it('with two variables (testDataTableMultiTableXLSX)', async () => {
     const { f, n } = of((await load('multi-table.xlsx')).doc.GetDocument());
     expect([f('B4'), n('B4'), f('M15'), n('M15')]).toEqual(['=MULTIPLE.OPERATIONS($A$3,$E$1,$A4,$D$1,B$3)', 1, '=MULTIPLE.OPERATIONS($A$3,$E$1,$A15,$D$1,M$3)', 144]);
+  });
+
+  const sheetXml = async (sh: ScDocShell) => new TextDecoder().decode((await readZip(await ExportXLSX(sh))).get('xl/worksheets/sheet1.xml')!);
+  const fOf = (xml: string) => [...xml.matchAll(/<c r="(\w+)"[^>]*><f ([^>]*)>/g)].filter((m) => m[2]!.includes('dataTable')).map((m) => `${m[1]} ${m[2]}`);
+
+  it('are written as Excel writes them, and read again', async () => {
+    for (const [name, aExpected] of [
+      ['one-variable.xlsx', ['B5 t="dataTable" ref="B5:B11" dt2D="0" dtr="0" r1="A2"/', 'E5 t="dataTable" ref="E5:I5" dt2D="0" dtr="1" r1="B2"/']],
+      ['multi-table.xlsx', ['B4 t="dataTable" ref="B4:M15" dt2D="1" dtr="1" r1="D1" r2="E1"/']],
+    ] as const) {
+      const a = (await load(name)).doc, xml = await sheetXml(a);
+      expect(fOf(xml)).toEqual(aExpected);
+      expect(xml).not.toContain('TABLE(');
+      const b = (await ImportXLSX(await ExportXLSX(a))).doc.GetDocument();
+      for (let nCol = 0; nCol < 14; nCol++) for (let nRow = 0; nRow < 16; nRow++) {
+        expect(b.GetFormula(nCol, nRow, 0)).toBe(a.GetDocument().GetFormula(nCol, nRow, 0));
+        expect(b.GetString(nCol, nRow, 0)).toBe(a.GetDocument().GetString(nCol, nRow, 0));
+      }
+    }
+  });
+
+  it('take several formulas above or left of the results', async () => {
+    const aCells = { A1: 2, A2: 10, D1: '=A1*A2', E1: '=A1+A2', C2: 1, C3: 2, C4: 3 };
+    const { sh, op } = shell(aCells);
+    expect(op('C2:E4', 'D1:E1', '', 'A1')).toBe(true);
+    const xml = await sheetXml(sh);
+    expect(fOf(xml)).toEqual(['D2 t="dataTable" ref="D2:E4" dt2D="0" dtr="0" r1="A1"/']);
+    expect(xml).toMatch(/<c r="E4"[^>]*><v>13<\/v>/);
+    const { f, n } = of((await ImportXLSX(await ExportXLSX(sh))).doc.GetDocument());
+    expect([f('E4'), n('D4'), n('E4')]).toEqual(['=MULTIPLE.OPERATIONS(E$1,$A$1,$C4)', 30, 13]);
+
+    const r = shell({ A1: 2, A2: 10, C5: '=A1*A2', C6: '=A1+A2', D4: 1, E4: 2, F4: 3 });
+    expect(r.op('D4:F6', 'C5:C6', 'A1', '')).toBe(true);
+    expect(fOf(await sheetXml(r.sh))).toEqual(['D5 t="dataTable" ref="D5:F6" dt2D="0" dtr="1" r1="A1"/']);
+  });
+
+  it('keep the formulas Excel has no data table for', async () => {
+    // the formula is not above the results
+    const a = shell({ A1: 2, B1: '=A1*10', C2: 1, C3: 2 });
+    a.op('C2:D3', 'B1', '', 'A1');
+    let xml = await sheetXml(a.sh);
+    expect(fOf(xml)).toEqual([]);
+    expect(xml.match(/<f [^>]*>TABLE\(/g)).toHaveLength(2);
+
+    // an input cell within the table
+    const b = shell({ D1: '=C2*10', C2: 1, C3: 2 });
+    b.op('C2:D3', 'D1', '', 'C2');
+    expect(fOf(await sheetXml(b.sh))).toEqual([]);
+
+    // a result replaced by a value: the complete rows before it are the table, the others formulas
+    const c = shell({ A1: 2, D1: '=A1*10', E1: '=A1+1', C2: 1, C3: 2, C4: 3, C5: 4 });
+    c.op('C2:E5', 'D1:E1', '', 'A1');
+    putAll(c.doc, { E4: 7 });
+    xml = await sheetXml(c.sh);
+    expect(fOf(xml)).toEqual(['D2 t="dataTable" ref="D2:E3" dt2D="0" dtr="0" r1="A1"/']);
+    expect(xml.match(/<f [^>]*>TABLE\(/g)).toHaveLength(3); // D4, D5, E5
+    const { f, n } = of((await ImportXLSX(await ExportXLSX(c.sh))).doc.GetDocument());
+    expect([f('D5'), n('D5'), f('E4'), n('E4')]).toEqual(['=MULTIPLE.OPERATIONS(D$1,$A$1,$C5)', 40, '', 7]);
   });
 });
