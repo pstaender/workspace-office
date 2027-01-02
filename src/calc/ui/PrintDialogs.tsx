@@ -26,7 +26,7 @@ const Check = ({ name, label, checked }: { name: string; label: string; checked?
 );
 
 const curTab = (c: Controller) => c.view.GetViewData().CurrentTabForData();
-const pageStyleOf = (c: Controller): ScStyleSheet | null => c.sh.GetDocument().GetStyleSheetPool().Find(c.sh.GetDocument().GetPageStyle(curTab(c)), SfxStyleFamily.Page);
+const pageStyleOf = (c: Controller): ScStyleSheet | null => c.sh.GetDocument().GetStyleSheetPool().Find(c.sh.GetDocument().GetPageStyle(c.pageStyleSheet()), SfxStyleFamily.Page);
 
 // --- Print and Export as PDF ---------------------------------------------------------------------
 
@@ -212,7 +212,7 @@ export function HeaderFooterDialog({ c }: { c: Controller }) {
       <form className="calc-dialog" onSubmit={(e) => {
         e.preventDefault();
         const items = ChangedHFItems(s, initial, texts);
-        if (Object.keys(items).length) c.sh.ModifyPageStyle(curTab(c), items);
+        if (Object.keys(items).length) c.sh.ModifyPageStyle(c.pageStyleSheet(), items);
         c.setDialog(null);
       }}>
         <HFEditor which={which} texts={texts} setTexts={setTexts} />
@@ -332,7 +332,7 @@ export function PageStyleDialog({ c }: { c: Controller }) {
       items[bHeader ? 'ATTR_PAGE_HEADERSET' : 'ATTR_PAGE_FOOTERSET'] = set;
     }
     Object.assign(items, ChangedHFItems(s, initial, texts));
-    c.sh.ModifyPageStyle(curTab(c), items);
+    c.sh.ModifyPageStyle(c.pageStyleSheet(), items);
     return true;
   };
 

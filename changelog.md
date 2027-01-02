@@ -7,6 +7,8 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
 
 ### Added
 
+- Calc: File > Print Preview (Ctrl+Shift+O): the pages of the selected sheets as they will print, with zoom, and margins,
+  header and footer heights, column widths and the scaling factor to change in place
 - Calc: in View > Page Break, page breaks and the edges of print ranges can be dragged with the mouse; a page made larger
   is scaled down to fit, and Reset Scale in the context menu undoes that
 - Calc: View > Split Window divides the sheet in two or four panes that scroll by themselves; the bars between them

@@ -15,12 +15,13 @@
 // fonts, without wrapping). The drawing layer's images and shapes are printed
 // (ScOutputData::PrintDrawingLayer) through the grid window's painter, their images through the
 // caller's fnGraphic, and the charts. Left out: notes pages (CountNotePages, PrintNotes), form
-// controls, the page shadow, background graphics, the preview
-// location data, the printer's page offset, tagged PDF, the print dialog's paper size override
+// controls, the page shadow, background graphics, the preview's
+// location data of anything but the cells, the printer's page offset, tagged PDF, the print dialog's paper size override
 // and DrawToDev.
 import { ScRange, SCCOL_REPEAT_NONE, SCROW_REPEAT_NONE, type SCCOL, type SCROW, type SCTAB } from '../../../inc/address.ts';
 import { ScTableInfo } from '../../../inc/fillinfo.ts';
 import { ScRefCellValue } from '../../../inc/cellvalue.ts';
+import type { ScPreviewLocationData } from './prevloc.ts';
 import type { ScPrintOptions } from '../../../inc/printopt.ts';
 import { SfxStyleFamily } from '../../../inc/stlsheet.ts';
 import type { ScItemId, ScItems, ScItemSet, ScPageHFItem, ScPageHFSetItem, SvxBorderLine, SvxBoxItem } from '../../../inc/scitems.ts';
@@ -477,6 +478,7 @@ export class ScPrintFunc {
   private readonly pMeasurer: TextMeasurer;
   /** Zoom in Preview (percent) */
   private nManualZoom = 100;
+  private nPixelTwips = PRINTER_PIXEL_TWIPS;
   /** Clear output before */
   private bClearWin = false;
   private bUseStyleColor = false;
@@ -1000,7 +1002,7 @@ export class ScPrintFunc {
   }
 
   /** One device pixel in output units (pDev->PixelToLogic(Size(1,1))). */
-  private OnePixel(): number { return PRINTER_PIXEL_TWIPS / this.mfZoom; }
+  private OnePixel(): number { return this.nPixelTwips / this.mfZoom; }
 
   /** pDev->DrawRect with a line colour and no fill: the outline of the rectangle (inclusive corners). */
   private DrawRectOutline(nLeft: number, nTop: number, nRight: number, nBottom: number, aColor: string): void {
@@ -1135,6 +1137,18 @@ export class ScPrintFunc {
     this.PrintDetective(nX1, nY1, nX2, nY2, nScrX, nScrY);
   }
 
+  /** Where an area of cells is on the page, for the preview. */
+  private LocateArea(nX1: SCCOL, nY1: SCROW, nX2: SCCOL, nY2: SCROW, nScrX: number, nScrY: number, bRepCol: boolean, bRepRow: boolean, rLocationData: ScPreviewLocationData): void {
+    //  get pixel rectangle
+
+    let nPosX = nScrX - this.OnePixel();
+    for (let nCol = nX1; nCol <= nX2; nCol++) nPosX += Math.trunc(this.rDoc.GetColWidth(nCol, this.nPrintTab) * this.nScaleX);
+
+    const nPosY = nScrY - this.OnePixel() + this.GetScaledRowHeight(nY1, nY2, this.nScaleY);
+    const z = this.mfZoom;
+    rLocationData.AddCellRange({ nLeft: nScrX * z, nTop: nScrY * z, nRight: nPosX * z, nBottom: nPosY * z }, new ScRange(nX1, nY1, this.nPrintTab, nX2, nY2, this.nPrintTab), bRepCol, bRepRow);
+  }
+
   /** PrintDrawingLayer(SC_LAYER_INTERN): the Detective's arrows and circles in the area. */
   private PrintDetective(nX1: SCCOL, nY1: SCROW, nX2: SCCOL, nY2: SCROW, nScrX: number, nScrY: number): void {
     const rDoc = this.rDoc, nTab = this.nPrintTab, ctx = this.pDev;
@@ -1248,7 +1262,7 @@ export class ScPrintFunc {
     return 0;
   }
 
-  private PrintPage(nPageNo: number, nX1: SCCOL, nY1: SCROW, nX2: SCCOL, nY2: SCROW, bDoPrint: boolean): void {
+  private PrintPage(nPageNo: number, nX1: SCCOL, nY1: SCROW, nX2: SCCOL, nY2: SCROW, bDoPrint: boolean, pLocationData: ScPreviewLocationData | null = null): void {
     const bLayoutRTL = this.rDoc.IsLayoutRTL(this.nPrintTab);
     const nLayoutSign = bLayoutRTL ? -1 : 1;
     const pDev = this.pDev;
@@ -1394,17 +1408,21 @@ export class ScPrintFunc {
 
     if (bDoRepCol && bDoRepRow) {
       if (bDoPrint) this.PrintArea(this.nRepeatStartCol, this.nRepeatStartRow, this.nRepeatEndCol, this.nRepeatEndRow, nRepStartX, nRepStartY, true, true, false, false);
+      if (pLocationData) this.LocateArea(this.nRepeatStartCol, this.nRepeatStartRow, this.nRepeatEndCol, this.nRepeatEndRow, nRepStartX, nRepStartY, true, true, pLocationData);
     }
     if (bDoRepCol) {
       if (bDoPrint) this.PrintArea(this.nRepeatStartCol, nY1, this.nRepeatEndCol, nY2, nRepStartX, nDataY, true, !bDoRepRow, false, true);
+      if (pLocationData) this.LocateArea(this.nRepeatStartCol, nY1, this.nRepeatEndCol, nY2, nRepStartX, nDataY, true, false, pLocationData);
     }
     if (bDoRepRow) {
       if (bDoPrint) this.PrintArea(nX1, this.nRepeatStartRow, nX2, this.nRepeatEndRow, nDataX, nRepStartY, !bDoRepCol, true, true, false);
+      if (pLocationData) this.LocateArea(nX1, this.nRepeatStartRow, nX2, this.nRepeatEndRow, nDataX, nRepStartY, false, true, pLocationData);
     }
 
     //  output data
 
     if (bDoPrint) this.PrintArea(nX1, nY1, nX2, nY2, nDataX, nDataY, !bDoRepCol, !bDoRepRow, true, true);
+    if (pLocationData) this.LocateArea(nX1, nY1, nX2, nY2, nDataX, nDataY, false, false, pLocationData);
 
     //  output column/row headers
     //  after data (through probably shadow)
@@ -1457,6 +1475,8 @@ export class ScPrintFunc {
     return n;
   }
 
+  /** The size of the device's pixel in twips (PixelToLogic of an upstream device): a screen's for the preview. */
+  SetPixelTwips(nTwips: number): void { this.nPixelTwips = nTwips; }
   SetManualZoom(nNewZoom: number): void { this.nManualZoom = nNewZoom; }
   SetClearFlag(bFlag: boolean): void { this.bClearWin = bFlag; }
   SetUseStyleColor(bFlag: boolean): void { this.bUseStyleColor = bFlag; }
@@ -1587,7 +1607,7 @@ export class ScPrintFunc {
   //  nStartPage    = rPageRanges starts at nStartPage
   //  nDisplayStart = continuous number for displaying the page number
 
-  DoPrint(rPageRanges: ScPageSelection, nStartPage: number, nDisplayStart: number, bDoPrint: boolean): number {
+  DoPrint(rPageRanges: ScPageSelection, nStartPage: number, nDisplayStart: number, bDoPrint: boolean, pLocationData: ScPreviewLocationData | null = null): number {
     if (!this.pParamSet) return 0;
 
     this.InitModes();
@@ -1622,7 +1642,7 @@ export class ScPrintFunc {
             nY2 = rPageRow.GetEndRow();
             if (!this.aTableParam.bSkipEmpty || !rPageRow.IsHidden(nCountX)) {
               if (rPageRanges.IsSelected(nPageNo + nStartPage + 1)) {
-                this.PrintPage(nPageNo + nDisplayStart, nX1, nY1, nX2, nY2, bDoPrint);
+                this.PrintPage(nPageNo + nDisplayStart, nX1, nY1, nX2, nY2, bDoPrint, pLocationData);
                 ++nPrinted;
               }
               ++nPageNo;
@@ -1640,7 +1660,7 @@ export class ScPrintFunc {
             nX2 = this.m_aRanges.m_xPageEndX[nCountX]!;
             if (!this.aTableParam.bSkipEmpty || !rPageRow.IsHidden(nCountX)) {
               if (rPageRanges.IsSelected(nPageNo + nStartPage + 1)) {
-                this.PrintPage(nPageNo + nDisplayStart, nX1, nY1, nX2, nY2, bDoPrint);
+                this.PrintPage(nPageNo + nDisplayStart, nX1, nY1, nX2, nY2, bDoPrint, pLocationData);
                 ++nPrinted;
               }
               ++nPageNo;

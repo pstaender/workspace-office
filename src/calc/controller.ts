@@ -45,6 +45,8 @@ import type { AutoFilterData, DPFieldPopupData } from '@lo/sc/source/ui/view/gri
 import type { ScValidationError } from '@lo/sc/source/core/data/validat.ts';
 import { SetUserFullName } from '@lo/sc/source/core/data/postit.ts';
 import { CheckValidity } from './datacommands.ts';
+import { PreparePrint } from './print.ts';
+import { ScPreviewShell } from '@lo/sc/source/ui/view/prevwsh.ts';
 import { STR_CONSOLIDATE_ERR1 } from '@lo/sc/source/ui/docshell/docsh.ts';
 
 /** The translations of ScDocShell::ErrorMessage's upstream messages. */
@@ -157,6 +159,8 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
   rangeFinder: ScRangeFindList | null = null;
   /** The Page Style dialog's tab to open first (Header for the Edit Header and Footer route). */
   pageStyleTab: 'page' | 'header' | 'footer' | 'sheet' = 'page';
+  /** File > Print Preview's view shell, while the preview is shown instead of the sheet. */
+  previewShell: ScPreviewShell | null = null;
   /** The cells copied or cut (the marching ants), until the next change. */
   copySource: ScRange | null = null;
   /** The error alert of an invalid input while it is shown, and what to do with the answer. */
@@ -475,6 +479,7 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
     this.edit = null;
     this.rangeFinder = null;
     this.copySource = null;
+    this.previewShell = null;
     this.sh = doc;
     this.view = this.createView(doc);
   }
@@ -489,6 +494,7 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
       // objects deleted (by undo, or with their cells) are no longer marked
       this.view.GetScDrawView().CheckMarked();
       if (this.view.GetViewData().IsPagebreakMode()) this.view.UpdatePageBreakData();
+      this.previewShell?.GetPreview().DataChanged();
       this.scheduleSave();
       this.notify();
     });
@@ -627,6 +633,31 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
     return out;
   }
 
+  // --- print preview (SID_PRINTPREVIEW: ScPreviewShell takes the place of the sheet's view) ---
+
+  /** The sheet whose page style the page style commands and dialogs change: the preview's, else the view's. */
+  pageStyleSheet(): SCTAB { return this.previewShell ? this.previewShell.GetPreview().GetTab() : this.view.GetViewData().CurrentTabForData(); }
+
+  openPrintPreview(): void {
+    if (this.edit) this.commitEdit('none');
+    if (this.edit || this.previewShell) return; // an invalid input stays
+    PreparePrint(this);
+    this.noteOverlay = null;
+    this.autoFilter = null;
+    this.pivotPopup = null;
+    this.drawShape = null;
+    if (this.dialog) this.setDialog(null);
+    this.previewShell = new ScPreviewShell(this.view, this.sh, () => this.onRepaint());
+    this.notify();
+  }
+
+  /** ExitPreview: back to the sheet, as it was left. */
+  closePrintPreview(): void {
+    if (!this.previewShell) return;
+    this.previewShell = null;
+    this.notify();
+  }
+
   // --- view position ---
 
   /** A sheet's movable split in the frame window (0 without one): ScViewDataTable's position starts at the cells. */
@@ -729,6 +760,7 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
     if (state === this.laidOutWith) return;
     this.laidOutWith = state;
     this.measurer.Invalidate();
+    this.previewShell?.GetPreview().DataChanged();
     this.notify();
   }
   /** The font names the document uses (its cell styles and patterns). */
@@ -750,6 +782,7 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
   }
 
   override setZoom(z: number): void {
+    if (this.previewShell) { this.previewShell.SetZoom('PERCENT', Math.round(z * 100)); this.notify(); return; }
     const v = this.view.GetViewData();
     v.SetZoom(z, z);
     this.zoom = v.GetZoomX();
@@ -758,7 +791,7 @@ export class Controller extends AppController<ScDocShell, Exclude<DialogId, Shel
   }
 
   override notify(): void {
-    this.zoom = this.view?.GetViewData().GetZoomX() ?? this.zoom;
+    this.zoom = this.previewShell ? this.previewShell.GetPreview().GetZoom() / 100 : this.view?.GetViewData().GetZoomX() ?? this.zoom;
     // ScDocShell::ErrorMessage's message box: an operation the document refused (a protected cell)
     const e = this.sh?.GetLastError();
     if (e) {

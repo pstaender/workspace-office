@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import type { Controller } from '../controller.ts';
 import { FormulaBar, MenuBar, StatusBar, ToolBar } from './Bars.tsx';
 import { GridWin } from './GridWin.tsx';
+import { PreviewBar, PreviewStatusBar, PreviewWin } from './PreviewWin.tsx';
 import { SheetTabs } from './SheetTabs.tsx';
 import { Ribbon } from './Ribbon.tsx';
 import { Dialogs, FindBar } from './Dialogs.tsx';
@@ -19,18 +20,21 @@ export function App({ c }: { c: Controller }) {
       {c.fullScreen ? <FullScreenBar c={c} /> : <>
         {c.uiMode === 'ribbon' ? <Ribbon c={c} /> : <>
           <MenuBar c={c} />
-          <ToolBar c={c} />
+          {c.previewShell ? <PreviewBar c={c} /> : <ToolBar c={c} />}
         </>}
-        <FormulaBar c={c} />
+        {!c.previewShell && <FormulaBar c={c} />}
       </>}
       <MessageBar c={c} />
       <FindBar c={c} />
-      <GridWin c={c} version={version} />
-      <SheetTabs c={c} />
-      {!c.fullScreen && <StatusBar c={c} />}
+      {/* File > Print Preview takes the place of the sheet (ScPreviewShell in the same frame). */}
+      {c.previewShell ? <PreviewWin c={c} version={version} /> : <>
+        <GridWin c={c} version={version} />
+        <SheetTabs c={c} />
+      </>}
+      {!c.fullScreen && (c.previewShell ? <PreviewStatusBar c={c} /> : <StatusBar c={c} />)}
       <OpeningIndicator c={c} />
       <Dialogs c={c} />
-      <A11yMirror c={c} version={version} />
+      {!c.previewShell && <A11yMirror c={c} version={version} />}
     </div>
   );
 }

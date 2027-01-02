@@ -83,7 +83,7 @@ export function RenderOptions(c: Controller, choice: CalcPrintChoice): ScRenderO
 }
 
 /** The page's file name fields show the document's file name; printing refreshes the document info. */
-function PreparePrint(c: Controller): void {
+export function PreparePrint(c: Controller): void {
   c.sh.SetTitle(c.handle?.name ?? c.name);
   c.sh.GetDocument().SetRefDevice(c.measurer);
   // SfxPrinterController: refresh document info (PrintingModifiesDocument is off: not modified).
