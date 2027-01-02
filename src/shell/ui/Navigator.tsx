@@ -70,6 +70,8 @@ export interface NavRow {
   expanded: boolean;
   /** Greyed: an empty type, or an entry that cannot be gone to. */
   invisible: boolean;
+  /** Greyed, but gone to as any other (a hidden slide). */
+  dimmed?: boolean;
 }
 
 interface NavTreeProps<R extends NavRow> {
@@ -133,7 +135,7 @@ export function NavTree<R extends NavRow>({ rows, current, focused, onFocus, sel
       {rows.map((r) => (
         <li key={r.key} id={`nav-${r.key}`} data-key={r.key} role="treeitem" aria-level={r.level + 1} aria-selected={r.key === current}
           aria-expanded={r.hasChildren ? r.expanded : undefined} aria-disabled={r.invisible || undefined}
-          className={`${r.isType ? 'nav-type' : 'nav-entry'}${r.invisible ? ' invisible' : ''}`} style={{ paddingInlineStart: `${4 + r.level * 14}px` }}
+          className={`${r.isType ? 'nav-type' : 'nav-entry'}${r.invisible || r.dimmed ? ' invisible' : ''}`} style={{ paddingInlineStart: `${4 + r.level * 14}px` }}
           title={r.title ?? r.label}
           onMouseDown={(e) => { e.preventDefault(); if (e.button === 0) press(r); }}
           onDoubleClick={() => activate(r)}

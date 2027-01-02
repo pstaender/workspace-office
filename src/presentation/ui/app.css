@@ -8,6 +8,7 @@
   .workspace { flex: 1 1 auto; min-height: 0; display: flex; }
   /* Messages are toasts at the top right of the slide view. */
   .message-row { position: absolute; top: 120px; right: 0; z-index: 10; pointer-events: none; padding: 10px 20px 0 10px; }
+  .app:has(.navigator) .message-row { right: 280px; }
 
   .slide-pane {
     flex: none; width: 200px; overflow-y: auto; position: relative; outline: none; user-select: none;

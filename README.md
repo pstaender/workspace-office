@@ -178,7 +178,8 @@ the shapes' and paragraphs' visibility, position, size, rotation, opacity, colou
 transition filters' wipes), the slides' transitions (wipes, fades, cuts, push, cover, uncover, comb, random)
 and their automatic advance; Slide Show Settings (the range, in a window, looping with a pause, no automatic
 change, clicks, the mouse pointer), Rehearse Timings and custom slide shows, in ODP and PowerPoint files; the slides' size, orientation and margins
-(Slide Properties, their objects scaled along); Summary Slide and Expand Slide; Slide > Insert Slide from File (from ODP and PowerPoint files); the objects' order (also In Front of Object, Behind Object and Reverse); printing the slides, or from the Notes view the notes pages; zoom; ODP and OTP open and save (slides, their names,
+(Slide Properties, their objects scaled along); Summary Slide and Expand Slide; Slide > Insert Slide from File (from ODP and PowerPoint files); the objects' order (also In Front of Object, Behind Object and Reverse); printing the slides, or from the Notes view the notes pages; zoom; the Navigator (Ctrl+Shift+F5): the slides with
+their objects and groups to go to, First, Previous, Next and Last Slide, all or only the named shapes, in either order; ODP and OTP open and save (slides, their names,
 layouts, hidden state, the placeholders' text and paragraph levels, the slide size, the presentation
 styles, notes text and the text's formatting, the drawing objects with their pictures, the groups, tables and charts, the animations, the transitions, the slide masters with their styles, objects, backgrounds, fields and the header and footer declarations), autosave and versions as in Writer; PowerPoint presentations (PPTX, PPTM, PPSX,
 and the templates POTX and POTM) open as copies kept as ODP (`src/lo/oox/source/ppt`: the slides
@@ -189,7 +190,7 @@ and Download As writes PowerPoint (.pptx) with the same content (`src/lo/sd/sour
 
 | Presentation: not ported yet | |
 | --- | --- |
-| Views | The Handout view and its master, collapsing slides in the Outline view and showing it without formatting, dragging text in it, slides copied to another window or application (their text is), the Navigator, the sidebar (Layouts, Master Slides; the Animation and Slide Transition panes are there, see below) |
+| Views | The Handout view and its master, collapsing slides in the Outline view and showing it without formatting, dragging text in it, dragging entries of the Navigator, slides copied to another window or application (their text is), the sidebar (Layouts, Master Slides; the Animation and Slide Transition panes are there, see below) |
 | Content | Media, connectors and embedded objects other than charts (an ODP with them opens as a copy listing what was left out); SmartArt; loading masters from other files (Load... in Change Slide Master), headers and footers of notes and handouts, hatch and pattern backgrounds |
 | Drawing objects | Point editing, adjusting shapes at their yellow handles, own entries in the lists of gradients, hatches, patterns, dashes and arrow styles (Add and Modify in the dialogs), glow, soft edges and 3D effects, gradient lines, the Image filters |
 | Groups | A PowerPoint group's gradient or picture fill running through all its shapes (each shape shows the whole of it), and effects of a whole group (both reported when a file has them) |

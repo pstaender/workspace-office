@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import type { Controller } from '../controller.ts';
 import { MenuBar, StatusBar, ToolBar } from './Bars.tsx';
 import { Ribbon } from './Ribbon.tsx';
+import { Navigator } from './Navigator.tsx';
 import { SlidePane } from './SlidePane.tsx';
 import { SlideView } from './SlideView.tsx';
 import { OutlineView } from './OutlineView.tsx';
@@ -35,6 +36,7 @@ export function App({ c }: { c: Controller }) {
         </div>
         {c.animationPane && c.mainView === 'normal' && !c.isMasterView() && !c.fullScreen && <AnimationPane c={c} version={version} />}
         {c.transitionPane && c.mainView !== 'notes' && c.mainView !== 'outline' && !c.isMasterView() && !c.fullScreen && <TransitionPane c={c} version={version} />}
+        {c.navigator && !c.fullScreen && <Navigator c={c} />}
       </div>
       {!c.fullScreen && <StatusBar c={c} />}
       <OpeningIndicator c={c} />

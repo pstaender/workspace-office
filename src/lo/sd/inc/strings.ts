@@ -105,8 +105,16 @@ export const STR_COPY_CUSTOMSHOW = 'Copy ';
 export const STR_WARN_NAME_DUPLICATE = 'The name chosen already exists. \nPlease enter another name.';
 export const STR_PRES_SOFTEND = 'Click to exit presentation...';
 export const STR_GOTO_SLIDE_DLG_TITLE = 'Go to Slide';
+export const STR_NAVIGATOR_SHAPE_BASE_NAME = 'Shape %1';
+export const STR_NAVIGATOR_CUSTOMSHAPE = 'Custom Shape';
 
 /** svx/strings.hrc */
+export const STR_ObjNameSingulLINE = 'Line';
+export const STR_ObjNameSingulGRAF = 'Image';
+export const STR_ObjNameSingulCUSTOMSHAPE = 'Shape';
+export const STR_ObjNameSingulGRUP = 'Group object';
+export const STR_ObjNameSingulTable = 'Table';
+export const STR_ObjNameSingulCHART = 'Chart';
 export const STR_UndoObjSetText = 'Edit text of %1';
 export const STR_ObjNameSingulTEXT = 'Text Frame';
 export const STR_ObjNameSingulTITLETEXT = 'Title text';

@@ -12,7 +12,11 @@ export type { MenuEntry, RibbonTab, ToolEntry } from '@shell/ui/labels.ts';
 const ALIGN_ENTRIES: MenuEntry[] = ['.uno:ObjectAlignLeft', '.uno:AlignCenter', '.uno:ObjectAlignRight', '', '.uno:AlignUp', '.uno:AlignMiddle', '.uno:AlignDown'].map((cmd) => (cmd ? { cmd } : { sep: true }));
 const withAlign = (l: MenuEntry[]): MenuEntry[] => l.map((e) => (e.cmd === '.uno:ObjectAlign' ? { ...e, items: ALIGN_ENTRIES } : e.items ? { ...e, items: withAlign(e.items) } : e));
 const upstream = ui as UpstreamUi;
-const APP_UI: UpstreamUi = { ...upstream, menubar: withAlign(upstream.menubar as MenuEntry[]), popupmenus: Object.fromEntries(Object.entries(upstream.popupmenus).map(([k, v]) => [k, withAlign(v as MenuEntry[])])) };
+const APP_UI: UpstreamUi = { ...upstream, menubar: withAlign(upstream.menubar as MenuEntry[]), popupmenus: {
+  ...Object.fromEntries(Object.entries(upstream.popupmenus).map(([k, v]) => [k, withAlign(v as MenuEntry[])])),
+  // the Navigator's menu of a slide and of an object (navigatorcontextmenu.ui's Rename)
+  navigatorslide: [{ cmd: '.uno:RenameSlide' }], navigatorobject: [{ cmd: '.uno:NameGroup' }],
+} };
 
 export const presentationUi = createAppUi(APP_UI, new KeymapStore((() => { try { return localStorage; } catch { return null; } })()), { module: 'presentation' });
 
