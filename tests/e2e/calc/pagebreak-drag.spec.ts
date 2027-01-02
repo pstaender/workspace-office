@@ -69,6 +69,8 @@ test('a page break is dragged, scrolling at the edge; a larger page is scaled do
   const b = (await page.getByTestId('grid-canvas').boundingBox())!;
   await drag(page, await at(page, 1, 5, 20), { x: from.x, y: b.y + b.height + 5 }, false);
   await expect.poll(() => model<number>(page, 'v.GetPosY(1)')).toBeGreaterThan(50);
+  // back over the sheet the scrolling stops, before the next position is taken
+  await page.mouse.move(from.x, b.y + b.height / 2);
   const to = await at(page, 1, 70, 20);
   await page.mouse.move(to.x, to.y);
   await page.mouse.up();
