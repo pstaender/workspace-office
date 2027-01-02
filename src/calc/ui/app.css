@@ -5,7 +5,13 @@
 @layer app {
   .app { display: flex; flex-direction: column; height: 100%; position: relative; }
   .app > * { flex: none; }
-  .calc-grid { flex: 1 1 auto; min-height: 0; position: relative; overflow: hidden; background: light-dark(#fff, #1e1f22); user-select: none; }
+  /* The sheet with its tabs, and the Navigator beside them. */
+  .app > .calc-frame { flex: 1 1 auto; min-height: 0; display: flex; }
+  .calc-window { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; & > * { flex: none; } }
+  .navigator .nav-cell { width: 9ch; }
+  .navigator .nav-column { width: 6ch; text-transform: uppercase; }
+  .app:has(.navigator) .message-row { right: 280px; }
+  .calc-window > .calc-grid { flex: 1 1 auto; min-height: 0; position: relative; overflow: hidden; background: light-dark(#fff, #1e1f22); user-select: none; }
   /* Messages are toasts at the top right of the grid. */
   .message-row { position: absolute; top: 120px; right: 0; z-index: 10; pointer-events: none; padding: 10px 20px 0 10px; }
 

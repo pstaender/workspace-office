@@ -2575,6 +2575,11 @@ test('the Navigator lists headings, goes to one, and moves a chapter', async ({ 
   expect((await texts(page)).filter(Boolean)).toEqual(['Beta', 'second', 'Alpha', 'first']);
   expect(await model<number>(page, 'nodes.node(nodes.FirstTextNode().GetIndex() + 2).IsTableNode() ? 1 : 0')).toBe(1);
   await expect(tree.getByRole('treeitem', { name: 'Beta' })).toHaveAttribute('aria-selected', 'true');
+  // Ctrl+Down moves it back, Ctrl+Up up again (the tree has the focus).
+  await nav.getByRole('tree').press(`${mod}+ArrowDown`);
+  expect((await texts(page)).filter(Boolean)).toEqual(['Alpha', 'first', 'Beta', 'second']);
+  await nav.getByRole('tree').press(`${mod}+ArrowUp`);
+  expect((await texts(page)).filter(Boolean)).toEqual(['Beta', 'second', 'Alpha', 'first']);
   // Navigate By Headings: Next goes to the next heading.
   await nav.getByRole('combobox', { name: 'Navigate By' }).selectOption({ label: 'Headings' });
   await page.evaluate(() => { const c = (globalThis as any).__writer; c.sh.SttDoc(); c.notify(); });

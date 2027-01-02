@@ -33,6 +33,8 @@ const BAD = '.uno:StyleApply?Style:string=Bad&FamilyName:string=CellStyles';
 const upstream = ui as UpstreamUi;
 const withStyles: UpstreamUi = {
   ...upstream,
+  // The Navigator's menu of a comment (dropmenu.ui's Edit Comment and Delete Comment).
+  popupmenus: { ...upstream.popupmenus, navigator: [{ cmd: '.uno:EditAnnotation' }, { cmd: '.uno:DeleteNote' }] },
   notebookbar: (upstream.notebookbar as RibbonTab[]).map((tab) => ({ ...tab, groups: tab.groups.map((g) => (g.includes(BAD) ? [...g, '.uno:DesignerDialog'] : g)) })),
 };
 

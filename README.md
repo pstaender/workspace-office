@@ -100,7 +100,9 @@ and deleted rows and columns), shown, printed and exported as PDF, in ODS and XL
 charts (Insert > Chart with the data area around the cursor and its headers detected, column, bar, pie, donut, area,
 line and XY charts with their stacked variants, titles, legend, grids and data labels; a dialog to edit them on a
 double-click; they follow their cells, also when rows and columns are inserted or deleted), shown, printed and
-exported as PDF, in ODS and XLSX.
+exported as PDF, in ODS and XLSX;
+the Navigator (F5): sheets, range names, database ranges, images, charts, comments and drawing objects to go to, the
+column and row to go to, Data Range, Start and End.
 
 | Calc: not ported yet | |
 | --- | --- |
@@ -109,7 +111,7 @@ exported as PDF, in ODS and XLSX.
 | Cells | Slanted borders and backgrounds of cells with rotated text (they stay upright), Asian vertical text, Format > Character for part of a cell's text; moving, resizing and formatting comment captions; in validity, macros on errors; in conditional formatting, the easy-condition submenu, the style preview and the presets of the sidebar |
 | Data | Pivot tables from a database or an external source (Select Source offers the selection and named ranges), field groups (Group and Show Details), in the table the compact layout's multi-field popup, the expand/collapse buttons and dragging fields, the Filter button and Pivot Table Filter, the field dialog's Options (sort, layout, AutoShow, hidden items), the table styles of pivot tables in XLSX, filtering by colour and the date tree in the AutoFilter, the output of a filter elsewhere keeping the formats and sizing the range, import settings of database ranges in ODS |
 | Sheet | Define Label Range (and labels in formulas), Insert External Data, Sheet Events (macros); Insert Sheet from File cannot link the sheets to the file; Fill Sheets without its operations and Skip empty cells |
-| View | The Navigator and the sidebar; the Function Wizard's similarity search, its Help button and selecting references in the sheet while it is open |
+| View | The sidebar; the Navigator's linked areas, scenarios, list of open documents and dragging its entries into the sheet; the Function Wizard's similarity search, its Help button and selecting references in the sheet while it is open |
 | Excel's data tables | Writing them to XLSX: Multiple Operations are written as `MULTIPLE.OPERATIONS` formulas, as LibreOffice does, which Excel does not know |
 | Charts | The chart edit mode with its element dialogs (fonts, colours, axis scales, number formats, positions), 3D, net, stock and bubble charts, combined chart types and secondary axes (a file's are shown as one type on one axis and reported), trend lines, error bars, data tables, the chart types new in Excel 2016; charts in Writer |
 | Drawing objects | Text editing in shapes (their text is shown, kept and saved), groups, text boxes, form controls, OLE objects other than charts, cropped or turned images (reported as lost when a file has them), rotating with the mouse, the Position and Size dialog, the sidebar's properties; in XLSX, rich text in shapes |

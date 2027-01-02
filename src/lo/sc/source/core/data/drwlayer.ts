@@ -483,7 +483,14 @@ export class ScDrawLayer {
     return aCellRect;
   }
 
-  static GetVisibleName(pObj: SdrObject): string { return pObj.GetName(); }
+  static GetVisibleName(pObj: SdrObject): string {
+    const aName = pObj.GetName();
+    //  For OLE, the user defined name (GetName) is used
+    //  if it's not empty (accepting possibly duplicate names),
+    //  otherwise the persist name is used so every object appears
+    //  in the Navigator at all.
+    return pObj.GetObjIdentifier() === SdrObjKind.OLE2 && !aName ? pObj.maPersistName ?? '' : aName;
+  }
 
   /** The object of a name on any sheet (nId: of that kind only, unless NONE). */
   GetNamedObject(rName: string, nId: SdrObjKind, rFoundTab?: { value: SCTAB }): SdrObject | null {
