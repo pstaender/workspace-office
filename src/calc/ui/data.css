@@ -86,6 +86,10 @@
 .pivot-options { display: grid; grid-template-columns: 1fr 1fr; }
 .pivot-radio { display: flex; align-items: center; gap: 8px; margin: 2px 0; }
 .pivot-radio input:not([type]), .pivot-radio select { flex: 1; }
+.pivot-field-options .pivot-sort { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.pivot-field-options .pivot-autoshow { display: flex; align-items: center; gap: 8px; }
+.pivot-field-options .pivot-autoshow input[type="number"] { width: 6em; }
+.pivot-field-options .pivot-hide { display: grid; grid-template-columns: 1fr 1fr; max-height: 9em; overflow-y: auto; }
 .pivot-layout details { margin-bottom: 8px; }
 
 /* The Text Import dialog (textimportcsv.ui): the options above the preview, whose grid shows the

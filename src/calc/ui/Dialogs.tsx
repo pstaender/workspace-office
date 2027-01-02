@@ -6,7 +6,7 @@ import { shapeDialogHost } from '@shell/drawcommands.ts';
 import { AreaDialog, LineDialog, ObjectNameDialog, ObjectTitleDescDialog } from '@shell/ui/ShapeDialogs.tsx';
 import { SHAPE_HOST } from '../drawcommands.ts';
 import { TextImportDialog } from './TextImportDialog.tsx';
-import { PivotLayoutDialog, PivotSourceDialog } from './PivotDialogs.tsx';
+import { PivotFilterDialog, PivotLayoutDialog, PivotSourceDialog } from './PivotDialogs.tsx';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import type { Controller } from '../controller.ts';
 import { Actions, Field, Modal, Panel, ShellDialogs, Tabs } from '@shell/ui/Dialogs.tsx';
@@ -402,6 +402,7 @@ export function Dialogs({ c }: { c: Controller }) {
     case 'functionwizard': return <FunctionWizard c={c} />;
     case 'pivotsource': return <PivotSourceDialog c={c} />;
     case 'pivotlayout': return <PivotLayoutDialog c={c} />;
+    case 'pivotfilter': return <PivotFilterDialog c={c} />;
     case 'chart': return <ChartDialog c={c} />;
     case 'protectsheet': return <ProtectSheetDialog c={c} />;
     case 'protectpassword': return <ProtectPasswordDialog c={c} />;

@@ -2,16 +2,25 @@
 // ScDataPilotSourceTypeDlg, without the database and external sources), Pivot Table Layout
 // (pivottablelayoutdialog.ui, ScPivotLayoutDialog, its state in ../pivotlayout.ts) and the field
 // dialogs it opens: Data Field (datafielddialog.ui, ScDPFunctionDlg) and the row, column and filter
-// field's Subtotals (pivotfielddialog.ui, ScDPSubtotalDlg, without its Options... dialog).
+// field's Subtotals (pivotfielddialog.ui, ScDPSubtotalDlg) with its Options
+// (datafieldoptionsdialog.ui, ScDPSubtotalOptDlg, without the hierarchy of external sources). Also
+// the pivot table's Filter (pivotfilterdialog.ui, ScPivotFilterDlg, without "No duplications", which
+// has no effect upstream).
 import { useState, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import type { Controller } from '../controller.ts';
 import { Modal } from '@shell/ui/Dialogs.tsx';
 import { t } from '@shell/i18n.ts';
 import { PivotFunc } from '@lo/sc/source/core/data/dpglobal.ts';
-import { DataPilotFieldReferenceItemType, DataPilotFieldReferenceType, type DataPilotFieldReference } from '@lo/offapi/com/sun/star/sheet/datapilot.ts';
+import { DataPilotFieldLayoutMode, DataPilotFieldReferenceItemType, DataPilotFieldReferenceType, DataPilotFieldShowItemsMode, type DataPilotFieldReference } from '@lo/offapi/com/sun/star/sheet/datapilot.ts';
 import { ScMarkType } from '@lo/sc/source/ui/view/viewdata.ts';
-import { namedRanges, type PivotItem, type PivotLayout, type PivotListType } from '../pivotlayout.ts';
-import { applyPivotLayout, runPivotForSelection, runPivotLayoutForRange } from '../datacommands.ts';
+import { ScColToAlpha, ScRefFlags } from '@lo/sc/inc/address.ts';
+import type { ScDPLabelData } from '@lo/sc/inc/pivot.ts';
+import { ScQueryEntry } from '@lo/sc/inc/queryentry.ts';
+import { SearchType } from '@lo/unotools/source/i18n/textsearch.ts';
+import { ScTypedStrDataType } from '@lo/sc/inc/filterentries.ts';
+import { FillLabelData, InitFieldOptions, namedRanges, type DataFieldName, type FieldOptions, type PivotItem, type PivotLayout, type PivotListType } from '../pivotlayout.ts';
+import { applyPivotFilter, applyPivotLayout, dpAtCursor, runPivotForSelection, runPivotLayoutForRange } from '../datacommands.ts';
+import { FilterRows, FormDialog, filterRowsOf, filterValues, readFilterRows } from './DataDialogs.tsx';
 
 /** The function names of the data field list (lclGetFunctionMaskName's STR_FUN_TEXT_*). */
 const FUN_TEXT_KEYS: Record<string, string> = {
@@ -289,6 +298,9 @@ function SubtotalDialog({ c, l, list, n, close }: { c: Controller; l: PivotLayou
   const [mode, setMode] = useState<'none' | 'auto' | 'user'>(nMask === PivotFunc.NONE ? 'none' : nMask === PivotFunc.Auto ? 'auto' : 'user');
   const [funcs, setFuncs] = useState<number[]>(FUNCTIONS.filter(([f]) => nMask & f && nMask !== PivotFunc.Auto).map(([f]) => f));
   const [showAll, setShowAll] = useState(rLabelData.mbShowAll);
+  const [dataFields] = useState(() => l.PushDataFieldNames(funText));
+  const [options, setOptions] = useState<FieldOptions | null>(null);
+  const [optionsOpen, setOptionsOpen] = useState(false);
   const ok = () => {
     // GetFuncMask
     const nFuncMask = mode === 'none' ? PivotFunc.NONE : mode === 'auto' ? PivotFunc.Auto : funcs.reduce((a, f) => a | f, 0);
@@ -296,6 +308,7 @@ function SubtotalDialog({ c, l, list, n, close }: { c: Controller; l: PivotLayou
       // FillLabelData
       rLabel.mnFuncMask = nFuncMask;
       rLabel.mbShowAll = showAll;
+      if (options) FillLabelData(rLabel, options, dataFields);
     });
     close();
   };
@@ -314,8 +327,131 @@ function SubtotalDialog({ c, l, list, n, close }: { c: Controller; l: PivotLayou
           </select>
         </fieldset>
         <label className="check"><input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} /> {t('calc.pivotShowAll')}</label>
-        <footer><button type="button" onClick={close}>{t('common.cancel')}</button><button type="submit" className="primary">{t('common.ok')}</button></footer>
+        <footer><button type="button" onClick={() => setOptionsOpen(true)}>{t('calc.pivotOptions')}</button><button type="button" onClick={close}>{t('common.cancel')}</button><button type="submit" className="primary">{t('common.ok')}</button></footer>
+      </form>
+      {optionsOpen && <FieldOptionsDialog c={c} rLabelData={rLabelData} dataFields={dataFields} init={options ?? InitFieldOptions(rLabelData, dataFields)}
+        close={(o) => { if (o) setOptions(o); setOptionsOpen(false); }} />}
+    </Modal>
+  );
+}
+
+/** The Layout list (datafieldoptionsdialog.ui). */
+const LAYOUTS: [number, string][] = [
+  [DataPilotFieldLayoutMode.TABULAR_LAYOUT, 'calc.pivotLayoutTabular'], [DataPilotFieldLayoutMode.OUTLINE_SUBTOTALS_TOP, 'calc.pivotLayoutOutlineTop'],
+  [DataPilotFieldLayoutMode.OUTLINE_SUBTOTALS_BOTTOM, 'calc.pivotLayoutOutlineBottom'], [DataPilotFieldLayoutMode.COMPACT_LAYOUT, 'calc.pivotLayoutCompact'],
+];
+
+/** ScDPSubtotalOptDlg: how a field's items are sorted and laid out, which are shown and hidden. */
+function FieldOptionsDialog({ c, rLabelData, dataFields, init, close }: { c: Controller; rLabelData: ScDPLabelData; dataFields: DataFieldName[]; init: FieldOptions; close: (o?: FieldOptions) => void }) {
+  const [o, setO] = useState(init);
+  const set = (p: Partial<FieldOptions>) => setO((x) => ({ ...x, ...p }));
+  const noData = !dataFields.length;
+  return (
+    <Modal c={c} title={t('calc.pivotFieldOptionsTitle')} onClose={() => close()}>
+      <form className="calc-dialog pivot-field-options" onSubmit={(e) => { e.preventDefault(); close(o); }}>
+        <fieldset>
+          <legend>{t('calc.pivotSortBy')}</legend>
+          <select aria-label={t('calc.pivotSortBy')} value={o.nSortBy} onChange={(e) => set({ nSortBy: Number(e.target.value) })} data-testid="pivot-sortby">
+            <option value={-1}>{rLabelData.getDisplayName()}</option>
+            {dataFields.map((d, i) => <option key={i} value={i}>{d.maLayoutName}</option>)}
+          </select>
+          <div className="pivot-sort">
+            {(['ascending', 'descending', 'manual'] as const).map((e) => (
+              <label key={e} className="check"><input type="radio" name="sort" checked={o.eSort === e} onChange={() => set({ eSort: e })} /> {t(e === 'manual' ? 'calc.pivotSortManual' : `calc.${e}`)}</label>
+            ))}
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>{t('calc.pivotDisplayOptions')}</legend>
+          <label className="field"><span>{t('calc.pivotLayoutMode')}</span>
+            <select value={o.nLayoutMode} onChange={(e) => set({ nLayoutMode: Number(e.target.value) })} data-testid="pivot-layoutmode">
+              {LAYOUTS.map(([v, k]) => <option key={v} value={v}>{t(k)}</option>)}
+            </select>
+          </label>
+          <Toggle label={t('calc.pivotEmptyLine')} value={o.bEmptyLine} set={(b) => set({ bEmptyLine: b })} />
+          <Toggle label={t('calc.pivotRepeatLabels')} value={o.bRepeatItemLabels} set={(b) => set({ bRepeatItemLabels: b })} />
+        </fieldset>
+        <fieldset disabled={noData}>
+          <legend>{t('calc.pivotShowAutomatically')}</legend>
+          <div className="pivot-autoshow">
+            <label className="check"><input type="checkbox" checked={o.bShow} onChange={(e) => set({ bShow: e.target.checked })} /> {t('calc.pivotShow')}</label>
+            <input type="number" min={1} required disabled={!o.bShow} aria-label={t('calc.pivotShowItems')} value={o.nShow || ''} onChange={(e) => set({ nShow: Math.trunc(Number(e.target.value)) })} />
+            <span>{t('calc.pivotShowItems')}</span>
+          </div>
+          <label className="field"><span>{t('calc.pivotShowFrom')}</span>
+            <select value={o.nShowFrom} disabled={!o.bShow} onChange={(e) => set({ nShowFrom: Number(e.target.value) })}>
+              <option value={DataPilotFieldShowItemsMode.FROM_TOP}>{t('calc.chart.top')}</option>
+              <option value={DataPilotFieldShowItemsMode.FROM_BOTTOM}>{t('calc.chart.bottom')}</option>
+            </select>
+          </label>
+          <label className="field"><span>{t('calc.pivotShowUsing')}</span>
+            <select value={o.nShowUsing} disabled={!o.bShow} onChange={(e) => set({ nShowUsing: Number(e.target.value) })}>
+              {dataFields.map((d, i) => <option key={i} value={i}>{d.maLayoutName}</option>)}
+            </select>
+          </label>
+        </fieldset>
+        {rLabelData.maMembers.length > 0 && (
+          <fieldset>
+            <legend>{t('calc.pivotHideItems')}</legend>
+            <div className="pivot-hide" data-testid="pivot-hide">
+              {rLabelData.maMembers.map((m, n) => (
+                <Toggle key={n} label={m.getDisplayName() || t('calc.emptyEntry')} value={o.aHidden[n]!} set={(b) => set({ aHidden: o.aHidden.map((x, i) => (i === n ? b : x)) })} />
+              ))}
+            </div>
+          </fieldset>
+        )}
+        <footer><button type="button" onClick={() => close()}>{t('common.cancel')}</button><button type="submit" className="primary">{t('common.ok')}</button></footer>
       </form>
     </Modal>
+  );
+}
+
+/** The number of conditions of ScPivotFilterDlg, and of its comparisons (= to <>). */
+const PIVOT_QUERY_ROWS = 3, PIVOT_CONDITIONS = 6;
+
+/** SID_DP_FILTER (ScPivotFilterDlg): conditions on the source data of the table at the cursor. */
+export function PivotFilterDialog({ c }: { c: Controller }) {
+  const rDoc = c.sh.GetDocument();
+  const [pDPObj] = useState(() => dpAtCursor(c));
+  const pDesc = pDPObj?.GetSheetDesc();
+  if (!pDPObj || !pDesc) return null;
+  const aRange = pDesc.GetSourceRange();
+  const nSrcTab = aRange.aStart.Tab();
+  const aParam = pDesc.GetQueryParam();
+  const cols: { n: number; label: string }[] = [];
+  for (let nCol = aRange.aStart.Col(); nCol <= aRange.aEnd.Col(); nCol++) cols.push({ n: nCol, label: rDoc.GetString(nCol, aRange.aStart.Row(), nSrcTab) || `${t('calc.column')} ${ScColToAlpha(nCol)}` });
+  const values = (nCol: number) => filterValues(rDoc, nCol, aRange.aStart.Row() + 1, aRange.aEnd.Row(), nSrcTab);
+  const isValue = (d: ReturnType<typeof values>[number]) => d.GetStringType() === ScTypedStrDataType.Value;
+  const sDbArea = pDesc.GetRangeName() || aRange.Format(rDoc, ScRefFlags.RANGE_ABS_3D);
+  return (
+    <FormDialog c={c} title={t('calc.names.filter')} wide onSubmit={(f) => {
+      const p = aParam.clone();
+      for (let i = 0; i < PIVOT_QUERY_ROWS; i++) p.GetEntry(i).Clear();
+      readFilterRows(f, p, PIVOT_QUERY_ROWS);
+      // a number or date of the column by its value, however the cell shows it
+      for (let i = 0; i < PIVOT_QUERY_ROWS; i++) {
+        const e = p.GetEntry(i), rItem = e.GetQueryItem();
+        if (!e.bDoQuery || rItem.meType !== ScQueryEntry.ByString) continue;
+        const pValue = values(e.nField).find((d) => isValue(d) && d.GetString() === rItem.maString);
+        if (pValue) { rItem.meType = ScQueryEntry.ByValue; rItem.mfVal = pValue.GetValue(); if (!pValue.IsDate()) rItem.maString = String(rItem.mfVal); }
+      }
+      p.bInplace = false;
+      p.nDestTab = p.nDestCol = p.nDestRow = 0;
+      p.bCaseSens = f.get('case') === 'on';
+      p.eSearchType = f.get('regex') === 'on' ? SearchType.Regexp : SearchType.Normal;
+      applyPivotFilter(c, pDPObj, p);
+    }}>
+      <p>{t('calc.pivotDataRange')} {sDbArea}</p>
+      <fieldset><legend>{t('calc.filterCriteria')}</legend>
+        <FilterRows cols={cols} values={(n) => values(n).map((d) => d.GetString())} nConditions={PIVOT_CONDITIONS}
+          entries={filterRowsOf(aParam, PIVOT_QUERY_ROWS, (n, v) => values(n).find((d) => isValue(d) && d.GetValue() === v)?.GetString() ?? String(v))} />
+      </fieldset>
+      <fieldset><legend>{t('calc.options')}</legend>
+        <div className="grid2">
+          <label className="check"><input type="checkbox" name="case" defaultChecked={aParam.bCaseSens} /> {t('calc.caseSensitive')}</label>
+          <label className="check"><input type="checkbox" name="regex" defaultChecked={aParam.eSearchType === SearchType.Regexp} /> {t('calc.regularExpressions')}</label>
+        </div>
+      </fieldset>
+    </FormDialog>
   );
 }
