@@ -1508,6 +1508,10 @@
     "src/lo/sd/source/ui/dlg/masterlayoutdlg.ts": {
       "sd/source/ui/dlg/masterlayoutdlg.cxx": "c03e84eb6601d673f978ed309d22bc2c8917c711"
     },
+    "src/lo/sd/source/ui/dlg/sdtreelb.ts": {
+      "sd/source/ui/dlg/sdtreelb.cxx": "05544e0cd26c721605e52e87627efa9d77cb0fde",
+      "sd/source/ui/inc/sdtreelb.hxx": "74b0666aa78e66126dcc598870d9ab8a1ec3e295"
+    },
     "src/lo/sd/source/ui/docshell/docshell.ts": {
       "sd/source/ui/docshell/docshel4.cxx": "c8661de0dca5f46bb0d0599acf91ccc6a453ee1f",
       "sd/source/ui/docshell/docshell.cxx": "958dd7dd984f7d4c9d37f94809f6b47e3792b255",

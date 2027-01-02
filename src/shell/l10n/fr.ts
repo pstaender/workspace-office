@@ -626,6 +626,7 @@ const fr: Catalogue = {
   "calc.style.usedBy": "Utilisé par : {sheets}",
   "calc.style.notUsed": "Utilisé par aucune feuille",
   "calc.style.pageInUse": "Ce style est utilisé. Ses feuilles reçoivent le style de page Default.",
+  'navigator.order': 'Ordre des formes',
 };
 
 export default fr;

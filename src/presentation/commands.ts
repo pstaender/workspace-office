@@ -246,6 +246,8 @@ const PRESENTATION_COMMANDS: CommandTable<Controller> = {
   '.uno:ZoomPage': { exec: (c) => c.zoomPage(), checked: (c) => c.zoomFit, enabled: onPage },
   // View > Slide Pane
   '.uno:LeftPaneImpress': { exec: (c) => { c.slidePane = !c.slidePane; c.notify(); }, checked: (c) => c.slidePane && c.mainView !== 'sorter', enabled: (c) => c.mainView !== 'sorter' },
+  // View > Navigator: the Navigator beside the slide (SdNavigatorWin)
+  '.uno:Navigator': { exec: (c) => c.toggleNavigator(), checked: (c) => c.navigator, enabled: notShowing },
   // View > Animation (the Animation pane), and Format's (and the context menu's) Animation, which shows it
   '.uno:CustomAnimation': { exec: (c) => { c.animationPane = !c.animationPane; if (c.animationPane) c.transitionPane = false; c.notify(); }, checked: (c) => c.animationPane, enabled: (c) => notShowing(c) && c.mainView === 'normal' },
   '.uno:AnimationEffects': { exec: (c) => { c.animationPane = true; c.transitionPane = false; c.notify(); }, enabled: (c) => onSlides(c) && c.mainView === 'normal' },
