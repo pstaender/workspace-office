@@ -252,7 +252,7 @@ test('Manage Styles makes, applies, renames and deletes a page style', async ({ 
   await list.getByRole('option', { name: 'Poster' }).dblclick();
   const own = page.getByRole('dialog', { name: 'Page Style: Poster' });
   await own.getByLabel('Name:').press('Escape');
-  await expect(own).toBeHidden();
+  await expect(page.locator('dialog[aria-label="Page Style: Poster"]')).toHaveCount(0); // hidden at once, gone with its close event
   await list.focus();
   await page.keyboard.press('Enter');
   await own.getByLabel('Name:').fill('Wall');

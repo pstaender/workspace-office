@@ -13,9 +13,11 @@
 // insertNewByName below (ScDBDocFunc::CreatePivotTable without undo and without the editable
 // checks, as nothing is recorded while importing). Reduced: BIFF12 (XLSB) records are not read;
 // field groups (date, numeric and parent grouping, shared groups of other tables) are not
-// converted, filters (PivotTableFilter: label, value and top 10 filters) and formats
-// (PivotTableFormat) are not imported (the importer reports these as lost), and the table style
-// (pivotTableStyleInfo, setStyleInfo) is neither kept nor painted.
+// converted, of the filters (PivotTableFilter) only the top 10 filter is imported, as upstream, formats
+// (PivotTableFormat) are not (the importer reports the other filters and formats as lost), and the
+// table style (pivotTableStyleInfo, setStyleInfo) is neither kept nor painted. Added: the repeated
+// item labels (x14:pivotField's fillDownLabels), and sorting and AutoShow by the second use of a
+// field (finalizeDataFieldNames; upstream takes the first).
 import type { XmlElement } from '../../../../xmloff/source/core/xmlparse.ts';
 import type { AttributeList } from '../../../../oox/source/helper/attributelist.ts';
 import { ScAddress, ScRange, type SCTAB } from '../../../inc/address.ts';
@@ -157,6 +159,7 @@ class DataPilotField {
   }
 
   setCurrentPage(rPage: string): void { this.GetDPDimension()?.SetCurrentPage(rPage); }
+  setRepeatItemLabels(bSet: boolean): void { this.GetDPDimension()?.SetRepeatItemLabels(bSet); }
   setAutoShowInfo(pInfo: DataPilotFieldAutoShowInfo | null): void { this.GetDPDimension()?.SetAutoShowInfo(pInfo); }
   setLayoutInfo(pInfo: DataPilotFieldLayoutInfo | null): void { this.GetDPDimension()?.SetLayoutInfo(pInfo); }
   setReference(pInfo: DataPilotFieldReference | null): void { this.GetDPDimension()?.SetReferenceValue(pInfo); }
@@ -173,12 +176,12 @@ interface PTFieldModel {
   mbDataField: boolean; mbDefaultSubtotal: boolean; mbSumSubtotal: boolean; mbCountASubtotal: boolean; mbAverageSubtotal: boolean; mbMaxSubtotal: boolean;
   mbMinSubtotal: boolean; mbProductSubtotal: boolean; mbCountSubtotal: boolean; mbStdDevSubtotal: boolean; mbStdDevPSubtotal: boolean; mbVarSubtotal: boolean;
   mbVarPSubtotal: boolean; mbShowAll: boolean; mbOutline: boolean; mbSubtotalTop: boolean; mbCompact: boolean; mbInsertBlankRow: boolean;
-  mbInsertPageBreak: boolean; mbAutoShow: boolean; mbTopAutoShow: boolean; mbMultiPageItems: boolean;
+  mbInsertPageBreak: boolean; mbAutoShow: boolean; mbTopAutoShow: boolean; mbMultiPageItems: boolean; mbFillDownLabels: boolean;
 }
 
 interface PTPageFieldModel { maName: string; mnField: number; mnItem: number }
 
-interface PTDataFieldModel { maName: string; mnField: number; mnSubtotal: string; mnShowDataAs: string; mnBaseField: number; mnBaseItem: number; mnNumFmtId: number }
+interface PTDataFieldModel { maName: string; mnField: number; mnSubtotal: string; mnShowDataAs: string; mnBaseField: number; mnBaseItem: number; mnNumFmtId: number; msDimName: string }
 
 // PivotTableField -----------------------------------------------------------------------------
 
@@ -190,7 +193,7 @@ export class PivotTableField {
     mbDataField: false, mbDefaultSubtotal: true, mbSumSubtotal: false, mbCountASubtotal: false, mbAverageSubtotal: false, mbMaxSubtotal: false,
     mbMinSubtotal: false, mbProductSubtotal: false, mbCountSubtotal: false, mbStdDevSubtotal: false, mbStdDevPSubtotal: false, mbVarSubtotal: false,
     mbVarPSubtotal: false, mbShowAll: true, mbOutline: true, mbSubtotalTop: true, mbCompact: false, mbInsertBlankRow: false,
-    mbInsertPageBreak: false, mbAutoShow: false, mbTopAutoShow: true, mbMultiPageItems: false,
+    mbInsertPageBreak: false, mbAutoShow: false, mbTopAutoShow: true, mbMultiPageItems: false, mbFillDownLabels: false,
   };
   private maDPFieldName = '';
   private readonly mnFieldIndex: number;
@@ -245,8 +248,7 @@ export class PivotTableField {
 
   importReference(rAttribs: AttributeList): void {
     // field index is stored as unsigned integer
-    const n = rAttribs.getInteger('field', 0xFFFFFFFF);
-    this.maModel.mnSortRefField = n > 0x7FFFFFFF ? n - 0x100000000 : n;
+    this.maModel.mnSortRefField = rAttribs.getDouble('field', 0xFFFFFFFF) | 0;
   }
 
   importReferenceItem(rAttribs: AttributeList): void {
@@ -260,6 +262,9 @@ export class PivotTableField {
       switch (ln(k)) {
         case 'items':
           for (const i of kids(k, 'item')) this.importItem(attrs(i));
+          break;
+        case 'extLst':
+          for (const x of kids(k, 'ext')) for (const f of kids(x, 'x14:pivotField')) this.maModel.mbFillDownLabels = attrs(f).getBool('fillDownLabels', false);
           break;
         case 'autoSortScope':
           for (const a of kids(k, 'pivotArea')) {
@@ -344,6 +349,7 @@ export class PivotTableField {
 
     // field orientation
     xDPField.setOrientation(DataPilotFieldOrientation.DATA);
+    rDataField.msDimName = xDPField.GetDPDimension()?.GetName() ?? '';
 
     if (rDataField.maName) xDPField.setName(rDataField.maName);
 
@@ -403,6 +409,18 @@ export class PivotTableField {
     xDPField.setReference(aReference);
   }
 
+  /** The data fields the sort order and AutoShow use, by the names they have after all data fields
+      are converted (a field used again has a name of its own). */
+  finalizeDataFieldNames(): void {
+    const m = this.maModel;
+    const pDim = this.mrPivotTable.getDataPilotField(this.maDPFieldName)?.GetDPDimension();
+    if (!pDim) return;
+    const pSort = pDim.GetSortInfo(), aSortName = this.mrPivotTable.getDimNameOfDataField(m.mnSortRefItem);
+    if (pSort?.Mode === DataPilotFieldSortMode.DATA && aSortName) pDim.SetSortInfo({ ...pSort, Field: aSortName });
+    const pShow = pDim.GetAutoShowInfo(), aShowName = this.mrPivotTable.getDimNameOfDataField(m.mnAutoShowRankBy);
+    if (pShow?.IsEnabled && aShowName) pDim.SetAutoShowInfo({ ...pShow, DataField: aShowName });
+  }
+
   private convertRowColPageField(nAxis: string): DataPilotField | null {
     const bDataLayout = this.mnFieldIndex === OOX_PT_DATALAYOUTFIELD;
     const xDPField = bDataLayout ? this.mrPivotTable.getDataLayoutField() : this.mrPivotTable.getDataPilotField(this.maDPFieldName);
@@ -460,6 +478,7 @@ export class PivotTableField {
         aLayoutInfo.AddEmptyLines = m.mbInsertBlankRow;
         xDPField.setLayoutInfo(aLayoutInfo);
         xDPField.setShowEmpty(m.mbShowAll);
+        if (m.mbFillDownLabels) xDPField.setRepeatItemLabels(true);
 
         // auto show (OOXML/BIFF12 only)
         if (m.mbAutoShow) {
@@ -506,6 +525,47 @@ export class PivotTableField {
   }
 }
 
+// PivotTableFilter ----------------------------------------------------------------------------
+
+export class PivotTableFilter {
+  private readonly mrPivotTable: PivotTable;
+  private readonly maModel = { mnField: -1, mnType: '', mnMeasureField: -1, mfValue: 0, mbTopFilter: true };
+
+  constructor(rPivotTable: PivotTable) { this.mrPivotTable = rPivotTable; }
+
+  importFilter(rAttribs: AttributeList): void {
+    this.maModel.mnField = rAttribs.getInteger('fld', -1);
+    this.maModel.mnType = rAttribs.getToken('type', '');
+    this.maModel.mnMeasureField = rAttribs.getInteger('iMeasureFld', -1);
+  }
+
+  importTop10(rAttribs: AttributeList): void {
+    this.maModel.mfValue = rAttribs.getDouble('val', 0.0);
+    this.maModel.mbTopFilter = rAttribs.getBool('top', true);
+  }
+
+  /** PivotTableFilterContext: filter with its autoFilter's top10. */
+  importContext(e: XmlElement): void {
+    this.importFilter(attrs(e));
+    for (const a of kids(e, 'autoFilter')) for (const f of kids(a, 'filterColumn')) for (const k of kids(f, 'top10')) this.importTop10(attrs(k));
+  }
+
+  // only simple top10 filter supported
+  isSupported(): boolean { return this.maModel.mnType === 'count'; }
+
+  finalizeImport(): void {
+    if (!this.isSupported()) return;
+
+    const aName = this.mrPivotTable.getCacheField(this.maModel.mnField)?.getName() ?? '';
+    this.mrPivotTable.getDataPilotField(aName)?.setAutoShowInfo({
+      IsEnabled: true,
+      ShowItemsMode: this.maModel.mbTopFilter ? DataPilotFieldShowItemsMode.FROM_TOP : DataPilotFieldShowItemsMode.FROM_BOTTOM,
+      ItemCount: Math.trunc(Math.min(Math.max(this.maModel.mfValue, 0), 0x7FFFFFFF)),
+      DataField: this.mrPivotTable.getDimNameOfDataField(this.maModel.mnMeasureField),
+    });
+  }
+}
+
 const kid0 = (e: XmlElement, name: string): XmlElement | undefined => kids(e, name)[0];
 
 // PivotTable ----------------------------------------------------------------------------------
@@ -524,7 +584,7 @@ export class PivotTable {
   private readonly maColFields: number[] = [];
   private readonly maPageFields: PTPageFieldModel[] = [];
   private readonly maDataFields: PTDataFieldModel[] = [];
-  private mnFilters = 0;
+  private readonly maFilters: PivotTableFilter[] = [];
   private mnFormats = 0;
   readonly maDefModel = {
     maName: '', maTag: '', mnCacheId: -1, mbDataOnRows: false, mbShowDrill: true, mbEnableDrill: true, mbRowGrandTotals: true, mbColGrandTotals: true,
@@ -576,7 +636,7 @@ export class PivotTable {
     this.maDataFields.push({
       maName: rAttribs.getXString('name', '')!, mnField: rAttribs.getInteger('fld', -1), mnSubtotal: rAttribs.getToken('subtotal', 'sum'),
       mnShowDataAs: rAttribs.getToken('showDataAs', 'normal'), mnBaseField: rAttribs.getInteger('baseField', -1), mnBaseItem: rAttribs.getInteger('baseItem', -1),
-      mnNumFmtId: rAttribs.getInteger('numFmtId', 0),
+      mnNumFmtId: rAttribs.getInteger('numFmtId', 0), msDimName: '',
     });
   }
 
@@ -592,7 +652,7 @@ export class PivotTable {
         case 'colFields': for (const k of kids(e, 'field')) this.importColField(attrs(k)); break;
         case 'pageFields': for (const k of kids(e, 'pageField')) this.importPageField(attrs(k)); break;
         case 'dataFields': for (const k of kids(e, 'dataField')) this.importDataField(attrs(k)); break;
-        case 'filters': this.mnFilters += kids(e, 'filter').length; break;
+        case 'filters': for (const k of kids(e, 'filter')) { const f = new PivotTableFilter(this); f.importContext(k); this.maFilters.push(f); } break;
         case 'formats': this.mnFormats += kids(e, 'format').length; break;
       }
     }
@@ -616,7 +676,7 @@ export class PivotTable {
     }
     // what is not imported
     if (this.mpPivotCache.maFields.some((f) => f.hasFieldGroup() || !f.isDatabaseField())) this.mrCtx.lost.add('Pivot table field groups and calculated fields');
-    if (this.mnFilters) this.mrCtx.lost.add('Pivot table label and value filters');
+    if (this.maFilters.some((f) => !f.isSupported())) this.mrCtx.lost.add('Pivot table label and value filters');
     if (this.mnFormats) this.mrCtx.lost.add('Pivot table formatting');
 
     const rDoc = this.mrCtx.doc;
@@ -673,6 +733,10 @@ export class PivotTable {
       if (pCacheField && pCacheField.getGroupBaseField() !== -1) rDataField.mnField = pCacheField.getGroupBaseField();
       this.getTableField(rDataField.mnField)?.convertDataField(rDataField);
     }
+    for (const rxField of this.maFields) rxField.finalizeDataFieldNames();
+
+    // filters
+    for (const rxFilter of this.maFilters) rxFilter.finalizeImport();
 
     // calculate base position of table
     const aPos = new ScAddress(rLoc.aStart.Col(), rLoc.aStart.Row(), rLoc.aStart.Tab());
@@ -743,6 +807,9 @@ export class PivotTable {
     const pDataField = this.maDataFields[nDataItemIdx];
     return pDataField ? this.getCacheField(pDataField.mnField) : null;
   }
+
+  /** The name of the dimension a data field became ('' for none). */
+  getDimNameOfDataField(nDataItemIdx: number): string { return this.maDataFields[nDataItemIdx]?.msDimName ?? ''; }
 
   getCacheDatabaseIndex(nFieldIdx: number): number {
     return this.mpPivotCache ? this.mpPivotCache.getCacheDatabaseIndex(nFieldIdx) : -1;
