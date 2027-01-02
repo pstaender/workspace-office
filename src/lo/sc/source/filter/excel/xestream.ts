@@ -106,7 +106,7 @@ export async function ExportXLSX(sh: ScDocShell, viewSettings?: ScViewSettings):
     const head = {
       sheetPr: SaveSheetPrXml(rDoc.GetTabBgColor(nTab), page.bFitToPages, aFilter.HasFilterMode()),
       sheetViews: SaveSheetViewXml(viewSettings, aName, nTab === nActive, rDoc.IsLayoutRTL(nTab)),
-      afterData: SaveSheetProtectionXml(rDoc, nTab) + aFilter.SaveXml(rDoc),
+      afterData: SaveSheetProtectionXml(rDoc, nTab) + aFilter.SaveXml(rDoc, rXF),
       page: page.xml,
       drawingRel: drawingXml ? 'rIdDrawing' : undefined,
       tableParts: '',
@@ -116,7 +116,7 @@ export async function ExportXLSX(sh: ScDocShell, viewSettings?: ScViewSettings):
     if (aSheetTables.length) {
       head.tableParts = '<tableParts>';
       for (const it of aSheetTables) {
-        add(`xl/tables/table${it.mnTableId}.xml`, SaveTableXml(rDoc, it), 'application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml');
+        add(`xl/tables/table${it.mnTableId}.xml`, SaveTableXml(rDoc, it, rXF), 'application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml');
         const id = `rIdTable${it.mnTableId}`;
         sheetRels.push({ id, type: `${NS_REL}/table`, target: `../tables/table${it.mnTableId}.xml` });
         head.tableParts += `<tablePart r:id="${id}"/>`;

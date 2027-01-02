@@ -836,6 +836,14 @@ ScColumn.prototype.GetFilterEntries = function (this: ScColumn, nStartRow: SCROW
       ? ScCellFormat.GetString(rCell, nFormat, lang).aString // GetInputString(…, bFiltering): the cell's own format
       : ScCellFormat.GetInputString(rCell, nFormat, lang);
 
+    // Colors
+    const aPos = new ScAddress(this.GetCol(), nRow, this.GetTab());
+    const pTable = this.GetDoc().FetchTable(this.GetTab());
+    if (pTable) {
+      rFilterEntries.addTextColor(pTable.GetCellTextColor(aPos));
+      rFilterEntries.addBackgroundColor(pTable.GetCellBackgroundColor(aPos));
+    }
+
     if (bIsEmptyCell) {
       if (mbFilteredRow) {
         if (!rFilterEntries.mbHasHiddenEmpties) {

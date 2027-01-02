@@ -5,13 +5,13 @@
 // CreateStarQuery and CreateExcelQuery, and GetUpperCellString of table2.cxx; upstream's
 // ScColumn::GetInputString and VisibleCount are local functions there) and sorting (ScTable::Sort, Reorder, CompareCell, QuickSort and the reordering of rows and
 // columns). Kept: sorting by rows or by columns with several keys, ascending or descending, with
-// a header, case-sensitive or not, by a sort list, with the cell formats and notes moving along,
+// a header, case-sensitive or not, by a sort list, by a colour, with the cell formats and notes moving along,
 // hidden and filtered rows kept with their data (bKeepQuery), and Reorder for undo and redo. As
 // with "Update references when sorting range of cells" off (the default), moved formulas keep
 // their relative references relative to their new position (references to other sheets are kept
 // pointing to the same cells) and references from outside the range are not changed. Left out:
 // the update-references mode (SortReorderByRowRefUpdate; bUpdateRefs is accepted but sorts as
-// without it), sorting by colour, natural sort, the data area extras outside the data range
+// without it), natural sort, the data area extras outside the data range
 // (SortReorderAreaExtrasByRow/Column), draw objects, the shared formula groups, and the
 // subtotal, query and filter functions of table3.cxx. Listening is re-established for the whole
 // document after a reorder instead of collecting the affected listeners.
@@ -297,8 +297,23 @@ ScTable.prototype.CompareCell = function (this: ScTable, nSort: number, rCell1: 
   const eType1 = rCell1.getType();
   const eType2 = rCell2.getType();
 
-  // (tdf#95520 Sort by color is left out: aColorSortMode is ignored.)
-  void ScColorSortMode;
+  // tdf#95520 Sort by color - selected color goes on top, everything else according to compare function
+  const { aColorSortMode, aColorSortColor: aTheChosenColor } = aSortParam.maKeyState[nSort]!;
+  if (aColorSortMode === ScColorSortMode.TextColor || aColorSortMode === ScColorSortMode.BackgroundColor) {
+    const aPos1 = new ScAddress(nCell1Col, nCell1Row, this.GetTab());
+    const aPos2 = new ScAddress(nCell2Col, nCell2Row, this.GetTab());
+    const bText = aColorSortMode === ScColorSortMode.TextColor;
+    const aColor1 = bText ? this.GetCellTextColor(aPos1) : this.GetCellBackgroundColor(aPos1);
+    const aColor2 = bText ? this.GetCellTextColor(aPos2) : this.GetCellBackgroundColor(aPos2);
+    // (upstream only asks this last, so that either of two cells with the chosen colour comes
+    // before the other; here they keep their order)
+    if (aColor1 === aColor2) return 0;
+    if (aTheChosenColor === aColor1) return -1;
+    if (aTheChosenColor === aColor2) return 1;
+    // COL_AUTO is the highest colour value
+    if (!aColor1 || !aColor2) return aColor1 ? -1 : 1;
+    return aColor1 > aColor2 ? 1 : -1;
+  }
 
   if (!rCell1.isEmpty()) {
     if (!rCell2.isEmpty()) {

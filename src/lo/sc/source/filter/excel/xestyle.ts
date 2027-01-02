@@ -83,6 +83,7 @@ export class XclExpXFBuffer {
   /** XclExpDxfs: maDxf, maStyleNameToDxfId */
   private maDxf: string[] = [];
   private maStyleNameToDxfId = new Map<string, number>();
+  private maColorToDxfId = new Map<string, number>();
   /** The default font's character widths (XclRoot::GetCharWidth and GetSpaceWidth), twips. */
   readonly mnCharWidth: number;
   readonly mnSpaceWidth: number;
@@ -178,6 +179,21 @@ export class XclExpXFBuffer {
 
   /** XclExpDxfs::GetDxfId: the dxf of a cell style, -1 without one. */
   GetDxfId(rStyleName: string): number { return this.maStyleNameToDxfId.get(rStyleName) ?? -1; }
+
+  /** XclExpDxfs::GetDxfByColor and addColor: the dxf of a colour an AutoFilter filters by, made when
+      it is asked for first (upstream makes one for every colour of every filtered column). Excel has all filter values stored as foreground colors, does not matter
+      if it is text color or cell background color. '' is no fill or the automatic text colour. */
+  GetDxfByColor(aColor: string, bBackground: boolean): number {
+    const sKey = aColor || (bBackground ? 'none' : 'auto');
+    let n = this.maColorToDxfId.get(sKey);
+    if (n === undefined) {
+      this.maColorToDxfId.set(sKey, n = this.maDxf.length);
+      const aFill = aColor ? `patternType="solid"><fgColor rgb="${ToARGB(aColor)}"/><bgColor rgb="${ToARGB(aColor)}"/>`
+        : `patternType="${bBackground ? 'none' : 'solid'}"><fgColor indexed="64"/><bgColor indexed="65"/>`;
+      this.maDxf.push(`<dxf><fill><patternFill ${aFill}</patternFill></fill></dxf>`);
+    }
+    return n;
+  }
 
   /** XclExpFontBuffer::Insert: the font index of the effective font items. */
   private InsertFont(r: ItemSource): number {

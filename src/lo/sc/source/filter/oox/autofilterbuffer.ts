@@ -3,13 +3,13 @@
 // @upstream sc/source/filter/oox/autofiltercontext.cxx reduced
 // @upstream sc/source/ui/unoobj/datauno.cxx partial
 // The AutoFilter of a sheet or table (autoFilter with its filterColumn elements): DiscreteFilter
-// (filters, filter, dateGroupItem), Top10Filter, CustomFilter (customFilters, with Excel's
+// (filters, filter, dateGroupItem), Top10Filter, ColorFilter, CustomFilter (customFilters, with Excel's
 // wildcards turned into 'contains', 'begins with' and regular expressions) and FilterColumn, made
 // into the filter fields of the database range (ApiFilterSettings, AutoFilter::finalizeImport) and
 // these into its query entries (datauno.cxx's convertUnoToQueryEntry and fillQueryParam, the
 // fields offset by the range's first column as ScDatabaseRangeObj::SetQueryParam does).
-// Reduced: colour filters (ColorFilter) and the sort state (sortState: upstream only keeps a sort
-// by a custom list) are reported as lost; an advanced filter (the 'Criteria' and 'Extract'
+// ColorFilter takes its colour from the dxf itself, without making a cell style of it.
+// Reduced: the sort state (sortState: upstream only keeps a sort by a custom list) is reported as lost; an advanced filter (the 'Criteria' and 'Extract'
 // built-in names) is not made; the BIFF12 records are not read.
 import { ScRange, type SCTAB } from '../../../inc/address.ts';
 import { ScQueryConnect, ScQueryOp } from '../../../inc/global.ts';
@@ -21,14 +21,14 @@ import { GetInputLineString } from '../../../../svl/source/numbers/zforlist.ts';
 import type { ScDocument } from '../../core/data/document.ts';
 import type { ScDBData } from '../../core/tool/dbdata.ts';
 import { childElements, type XmlElement } from '../../../../xmloff/source/core/xmlparse.ts';
-import { attrs, ln } from './stylesbuffer.ts';
+import { attrs, ln, type StylesBuffer } from './stylesbuffer.ts';
 
 /** css::sheet::FilterOperator2 (the operators not in ScQueryOp). */
 const EMPTY = 'EMPTY', NOT_EMPTY = 'NOT_EMPTY';
 type FilterOperator = ScQueryOp | typeof EMPTY | typeof NOT_EMPTY;
 
 /** css::sheet::FilterFieldValue */
-interface FilterFieldValue { FilterType: 'NUMERIC' | 'STRING' | 'DATE'; NumericValue: number; StringValue: string }
+interface FilterFieldValue { FilterType: 'NUMERIC' | 'STRING' | 'DATE' | 'TEXT_COLOR' | 'BACKGROUND_COLOR'; NumericValue: number; StringValue: string; ColorValue?: string }
 /** css::sheet::TableFilterField3 */
 interface TableFilterField3 { Connection: 'AND' | 'OR'; Field: number; Operator: FilterOperator; Values: FilterFieldValue[] }
 
@@ -42,6 +42,11 @@ class ApiFilterSettings {
       : typeof rValue === 'string' ? [{ FilterType: 'STRING', NumericValue: 0, StringValue: rValue }]
       : rValue.map(([s, bDate]) => ({ FilterType: bDate ? 'DATE' : 'STRING', NumericValue: 0, StringValue: s }));
     this.maFilterFields.push({ Connection: bAnd ? 'AND' : 'OR', Field: 0, Operator: typeof rValue === 'object' ? ScQueryOp.SC_EQUAL : nOperator, Values });
+  }
+
+  appendColorField(bAnd: boolean, aColor: string, bIsBackgroundColor: boolean): void {
+    this.maFilterFields.push({ Connection: bAnd ? 'AND' : 'OR', Field: 0, Operator: ScQueryOp.SC_EQUAL,
+      Values: [{ FilterType: bIsBackgroundColor ? 'BACKGROUND_COLOR' : 'TEXT_COLOR', NumericValue: 0, StringValue: '', ColorValue: aColor }] });
   }
 }
 
@@ -78,8 +83,8 @@ function lclConvertWildcardsToRegExp(rValue: string): string | null {
 
 const pad2 = (s: string) => (s.length === 1 ? '0' + s : s);
 
-/** The filter settings of a filterColumn's child (DiscreteFilter, Top10Filter, CustomFilter). */
-function importFilterSettings(e: XmlElement, lost: Set<string>): ApiFilterSettings | null {
+/** The filter settings of a filterColumn's child (DiscreteFilter, Top10Filter, CustomFilter, ColorFilter). */
+function importFilterSettings(e: XmlElement, rStyles: StylesBuffer, lost: Set<string>): ApiFilterSettings | null {
   const a = attrs(e);
   const aSettings = new ApiFilterSettings();
   switch (ln(e)) {
@@ -173,7 +178,16 @@ function importFilterSettings(e: XmlElement, lost: Set<string>): ApiFilterSettin
       }
       return aSettings;
     }
-    case 'colorFilter': lost.add('Filtering by colour'); return null;
+    case 'colorFilter': {
+      // When cellColor attribute not found, it means cellColor = true
+      // cellColor = 0 (false) -> TextColor
+      // cellColor = 1 (true)  -> BackgroundColor
+      const mbIsBackgroundColor = a.getBool('cellColor', true);
+      const aColor = rStyles.getDxfFilterColor(a.getInteger('dxfId', -1), mbIsBackgroundColor);
+      if (aColor === null) { lost.add('Filtering by colour'); return null; }
+      aSettings.appendColorField(true, aColor, mbIsBackgroundColor);
+      return aSettings;
+    }
     case 'dynamicFilter': case 'iconFilter': lost.add('AutoFilter conditions'); return null;
   }
   return null;
@@ -203,7 +217,7 @@ export class AutoFilter {
   }
 
   /** AutoFilter::finalizeImport: the filter fields of the columns into the database range. */
-  finalizeImport(rDoc: ScDocument, pDBData: ScDBData, lost: Set<string>): void {
+  finalizeImport(rDoc: ScDocument, pDBData: ScDBData, rStyles: StylesBuffer, lost: Set<string>): void {
     const aRange = this.maRange!;
     // resulting list of all UNO API filter fields
     const aFilterFields: TableFilterField3[] = [];
@@ -222,7 +236,7 @@ export class AutoFilter {
       // FilterColumn::finalizeImport: the filter settings object creates a list of filter fields
       let aSettings = new ApiFilterSettings();
       if (rxFilterColumn.mnColId >= 0 && rxFilterColumn.mxSettings) {
-        aSettings = importFilterSettings(rxFilterColumn.mxSettings, lost) ?? aSettings;
+        aSettings = importFilterSettings(rxFilterColumn.mxSettings, rStyles, lost) ?? aSettings;
         // add column index to all filter fields
         for (const f of aSettings.maFilterFields) f.Field = rxFilterColumn.mnColId;
       }
@@ -297,6 +311,12 @@ function fillQueryParam(rParam: ReturnType<ScDBData['GetQueryParam']>, rDoc: ScD
     rItems.length = 0;
     for (const rVal of rField.Values) {
       const aItem = new ScQueryEntryItem();
+      if (rVal.ColorValue !== undefined) {
+        aItem.meType = rVal.FilterType === 'TEXT_COLOR' ? ScQueryEntry.ByTextColor : ScQueryEntry.ByBackgroundColor;
+        aItem.maColor = rVal.ColorValue;
+        rItems.push(aItem);
+        continue;
+      }
       aItem.meType = rVal.FilterType === 'NUMERIC' ? ScQueryEntry.ByValue : rVal.FilterType === 'DATE' ? ScQueryEntry.ByDate : ScQueryEntry.ByString;
       aItem.mfVal = rVal.NumericValue;
       aItem.maString = rVal.StringValue;
@@ -330,7 +350,7 @@ export class AutoFilterBuffer {
   }
 
   /** AutoFilterBuffer::finalizeImport: an anonymous sheet database range with the filter. */
-  finalizeImport(rDoc: ScDocument, nSheet: SCTAB, lost: Set<string>, createDBData: (r: ScRange) => ScDBData | null): void {
+  finalizeImport(rDoc: ScDocument, nSheet: SCTAB, rStyles: StylesBuffer, lost: Set<string>, createDBData: (r: ScRange) => ScDBData | null): void {
     if (!this.maAutoFilters.length) return;
     const xAutoFilter = this.maAutoFilters[0]!;
     if (!xAutoFilter.maRange) return;
@@ -338,18 +358,18 @@ export class AutoFilterBuffer {
     const aRange = new ScRange(xAutoFilter.maRange.aStart.Col(), xAutoFilter.maRange.aStart.Row(), nSheet, xAutoFilter.maRange.aEnd.Col(), xAutoFilter.maRange.aEnd.Row(), nSheet);
     const pDBData = createDBData(aRange);
     if (!pDBData) return;
-    this.finalizeDBImport(rDoc, pDBData, lost);
+    this.finalizeDBImport(rDoc, pDBData, rStyles, lost);
   }
 
   /** finalizeImport( rxDatabaseRange ): the AutoFilter property enables the drop-down buttons. */
-  finalizeDBImport(rDoc: ScDocument, pDBData: ScDBData, lost: Set<string>): boolean {
+  finalizeDBImport(rDoc: ScDocument, pDBData: ScDBData, rStyles: StylesBuffer, lost: Set<string>): boolean {
     // Excel expects not more than one auto filter per sheet or table: stick to the last
     const pAutoFilter = this.maAutoFilters[this.maAutoFilters.length - 1];
     if (!pAutoFilter?.maRange) return false;
     pDBData.SetAutoFilter(true);
     const r = pDBData.GetArea();
     rDoc.ApplyFlagsTab(r.aStart.Col(), r.aStart.Row(), r.aEnd.Col(), r.aStart.Row(), r.aStart.Tab(), ScMF.Auto);
-    pAutoFilter.finalizeImport(rDoc, pDBData, lost);
+    pAutoFilter.finalizeImport(rDoc, pDBData, rStyles, lost);
     return true;
   }
 }

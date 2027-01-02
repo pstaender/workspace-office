@@ -61,6 +61,12 @@ export interface AutoFilterData {
   mbHasDates: boolean;
   /** The column has a filter: "Clear Filter" is offered. */
   mbHasFilter: boolean;
+  /** The colours in the column, '' for no fill and the automatic text colour
+      (AutoFilterColorPopupStartAction). */
+  maBackgroundColors: string[];
+  maTextColors: string[];
+  /** The colour the column is filtered by. */
+  mpActiveColor: { eMode: AutoFilterMode; aColor: string } | null;
   /** The members' state when the popup opened (aSaveAutoFilterResult). */
   maSaveResult: ResultEntry[];
 }
@@ -124,6 +130,8 @@ export function LaunchAutoFilterMenu(rViewData: ScViewData, nCol: SCCOL, nRow: S
       if (pEntry && pEntry.eOp === ScQueryOp.SC_EQUAL) {
         for (const rItem of pEntry.GetQueryItems()) {
           // AddSelectedItemString
+          // (a colour selects no entries: upstream takes it for the empty text, and unchecks all others)
+          if (rItem.meType === ScQueryEntry.ByTextColor || rItem.meType === ScQueryEntry.ByBackgroundColor) continue;
           if (rItem.meType === ScQueryEntry.ByValue) aSelectedValue.add(rItem.mfVal);
           else aSelectedString.add(rItem.maString);
         }
@@ -172,9 +180,74 @@ export function LaunchAutoFilterMenu(rViewData: ScViewData, nCol: SCCOL, nRow: S
     maMembers,
     mbHasDates: aFilterEntries.mbHasDates,
     mbHasFilter: aEntries.length > 0,
+    maBackgroundColors: aFilterEntries.getBackgroundColors(),
+    maTextColors: aFilterEntries.getTextColors(),
+    mpActiveColor: aEntries[0]?.IsQueryByTextColor() ? { eMode: AutoFilterMode.TextColor, aColor: aEntries[0].GetQueryItem().maColor }
+      : aEntries[0]?.IsQueryByBackgroundColor() ? { eMode: AutoFilterMode.BackgroundColor, aColor: aEntries[0].GetQueryItem().maColor } : null,
     // remember filter rules before modification
     maSaveResult: GetResult(maMembers),
   };
+}
+
+/** Filter by a colour (AutoFilterColorAction); the colour the column is filtered by turns the
+    filter off. */
+export function FilterByColor(rView: ScTabViewShell, pData: AutoFilterData, eMode: typeof AutoFilterMode.TextColor | typeof AutoFilterMode.BackgroundColor, aColor: string): void {
+  const nCol = pData.maPos.Col();
+  const aParam = pData.mpData.GetQueryParam();
+  const bActive = pData.mpActiveColor?.eMode === eMode && pData.mpActiveColor.aColor === aColor;
+  // (all conditions of the column go, not only the first as in upstream: a second one would stay)
+  aParam.RemoveAllEntriesByField(nCol);
+
+  // Disable color filter when active color was selected
+  if (bActive) {
+    // tdf#46184 reset filter options to default values
+    aParam.eSearchType = SearchType.Normal;
+    aParam.bCaseSens = false;
+    aParam.bDuplicate = true;
+    aParam.bInplace = true;
+  } else {
+    const pEntry = aParam.FindEntryByField(nCol, true);
+    if (!pEntry) return;
+    pEntry.bDoQuery = true;
+    pEntry.nField = nCol;
+    pEntry.eConnect = ScQueryConnect.SC_AND;
+    if (eMode === AutoFilterMode.TextColor) pEntry.SetQueryByTextColor(aColor);
+    else pEntry.SetQueryByBackgroundColor(aColor);
+  }
+
+  rView.Query(aParam, null, true);
+  pData.mpData.SetQueryParam(aParam);
+}
+
+/** Sort the rows with a colour to the top (AutoFilterSortColorAction). */
+export function SortByColor(rView: ScTabViewShell, pData: AutoFilterData, eMode: typeof AutoFilterMode.TextColor | typeof AutoFilterMode.BackgroundColor, aColor: string): void {
+  SortFromMenu(rView, pData, true, eMode === AutoFilterMode.TextColor ? ScColorSortMode.TextColor : ScColorSortMode.BackgroundColor, aColor);
+}
+
+function SortFromMenu(rView: ScTabViewShell, pData: AutoFilterData, bAscending: boolean, aColorSortMode: ScColorSortMode, aColorSortColor: string | null): void {
+  const pDBData = pData.mpData;
+  const nCol = pData.maPos.Col();
+  const aSortParam = pDBData.GetSortParam();
+  if (nCol < aSortParam.nCol1 || nCol > aSortParam.nCol2)
+    // out of bound
+    return;
+
+  const bHasHeader = pDBData.HasHeader();
+
+  aSortParam.bHasHeader = bHasHeader;
+  aSortParam.bByRow = true;
+  aSortParam.bCaseSens = false;
+  aSortParam.eSortNumberBehavior = ScSortNumberBehavior.ALPHA_NUMERIC;
+  aSortParam.aDataAreaExtras.mbCellNotes = false;
+  aSortParam.aDataAreaExtras.mbCellDrawObjects = true;
+  aSortParam.aDataAreaExtras.mbCellFormats = true;
+  aSortParam.bInplace = true;
+  aSortParam.maKeyState[0] = { bDoSort: true, nField: nCol, bAscending, aColorSortMode, aColorSortColor };
+
+  for (let i = 1; i < aSortParam.GetSortKeyCount(); ++i) aSortParam.maKeyState[i]!.bDoSort = false;
+
+  // (UISort: subtotals are not repeated)
+  rView.Sort(aSortParam);
 }
 
 /**
@@ -183,41 +256,15 @@ export function LaunchAutoFilterMenu(rViewData: ScViewData, nCol: SCCOL, nRow: S
  * selected and the cursor put on the column first).
  */
 export function UpdateAutoFilterFromMenu(rView: ScTabViewShell, pData: AutoFilterData, eMode: AutoFilterMode, maMembers: readonly ScCheckListMember[] = pData.maMembers): 'custom' | void {
-  const bColorMode = eMode === AutoFilterMode.TextColor || eMode === AutoFilterMode.BackgroundColor;
   const rPos = pData.maPos;
   const pDBData = pData.mpData;
   if (!pDBData) return;
 
   switch (eMode) {
     case AutoFilterMode.SortAscending:
-    case AutoFilterMode.SortDescending: {
-      const nCol = rPos.Col();
-      const aSortParam = pDBData.GetSortParam();
-      if (nCol < aSortParam.nCol1 || nCol > aSortParam.nCol2)
-        // out of bound
-        return;
-
-      const bHasHeader = pDBData.HasHeader();
-
-      aSortParam.bHasHeader = bHasHeader;
-      aSortParam.bByRow = true;
-      aSortParam.bCaseSens = false;
-      aSortParam.eSortNumberBehavior = ScSortNumberBehavior.ALPHA_NUMERIC;
-      aSortParam.aDataAreaExtras.mbCellNotes = false;
-      aSortParam.aDataAreaExtras.mbCellDrawObjects = true;
-      aSortParam.aDataAreaExtras.mbCellFormats = true;
-      aSortParam.bInplace = true;
-      aSortParam.maKeyState[0]!.bDoSort = true;
-      aSortParam.maKeyState[0]!.nField = nCol;
-      aSortParam.maKeyState[0]!.bAscending = eMode === AutoFilterMode.SortAscending;
-      aSortParam.maKeyState[0]!.aColorSortMode = ScColorSortMode.None;
-
-      for (let i = 1; i < aSortParam.GetSortKeyCount(); ++i) aSortParam.maKeyState[i]!.bDoSort = false;
-
-      // (UISort: subtotals are not repeated)
-      rView.Sort(aSortParam);
+    case AutoFilterMode.SortDescending:
+      SortFromMenu(rView, pData, eMode === AutoFilterMode.SortAscending, ScColorSortMode.None, null);
       return;
-    }
     case AutoFilterMode.Custom: {
       const aRange = pDBData.GetArea();
       rView.MarkRange(aRange);
@@ -248,15 +295,13 @@ export function UpdateAutoFilterFromMenu(rView: ScTabViewShell, pData: AutoFilte
   }
 
   // Remove old entries in auto-filter rules
-  if (!bColorMode) {
-    aParam.RemoveAllEntriesByField(rPos.Col());
+  aParam.RemoveAllEntriesByField(rPos.Col());
 
-    // tdf#46184 reset filter options to default values
-    aParam.eSearchType = SearchType.Normal;
-    aParam.bCaseSens = false;
-    aParam.bDuplicate = true;
-    aParam.bInplace = true;
-  }
+  // tdf#46184 reset filter options to default values
+  aParam.eSearchType = SearchType.Normal;
+  aParam.bCaseSens = false;
+  aParam.bDuplicate = true;
+  aParam.bInplace = true;
 
   if (eMode !== AutoFilterMode.Clear && !(eMode === AutoFilterMode.Normal && IsAllSelected(maMembers))) {
     // Try to use the existing entry for the column (if one exists).

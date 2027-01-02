@@ -72,6 +72,7 @@ import { ScDrawLayer, convertMm100ToTwip, convertTwipToMm100 } from './drwlayer.
 import { Rectangle } from '../../../../tools/source/generic/gen.ts';
 import './table3.ts';
 import './table4.ts';
+import './table5.ts';
 
 export const ScDocumentMode = { SCDOCMODE_DOCUMENT: 0, SCDOCMODE_CLIP: 1, SCDOCMODE_UNDO: 2, SCDOCMODE_FUNCTIONACCESS: 3 } as const;
 export type ScDocumentMode = (typeof ScDocumentMode)[keyof typeof ScDocumentMode];
@@ -2800,6 +2801,17 @@ export class ScDocument {
       if (aStyle) return aStyle;
     }
     return '';
+  }
+
+  /** The attributes of a conditional format's cell style: its own and those of its parents below
+      Default (the item set upstream's GetCondResult returns). */
+  GetCondStyleItems(rStyleName: string): ScItemSet {
+    const aItems: ScItemSet = {};
+    const rPool = this.GetStyleSheetPool();
+    const chain: ScItemSet[] = [];
+    for (let p = rStyleName ? rPool.Find(rStyleName) : null, n = 0; p && p.GetName() !== 'Default' && n < 20; p = p.GetParent() ? rPool.Find(p.GetParent()) : null, n++) chain.unshift(p.GetItemSet());
+    for (const set of chain) Object.assign(aItems, set);
+    return aItems;
   }
 
   TestRemoveSubTotals(nTab: SCTAB, rParam: ScSubTotalParam): boolean { return this.HasTable(nTab) ? this.maTabs[nTab]!.TestRemoveSubTotals(rParam) : false; }

@@ -125,8 +125,9 @@ function ReadConditions(e: XmlElement, rParam: ScQueryParam, pFilterContext: Con
           rItem.mfVal = Number(sConditionValue);
           rItem.meType = ScQueryEntry.ByValue;
         } else if (sDataType === 'text-color' || sDataType === 'background-color') {
-          lost.add('Filtering by colour');
-          rEntry.Clear();
+          rItem.meType = sDataType === 'text-color' ? ScQueryEntry.ByTextColor : ScQueryEntry.ByBackgroundColor;
+          // COL_AUTO
+          rItem.maColor = sConditionValue === 'transparent' || sConditionValue === 'window-font-color' ? '' : sConditionValue.toLowerCase();
         } else {
           rItem.maString = sConditionValue;
           rItem.meType = ScQueryEntry.ByString;
@@ -319,7 +320,12 @@ function writeCondition(rEntry: ScQueryEntry, nFieldStart: number, bCaseSens: bo
     const rItem = rItems[0]!;
     let attrs: string;
     if (rItem.meType === ScQueryEntry.ByString || rItem.meType === ScQueryEntry.ByDate) attrs = ` table:value="${escapeXml(rItem.maString)}"`;
-    else if (rItem.meType === ScQueryEntry.ByTextColor || rItem.meType === ScQueryEntry.ByBackgroundColor) return '';
+    else if (rItem.meType === ScQueryEntry.ByTextColor || rItem.meType === ScQueryEntry.ByBackgroundColor) {
+      const bText = rItem.meType === ScQueryEntry.ByTextColor;
+      // tdf#142965
+      const colorValue = rItem.maColor || (bText ? 'window-font-color' : 'transparent');
+      attrs = ` loext:data-type="${bText ? 'text-color' : 'background-color'}" table:value="${colorValue}"`;
+    }
     else attrs = ` table:data-type="number" table:value="${rItem.mfVal}"`;
     return `<table:filter-condition${attrs} table:operator="${escapeXml(getOperatorXML(rEntry, eSearchType))}"${field}/>`;
   }

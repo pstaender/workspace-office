@@ -2,7 +2,7 @@
 // @upstream sc/inc/queryentry.hxx faithful
 // @upstream sc/source/core/tool/queryentry.cxx faithful
 // ScQueryEntry: a single filtering criterion of a query (the field, the operator and the items to
-// compare with). Shared strings are plain strings; colours are CSS colour strings.
+// compare with). Shared strings are plain strings; colours are '#rrggbb' strings, COL_AUTO is ''.
 import { SearchParam, TextSearch, type SearchType } from '../../unotools/source/i18n/textsearch.ts';
 import type { SCCOLROW } from './address.ts';
 import { ScQueryConnect, ScQueryOp } from './global.ts';
@@ -42,7 +42,7 @@ export class ScQueryEntryItem {
 
   equals(r: ScQueryEntryItem): boolean {
     return this.meType === r.meType && this.mfVal === r.mfVal && this.maString === r.maString && this.mbMatchEmpty === r.mbMatchEmpty
-      && this.mbRoundForFilter === r.mbRoundForFilter;
+      && this.mbRoundForFilter === r.mbRoundForFilter && this.maColor === r.maColor; // (upstream leaves the colour out)
   }
 }
 

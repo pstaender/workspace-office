@@ -12,6 +12,7 @@ import { ScRangeList } from '../../../inc/rangelst.ts';
 import { FormulaGrammar } from '../../../../include/formula/grammar.ts';
 import { escapeXml } from '../../../../xmloff/source/core/xmlparse.ts';
 import { ExcAutoFilterRecs } from './excrecds.ts';
+import type { XclExpXFBuffer } from './xestyle.ts';
 
 const ToPsz10 = (b: boolean) => (b ? '1' : '0');
 
@@ -41,7 +42,7 @@ export class XclExpTablesManager {
 }
 
 /** XclExpTables::SaveTableXml: the table part. */
-export function SaveTableXml(rDoc: ScDocument, rEntry: XclExpTableEntry): string {
+export function SaveTableXml(rDoc: ScDocument, rEntry: XclExpTableEntry, rDxfs: XclExpXFBuffer): string {
   const rData = rEntry.mpData;
   const aRange = rData.GetArea();
   const hasTableTypeAttr = rData.GetTableType() !== '';
@@ -58,7 +59,7 @@ export function SaveTableXml(rDoc: ScDocument, rEntry: XclExpTableEntry): string
   if (rData.HasAutoFilter()) {
     /* TODO: does this need to exclude totals row? */
     const aAutoFilter = new ExcAutoFilterRecs(rDoc, aRange.aStart.Tab(), rData);
-    xml += aAutoFilter.SaveXml(rDoc);
+    xml += aAutoFilter.SaveXml(rDoc, rDxfs);
   }
 
   const rColNames = rData.GetTableColumnNames();
