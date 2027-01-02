@@ -169,3 +169,54 @@ test('conditional formatting previews the style, and makes and edits one in plac
   expect(await model(page, `[...d.GetCondFormList(0)][0].GetEntry(0).GetStyle()`)).toBe('Match');
   expect(errors).toEqual([]);
 });
+
+test('the style dialog previews every change before OK', async ({ page }) => {
+  const errors = await fresh(page);
+  await menu(page, 'Manage Styles');
+  const dlg = page.getByRole('dialog', { name: 'Manage Styles' });
+  await dlg.getByRole('option', { name: 'Good', exact: true }).click();
+  await dlg.getByRole('button', { name: 'New Style...' }).click();
+  const edit = page.getByRole('dialog', { name: 'New Cell Style' });
+  const preview = edit.getByTestId('sample-preview');
+  /** The colour inside the first sample cell, near its top left corner. */
+  const color = () => preview.evaluate((el: HTMLCanvasElement) => {
+    const k = el.width / el.clientWidth;
+    return [...el.getContext('2d')!.getImageData(Math.round(20 * k), Math.round(16 * k), 1, 1).data.slice(0, 3)].join();
+  });
+  const image = () => preview.evaluate((el: HTMLCanvasElement) => el.toDataURL());
+  // what it inherits is shown from the start, and follows another parent
+  await expect.poll(color).toBe('204,255,204');
+  await edit.getByLabel('Inherit from:').selectOption('Neutral');
+  await expect.poll(color).toBe('255,255,204');
+  let last = await image();
+  const changed = async () => { await expect.poll(async () => (await image()) !== last).toBe(true); last = await image(); };
+  await edit.getByRole('tab', { name: 'Numbers' }).click();
+  await edit.getByLabel('Category').selectOption('percent');
+  await changed();
+  await edit.getByRole('tab', { name: 'Font', exact: true }).click();
+  await edit.locator('select[name=style]').selectOption('bold');
+  await changed();
+  await edit.locator('input[name=size]').fill('18');
+  await changed();
+  await edit.locator('input[name=size]').press('ArrowDown');
+  await changed();
+  await edit.getByRole('tab', { name: 'Alignment' }).click();
+  await edit.locator('input[name=wrap]').check();
+  await changed();
+  await edit.getByRole('tab', { name: 'Borders' }).click();
+  await edit.getByRole('button', { name: 'Box', exact: true }).click();
+  await changed();
+  await edit.getByRole('tab', { name: 'Background' }).click();
+  await edit.getByRole('checkbox', { name: 'None' }).check();
+  await expect.poll(color).toBe('255,255,255');
+  // Cancel changes nothing
+  await edit.getByRole('button', { name: 'Cancel' }).click();
+  await expect(edit).toBeHidden();
+  expect(await model(page, `!!d.GetStyleSheetPool().Find('Untitled1')`)).toBe(false);
+  // Format Cells has none
+  await dlg.getByRole('button', { name: 'Close' }).click();
+  await page.evaluate("globalThis.__calc.setDialog('formatcells')");
+  await expect(page.getByRole('dialog', { name: 'Format Cells' })).toBeVisible();
+  await expect(page.getByTestId('sample-preview')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

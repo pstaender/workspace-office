@@ -614,6 +614,7 @@ const es: Catalogue = {
   "sort.notPossibleText": "No se puede ordenar la selección: contiene una tabla u objetos anclados, o se están registrando los cambios.",
   "calc.fmt.organizer": "Organizador",
   "calc.style.title": "Estilo de celda: {name}",
+  "calc.style.sampleText": "Un texto más largo muestra el ajuste de línea",
   "calc.style.newTitle": "Nuevo estilo de celda",
   "calc.style.poolName": "El nombre ya existe como estilo predeterminado. Elija otro nombre.",
   "calc.style.inUse": "Este estilo está en uso. Sus celdas tomarán el estilo «Default» y las condiciones que lo usan dejarán de dar formato.",

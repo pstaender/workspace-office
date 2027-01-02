@@ -3,6 +3,7 @@
 // cells are painted on one canvas (src/lo's ScGridWindow DrawPane and ScHeaderControl); a
 // transparent scroller over the cells gives the native scroll bars and takes the mouse; a
 // textarea is the keyboard's target and becomes the cell editor when typing starts.
+import { DARK_DOC, DARK_GRID_COLORS } from './gridcolors.ts';
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { Controller } from '../controller.ts';
 import { DrawPane, TestDetective, SC_AUTOFILL_HANDLE, GetCellPixelRect, GetListValButtonRect, GetNoteCaption, GetRangePixelRect, NOTE_COLORS } from '@lo/sc/source/ui/view/gridwin4.ts';
@@ -84,7 +85,6 @@ export function formatNoteDate(rDate: string): string {
 }
 
 /** The document background in dark mode. */
-const DARK_DOC = '#1e1f22';
 /** The colours of the window, light or dark. */
 export function useDark(): boolean {
   const [dark, setDark] = useState(() => typeof matchMedia !== 'undefined' && matchMedia('(prefers-color-scheme: dark)').matches);
@@ -239,7 +239,7 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.textBaseline = 'alphabetic';
     const vd = v();
-    const colors = dark ? { doc: DARK_DOC, appBackground: '#333333', grid: '#3c3f44', cursor: '#e8e8e8', selection: 'rgba(122, 167, 230, 0.22)', selectionBorder: '#7aa7e6', handle: '#7aa7e6' } : {};
+    const colors = dark ? DARK_GRID_COLORS : {};
     const parts = c.view.GetVisibleParts();
     const editCell = c.edit && c.edit.nTab === vd.GetTabNo() ? { nCol: c.edit.nCol, nRow: c.edit.nRow } : null;
     // View > Page Break: the print ranges and their pages

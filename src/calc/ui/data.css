@@ -135,3 +135,5 @@ dialog.wide:has(.calc-ti) { width: min(860px, 96vw); }
 /* (the Organizer makes eight tabs) */
 dialog.wide:has(.calc-style-edit) { width: min(800px, 94vw); & [role="tab"] { white-space: nowrap; } }
 .calc-styles button:disabled, .calc-cond-style button:disabled { opacity: 0.5; }
+.calc-sample-preview { display: block; width: 100%; margin-top: 8px; border: 1px solid var(--line); border-radius: 5px; }
+@media (height < 680px) { .calc-dialog.calc-style-edit .tab-pages { min-height: 200px; } }
