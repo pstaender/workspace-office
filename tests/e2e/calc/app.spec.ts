@@ -199,7 +199,7 @@ test('copy and paste within the app keep formulas with relative references', asy
 test('the spreadsheet is kept across a reload, where it was left', async ({ page }) => {
   await fresh(page);
   await typeDown(page, ['Kept', '=2*21']);
-  await page.waitForTimeout(500);
+  await expect.poll(() => model<boolean>(page, '!c.unsaved && !c.savePending')).toBe(true);
   await page.reload();
   await expect(page.locator('#splash')).toBeHidden();
   await expect.poll(() => cell(page, 0, 0)).toBe('Kept');
