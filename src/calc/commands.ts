@@ -18,6 +18,7 @@ import { SHEET_COMMANDS } from './sheetcommands.ts';
 import { copyCommand, getLastClip, pasteCommand, pasteOnly } from './clipboard.ts';
 import { t } from '@shell/i18n.ts';
 import { ExportPDF, PrintDocument } from './print.ts';
+import { PREVIEW_COMMANDS, withPreview } from './previewcommands.ts';
 import { GetPrintOptions } from '@lo/sc/inc/printopt.ts';
 import { ScBreakType } from '@lo/sc/inc/global.ts';
 import { SfxStyleFamily } from '@lo/sc/inc/stlsheet.ts';
@@ -237,7 +238,7 @@ const setPagebreakMode = (c: Controller, bSet: boolean) => {
   c.notify();
 };
 /** The current sheet's page style. */
-const currentPageStyle = (c: Controller) => c.sh.GetDocument().GetStyleSheetPool().Find(c.sh.GetDocument().GetPageStyle(curTab(c)), SfxStyleFamily.Page);
+const currentPageStyle = (c: Controller) => c.sh.GetDocument().GetStyleSheetPool().Find(c.sh.GetDocument().GetPageStyle(c.pageStyleSheet()), SfxStyleFamily.Page);
 /** Whether the cursor's row (column) has a manual break; null where none can be (the first row or column, a protected sheet). */
 const breakState = (c: Controller, bColumn: boolean): boolean | null => {
   const v = c.view.GetViewData(), rDoc = c.sh.GetDocument(), nTab = curTab(c);
@@ -246,7 +247,7 @@ const breakState = (c: Controller, bColumn: boolean): boolean | null => {
   return ((bColumn ? rDoc.HasColBreak(nPos, nTab) : rDoc.HasRowBreak(nPos, nTab)) & ScBreakType.Manual) !== 0;
 };
 
-export const COMMANDS: CommandTable<Controller> = {
+export const COMMANDS: CommandTable<Controller> = withPreview({
   // File (storage, downloads, versions), Tools > Options, Help, zoom and Menu: the shell's.
   ...(SHELL_COMMANDS as CommandTable<Controller>),
   '.uno:OpenFromCalc': { exec: (c) => c.setDialog('documents') },
@@ -337,6 +338,9 @@ export const COMMANDS: CommandTable<Controller> = {
   // Printing and PDF (SfxViewShell's print, ScTabViewShell::Execute's page style and print ranges)
   '.uno:Print': { exec: (c) => { if (c.edit) c.commitEdit('none'); c.setDialog('print'); } },
   '.uno:PrintDefault': { exec: (c) => PrintDocument(c, { content: GetPrintOptions().GetAllSheets() ? 0 : 1, suppressEmpty: GetPrintOptions().GetSkipEmpty() }) },
+  // SID_PRINTPREVIEW: File > Print Preview; its own commands are in previewcommands.ts
+  '.uno:PrintPreview': { exec: (c) => (c.previewShell ? c.closePrintPreview() : c.openPrintPreview()), checked: (c) => !!c.previewShell },
+  ...PREVIEW_COMMANDS,
   '.uno:ExportToPDF': { exec: (c) => { if (c.edit) c.commitEdit('none'); c.setDialog('exportpdf'); } },
   '.uno:ExportDirectToPDF': { exec: async (c) => c.savePDF(await ExportPDF(c, { content: 0, suppressEmpty: true })) },
   '.uno:PageFormatDialog': { exec: (c) => { if (c.edit) c.commitEdit('none'); c.pageStyleTab = 'page'; c.setDialog('pagestyle'); } },
@@ -510,7 +514,7 @@ export const COMMANDS: CommandTable<Controller> = {
   },
   '.uno:ViewRowColumnHeaders': viewOption(ViewOption.HEADER),
   '.uno:ToggleFormula': viewOption(ViewOption.FORMULAS),
-};
+});
 
 /** Whether the frozen panes are on (for the status of FreezePanes). */
 export const isFrozen = (c: Controller) => c.view.GetViewData().GetHSplitMode() === ScSplitMode.SC_SPLIT_FIX || c.view.GetViewData().GetVSplitMode() === ScSplitMode.SC_SPLIT_FIX;

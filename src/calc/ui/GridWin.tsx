@@ -86,7 +86,7 @@ export function formatNoteDate(rDate: string): string {
 /** The document background in dark mode. */
 const DARK_DOC = '#1e1f22';
 /** The colours of the window, light or dark. */
-function useDark(): boolean {
+export function useDark(): boolean {
   const [dark, setDark] = useState(() => typeof matchMedia !== 'undefined' && matchMedia('(prefers-color-scheme: dark)').matches);
   useEffect(() => {
     const mq = matchMedia('(prefers-color-scheme: dark)');

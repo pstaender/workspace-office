@@ -9,6 +9,13 @@
   /* Messages are toasts at the top right of the grid. */
   .message-row { position: absolute; top: 120px; right: 0; z-index: 10; pointer-events: none; padding: 10px 20px 0 10px; }
 
+  /* File > Print Preview: the page's canvas under a scroller, which takes the mouse. */
+  .calc-preview { flex: 1 1 auto; min-height: 0; position: relative; overflow: hidden; background: light-dark(#dfdfde, #333333); user-select: none; outline: none; }
+  .calc-preview-scroller { position: absolute; inset: 0; overflow: auto; scrollbar-width: thin; }
+  .ribbon-inert { display: inline-flex; opacity: 0.4; }
+  .preview-scale { display: inline-flex; align-items: center; gap: 6px; padding-inline: 6px; font-size: 12px; white-space: nowrap; & input { width: 120px; margin: 0; accent-color: var(--accent); } & .zoom-value { min-width: 4ch; } }
+  .toolbar .tool.preview-close { width: auto; padding-inline: 10px; white-space: nowrap; }
+
   .calc-canvas { position: absolute; inset: 0; display: block; }
   .calc-scroller { position: absolute; right: 0; bottom: 0; overflow: scroll; scrollbar-width: thin; }
   .calc-spacer { width: 1px; height: 1px; }

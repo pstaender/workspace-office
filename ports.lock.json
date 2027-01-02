@@ -26,6 +26,9 @@
       "basegfx/source/tools/gradienttools.cxx": "bf5060708eaff648c9b95d0f0059024fb4063743",
       "drawinglayer/source/texture/texture.cxx": "48f60738677c627cb8faa75a0b82abf16f7e7d86"
     },
+    "src/lo/basegfx/source/tools/zoomtools.ts": {
+      "basegfx/source/tools/zoomtools.cxx": "dd4c7a6cbbd31c5d4e8630c82061ec0dd45da15f"
+    },
     "src/lo/chart2/source/controller/dialogs/DataBrowserModel.ts": {
       "chart2/source/controller/dialogs/DataBrowserModel.cxx": "86c835ecda90a8e330cb84fb3eda9606797f3589"
     },
@@ -1317,6 +1320,17 @@
     "src/lo/sc/source/ui/view/pfuncache.ts": {
       "sc/source/ui/inc/pfuncache.hxx": "499256ca65e280fe1598c89cfe761ff205d577b1",
       "sc/source/ui/view/pfuncache.cxx": "c76497ce34974a07cf3e09029af8093624c0b49d"
+    },
+    "src/lo/sc/source/ui/view/preview.ts": {
+      "sc/source/ui/inc/preview.hxx": "cf07452b244a34034d3418ebe668711776001690",
+      "sc/source/ui/view/preview.cxx": "081050d01e6f3ad88b531001004611d0a069b5ec"
+    },
+    "src/lo/sc/source/ui/view/prevloc.ts": {
+      "sc/source/ui/view/prevloc.cxx": "82fc9257f80575eedd21244257b519794cf096c6"
+    },
+    "src/lo/sc/source/ui/view/prevwsh.ts": {
+      "sc/source/ui/inc/prevwsh.hxx": "76a338d5945dd4651364bef07e28b4689e4aea03",
+      "sc/source/ui/view/prevwsh.cxx": "f633c5ebb36420651eb4dc794945b1795a2d9343"
     },
     "src/lo/sc/source/ui/view/printfun.ts": {
       "sc/source/ui/inc/printfun.hxx": "2fa314daed79aae9c68bdc256c003d339751f12c",
