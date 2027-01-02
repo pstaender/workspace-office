@@ -39,9 +39,9 @@ function textControl(c: Controller, cmd: string): ReactNode | undefined {
     case '.uno:FontHeight':
       return <FontSizeBox key={cmd} c={c} size={r.EE_CHAR_FONTHEIGHT !== undefined ? mm100ToPt(r.EE_CHAR_FONTHEIGHT) : NaN} onApply={(pt) => applyCharItems(c, { EE_CHAR_FONTHEIGHT: Math.round(pt * 2540 / 72) })} />;
     case '.uno:Color':
-      return <ColorControl key={cmd} c={c} kind="font" value={r.EE_CHAR_COLOR ?? null} used={() => [...usedColors(c)]} />;
+      return <ColorControl key={cmd} c={c} kind="font" value={'EE_CHAR_COLOR' in r ? r.EE_CHAR_COLOR ?? null : undefined} used={() => [...usedColors(c)]} />;
     case '.uno:CharBackColor':
-      return <ColorControl key={cmd} c={c} kind="highlight" value={r.EE_CHAR_BKGCOLOR ?? null} used={() => [...usedColors(c)]} />;
+      return <ColorControl key={cmd} c={c} kind="highlight" value={'EE_CHAR_BKGCOLOR' in r ? r.EE_CHAR_BKGCOLOR ?? null : undefined} used={() => [...usedColors(c)]} />;
     case '.uno:LineSpacing':
       return <ToolPopup key={cmd} c={c} cmd={cmd} options={LINE_SPACINGS.map((n): [number, string] => [n, `${n}%`])} />;
     default: return undefined;

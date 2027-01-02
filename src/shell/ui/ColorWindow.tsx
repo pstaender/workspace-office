@@ -26,10 +26,11 @@ export interface ColorWindowAction { cmd: string; icon: string; label: string; e
  * the colour at the cursor and opens the colour window (ColorWindow), reduced to what a browser
  * needs: Automatic or No Highlighting, the recent colours, the colours the document uses, the
  * default colours and greys, the theme or the design colours (chosen from a list), and a custom colour from the browser's picker. A choice applies at once and closes the window.
- * `value` is the colour at the cursor, `used` gives the colours the document uses, `action` an app's own button.
+ * `value` is the colour at the cursor (null: automatic or none, which the window shows as chosen; undefined: the
+ * selection has several), `used` gives the colours the document uses, `action` an app's own button.
  */
 export function ColorControl({ c, kind, value, used, command, action }: {
-  c: Controller; kind: ColorKind; value: string | null; used: () => string[]; command?: { cmd: string; arg: string }; action?: ColorWindowAction;
+  c: Controller; kind: ColorKind; value: string | null | undefined; used: () => string[]; command?: { cmd: string; arg: string }; action?: ColorWindowAction;
 }) {
   const CMD = { ...COLOR_COMMANDS, ...(command ? { [kind]: command } : {}) };
   const [open, setOpen] = useState(false);
@@ -55,7 +56,7 @@ export function ColorControl({ c, kind, value, used, command, action }: {
 }
 
 function ColorWindow({ c, kind, anchor, value, used: usedColors, command, action, close }: {
-  c: Controller; kind: ColorKind; anchor: HTMLElement; value: string | null; used: () => string[]; command: { cmd: string; arg: string }; action?: ColorWindowAction; close: () => void;
+  c: Controller; kind: ColorKind; anchor: HTMLElement; value: string | null | undefined; used: () => string[]; command: { cmd: string; arg: string }; action?: ColorWindowAction; close: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -94,7 +95,7 @@ function ColorWindow({ c, kind, anchor, value, used: usedColors, command, action
   });
 
   const swatch = (col: string, label = col) => (
-    <button key={label} className={`color-swatch${value && value.toLowerCase() === col ? ' on' : ''}`} style={{ background: col }} title={label} aria-label={label}
+    <button key={label} className={`color-swatch${value?.toLowerCase() === col ? ' on' : ''}`} aria-pressed={value?.toLowerCase() === col} style={{ background: col }} title={label} aria-label={label}
       onMouseDown={(e) => e.preventDefault()} onClick={() => apply(col)} />
   );
   const swatches = (title: string, colors: string[]) => colors.length > 0 && (
@@ -143,9 +144,10 @@ function ColorWindow({ c, kind, anchor, value, used: usedColors, command, action
 
   return createPortal(
     <div ref={ref} className="color-window" role="dialog" aria-label={tooltip(cmd)} style={{ left: pos.left, top: pos.top }} onMouseDown={(e) => { if (e.target !== picker.current && !(e.target as Element).closest('select')) e.preventDefault(); }}>
-      <button className="color-item" onClick={() => apply(null)}>
+      <button className={`color-item${value === null ? ' on' : ''}`} aria-pressed={value === null} onClick={() => apply(null)}>
         <Icon cmd="app:ColorRemove" />
         {t(kind === 'font' ? 'color.automatic' : 'color.noHighlight')}
+        {value === null && <span className="color-check" aria-hidden="true">✓</span>}
       </button>
       <hr />
       {recentPart}

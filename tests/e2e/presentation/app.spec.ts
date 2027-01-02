@@ -634,5 +634,21 @@ test('the colour window offers the design palette', async ({ page }) => {
   await palette.getByRole('button', { name: 'blue-500 (#2b7fff)' }).click();
   await page.locator('.color-control').first().click();
   await expect(page.locator('.color-window').getByRole('button', { name: 'blue-500 (#2b7fff)' })).toHaveClass(/ on/);
+  const automatic = page.locator('.color-window').getByRole('button', { name: 'Automatic' });
+  await expect(automatic).toHaveAttribute('aria-pressed', 'false');
+  // Automatic is shown as chosen once it is the text's colour
+  await automatic.click();
+  await page.locator('.color-control').first().click();
+  await expect(automatic).toHaveAttribute('aria-pressed', 'true');
+  // with several colours selected, nothing is
+  await page.locator('.color-control').first().click();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Shift+ArrowLeft');
+  await page.locator('.color-control').first().click();
+  await palette.getByRole('button', { name: 'blue-500 (#2b7fff)' }).click();
+  await page.keyboard.press(`${mod}+a`);
+  await page.locator('.color-control').first().click();
+  await expect(automatic).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('.color-swatch.on')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
