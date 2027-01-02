@@ -55,7 +55,7 @@ import { ScDocProtection, type ScTableProtection } from '../../../inc/tabprotect
 import { RefUpdateContext, RefUpdateDeleteTabContext, RefUpdateInsertTabContext, RefUpdateMoveTabContext, UpdateRefMode } from '../../../inc/refupdatecontext.ts';
 import { ScMF, type ScItemId, type ScItems, type ScItemSet, type SvxBoxInfoItem, type SvxBoxItem } from '../../../inc/scitems.ts';
 import { ScSheetLimits } from '../../../inc/sheetlimits.ts';
-import { ScStyleSheetPool } from '../../../inc/stlpool.ts';
+import { ScStyleSheetPool, STR_STYLENAME_STANDARD } from '../../../inc/stlpool.ts';
 import { SfxStyleFamily, type ScStyleSheet } from '../../../inc/stlsheet.ts';
 import { ScSetStringParam, TextFormatPolicy } from '../../../inc/stringutil.ts';
 import { ScSingleRefData } from '../../../inc/refdata.ts';
@@ -546,6 +546,23 @@ export class ScDocument {
       its canvas measurer; null measures roughly). */
   GetRefDevice(): TextMeasurer | null { return this.mpRefDevice; }
   SetRefDevice(p: TextMeasurer | null): void { this.mpRefDevice = p; }
+
+  IsPageStyleInUse(rStrPageStyle: string): boolean { return this.maTabs.some((p) => p?.GetPageStyle() === rStrPageStyle); }
+
+  /** The sheets with the style get the Default one. Returns them (upstream: whether there were any), for undo. */
+  RemovePageStyleInUse(rStyle: string): SCTAB[] {
+    const aTabs: SCTAB[] = [];
+    const nCount = this.GetTableCount();
+
+    for (let i = 0; i < nCount && this.maTabs[i]; i++) {
+      if (this.maTabs[i]!.GetPageStyle() === rStyle) {
+        aTabs.push(i);
+        this.maTabs[i]!.SetPageStyle(STR_STYLENAME_STANDARD);
+      }
+    }
+
+    return aTabs;
+  }
 
   RenamePageStyleInUse(rOld: string, rNew: string): boolean {
     let bWasInUse = false;

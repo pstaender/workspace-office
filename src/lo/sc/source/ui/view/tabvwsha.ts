@@ -7,7 +7,8 @@
 // in the cursor cell's number format, counts as plain numbers. ScTabViewShell::ExecStyle for cell
 // styles: creating and editing with the dialog's result (ExecuteStyleEdit, -Dialog and -Post),
 // deleting, New Style from Selection and Update Selected Style, each with undo; the dialogs are
-// the web shell's. Page and graphic styles, hiding styles and the fill format mode are left out.
+// the web shell's; for page styles creating, editing, deleting and applying (ExecutePageStyle-).
+// Graphic styles, hiding styles and the fill format mode are left out.
 import { ScAddress, type SCTAB } from '../../../inc/address.ts';
 import { CELLTYPE_FORMULA, CELLTYPE_NONE, CELLTYPE_VALUE } from '../../../inc/cellvalue.ts';
 import { ScSubTotalFunc } from '../../../inc/global.ts';
@@ -17,7 +18,8 @@ import type { ScItemSet } from '../../../inc/scitems.ts';
 import { SfxStyleFamily, type ScStyleSheet } from '../../../inc/stlsheet.ts';
 import { STR_STYLENAME_STANDARD } from '../../../inc/stlpool.ts';
 import { PaintPartFlags, ScDocShellModificator, type ScDocShell } from '../docshell/docsh.ts';
-import { ScStyleSaveData, ScUndoModifyStyle, STR_UNDO_EDITCELLSTYLE } from '../undo/undostyl.ts';
+import { ScStyleSaveData, ScUndoApplyPageStyle, ScUndoModifyStyle, STR_UNDO_EDITCELLSTYLE } from '../undo/undostyl.ts';
+import { ScPrintFunc } from './printfun.ts';
 import type { ScViewFunc } from './viewfunc.ts';
 import type { ScViewData } from './viewdata.ts';
 import type { FormulaError } from '../../../../include/formula/errorcodes.ts';
@@ -194,4 +196,73 @@ export function ExecuteStyleUpdateByExample(rDocSh: ScDocShell, rView: ScViewFun
   ExecuteStyleEdit(rDocSh, pStyleSheet, pStyleSheet.GetName(), pStyleSheet.GetParent(), { ...pStyleSheet.GetItemSet(), ...aAttrSet });
   rView.SetStyleSheetToMarked(pStyleSheet.GetName());
   rDocSh.GetUndoManager().LeaveListAction();
+}
+
+// --- page styles (ExecStyle) ---
+
+/**
+ * SID_STYLE_NEW (without pStyleSheet) and SID_STYLE_EDIT for a page style: it gets the name and the
+ * items. Returns it, or null when another page style has the name.
+ */
+export function ExecutePageStyleEdit(rDocSh: ScDocShell, pStyleSheet: ScStyleSheet | null, rName: string, rItems: ScItemSet): ScStyleSheet | null {
+  const rDoc = rDocSh.GetDocument();
+  const pStylePool = rDoc.GetStyleSheetPool();
+  const pOther = pStylePool.FindCaseIns(rName, SfxStyleFamily.Page);
+  if (!rName || (pOther && pOther !== pStyleSheet)) return null;
+  const xOldData = new ScStyleSaveData(), xNewData = new ScStyleSaveData();
+  if (pStyleSheet) {
+    xOldData.InitFromStyle(pStyleSheet);
+    const aOldName = pStyleSheet.GetName();
+    if (rName !== aOldName) {
+      pStylePool.Rename(pStyleSheet, rName);
+      rDoc.RenamePageStyleInUse(aOldName, rName);
+    }
+  } else pStyleSheet = pStylePool.Make(rName, SfxStyleFamily.Page);
+  pStyleSheet.SetItemSet(rItems);
+  xNewData.InitFromStyle(pStyleSheet);
+  if (rDoc.IsUndoEnabled()) rDocSh.GetUndoManager().AddUndoAction(new ScUndoModifyStyle(rDocSh, SfxStyleFamily.Page, xOldData, xNewData));
+  rDocSh.PageStyleModified(rName, false);
+  rDocSh.PostPaintGridAll();
+  return pStyleSheet;
+}
+
+/** SID_STYLE_DELETE for a page style: its sheets get the Default one. Only user-defined styles can be deleted. */
+export function ExecutePageStyleDelete(rDocSh: ScDocShell, pStyleSheet: ScStyleSheet): boolean {
+  if (!pStyleSheet.IsUserDefined()) return false;
+  const rDoc = rDocSh.GetDocument();
+  const aModificator = new ScDocShellModificator(rDocSh);
+  const xOldData = new ScStyleSaveData();
+  xOldData.InitFromStyle(pStyleSheet);
+  const aTabs = rDoc.RemovePageStyleInUse(pStyleSheet.GetName());
+  xOldData.SetTabs(aTabs);
+  rDoc.GetStyleSheetPool().Remove(pStyleSheet);
+  if (aTabs.length) new ScPrintFunc(null, rDocSh, aTabs[0]!).UpdatePages();
+  if (rDoc.IsUndoEnabled()) rDocSh.GetUndoManager().AddUndoAction(new ScUndoModifyStyle(rDocSh, SfxStyleFamily.Page, xOldData, new ScStyleSaveData()));
+  rDocSh.PostPaintGridAll();
+  aModificator.SetDocumentModified();
+  return true;
+}
+
+/** SID_STYLE_APPLY for a page style: the selected sheets get it. */
+export function ExecutePageStyleApply(rDocSh: ScDocShell, rTabs: Iterable<SCTAB>, aStyleName: string): void {
+  const rDoc = rDocSh.GetDocument();
+  if (!rDoc.GetStyleSheetPool().Find(aStyleName, SfxStyleFamily.Page)) return;
+  const aModificator = new ScDocShellModificator(rDocSh);
+  let pUndoAction: ScUndoApplyPageStyle | null = null;
+  const nTabCount = rDoc.GetTableCount();
+  for (const rTab of rTabs) {
+    if (rTab >= nTabCount) break;
+    const aOldName = rDoc.GetPageStyle(rTab);
+    if (aOldName !== aStyleName) {
+      rDoc.SetPageStyle(rTab, aStyleName);
+      new ScPrintFunc(null, rDocSh, rTab).UpdatePages();
+      pUndoAction ??= new ScUndoApplyPageStyle(rDocSh, aStyleName);
+      pUndoAction.AddSheetAction(rTab, aOldName);
+    }
+  }
+  if (pUndoAction) {
+    if (rDoc.IsUndoEnabled()) rDocSh.GetUndoManager().AddUndoAction(pUndoAction);
+    rDocSh.PostPaintGridAll();
+    aModificator.SetDocumentModified();
+  }
 }

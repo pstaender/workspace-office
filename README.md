@@ -71,7 +71,7 @@ subtotals; pivot tables (Insert or Edit with the layout dialog and its field dia
 bars with their level and +/− buttons; in ODS and XLSX); validity (the dialog, the list, input help and error alerts; in ODS and XLSX); comments (insert, edit, show
 and hide one or all, delete, the comment marks and the caption under the mouse, with undo, in ODS
 and XLSX); named ranges and expressions (Manage, Define, Insert with Paste All, Create from
-labels, global and sheet-local names, with undo, in ODS and XLSX); conditional formatting with cell value, formula and date conditions, colour scales, data bars and icon sets (Format > Conditional; painted on screen, in print and in the PDF export; in ODS and XLSX); cell styles (Styles > Manage Styles: make, edit, rename, delete, apply; also from the selection and in Conditional Formatting); the Analysis and Date add-in functions; Tools > Options pages
+labels, global and sheet-local names, with undo, in ODS and XLSX); conditional formatting with cell value, formula and date conditions, colour scales, data bars and icon sets (Format > Conditional; painted on screen, in print and in the PDF export; in ODS and XLSX); cell and page styles (Styles > Manage Styles: make, edit, rename, delete, apply; also from the selection and in Conditional Formatting); the Analysis and Date add-in functions; Tools > Options pages
 (General, View, Calculate, Formula) and Excel keyboard templates; printing (the browser's print dialog
 with the pages as SVG) and PDF export, with Format > Page Style (paper, margins, centring, scaling and
 fitting to pages, page order, headers and footers with their fields, grid and headers), print ranges and

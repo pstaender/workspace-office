@@ -3,16 +3,20 @@
 // @upstream sc/source/ui/undo/undostyl.cxx partial
 // ScUndoModifyStyle for cell and page styles: a style before and after it was created, modified,
 // renamed or deleted (ScStyleSaveData, without a name where the style did not exist). Graphic
-// styles and ScUndoApplyPageStyle are not ported. Unlike upstream (its "undo/redo document
-// modifications for deleted styles" is open), undoing the deletion of a cell style gives it back
-// to its cells and to the styles based on it: ScStyleSaveData keeps them.
+// styles are not ported. ScUndoApplyPageStyle: the page styles of sheets. Unlike upstream (its
+// "undo/redo document modifications for deleted styles" is open), undoing the deletion of a style
+// gives it back to its cells and the styles based on it, or to its sheets: ScStyleSaveData keeps them.
+import type { SCTAB } from '../../../inc/address.ts';
 import type { ScItemSet } from '../../../inc/scitems.ts';
+import { STR_STYLENAME_STANDARD } from '../../../inc/stlpool.ts';
 import type { ScStyleUse } from '../../../inc/patattr.ts';
 import { SfxStyleFamily, type ScStyleSheet } from '../../../inc/stlsheet.ts';
 import { PaintPartFlags, type ScDocShell } from '../docshell/docsh.ts';
+import { ScPrintFunc } from '../view/printfun.ts';
 import { ScSimpleUndo } from './undobase.ts';
 
 const STR_UNDO_EDITPAGESTYLE = 'Edit Page Style';
+const STR_UNDO_APPLYPAGESTYLE = 'Apply Page Style';
 export const STR_UNDO_EDITCELLSTYLE = 'Edit Cell Style';
 
 export class ScStyleSaveData {
@@ -22,6 +26,8 @@ export class ScStyleSaveData {
   /** Of a deleted cell style: the cells that had it and the styles based on it. */
   private aUses: ScStyleUse[] = [];
   private aChildren: string[] = [];
+  /** Of a deleted page style: the sheets that had it. */
+  private aTabs: SCTAB[] = [];
 
   GetName(): string { return this.aName; }
   GetParent(): string { return this.aParent; }
@@ -30,6 +36,9 @@ export class ScStyleSaveData {
   GetUses(): readonly ScStyleUse[] { return this.aUses; }
   GetChildren(): readonly string[] { return this.aChildren; }
   SetUse(rUses: ScStyleUse[], rChildren: string[]): void { this.aUses = rUses; this.aChildren = rChildren; }
+
+  GetTabs(): readonly SCTAB[] { return this.aTabs; }
+  SetTabs(rTabs: SCTAB[]): void { this.aTabs = rTabs; }
 
   InitFromStyle(pSource: ScStyleSheet | null): void {
     if (pSource) {
@@ -84,6 +93,11 @@ export class ScUndoModifyStyle extends ScSimpleUndo {
       if (bDelete) {
         // remove usage of style, delete style
         if (eStyleFamily === SfxStyleFamily.Para) rDoc.StyleSheetChanged(pStyle, true);
+        else if (eStyleFamily === SfxStyleFamily.Page) {
+          const bUsed = rDoc.RemovePageStyleInUse(rName).length > 0;
+          pStlPool.Remove(pStyle);
+          if (bUsed) rDocSh.PageStyleModified(STR_STYLENAME_STANDARD, true);
+        }
       } else {
         // modify style
 
@@ -101,6 +115,7 @@ export class ScUndoModifyStyle extends ScSimpleUndo {
           // page styles
 
           if (rName && aNewName !== rName) rDoc.RenamePageStyleInUse(rName, aNewName);
+          for (const nTab of rData.GetTabs()) rDoc.SetPageStyle(nTab, aNewName);
 
           rDocSh.PageStyleModified(aNewName, true);
         }
@@ -119,6 +134,40 @@ export class ScUndoModifyStyle extends ScSimpleUndo {
   override Redo(): void {
     this.BeginRedo();
     ScUndoModifyStyle.DoChange(this.rDocShell, this.aOldData.GetName(), this.eFamily, this.aNewData);
+    this.EndRedo();
+  }
+}
+
+export class ScUndoApplyPageStyle extends ScSimpleUndo {
+  private readonly maEntries: { mnTab: SCTAB; maOldStyle: string }[] = [];
+  private readonly maNewStyle: string;
+
+  constructor(rDocSh: ScDocShell, aNewStyle: string) {
+    super(rDocSh);
+    this.maNewStyle = aNewStyle;
+  }
+
+  AddSheetAction(nTab: SCTAB, rOldStyle: string): void { this.maEntries.push({ mnTab: nTab, maOldStyle: rOldStyle }); }
+
+  override GetComment(): string { return STR_UNDO_APPLYPAGESTYLE; }
+
+  override Undo(): void {
+    this.BeginUndo();
+    for (const rEntry of this.maEntries) {
+      this.rDocShell.GetDocument().SetPageStyle(rEntry.mnTab, rEntry.maOldStyle);
+      new ScPrintFunc(null, this.rDocShell, rEntry.mnTab).UpdatePages();
+    }
+    this.rDocShell.PostPaintGridAll(); // (upstream in UpdatePages)
+    this.EndUndo();
+  }
+
+  override Redo(): void {
+    this.BeginRedo();
+    for (const rEntry of this.maEntries) {
+      this.rDocShell.GetDocument().SetPageStyle(rEntry.mnTab, this.maNewStyle);
+      new ScPrintFunc(null, this.rDocShell, rEntry.mnTab).UpdatePages();
+    }
+    this.rDocShell.PostPaintGridAll();
     this.EndRedo();
   }
 }

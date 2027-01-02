@@ -7,6 +7,7 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
 
 ### Added
 
+- Calc: Manage Styles has a Page Styles tab, too: make, edit, rename, delete and apply them to the selected sheets
 - Calc: Styles > Manage Styles (also in the ribbon's Home tab and by its shortcut): the cell styles with a preview, to
   apply, make, edit, rename and delete; Edit Style in the context menu, New Style from Selection and Update Selected Style
 - Calc: Conditional Formatting shows a preview of the chosen style, and makes a new style or edits the chosen one in place

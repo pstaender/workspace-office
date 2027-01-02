@@ -169,3 +169,53 @@ test('conditional formatting previews the style, and makes and edits one in plac
   expect(await model(page, `[...d.GetCondFormList(0)][0].GetEntry(0).GetStyle()`)).toBe('Match');
   expect(errors).toEqual([]);
 });
+
+test('Manage Styles makes, applies, renames and deletes a page style', async ({ page }) => {
+  const errors = await fresh(page);
+  await menu(page, 'Manage Styles');
+  const dlg = page.getByRole('dialog', { name: 'Manage Styles' });
+  await dlg.getByRole('tab', { name: 'Page Styles' }).click();
+  const list = dlg.getByRole('listbox', { name: 'Page Styles' });
+  await expect(list.getByRole('option', { name: 'Default', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(dlg.getByText('Used by: Sheet1')).toBeVisible();
+  await expect(dlg.getByRole('button', { name: 'Delete', exact: true })).toBeDisabled();
+
+  await dlg.getByRole('button', { name: 'New Style...' }).click();
+  const edit = page.getByRole('dialog', { name: 'New Page Style' });
+  await edit.getByLabel('Name:').fill('report');
+  await edit.getByRole('button', { name: 'OK' }).click();
+  await expect(edit.getByRole('alert')).toHaveText('This name is already in use.');
+  await edit.getByLabel('Name:').fill('Poster');
+  await edit.getByRole('tab', { name: 'Page', exact: true }).click();
+  await edit.locator('select[name=paper]').selectOption('A3');
+  await edit.locator('input[name=orient][value=landscape]').check();
+  await edit.getByRole('button', { name: 'OK' }).click();
+  await expect(edit).toBeHidden();
+  await expect(list.getByRole('option', { name: 'Poster' })).toHaveAttribute('aria-selected', 'true');
+  await expect(dlg.getByTestId('page-style-preview')).toContainText('A3, Landscape');
+  await expect(dlg.getByText('Not used by any sheet')).toBeVisible();
+  await dlg.getByRole('button', { name: 'Apply Style' }).click();
+  await expect(dlg.getByText('Used by: Sheet1')).toBeVisible();
+
+  // Escape in the style's dialog closes only that
+  await list.getByRole('option', { name: 'Poster' }).dblclick();
+  const own = page.getByRole('dialog', { name: 'Page Style: Poster' });
+  await own.getByLabel('Name:').press('Escape');
+  await expect(own).toBeHidden();
+  await list.focus();
+  await page.keyboard.press('Enter');
+  await own.getByLabel('Name:').fill('Wall');
+  await own.getByRole('button', { name: 'OK' }).click();
+  expect(await model(page, 'd.GetPageStyle(0)')).toBe('Wall');
+
+  await dlg.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(dlg.getByRole('alert')).toContainText('in use');
+  await dlg.getByRole('button', { name: 'Delete anyway' }).click();
+  await expect(list.getByRole('option', { name: 'Wall' })).toHaveCount(0);
+  expect(await model(page, 'd.GetPageStyle(0)')).toBe('Default');
+  await dlg.getByRole('button', { name: 'Close' }).click();
+  await expect(page.getByTestId('cell-input')).toBeFocused();
+  await undo(page);
+  expect(await model(page, 'd.GetPageStyle(0)')).toBe('Wall');
+  expect(errors).toEqual([]);
+});
