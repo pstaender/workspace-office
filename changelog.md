@@ -7,6 +7,9 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
 
 ### Added
 
+- Calc: Styles > Manage Styles (also in the ribbon's Home tab and by its shortcut): the cell styles with a preview, to
+  apply, make, edit, rename and delete; Edit Style in the context menu, New Style from Selection and Update Selected Style
+- Calc: Conditional Formatting shows a preview of the chosen style, and makes a new style or edits the chosen one in place
 - Calc: File > Print Preview (Ctrl+Shift+O): the pages of the selected sheets as they will print, with zoom, and margins,
   header and footer heights, column widths and the scaling factor to change in place
 - Calc: in View > Page Break, page breaks and the edges of print ranges can be dragged with the mouse; a page made larger

@@ -4,12 +4,21 @@
 // ScTabViewShell::GetFunction: the status bar's selection functions (Sum, Average, Count …,
 // chosen by ScAppOptions::GetStatusFunc), with ScDocument::GetSelectionFunction's result over
 // the selected cells (or the cursor's), skipping hidden and filtered rows. The values are shown
-// in the cursor cell's number format, counts as plain numbers.
+// in the cursor cell's number format, counts as plain numbers. ScTabViewShell::ExecStyle for cell
+// styles: creating and editing with the dialog's result (ExecuteStyleEdit, -Dialog and -Post),
+// deleting, New Style from Selection and Update Selected Style, each with undo; the dialogs are
+// the web shell's. Page and graphic styles, hiding styles and the fill format mode are left out.
 import { ScAddress, type SCTAB } from '../../../inc/address.ts';
 import { CELLTYPE_FORMULA, CELLTYPE_NONE, CELLTYPE_VALUE } from '../../../inc/cellvalue.ts';
 import { ScSubTotalFunc } from '../../../inc/global.ts';
 import { GetOutputString } from '../../../../svl/source/numbers/zforlist.ts';
 import { ScGlobal } from '../../../inc/global.ts';
+import type { ScItemSet } from '../../../inc/scitems.ts';
+import { SfxStyleFamily, type ScStyleSheet } from '../../../inc/stlsheet.ts';
+import { STR_STYLENAME_STANDARD } from '../../../inc/stlpool.ts';
+import { PaintPartFlags, ScDocShellModificator, type ScDocShell } from '../docshell/docsh.ts';
+import { ScStyleSaveData, ScUndoModifyStyle, STR_UNDO_EDITCELLSTYLE } from '../undo/undostyl.ts';
+import type { ScViewFunc } from './viewfunc.ts';
 import type { ScViewData } from './viewdata.ts';
 import type { FormulaError } from '../../../../include/formula/errorcodes.ts';
 
@@ -93,4 +102,96 @@ export function GetFunction(rViewData: ScViewData, nFuncs: number): { key: strin
     out.push({ key: f.key, value });
   }
   return out;
+}
+
+// --- cell styles (ExecStyle) ---
+
+/** GetStyleState: editing, deleting and updating cell styles is disabled while a sheet is protected. */
+export function IsStyleProtected(rDocSh: ScDocShell): boolean {
+  const rDoc = rDocSh.GetDocument();
+  for (let i = 0; i < rDoc.GetTableCount(); i++) if (rDoc.IsTabProtected(i)) return true; // look after protected table
+  return false;
+}
+
+/** ScViewFunc::UpdateStyleSheetInUse and ExecuteStyleEditPost: the cells show the style; the change is recorded. */
+function lcl_StyleChanged(rDocSh: ScDocShell, xOldData: ScStyleSaveData, xNewData: ScStyleSaveData): void {
+  const rDoc = rDocSh.GetDocument();
+  if (rDoc.IsUndoEnabled()) rDocSh.GetUndoManager().AddUndoAction(new ScUndoModifyStyle(rDocSh, SfxStyleFamily.Para, xOldData, xNewData));
+  rDocSh.PostPaint(0, 0, 0, rDoc.MaxCol(), rDoc.MaxRow(), Math.max(0, rDoc.GetTableCount() - 1), PaintPartFlags.Grid | PaintPartFlags.Left);
+}
+
+/**
+ * SID_STYLE_NEW (without pStyleSheet) and SID_STYLE_EDIT after the dialog's OK: the style gets the
+ * name, parent and items. Returns it, or null when another style has the name.
+ */
+export function ExecuteStyleEdit(rDocSh: ScDocShell, pStyleSheet: ScStyleSheet | null, rName: string, rParent: string, rItems: ScItemSet): ScStyleSheet | null {
+  const rDoc = rDocSh.GetDocument();
+  const pStylePool = rDoc.GetStyleSheetPool();
+  const pOther = pStylePool.FindCaseIns(rName, SfxStyleFamily.Para);
+  if (!rName || (pOther && pOther !== pStyleSheet)) return null;
+  const aModificator = new ScDocShellModificator(rDocSh);
+  const xOldData = new ScStyleSaveData(), xNewData = new ScStyleSaveData();
+  if (pStyleSheet) {
+    xOldData.InitFromStyle(pStyleSheet);
+    rDoc.RenameCellStyle(pStyleSheet, rName);
+  } else pStyleSheet = pStylePool.Make(rName, SfxStyleFamily.Para);
+  if (rName !== STR_STYLENAME_STANDARD) pStyleSheet.SetParent(rParent);
+  pStyleSheet.SetItemSet(rItems);
+  rDoc.StyleSheetChanged(pStyleSheet);
+  xNewData.InitFromStyle(pStyleSheet);
+  lcl_StyleChanged(rDocSh, xOldData, xNewData);
+  aModificator.SetDocumentModified();
+  return pStyleSheet;
+}
+
+/** SID_STYLE_DELETE: the style's cells get the Default style. Only user-defined styles can be deleted. */
+export function ExecuteStyleDelete(rDocSh: ScDocShell, pStyleSheet: ScStyleSheet): boolean {
+  if (!pStyleSheet.IsUserDefined()) return false;
+  const rDoc = rDocSh.GetDocument();
+  const aModificator = new ScDocShellModificator(rDocSh);
+  const xOldData = new ScStyleSaveData();
+  xOldData.InitFromStyle(pStyleSheet);
+  const aChildren = rDoc.GetStyleSheetPool().GetChildren(pStyleSheet);
+  xOldData.SetUse(rDoc.StyleSheetChanged(pStyleSheet, true), aChildren);
+  lcl_StyleChanged(rDocSh, xOldData, new ScStyleSaveData());
+  aModificator.SetDocumentModified();
+  return true;
+}
+
+/** The attributes of the cursor's cell for a style: not merging, conditional formatting and validity,
+    because they can not be edited in the template. */
+function lcl_ExampleItems(rView: ScViewFunc): ScItemSet {
+  const aAttrSet: ScItemSet = { ...rView.GetSelectionPattern().GetItemSet() };
+  for (const k of ['ATTR_MERGE', 'ATTR_MERGE_FLAG', 'ATTR_VALIDDATA', 'ATTR_CONDITIONAL'] as const) delete aAttrSet[k];
+  return aAttrSet;
+}
+
+/**
+ * SID_STYLE_NEW_BY_EXAMPLE: a style with the attributes of the cursor's cell, based on the
+ * selection's style, for the selected cells. A user-defined style with the name is replaced.
+ */
+export function ExecuteStyleNewByExample(rDocSh: ScDocShell, rView: ScViewFunc, rName: string): void {
+  const aAttrSet = lcl_ExampleItems(rView);
+  const pStyleSheet = rDocSh.GetDocument().GetStyleSheetPool().Find(rName, SfxStyleFamily.Para);
+  let pSheetInUse = rView.GetStyleSheetFromMarked();
+  // when a new style is present and is used in the selection,
+  // then the parent can not be adopted:
+  if (pStyleSheet && pSheetInUse?.IsBasedOn(pStyleSheet)) pSheetInUse = null;
+  rDocSh.GetUndoManager().EnterListAction(STR_UNDO_EDITCELLSTYLE, STR_UNDO_EDITCELLSTYLE);
+  if (ExecuteStyleEdit(rDocSh, pStyleSheet, rName, pSheetInUse?.GetName() ?? STR_STYLENAME_STANDARD, aAttrSet)) {
+    // after adding the ScUndoModifyStyle, so redo will find the modified style
+    rView.SetStyleSheetToMarked(rName);
+  }
+  rDocSh.GetUndoManager().LeaveListAction();
+}
+
+/** SID_STYLE_UPDATE_BY_EXAMPLE: the selection's style gets the attributes of the cursor's cell. */
+export function ExecuteStyleUpdateByExample(rDocSh: ScDocShell, rView: ScViewFunc): void {
+  const pStyleSheet = rView.GetStyleSheetFromMarked();
+  if (!pStyleSheet) return;
+  const aAttrSet = lcl_ExampleItems(rView);
+  rDocSh.GetUndoManager().EnterListAction(STR_UNDO_EDITCELLSTYLE, STR_UNDO_EDITCELLSTYLE);
+  ExecuteStyleEdit(rDocSh, pStyleSheet, pStyleSheet.GetName(), pStyleSheet.GetParent(), { ...pStyleSheet.GetItemSet(), ...aAttrSet });
+  rView.SetStyleSheetToMarked(pStyleSheet.GetName());
+  rDocSh.GetUndoManager().LeaveListAction();
 }

@@ -31,6 +31,7 @@ import type { TransliterationFlags } from '../../../../i18npool/source/translite
 import type { ScInputOptions } from '../../../inc/inputopt.ts';
 import { ScMarkData } from '../../../inc/markdata.ts';
 import type { ScItemSet, SvxBorderLine, SvxBoxItem } from '../../../inc/scitems.ts';
+import type { ScStyleSheet } from '../../../inc/stlsheet.ts';
 import { GenerateFormat, GetFormatSpecialInfo, GetOutputString, GetStandardFormat, GetType, SvNumFormatType } from '../../../../svl/source/numbers/zforlist.ts';
 import { ScCellMergeOption } from './cellmergeoption.ts';
 import type { ScTableProtection } from '../../../inc/tabprotection.ts';
@@ -321,6 +322,13 @@ export class ScViewFunc extends ScTabView {
     const aFuncMark = this.GetFuncMark();
     this.aViewData.GetDocFunc().ApplyAttributes(aFuncMark, rItems, false);
     this.SelectionChanged();
+  }
+
+  /** GetStyleSheetFromMarked: the cell style of the selection, null if it has several. */
+  GetStyleSheetFromMarked(): ScStyleSheet | null {
+    const rMark = this.aViewData.GetMarkData();
+    if (rMark.IsMarked() || rMark.IsMultiMarked()) return this.aViewData.GetDocument().GetSelectionStyle(rMark);
+    return this.GetSelectionPattern().GetStyleSheet();
   }
 
   /** SetStyleSheetToMarked: a cell style for the selection. */

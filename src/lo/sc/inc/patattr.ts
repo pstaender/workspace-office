@@ -17,6 +17,9 @@ export type ScRotateDir = (typeof ScRotateDir)[keyof typeof ScRotateDir];
 export const SvxCellOrientation = { Standard: 0, TopBottom: 1, BottomUp: 2, Stacked: 3 } as const;
 export type SvxCellOrientation = (typeof SvxCellOrientation)[keyof typeof SvxCellOrientation];
 
+/** Cells that had a removed cell style, with their attributes (for undo). */
+export interface ScStyleUse { nTab: number; nCol: number; nStartRow: number; nEndRow: number; aItems: ScItemSet }
+
 export class ScPatternAttr {
   private readonly maItems: ScItemSet;
   private pStyle: ScStyleSheet | null;
@@ -209,6 +212,11 @@ export class CellAttributeHelper {
     rCandidate.mbRegistered = true;
     this.maRegistered.set(k, rCandidate);
     return rCandidate;
+  }
+
+  /** The patterns with a deleted style are no longer shared (a new style may get its name). */
+  CellStyleDeleted(rStyle: ScStyleSheet): void {
+    for (const [k, p] of [...this.maRegistered]) if (p.GetStyleSheet() === rStyle) this.maRegistered.delete(k);
   }
 
   /** Re-key all patterns after a cell style was renamed or changed. */

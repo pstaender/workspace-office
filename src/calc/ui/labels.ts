@@ -1,7 +1,7 @@
 // Calc's menus, toolbars, notebookbar and labels (the shell's createAppUi over Calc's
 // upstream-ui.json) and its keymap.
 import ui from '../generated/upstream-ui.json';
-import { APP_REMOVED, createAppUi, isMac, type MenuEntry, type UpstreamUi } from '@shell/ui/labels.ts';
+import { APP_REMOVED, createAppUi, isMac, type MenuEntry, type RibbonTab, type UpstreamUi } from '@shell/ui/labels.ts';
 import { KeymapStore } from '../keymaps.ts';
 
 export type { MenuEntry, RibbonTab, ToolEntry } from '@shell/ui/labels.ts';
@@ -28,8 +28,16 @@ const CELL_MENUS: Record<string, MenuEntry> = {
   },
 };
 
-export const calcUi = createAppUi(ui as UpstreamUi, new KeymapStore((() => { try { return localStorage; } catch { return null; } })()), {
-  module: 'calc', popupEntries: CELL_MENUS,
+/** The ribbon's styles end with Manage Styles (upstream: the sidebar's Styles deck). */
+const BAD = '.uno:StyleApply?Style:string=Bad&FamilyName:string=CellStyles';
+const upstream = ui as UpstreamUi;
+const withStyles: UpstreamUi = {
+  ...upstream,
+  notebookbar: (upstream.notebookbar as RibbonTab[]).map((tab) => ({ ...tab, groups: tab.groups.map((g) => (g.includes(BAD) ? [...g, '.uno:DesignerDialog'] : g)) })),
+};
+
+export const calcUi = createAppUi(withStyles, new KeymapStore((() => { try { return localStorage; } catch { return null; } })()), {
+  module: 'calc', popupEntries: CELL_MENUS, labels: ['.uno:DesignerDialog'],
   // Calc has a print preview of its own.
   removed: { ...APP_REMOVED, '.uno:PickList': APP_REMOVED['.uno:PickList']!.filter((s) => s !== '.uno:PrintPreview') },
 });

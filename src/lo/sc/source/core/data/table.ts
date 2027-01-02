@@ -33,7 +33,7 @@ import { GetPrintOptions } from '../../../inc/printopt.ts';
 import type { ScPrintSaverTab } from '../../../inc/prnsave.ts';
 import type { TextMeasurer } from '../../../../vcl/source/outdev/text.ts';
 import type { ScMarkData } from '../../../inc/markdata.ts';
-import { SvxCellOrientation, type ScPatternAttr } from '../../../inc/patattr.ts';
+import { SvxCellOrientation, type ScPatternAttr, type ScStyleUse } from '../../../inc/patattr.ts';
 import { ScMF, type ScItemId, type ScItems, type ScItemSet, type SvxBoxInfoItem, type SvxBoxItem } from '../../../inc/scitems.ts';
 import type { ScStyleSheet } from '../../../inc/stlsheet.ts';
 import type { ScSetStringParam } from '../../../inc/stringutil.ts';
@@ -926,6 +926,47 @@ export class ScTable {
     if (p.GetItem('ATTR_LINEBREAK') || p.GetItem('ATTR_HOR_JUSTIFY') === 'Block') nHeight = Math.min(nHeight, nFontHeight * SC_ROT_BREAK_FACTOR);
     const bStandard = p.GetItem('ATTR_ROTATE_MODE') === 'STANDARD' || nRotate === 18000;
     return { Width: Math.ceil(bStandard ? nTextWidth * nCosAbs + nTextHeight * nSinAbs : nTextHeight / nSinAbs), Height: Math.ceil(nHeight) };
+  }
+
+  /**
+   * A cell style changed or is about to be removed (StyleSheetChanged, with ScAttrArray::FindStyleSheet):
+   * the rows showing it, also through a style based on it, get their optimal height. A removed
+   * style's cells get the Default style; they are returned with their attributes, for undo.
+   * Below the last cell only rows formatted by themselves are measured, not whole columns.
+   */
+  StyleSheetChanged(pStyleSheet: ScStyleSheet, bRemoved: boolean): ScStyleUse[] {
+    const aUses: ScStyleUse[] = [];
+    const aUsedRows: [SCROW, SCROW][] = [];
+    const nLastRow = this.GetCellArea().nEndRow;
+    const nMaxRow = this.rDocument.MaxRow();
+    const pDefault = this.rDocument.GetStyleSheetPool().GetStandardStyle();
+    for (const [nCol, c] of this.aCol.entries()) {
+      let nStart = 0;
+      for (const { nEndRow, pPattern } of [...c.pAttrArray.GetEntries()]) {
+        const pStyle = pPattern.GetStyleSheet();
+        if (pStyle?.IsBasedOn(pStyleSheet)) {
+          const nEnd = nEndRow === nMaxRow ? Math.min(nEndRow, nLastRow) : nEndRow;
+          if (nStart <= nEnd) aUsedRows.push([nStart, nEnd]);
+          if (bRemoved && pStyle === pStyleSheet) {
+            aUses.push({ nTab: this.nTab, nCol, nStartRow: nStart, nEndRow, aItems: pPattern.GetItemSet() });
+            c.pAttrArray.SetPatternArea(nStart, nEndRow, pPattern.SetStyleSheet(pDefault));
+          }
+        }
+        nStart = nEndRow + 1;
+      }
+    }
+    this.aStyleRows = aUsedRows;
+    return aUses;
+  }
+  /** The rows StyleSheetChanged found, to be measured once the style is as it will be. */
+  private aStyleRows: [SCROW, SCROW][] = [];
+  AdjustStyleRows(): void {
+    let nNext = 0;
+    for (const [nStart, nEnd] of this.aStyleRows.sort((a, b) => a[0] - b[0])) {
+      if (nEnd >= nNext) this.SetOptimalHeight(Math.max(nStart, nNext), nEnd, true);
+      nNext = Math.max(nNext, nEnd + 1);
+    }
+    this.aStyleRows = [];
   }
 
   /** Set the optimal height of rows without a manual height (SetOptimalHeight). */

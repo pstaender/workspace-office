@@ -67,7 +67,7 @@ const ERROR_KEYS: Record<string, string> = {
 /** A message of the port (ErrorMessage's English text) in the user interface's language. */
 export const errorText = (e: string): string => (ERROR_KEYS[e] ? t(ERROR_KEYS[e]) : e);
 
-export type DialogId = ShellDialogId | 'formatcells' | 'insertcells' | 'deletecells' | 'deletecontents' | 'rowheight' | 'colwidth'
+export type DialogId = ShellDialogId | 'formatcells' | 'managestyles' | 'editstyle' | 'newstyle' | 'insertcells' | 'deletecells' | 'deletecontents' | 'rowheight' | 'colwidth'
   | 'optimalrowheight' | 'optimalcolwidth' | 'insertsheet' | 'renamesheet' | 'movesheet' | 'tabcolor' | 'sort' | 'find' | 'pastespecial' | 'textimport'
   | 'fillseries' | 'definename' | 'managenames' | 'insertname' | 'createnames' | 'gotocell' | 'print' | 'exportpdf' | 'pagestyle' | 'headerfooter' | 'printranges'
   | 'standardfilter' | 'advancedfilter' | 'definedb' | 'selectdb' | 'subtotals' | 'validation' | 'condformat' | 'condformatmanager' | 'validityerror'

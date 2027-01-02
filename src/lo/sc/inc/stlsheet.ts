@@ -56,6 +56,12 @@ export class ScStyleSheet {
     return SC_POOL_DEFAULTS[nWhich];
   }
 
+  /** Whether the style is rStyle or based on it, directly or through other styles. */
+  IsBasedOn(rStyle: ScStyleSheet): boolean {
+    for (let p: ScStyleSheet | null = this; p; p = p.aParent ? this.mpResolve(p.aParent) : null) if (p === rStyle) return true;
+    return false;
+  }
+
   /** ScStyleSheet::IsUsed is answered by the document (ScDocument::IsStyleSheetUsed). */
   HasParentSupport(): boolean { return true; }
 }
