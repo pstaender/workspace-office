@@ -511,6 +511,8 @@ export const COMMANDS: CommandTable<Controller> = withPreview({
   ...DATA_COMMANDS,
   ...NAME_COMMANDS,
   ...NOTE_COMMANDS,
+  // View > Navigator: the Navigator beside the sheet (ScNavigatorDlg).
+  '.uno:Navigator': { exec: (c) => c.toggleNavigator(), checked: (c) => c.navigator },
   ...SMALL_COMMANDS,
   ...PROTECT_COMMANDS,
   ...SPELL_COMMANDS,

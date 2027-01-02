@@ -226,6 +226,13 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
    * browser lets it; the Full Screen toolbar (fullscreenbar.xml) turns it off.
    */
   fullScreen = false;
+  /** View > Navigator (F5): the Navigator beside the document, kept for later sessions. */
+  navigator = false;
+  toggleNavigator(on = !this.navigator): void {
+    this.navigator = on;
+    try { localStorage.setItem(appKey(this.app.id, 'navigator'), String(on)); } catch { /* storage may be unavailable */ }
+    this.notify();
+  }
   /** Whether the browser shows the page on the whole screen for full screen mode (its fullscreenchange). */
   private browserFullScreen = false;
   /** Tools > Options > View > Icon theme (Fluent's outlines by default), kept for later sessions. */
@@ -275,6 +282,7 @@ export abstract class AppController<TDoc extends ShellDocument = ShellDocument, 
     this.app = app;
     this.storage = appStorage(app.id);
     this.uiMode = readSetting(appKey(app.id, LS_UI_MODE)) === 'classic' ? 'classic' : 'ribbon';
+    try { this.navigator = readSetting(appKey(app.id, 'navigator')) === 'true'; } catch { /* closed */ }
     try { for (const w of JSON.parse(readSetting(suiteKey('userwords')) ?? '[]') as string[]) this.spell.AddWord(w); } catch { /* none */ }
     // The font mapping must be in place before the first layout measures text.
     this.fonts.install();

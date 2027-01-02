@@ -27,6 +27,7 @@ import { ScPageBreakData } from '../docshell/pagedata.ts';
 import { ScPrintFunc } from './printfun.ts';
 import { ScDrawView } from './drawview.ts';
 import { Point, Rectangle } from '../../../../tools/source/generic/gen.ts';
+import type { SdrObject } from '../../../../svx/source/svdraw/svdobj.ts';
 import {
   SC_SPLIT_BOTTOM, SC_SPLIT_BOTTOMLEFT, SC_SPLIT_BOTTOMRIGHT, SC_SPLIT_LEFT, SC_SPLIT_RIGHT, SC_SPLIT_TOP, SC_SPLIT_TOPLEFT, SC_SPLIT_TOPRIGHT,
   SPLIT_MARGIN, ScFollowMode, ScRefType, ScSplitMode, ScViewData, WhichH, WhichV, type ScHSplitPos, type ScSplitPos, type ScVSplitPos,
@@ -1318,6 +1319,18 @@ export class ScTabView {
     aInsertPos.AdjustX(nBorder);
     aInsertPos.AdjustY(nBorder);
     return aInsertPos;
+  }
+
+  ScrollToObject(pDrawObj: SdrObject): void { this.MakeVisible(pDrawObj.GetSnapRect()); }
+
+  /**
+   * MakeVisible: scrolls until the rectangle is in the active part: its right and bottom edge, then
+   * its left and top, which win when it is too big. Here with the cells it covers, by AlignToCursor.
+   */
+  MakeVisible(rHMMRect: Rectangle): void {
+    const aRange = this.aViewData.GetDocument().GetRange(this.aViewData.CurrentTabForData(), rHMMRect);
+    this.AlignToCursor(aRange.aEnd.Col(), aRange.aEnd.Row(), SC_FOLLOW_LINE);
+    this.AlignToCursor(aRange.aStart.Col(), aRange.aStart.Row(), SC_FOLLOW_LINE);
   }
 
   MarkDataArea(bIncludeCursor = true): void {

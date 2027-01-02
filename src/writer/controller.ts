@@ -176,13 +176,6 @@ export class Controller extends AppController<SwDoc, Exclude<DialogId, null>, Vi
     this.viewOpt.SetViewMetaChars(on);
     if (bHidden !== this.viewOpt.IsShowHiddenChar()) this.sh.m_pRoot.Layout();
   }
-  /** View > Navigator (F5): the Navigator beside the document, kept for later sessions. */
-  navigator = (() => { try { return readSetting('writer:navigator') === 'true'; } catch { return false; } })();
-  toggleNavigator(on = !this.navigator): void {
-    this.navigator = on;
-    try { localStorage.setItem('writer:navigator', String(on)); } catch { /* storage may be unavailable */ }
-    this.notify();
-  }
   /** Clone Formatting (SwFormatClipboard): formatting copied, waiting to be applied by the next selection. */
   formatClipboard: { chars: import('@lo/sw/inc/hintids.ts').SwCharAttrSet; para: import('@lo/sw/inc/hintids.ts').SwAttrSet; coll: string } | null = null;
   /** A shape command waiting for the mouse to draw its shape (SwView's draw function). */

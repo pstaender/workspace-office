@@ -1203,6 +1203,13 @@
       "sc/source/ui/inc/namepast.hxx": "b155dfacc627abbdd2cd9fb8cc8568b2e993c237",
       "sc/source/ui/namedlg/namepast.cxx": "165eb6b946af33f4794795f5fda134a3d269ac8b"
     },
+    "src/lo/sc/source/ui/navipi/content.ts": {
+      "sc/source/ui/inc/content.hxx": "fa8af396886ccf2798a4bf76c018b3f6951fc3d0",
+      "sc/source/ui/navipi/content.cxx": "8d9433d841156907c493a78ad36336ce9072bce5"
+    },
+    "src/lo/sc/source/ui/navipi/navipi.ts": {
+      "sc/source/ui/navipi/navipi.cxx": "33265211aea98db4eab582621195a4791beea576"
+    },
     "src/lo/sc/source/ui/StatisticsDialogs/RandomNumberGeneratorDialog.ts": {
       "sc/source/ui/inc/RandomNumberGeneratorDialog.hxx": "770620bed3a80f74fa088e61c36d7b663ce44e56",
       "sc/source/ui/StatisticsDialogs/RandomNumberGeneratorDialog.cxx": "8ab3a384a098b915d7a56d0e52ac3de5cca15d3a"

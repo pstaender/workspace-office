@@ -20,6 +20,7 @@ import { SdrObjKind, type SdrObject, type SdrPage } from '../../../../svx/source
 import { ScDrawLayer, ScAnchorType, SC_LAYER_BACK, SC_LAYER_FRONT, SC_LAYER_HIDDEN, SC_LAYER_INTERN, convertMm100ToTwip, convertTwipToMm100 } from '../../core/data/drwlayer.ts';
 import { ScUndoDraw } from '../undo/undodraw.ts';
 import type { SCTAB } from '../../../inc/address.ts';
+import type { ScTabView } from './tabview.ts';
 import type { ScSplitPos, ScViewData } from './viewdata.ts';
 
 /** SCSTR_UNDO_PAGE_ANCHOR, SCSTR_UNDO_CELL_ANCHOR, STR_UNDO_SELATTR, and svx's undo comments. */
@@ -75,6 +76,29 @@ export class ScDrawView {
   }
   /** Marks all objects of the shown sheet (MarkAllObj). */
   MarkAllObj(): void { this.maMarkList = [...(this.GetPage() ?? [])].filter((o) => o.GetLayer() !== SC_LAYER_INTERN && o.GetLayer() !== SC_LAYER_HIDDEN); }
+
+  /**
+   * SelectCurrentViewObject: shows the named object's sheet, scrolls to it and marks it. Given the
+   * object too, it wins over another of the same name. An object in a group marks its group
+   * (groups cannot be entered here), and a marked object stays marked, where upstream unmarks it.
+   */
+  SelectCurrentViewObject(rView: ScTabView, rName: string, pObject: SdrObject | null = null): boolean {
+    const rDoc = this.GetDoc();
+    const pDrawLayer = rDoc.GetDrawLayer();
+    if (!pDrawLayer) return false;
+    const Contains = (o: SdrObject, fn: (p: SdrObject) => boolean): boolean => fn(o) || [...(o.GetSubList() ?? [])].some((p) => Contains(p, fn));
+    const Find = (fn: (p: SdrObject) => boolean): { pFound: SdrObject; nObjectTab: SCTAB } | null => {
+      for (let i = 0; i < rDoc.GetTableCount(); i++) for (const o of pDrawLayer.GetPage(i) ?? []) if (Contains(o, fn)) return { pFound: o, nObjectTab: i };
+      return null;
+    };
+    const r = (pObject && Find((p) => p === pObject)) ?? Find((p) => ScDrawLayer.GetVisibleName(p) === rName);
+    if (!r || !rDoc.IsVisible(r.nObjectTab)) return false;
+
+    if (r.nObjectTab !== this.GetTab()) rView.SetTabNo(r.nObjectTab); // switch sheet
+    rView.ScrollToObject(r.pFound);
+    this.MarkObj(r.pFound);
+    return true;
+  }
 
   /** The union of the marked objects' snap rectangles. */
   GetMarkedObjRect(): Rectangle | null {

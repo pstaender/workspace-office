@@ -7,6 +7,8 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
 
 ### Added
 
+- Calc: View > Navigator (F5) lists the sheets, range names, database ranges, images, charts, comments and drawing
+  objects beside the sheet; a click goes to one, a double-click on a comment edits it
 - Calc: Manage Styles has a Page Styles tab, too: make, edit, rename, delete and apply them to the selected sheets
 - Colour window: among the default colours a softer yellow replaces gold and the bright yellow, and teal is new
 - Calc: the column and row headings are grey (#666666) in the light theme; those of the selection stay dark
@@ -236,6 +238,8 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
 
 ### Fixed
 
+- Writer: in the Navigator, Ctrl (Cmd) with the arrow keys promotes, demotes and moves the selected heading again, where it
+  only moved the selection
 - Escape in the colour window, a menu or a ribbon popup closes only that: it no longer ends the text editing in
   Presentation or drops the cell's input in Calc
 - Calc: cells in frozen panes can be clicked, and the mouse wheel works over them; the horizontal position of a sheet
