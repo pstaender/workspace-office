@@ -7,7 +7,8 @@
 // (GetOrCreateRow: a row for every row of the used area and 1000 more, then one where the height,
 // visibility or outline changes; equal empty rows repeated, rows equal to the default left out)
 // with number, string, rich string and formula cells, cached formula results as
-// XclXmlUtils::GetFormulaTypeAndValue gives them, array formulas, blank cells with formats),
+// XclXmlUtils::GetFormulaTypeAndValue gives them, array formulas, Multiple Operations as data tables
+// (XclExpTableop, which upstream only writes to XLS), blank cells with formats),
 // mergeCells, conditionalFormatting (XclExpCondFormatBuffer), dataValidations (XclExpDval), hyperlinks and the notes' legacyDrawing, and the outline levels of columns and rows
 // (XclExpOutlineBuffer). Reduced: there
 // are no row default formats (every formatted cell gets its own c element); shared formulas are
@@ -23,15 +24,165 @@ import type { ScDocument } from '../../core/data/document.ts';
 import { SC_OL_MAXDEPTH, type ScOutlineArray } from '../../core/data/olinetab.ts';
 import type { ScPatternAttr } from '../../../inc/patattr.ts';
 import { CRFlags } from '../../../inc/global.ts';
-import { ScRange } from '../../../inc/address.ts';
+import { ScAddress, ScRange } from '../../../inc/address.ts';
 import { SvNumFormatType } from '../../../../svl/source/numbers/zformat.ts';
 import { FormatOoxAddress } from '../oox/addressconverter.ts';
 import { SaveCondFormatsXml, SaveHyperlinksXml, XclExpDval, XclExpSst, type XclExpHyperlink } from './xecontent.ts';
 import type { XclExpNote } from './xeescher.ts';
+import { GetMultipleOpRefs, type XclMultipleOpRefs } from './xlformula.ts';
 import { ToARGB, type XclExpXFBuffer } from './xestyle.ts';
 
 const ToPsz = (b: boolean) => (b ? 'true' : 'false');
 const convertTwipToMm100 = (n: number) => Math.round((n * 127) / 72);
+
+// Multiple operations ========================================================
+
+/** XclExpTableop: a block of MULTIPLE.OPERATIONS formulas Excel can show as one data table. Upstream
+    writes it as the TABLEOP record of XLS files; SaveXml writes the f element of XLSX files. */
+class XclExpTableop {
+  private maXclRange: ScRange;
+  private mnLastAppXclCol: number; /// Column index of last appended cell.
+  private maColInp: ScAddress; /// Column input cell (the only one with one variable).
+  private maRowInp: ScAddress; /// Row input cell.
+  private mnScMode: 0 | 1 | 2; /// Type of the multiple operation (Calc constant).
+  private mbValid = false; /// true = Contains valid references.
+
+  constructor(rScPos: ScAddress, rRefs: XclMultipleOpRefs, nScMode: 0 | 1 | 2) {
+    this.maXclRange = new ScRange(rScPos.Col(), rScPos.Row(), rScPos.Tab(), rScPos.Col(), rScPos.Row(), rScPos.Tab());
+    this.mnLastAppXclCol = rScPos.Col();
+    this.maColInp = rRefs.maColFirstScPos;
+    this.maRowInp = rRefs.maRowFirstScPos;
+    this.mnScMode = nScMode;
+  }
+
+  /** Returns true, if the cell range has been extended to the passed position. */
+  TryExtend(rScPos: ScAddress, rRefs: XclMultipleOpRefs): boolean {
+    let bOk = this.IsAppendable(rScPos.Col(), rScPos.Row());
+    if (bOk) {
+      const nFirstScCol = this.maXclRange.aStart.Col(), nFirstScRow = this.maXclRange.aStart.Row();
+
+      bOk = (this.mnScMode === 2) === rRefs.mbDblRefMode
+        && rScPos.Tab() === rRefs.maFmlaScPos.Tab()
+        && this.maColInp.equals(rRefs.maColFirstScPos)
+        && rScPos.Tab() === rRefs.maColRelScPos.Tab();
+
+      if (bOk) switch (this.mnScMode) {
+        case 0:
+          bOk = rScPos.Col() === rRefs.maFmlaScPos.Col()
+            && nFirstScRow === rRefs.maFmlaScPos.Row() + 1
+            && nFirstScCol === rRefs.maColRelScPos.Col() + 1
+            && rScPos.Row() === rRefs.maColRelScPos.Row();
+          break;
+        case 1:
+          bOk = nFirstScCol === rRefs.maFmlaScPos.Col() + 1
+            && rScPos.Row() === rRefs.maFmlaScPos.Row()
+            && rScPos.Col() === rRefs.maColRelScPos.Col()
+            && nFirstScRow === rRefs.maColRelScPos.Row() + 1;
+          break;
+        case 2:
+          bOk = nFirstScCol === rRefs.maFmlaScPos.Col() + 1
+            && nFirstScRow === rRefs.maFmlaScPos.Row() + 1
+            && nFirstScCol === rRefs.maColRelScPos.Col() + 1
+            && rScPos.Row() === rRefs.maColRelScPos.Row()
+            && this.maRowInp.equals(rRefs.maRowFirstScPos)
+            && rScPos.Col() === rRefs.maRowRelScPos.Col()
+            && nFirstScRow === rRefs.maRowRelScPos.Row() + 1
+            && rScPos.Tab() === rRefs.maRowRelScPos.Tab();
+          break;
+      }
+
+      if (bOk) {
+        // extend the cell range
+        const { aEnd } = this.maXclRange;
+        aEnd.Set(Math.max(aEnd.Col(), rScPos.Col()), Math.max(aEnd.Row(), rScPos.Row()), aEnd.Tab());
+        this.mnLastAppXclCol = rScPos.Col();
+      }
+    }
+    return bOk;
+  }
+
+  /** Finalizes the record. Tests on valid cell range and reference addresses. */
+  Finalize(): void {
+    const { aStart, aEnd } = this.maXclRange;
+    // is the range complete? (last appended cell is in last column)
+    this.mbValid = aEnd.Col() === this.mnLastAppXclCol;
+    // if last row is incomplete, try to shorten the used range
+    if (!this.mbValid && aStart.Row() < aEnd.Row()) {
+      aEnd.Set(aEnd.Col(), aEnd.Row() - 1, aEnd.Tab());
+      this.mbValid = true;
+    }
+
+    // check if referred cells are outside of own range
+    if (!this.mbValid) return;
+
+    // (the values left of and above the results belong to the table)
+    const outside = (rInp: ScAddress, nLeft: number, nTop: number) => rInp.Col() + nLeft < aStart.Col() || rInp.Col() > aEnd.Col()
+      || rInp.Row() + nTop < aStart.Row() || rInp.Row() > aEnd.Row();
+    switch (this.mnScMode) {
+      case 0: this.mbValid = outside(this.maColInp, 1, 0); break;
+      case 1: this.mbValid = outside(this.maColInp, 0, 1); break;
+      case 2: this.mbValid = outside(this.maColInp, 1, 1) && outside(this.maRowInp, 1, 1); break;
+    }
+  }
+
+  /** Whether a cell is written as part of the data table; the cells of a row cut off by Finalize keep
+      their formulas. */
+  Contains(rScPos: ScAddress): boolean { return this.mbValid && this.maXclRange.Contains(rScPos); }
+
+  /** The f element, which only the first cell has (WriteBody's fields as attributes). */
+  SaveXml(rScPos: ScAddress): string {
+    const { aStart, aEnd } = this.maXclRange;
+    if (!aStart.equals(rScPos)) return '';
+    const ref = (r: ScAddress) => FormatOoxAddress(r.Col(), r.Row());
+    const sRange = `<f t="dataTable" ref="${ref(aStart)}:${ref(aEnd)}"`;
+    // with two variables r1 is the row input cell and r2 the column input cell
+    if (this.mnScMode === 2) return `${sRange} dt2D="1" dtr="1" r1="${ref(this.maRowInp)}" r2="${ref(this.maColInp)}"/>`;
+    return `${sRange} dt2D="0" dtr="${this.mnScMode}" r1="${ref(this.maColInp)}"/>`;
+  }
+
+  /** Returns true, if the passed cell position can be appended to this record. */
+  private IsAppendable(nXclCol: number, nXclRow: number): boolean {
+    const { aStart, aEnd } = this.maXclRange;
+    return (nXclCol === this.mnLastAppXclCol + 1 && nXclRow === aStart.Row())
+      || (nXclCol === this.mnLastAppXclCol + 1 && nXclCol <= aEnd.Col() && nXclRow === aEnd.Row())
+      || (this.mnLastAppXclCol === aEnd.Col() && nXclCol === aStart.Col() && nXclRow === aEnd.Row() + 1);
+  }
+}
+
+class XclExpTableopBuffer {
+  private maTableopList: XclExpTableop[] = [];
+
+  /** Takes the formula cells of a sheet row by row, each row from left to right. */
+  CreateOrExtendTableop(rDoc: ScDocument, rCell: ScFormulaCell, rScPos: ScAddress): void {
+    // try to extract cell references of a multiple operations formula
+    const aRefs = rCell.GetMatrixFlag() === ScMatrixMode.NONE ? GetMultipleOpRefs(rDoc, rCell.GetCode(), rScPos) : null;
+    if (!aRefs) return;
+    // try to find an existing TABLEOP record for this cell position
+    // no record found, or found record not extensible
+    if (!this.maTableopList.some((p) => p.TryExtend(rScPos, aRefs))) this.TryCreate(rScPos, aRefs);
+  }
+
+  Finalize(): void { for (const p of this.maTableopList) p.Finalize(); }
+
+  Find(rScPos: ScAddress): XclExpTableop | undefined { return this.maTableopList.find((p) => p.Contains(rScPos)); }
+
+  private TryCreate(rScPos: ScAddress, rRefs: XclMultipleOpRefs): void {
+    const { maFmlaScPos: aFmla, maColRelScPos: aColRel, maRowRelScPos: aRowRel } = rRefs;
+    const nCol = rScPos.Col(), nRow = rScPos.Row(), nTab = rScPos.Tab();
+    if (nTab !== aFmla.Tab() || nTab !== rRefs.maColFirstScPos.Tab() || nTab !== aColRel.Tab()) return;
+    let nScMode: 0 | 1 | 2;
+    if (rRefs.mbDblRefMode) {
+      nScMode = 2;
+      if (nCol !== aFmla.Col() + 1 || nRow !== aFmla.Row() + 1
+        || nCol !== aColRel.Col() + 1 || nRow !== aColRel.Row()
+        || nTab !== rRefs.maRowFirstScPos.Tab()
+        || nCol !== aRowRel.Col() || nRow !== aRowRel.Row() + 1 || nTab !== aRowRel.Tab()) return;
+    } else if (nCol === aFmla.Col() && nRow === aFmla.Row() + 1 && nCol === aColRel.Col() + 1 && nRow === aColRel.Row()) nScMode = 0;
+    else if (nCol === aFmla.Col() + 1 && nRow === aFmla.Row() && nCol === aColRel.Col() && nRow === aColRel.Row() + 1) nScMode = 1;
+    else return;
+    this.maTableopList.push(new XclExpTableop(rScPos, rRefs, nScMode));
+  }
+}
 
 /** XclTools::GetXclColumnWidth: 1/256 of the character width. */
 
@@ -345,6 +496,14 @@ export function SaveCellTableXml(rDoc: ScDocument, nTab: number, rXF: XclExpXFBu
   // disable unused rows
   for (const rRow of aRowMap) rRow.DisableIfDefault(rDefRowData);
 
+  // the data tables, before their first cells are written
+  const aTableopBfr = new XclExpTableopBuffer();
+  for (const rRow of aRowMap) for (const nCol of rRow.maCols) {
+    const p = aCols[nCol]!.GetCellData(rRow.mnXclRow);
+    if (p instanceof ScFormulaCell) aTableopBfr.CreateOrExtendTableop(rDoc, p, new ScAddress(nCol, rRow.mnXclRow, nTab));
+  }
+  aTableopBfr.Finalize();
+
   const aMerged: string[] = [];
   const aLinks: XclExpHyperlink[] = [];
   let nMinRow = -1, nMaxUsedRow = -1, nMinCol = nMaxCol + 1, nMaxUsedCol = -1;
@@ -376,7 +535,9 @@ export function SaveCellTableXml(rDoc: ScDocument, nTab: number, rXF: XclExpXFBu
         // XclExpFormulaCell::SaveXml
         const { sType, sValue } = GetFormulaTypeAndValue(p, pPattern.GetNumberFormat().toUpperCase() === 'BOOLEAN');
         let f = '';
-        if (p.GetMatrixFlag() === ScMatrixMode.Formula) {
+        const aScPos = new ScAddress(nCol, nRow, nTab), pTableop = aTableopBfr.Find(aScPos);
+        if (pTableop) f = pTableop.SaveXml(aScPos);
+        else if (p.GetMatrixFlag() === ScMatrixMode.Formula) {
           const { nCols, nRows } = p.GetMatColsRows();
           const aEnd = FormatOoxAddress(Math.min(nMaxCol, nCol + Math.max(1, nCols) - 1), Math.min(nMaxRow, nRow + Math.max(1, nRows) - 1));
           f = `<f t="array" ref="${aRef}:${aEnd}" aca="false">${escapeXml(p.GetFormula(FormulaGrammar.GRAM_OOXML).replace(/^\{=|\}$/g, ''))}</f>`;
