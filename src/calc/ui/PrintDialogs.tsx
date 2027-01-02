@@ -15,7 +15,7 @@ import { ScModelObj } from '@lo/sc/source/ui/unoobj/docuno.ts';
 import { ExportPDF, PrintDocument, RenderOptions, type CalcPrintChoice } from '../print.ts';
 
 /** Twips as centimetres for the fields, and back. */
-const toCm = (twips: number) => Math.round((twips / 1440) * 2.54 * 100) / 100;
+export const toCm = (twips: number) => Math.round((twips / 1440) * 2.54 * 100) / 100;
 const fromCm = (v: FormDataEntryValue | number | null): number => Math.max(0, Math.round((parseFloat(String(v ?? '0').replace(',', '.')) || 0) / 2.54 * 1440));
 
 const Radio = ({ name, value, label, checked, onChange }: { name: string; value: string; label: string; checked?: boolean; onChange?: () => void }) => (
@@ -85,7 +85,7 @@ const PAPERS: [string, number, number][] = [
   ['A3', 16838, 23811], ['A4', 11906, 16838], ['A5', 8391, 11906], ['B4 (ISO)', 14173, 20013], ['B5 (ISO)', 9978, 14173],
   ['Letter', 12240, 15840], ['Legal', 12240, 20160], ['Tabloid', 15840, 24480],
 ];
-const paperOf = (w: number, h: number) => PAPERS.find(([, pw, ph]) => (Math.abs(pw - w) < 60 && Math.abs(ph - h) < 60) || (Math.abs(pw - h) < 60 && Math.abs(ph - w) < 60))?.[0] ?? 'user';
+export const paperOf = (w: number, h: number) => PAPERS.find(([, pw, ph]) => (Math.abs(pw - w) < 60 && Math.abs(ph - h) < 60) || (Math.abs(pw - h) < 60 && Math.abs(ph - w) < 60))?.[0] ?? 'user';
 
 /** The numbering of page numbers (SvxNumType as ODF's style:num-format). */
 const NUM_TYPES = ['1', 'A', 'a', 'I', 'i', ''] as const;
@@ -252,12 +252,23 @@ function HFTab({ bHeader, set, texts, setTexts }: { bHeader: boolean; set: ScPag
 
 const SCALE_MODES = ['percent', 'widthheight', 'pages'] as const;
 
-/** Format > Page Style (pagetemplatedialog.ui): Page, Header, Footer and Sheet. */
+/** Format > Page Style: the style of the shown sheet. */
 export function PageStyleDialog({ c }: { c: Controller }) {
   const s = pageStyleOf(c)!;
+  return <PageAttrDialog c={c} title={t('calc.page.title', { style: s.GetName() })} s={s} close={() => c.setDialog(null)} onSubmit={(items) => c.sh.ModifyPageStyle(c.pageStyleSheet(), items)} />;
+}
+
+/**
+ * The pages of a page style (pagetemplatedialog.ui: ScStyleDlg with bPage): Page, Header, Footer
+ * and Sheet, showing `s`, after the Organizer page `lead` when it is edited from Manage Styles.
+ * OK gives their items; false keeps the dialog open.
+ */
+export function PageAttrDialog({ c, title, s, lead, close, onSubmit }: {
+  c: Controller; title: string; s: ScStyleSheet; lead?: ReactNode; close: () => void; onSubmit: (items: ScItemSet, f: FormData) => boolean | void;
+}) {
   const g = <K extends Parameters<ScStyleSheet['GetItem']>[0]>(k: K) => s.GetItem(k);
   const size = g('ATTR_PAGE_SIZE'), page = g('ATTR_PAGE'), lr = g('ATTR_LRSPACE'), ul = g('ATTR_ULSPACE');
-  const [tab, setTab] = useState<string>(c.pageStyleTab);
+  const [tab, setTab] = useState<string>(lead ? 'organizer' : c.pageStyleTab);
   const [paper, setPaper] = useState(paperOf(size.nWidth, size.nHeight));
   const [landscape, setLandscape] = useState(page.bLandscape || size.nWidth > size.nHeight);
   const [dims, setDims] = useState({ w: toCm(size.nWidth), h: toCm(size.nHeight) });
@@ -332,12 +343,11 @@ export function PageStyleDialog({ c }: { c: Controller }) {
       items[bHeader ? 'ATTR_PAGE_HEADERSET' : 'ATTR_PAGE_FOOTERSET'] = set;
     }
     Object.assign(items, ChangedHFItems(s, initial, texts));
-    c.sh.ModifyPageStyle(c.pageStyleSheet(), items);
-    return true;
+    return onSubmit(items, f) !== false;
   };
 
-  const tabs = ['page', 'header', 'footer', 'sheet'];
-  const labels = Object.fromEntries(tabs.map((k) => [k, t(`calc.page.tab.${k}`)]));
+  const tabs = [...(lead ? ['organizer'] : []), 'page', 'header', 'footer', 'sheet'];
+  const labels = Object.fromEntries(tabs.map((k) => [k, k === 'organizer' ? t('calc.fmt.organizer') : t(`calc.page.tab.${k}`)]));
   const Margin = ({ name, label, value }: { name: string; label: string; value: number }) => (
     <Field label={label}><input name={name} type="number" step="0.01" min="0" defaultValue={toCm(value)} /></Field>
   );
@@ -348,10 +358,11 @@ export function PageStyleDialog({ c }: { c: Controller }) {
     ['formulas', 'calc.page.printFormulas', g('ATTR_PAGE_FORMULAS')], ['nullvals', 'calc.page.printZero', g('ATTR_PAGE_NULLVALS')],
   ];
   return (
-    <Modal c={c} title={t('calc.page.title', { style: s.GetName() })} wide>
-      <form className="calc-dialog page-style" onSubmit={(e) => { e.preventDefault(); if (submit(new FormData(e.currentTarget))) c.setDialog(null); }}>
+    <Modal c={c} title={title} wide onClose={lead ? close : undefined}>
+      <form className="calc-dialog page-style" onSubmit={(e) => { e.preventDefault(); if (submit(new FormData(e.currentTarget))) close(); }}>
         <Tabs ids={tabs} labels={labels} current={tab} onChange={setTab} label={t('calc.page.tabs')} />
         <div className="tab-pages">
+          {lead && <Panel id="organizer" current={tab}>{lead}</Panel>}
           <Panel id="page" current={tab}>
             <fieldset><legend>{t('calc.page.paperFormat')}</legend>
               <Field label={t('calc.page.format')}>
@@ -423,7 +434,7 @@ export function PageStyleDialog({ c }: { c: Controller }) {
             </fieldset>
           </Panel>
         </div>
-        <Actions c={c} />
+        <footer><button type="button" onClick={close}>{t('common.cancel')}</button><button type="submit" className="primary">{t('common.ok')}</button></footer>
       </form>
     </Modal>
   );

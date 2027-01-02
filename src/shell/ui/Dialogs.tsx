@@ -25,7 +25,10 @@ export function Modal({ c, title, children, wide, onClose }: { c: Controller; ti
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { ref.current?.showModal(); }, []);
   return (
-    <dialog ref={ref} className={wide ? 'wide' : undefined} aria-label={title} onClose={onClose ?? (() => { c.setDialog(null); c.focusEditor(); })}>
+    <dialog ref={ref} className={wide ? 'wide' : undefined} aria-label={title} onClose={(e) => {
+      if (e.target !== e.currentTarget) return; // a dialog opened inside this one was closed
+      if (onClose) onClose(); else { c.setDialog(null); c.focusEditor(); }
+    }}>
       <h2>{title}</h2>
       {children}
     </dialog>

@@ -620,6 +620,12 @@ const fr: Catalogue = {
   "calc.style.inUse": "Ce style est utilisé. Ses cellules prendront le style « Default », et les conditions qui l'utilisent ne formateront plus rien.",
   "calc.style.deleteAnyway": "Supprimer quand même",
   "calc.style.protected": "Les styles ne peuvent pas être modifiés tant qu'une feuille est protégée.",
+  "calc.style.cellStyles": "Styles de cellule",
+  "calc.style.pageStyles": "Styles de page",
+  "calc.style.newPageTitle": "Nouveau style de page",
+  "calc.style.usedBy": "Utilisé par : {sheets}",
+  "calc.style.notUsed": "Utilisé par aucune feuille",
+  "calc.style.pageInUse": "Ce style est utilisé. Ses feuilles reçoivent le style de page Default.",
 };
 
 export default fr;

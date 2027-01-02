@@ -9,7 +9,7 @@ import { ScCondDateFormatEntry, ScCondFormatEntry, ScConditionMode, ScConditiona
 import { ScDocFunc } from '../../src/lo/sc/source/ui/docshell/docfunc.ts';
 import { ScDocShell } from '../../src/lo/sc/source/ui/docshell/docsh.ts';
 import { ScTabViewShell } from '../../src/lo/sc/source/ui/view/tabvwsh.ts';
-import { ExecuteStyleDelete, ExecuteStyleEdit, ExecuteStyleNewByExample, ExecuteStyleUpdateByExample, IsStyleProtected } from '../../src/lo/sc/source/ui/view/tabvwsha.ts';
+import { ExecuteStyleDelete, ExecuteStyleEdit, ExecuteStyleNewByExample, ExecuteStyleUpdateByExample, ExecutePageStyleApply, ExecutePageStyleDelete, ExecutePageStyleEdit, IsStyleProtected } from '../../src/lo/sc/source/ui/view/tabvwsha.ts';
 import { ExportXLSX, ImportXLSX } from '../../src/lo/sc/source/filter/oox/xlsx.ts';
 import { ExportODS, ImportODS } from '../../src/lo/sc/source/filter/xml/ods.ts';
 import { putAll } from './calchelper.ts';
@@ -192,5 +192,69 @@ describe('files', () => {
     const xlsx = (await ImportXLSX(await ExportXLSX(sh))).doc.GetDocument();
     const x = xlsx.GetPattern(0, 0, 0);
     expect([x.GetStyleName(), x.GetItem('ATTR_BACKGROUND'), x.GetItem('ATTR_FONT_WEIGHT')]).toEqual(['My Style', '#00ffff', true]);
+  });
+});
+
+describe('page styles', () => {
+  function sheets() {
+    const s = shell();
+    s.doc.MakeTable(1); s.doc.MakeTable(2);
+    return { ...s, styles: () => [0, 1, 2].map((i) => s.doc.GetPageStyle(i)) };
+  }
+  const A5 = { ATTR_PAGE_SIZE: { nWidth: 8391, nHeight: 11906 } };
+
+  test('a new one is applied to the selected sheets, with undo', () => {
+    const { sh, pool, undo, redo, styles } = sheets();
+    const p = ExecutePageStyleEdit(sh, null, 'Small', A5)!;
+    expect([p.IsUserDefined(), p.GetItem('ATTR_PAGE_SIZE').nWidth]).toEqual([true, 8391]);
+    ExecutePageStyleApply(sh, [0, 2], 'Small');
+    expect(styles()).toEqual(['Small', 'Default', 'Small']);
+    undo();
+    expect(styles()).toEqual(['Default', 'Default', 'Default']);
+    redo();
+    expect(styles()).toEqual(['Small', 'Default', 'Small']);
+    // nothing to change, nothing to undo
+    const n = sh.GetUndoManager().GetUndoActionCount();
+    ExecutePageStyleApply(sh, [0, 2], 'Small');
+    expect(sh.GetUndoManager().GetUndoActionCount()).toBe(n);
+    undo(); undo();
+    expect(pool.Find('Small', 'Page')).toBeNull();
+    redo(); redo();
+    expect([styles()[0], pool.Find('Small', 'Page')!.GetItem('ATTR_PAGE_SIZE').nWidth]).toEqual(['Small', 8391]);
+  });
+
+  test('renaming it keeps it on its sheets; a used name is refused, that of a cell style is not', () => {
+    const { sh, undo, redo, styles } = sheets();
+    const p = ExecutePageStyleEdit(sh, null, 'Small', A5)!;
+    ExecutePageStyleApply(sh, [1], 'Small');
+    expect(ExecutePageStyleEdit(sh, p, 'report', A5)).toBeNull();
+    expect(ExecutePageStyleEdit(sh, p, '', A5)).toBeNull();
+    expect(ExecutePageStyleEdit(sh, p, 'Good', A5)).toBe(p);
+    expect(styles()).toEqual(['Default', 'Good', 'Default']);
+    undo();
+    expect(styles()).toEqual(['Default', 'Small', 'Default']);
+    redo();
+    expect(styles()).toEqual(['Default', 'Good', 'Default']);
+  });
+
+  test('deleting it gives its sheets the Default style; undo gives it back', () => {
+    const { sh, pool, undo, redo, styles } = sheets();
+    const p = ExecutePageStyleEdit(sh, null, 'Small', A5)!;
+    ExecutePageStyleApply(sh, [1, 2], 'Small');
+    expect(ExecutePageStyleDelete(sh, pool.Find('Report', 'Page')!)).toBe(false);
+    expect(ExecutePageStyleDelete(sh, p)).toBe(true);
+    expect(styles()).toEqual(['Default', 'Default', 'Default']);
+    undo();
+    expect([styles(), pool.Find('Small', 'Page')!.GetItem('ATTR_PAGE_SIZE').nWidth]).toEqual([['Default', 'Small', 'Small'], 8391]);
+    redo();
+    expect([styles(), pool.Find('Small', 'Page')]).toEqual([['Default', 'Default', 'Default'], null]);
+  });
+
+  test('ODS keeps them', async () => {
+    const { sh } = sheets();
+    ExecutePageStyleEdit(sh, null, 'My Page', A5);
+    ExecutePageStyleApply(sh, [1], 'My Page');
+    const d = (await ImportODS(await ExportODS(sh))).doc.GetDocument(), p = d.GetStyleSheetPool().Find('My Page', 'Page')!;
+    expect([d.GetPageStyle(1), p.IsUserDefined(), Math.abs(p.GetItem('ATTR_PAGE_SIZE').nWidth - 8391) < 3]).toEqual(['My Page', true, true]);
   });
 });

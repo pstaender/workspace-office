@@ -4,14 +4,15 @@
 // conditional formatting dialog shows, too.
 import { useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent } from 'react';
 import type { Controller } from '../controller.ts';
-import { Field, Modal } from '@shell/ui/Dialogs.tsx';
+import { Field, Modal, Panel, Tabs } from '@shell/ui/Dialogs.tsx';
 import { t } from '@shell/i18n.ts';
 import { IsDark } from '@lo/tools/source/generic/color.ts';
 import { SfxStyleFamily, type ScStyleSheet } from '@lo/sc/inc/stlsheet.ts';
 import { STR_STYLENAME_STANDARD } from '@lo/sc/inc/stlpool.ts';
 import type { ScItemId, ScItems, ScItemSet, SvxBorderLine } from '@lo/sc/inc/scitems.ts';
-import { ExecuteStyleDelete, ExecuteStyleEdit, ExecuteStyleNewByExample, IsStyleProtected } from '@lo/sc/source/ui/view/tabvwsha.ts';
+import { ExecuteStyleDelete, ExecuteStyleEdit, ExecuteStyleNewByExample, ExecutePageStyleApply, ExecutePageStyleDelete, ExecutePageStyleEdit, IsStyleProtected } from '@lo/sc/source/ui/view/tabvwsha.ts';
 import { CellAttrDialog, type BorderChoice, type CellAttrSource } from './FormatCells.tsx';
+import { PageAttrDialog, paperOf, toCm } from './PrintDialogs.tsx';
 
 const pool = (c: Controller) => c.sh.GetDocument().GetStyleSheetPool();
 /** The cell styles by name (the style lists of the sidebar and of conditional formatting are sorted). */
@@ -47,11 +48,16 @@ export function StylePreview({ c, name, testId }: { c: Controller; name: string;
 }
 
 /** SfxStyleDialogController::GenerateUnusedName */
-function unusedName(c: Controller): string {
+function unusedName(c: Controller, eFam: SfxStyleFamily = SfxStyleFamily.Para): string {
   for (let n = 1; ; n++) {
     const s = `${t('calc.style.untitled')}${n}`;
-    if (!pool(c).FindCaseIns(s, SfxStyleFamily.Para)) return s;
+    if (!pool(c).FindCaseIns(s, eFam)) return s;
   }
+}
+
+/** The Organizer page's name: that of a default style is fixed. */
+function NameField({ value, pStyle, onInput }: { value: string; pStyle: ScStyleSheet | null; onInput: () => void }) {
+  return <Field label={t('calc.style.name')}><input name="stylename" defaultValue={value} autoFocus={!pStyle} required readOnly={!!pStyle && !pStyle.IsUserDefined()} onFocus={(e) => { if (!pStyle) e.target.select(); }} onInput={onInput} /></Field>;
 }
 
 /**
@@ -83,7 +89,7 @@ export function CellStyleDialog({ c, name, parent, done }: { c: Controller; name
   // The Organizer page (sfx2 managestylepage.ui)
   const organizer = (
     <>
-      <Field label={t('calc.style.name')}><input name="stylename" defaultValue={newName} autoFocus={!pStyle} required readOnly={!!pStyle && !pStyle.IsUserDefined()} onFocus={(e) => { if (!pStyle) e.target.select(); }} onInput={() => setErr('')} /></Field>
+      <NameField value={newName} pStyle={pStyle} onInput={() => setErr('')} />
       <Field label={t('calc.style.inheritFrom')}>
         <select value={isStandard ? '' : base} disabled={isStandard} onChange={(e) => setBase(e.target.value)}>
           {isStandard && <option value="">{t('linestyle.none')}</option>}
@@ -147,8 +153,8 @@ function isUsed(c: Controller, p: ScStyleSheet): boolean {
   return false;
 }
 
-/** .uno:DesignerDialog, Manage Styles: the cell styles as a tree of inheritance, to apply, make, edit and delete. */
-export function ManageStyles({ c }: { c: Controller }) {
+/** Manage Styles: the cell styles as a tree of inheritance, to apply, make, edit and delete. */
+function ManageCellStyles({ c }: { c: Controller }) {
   const [sel, setSel] = useState(() => c.view.GetSelectionPattern().GetStyleName() ?? STR_STYLENAME_STANDARD);
   const [edit, setEdit] = useState<{ name: string | null } | null>(null);
   const [asking, setAsking] = useState(false);
@@ -182,32 +188,137 @@ export function ManageStyles({ c }: { c: Controller }) {
   };
   return (
     <>
-      <Modal c={c} title={t('menu.DesignerDialog')} wide>
-        <div className="calc-dialog calc-styles">
-          <div className="calc-styles-main">
-            <div ref={list} className="calc-styles-list" role="listbox" tabIndex={0} aria-label={t('cellstyle.list')} aria-activedescendant={`style-${all.indexOf(cur)}`} onKeyDown={key}>
-              {tree.map(({ p, depth }) => (
-                <div key={p.GetName()} id={`style-${all.indexOf(p)}`} role="option" aria-selected={p === cur} style={{ paddingInlineStart: 8 + depth * 16 }}
-                  onClick={() => pick(p.GetName())} onDoubleClick={() => { if (!locked) setEdit({ name: p.GetName() }); }}>
-                  <span style={styleCss(p, 15)}>{p.GetName()}</span>
-                </div>
-              ))}
+      <div className="calc-styles-main">
+        <div ref={list} className="calc-styles-list" role="listbox" tabIndex={0} aria-label={t('cellstyle.list')} aria-activedescendant={`style-${all.indexOf(cur)}`} onKeyDown={key}>
+          {tree.map(({ p, depth }) => (
+            <div key={p.GetName()} id={`style-${all.indexOf(p)}`} role="option" aria-selected={p === cur} style={{ paddingInlineStart: 8 + depth * 16 }}
+              onClick={() => pick(p.GetName())} onDoubleClick={() => { if (!locked) setEdit({ name: p.GetName() }); }}>
+              <span style={styleCss(p, 15)}>{p.GetName()}</span>
             </div>
-            <div className="calc-styles-side">
-              <StylePreview c={c} name={cur.GetName()} testId="style-preview" />
-              <p>{cur.GetParent() && `${t('calc.style.inheritFrom')} ${cur.GetParent()}`}</p>
-              <button type="button" disabled={locked} onClick={() => setEdit({ name: null })}>{t('calc.style.new')}</button>
-              <button type="button" disabled={locked} onClick={() => setEdit({ name: cur.GetName() })}>{t('calc.style.edit')}</button>
-              <button type="button" disabled={locked || !cur.IsUserDefined()} onClick={remove}>{t('calc.delete')}</button>
-              <button type="button" onClick={() => { c.view.SetStyleSheetToMarked(cur.GetName()); c.notify(); }}>{t('calc.applyStyle')}</button>
-              {asking && <p role="alert">{t('calc.style.inUse')} <button type="button" onClick={remove}>{t('calc.style.deleteAnyway')}</button></p>}
-              {locked && <p className="muted">{t('calc.style.protected')}</p>}
-            </div>
-          </div>
-          <footer><button type="button" className="primary" onClick={() => { c.setDialog(null); c.focusEditor(); }}>{t('common.close')}</button></footer>
+          ))}
         </div>
-      </Modal>
+        <div className="calc-styles-side">
+          <StylePreview c={c} name={cur.GetName()} testId="style-preview" />
+          <p>{cur.GetParent() && `${t('calc.style.inheritFrom')} ${cur.GetParent()}`}</p>
+          <button type="button" disabled={locked} onClick={() => setEdit({ name: null })}>{t('calc.style.new')}</button>
+          <button type="button" disabled={locked} onClick={() => setEdit({ name: cur.GetName() })}>{t('calc.style.edit')}</button>
+          <button type="button" disabled={locked || !cur.IsUserDefined()} onClick={remove}>{t('calc.delete')}</button>
+          <button type="button" onClick={() => { c.view.SetStyleSheetToMarked(cur.GetName()); c.notify(); }}>{t('calc.applyStyle')}</button>
+          {asking && <p role="alert">{t('calc.style.inUse')} <button type="button" onClick={remove}>{t('calc.style.deleteAnyway')}</button></p>}
+          {locked && <p className="muted">{t('calc.style.protected')}</p>}
+        </div>
+      </div>
       {edit && <CellStyleDialog c={c} name={edit.name} parent={cur.GetName()} done={(name) => { setEdit(null); if (name) pick(name); }} />}
     </>
+  );
+}
+
+// --- page styles ---
+
+const pageStyles = (c: Controller): ScStyleSheet[] => [...pool(c).GetStyles(SfxStyleFamily.Page)].sort((a, b) => a.GetName().localeCompare(b.GetName(), undefined, { numeric: true }));
+const findPageStyle = (c: Controller, name: string) => pool(c).Find(name, SfxStyleFamily.Page);
+
+/** A page style at a glance: the paper with its margins, header and footer, and what they are. */
+function PageStylePreview({ p }: { p: ScStyleSheet }) {
+  const size = p.GetItem('ATTR_PAGE_SIZE'), lr = p.GetItem('ATTR_LRSPACE'), ul = p.GetItem('ATTR_ULSPACE');
+  const head = p.GetItem('ATTR_PAGE_HEADERSET'), foot = p.GetItem('ATTR_PAGE_FOOTERSET');
+  const paper = paperOf(size.nWidth, size.nHeight), name = paper === 'user' ? `${toCm(size.nWidth)} × ${toCm(size.nHeight)} cm` : paper;
+  const text = `${name}, ${t(size.nWidth > size.nHeight ? 'calc.page.landscape' : 'calc.page.portrait')}`;
+  const w = Math.max(0, size.nWidth - lr.nLeft - lr.nRight), h = Math.max(0, size.nHeight - ul.nUpper - ul.nLower);
+  const nHead = head.bOn ? Math.min(h / 2, Math.max(head.nHeight, 400)) : 0, nFoot = foot.bOn ? Math.min(h / 2, Math.max(foot.nHeight, 400)) : 0;
+  const rect = (y: number, nHeight: number) => <rect x={lr.nLeft} y={y} width={w} height={nHeight} />;
+  return (
+    <div className="calc-page-preview" data-testid="page-style-preview">
+      <svg viewBox={`-60 -60 ${size.nWidth + 120} ${size.nHeight + 120}`} role="img" aria-label={`${t('calc.preview')}: ${p.GetName()}`}>
+        <rect className="paper" x={0} y={0} width={size.nWidth} height={size.nHeight} />
+        {nHead > 0 && rect(ul.nUpper, nHead)}
+        {rect(ul.nUpper + nHead, Math.max(0, h - nHead - nFoot))}
+        {nFoot > 0 && rect(ul.nUpper + h - nFoot, nFoot)}
+      </svg>
+      <p>{text}</p>
+    </div>
+  );
+}
+
+/** ScStyleDlg with bPage: the page style `name` edited, or a new one with the settings of `like`. Calls `done` as CellStyleDialog does. */
+function PageStyleEditDialog({ c, name, like, done }: { c: Controller; name: string | null; like: ScStyleSheet; done: (name: string | null) => void }) {
+  const [pStyle] = useState(() => (name === null ? null : findPageStyle(c, name)));
+  const [newName] = useState(() => pStyle?.GetName() ?? unusedName(c, SfxStyleFamily.Page));
+  const [source] = useState(pStyle ?? like);
+  const [err, setErr] = useState('');
+  return (
+    <PageAttrDialog c={c} title={pStyle ? t('calc.page.title', { style: newName }) : t('calc.style.newPageTitle')} s={source} close={() => done(null)}
+      lead={<><NameField value={newName} pStyle={pStyle} onInput={() => setErr('')} />{err && <p role="alert">{err}</p>}</>}
+      onSubmit={(items, f) => {
+        const p = ExecutePageStyleEdit(c.sh, pStyle, String(f.get('stylename')).trim(), { ...source.GetItemSet(), ...items });
+        if (!p) { setErr(t('calc.style.nameUsed')); return false; }
+        done(p.GetName());
+        c.notify();
+        return false;
+      }} />
+  );
+}
+
+/** Manage Styles: the page styles; Apply gives one to the selected sheets. */
+function ManagePageStyles({ c }: { c: Controller }) {
+  const rDoc = c.sh.GetDocument();
+  const [sel, setSel] = useState(() => rDoc.GetPageStyle(c.pageStyleSheet()));
+  const [edit, setEdit] = useState<{ name: string | null } | null>(null);
+  const [asking, setAsking] = useState(false);
+  const list = useRef<HTMLDivElement>(null);
+  const all = pageStyles(c);
+  const cur = findPageStyle(c, sel) ?? findPageStyle(c, STR_STYLENAME_STANDARD) ?? all[0]!;
+  const sheets = Array.from({ length: rDoc.GetTableCount() }, (_, i) => i).filter((i) => rDoc.GetPageStyle(i) === cur.GetName()).map((i) => rDoc.GetName(i));
+  const pick = (name: string) => { setSel(name); setAsking(false); };
+  const remove = () => {
+    if (!asking && sheets.length) { setAsking(true); return; }
+    ExecutePageStyleDelete(c.sh, cur);
+    pick(STR_STYLENAME_STANDARD);
+    c.notify();
+    list.current?.focus();
+  };
+  const key = (e: KeyboardEvent) => {
+    const i = all.indexOf(cur);
+    const n = e.key === 'ArrowDown' ? i + 1 : e.key === 'ArrowUp' ? i - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? all.length - 1 : -1;
+    if (e.key === 'Enter') { e.preventDefault(); setEdit({ name: cur.GetName() }); return; }
+    if (!all[n]) return;
+    e.preventDefault();
+    pick(all[n].GetName());
+    list.current?.children[n]?.scrollIntoView({ block: 'nearest' });
+  };
+  return (
+    <>
+      <div className="calc-styles-main">
+        <div ref={list} className="calc-styles-list" role="listbox" tabIndex={0} aria-label={t('calc.style.pageStyles')} aria-activedescendant={`pagestyle-${all.indexOf(cur)}`} onKeyDown={key}>
+          {all.map((p, i) => (
+            <div key={p.GetName()} id={`pagestyle-${i}`} role="option" aria-selected={p === cur} onClick={() => pick(p.GetName())} onDoubleClick={() => setEdit({ name: p.GetName() })}>{p.GetName()}</div>
+          ))}
+        </div>
+        <div className="calc-styles-side">
+          <PageStylePreview p={cur} />
+          <p>{sheets.length ? t('calc.style.usedBy', { sheets: sheets.join(', ') }) : t('calc.style.notUsed')}</p>
+          <button type="button" onClick={() => setEdit({ name: null })}>{t('calc.style.new')}</button>
+          <button type="button" onClick={() => setEdit({ name: cur.GetName() })}>{t('calc.style.edit')}</button>
+          <button type="button" disabled={!cur.IsUserDefined()} onClick={remove}>{t('calc.delete')}</button>
+          <button type="button" onClick={() => { ExecutePageStyleApply(c.sh, c.view.GetViewData().GetMarkData(), cur.GetName()); c.notify(); }}>{t('calc.applyStyle')}</button>
+          {asking && <p role="alert">{t('calc.style.pageInUse')} <button type="button" onClick={remove}>{t('calc.style.deleteAnyway')}</button></p>}
+        </div>
+      </div>
+      {edit && <PageStyleEditDialog c={c} name={edit.name} like={cur} done={(name) => { setEdit(null); if (name) pick(name); }} />}
+    </>
+  );
+}
+
+/** .uno:DesignerDialog, Manage Styles: the document's cell styles and page styles. */
+export function ManageStyles({ c }: { c: Controller }) {
+  const [family, setFamily] = useState('cell');
+  return (
+    <Modal c={c} title={t('menu.DesignerDialog')} wide>
+      <div className="calc-dialog calc-styles">
+        <Tabs ids={['cell', 'page']} labels={{ cell: t('calc.style.cellStyles'), page: t('calc.style.pageStyles') }} current={family} onChange={setFamily} label={t('menu.DesignerDialog')} />
+        <Panel id={family} current={family}>{family === 'cell' ? <ManageCellStyles c={c} /> : <ManagePageStyles c={c} />}</Panel>
+        <footer><button type="button" className="primary" onClick={() => { c.setDialog(null); c.focusEditor(); }}>{t('common.close')}</button></footer>
+      </div>
+    </Modal>
   );
 }

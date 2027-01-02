@@ -620,6 +620,12 @@ const es: Catalogue = {
   "calc.style.inUse": "Este estilo está en uso. Sus celdas tomarán el estilo «Default» y las condiciones que lo usan dejarán de dar formato.",
   "calc.style.deleteAnyway": "Eliminar de todos modos",
   "calc.style.protected": "Los estilos no se pueden cambiar mientras haya una hoja protegida.",
+  "calc.style.cellStyles": "Estilos de celda",
+  "calc.style.pageStyles": "Estilos de página",
+  "calc.style.newPageTitle": "Estilo de página nuevo",
+  "calc.style.usedBy": "Usado por: {sheets}",
+  "calc.style.notUsed": "Ninguna hoja lo usa",
+  "calc.style.pageInUse": "Este estilo está en uso. Sus hojas reciben el estilo de página Default.",
 };
 
 export default es;
