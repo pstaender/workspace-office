@@ -9,7 +9,8 @@
 // XclExpXmlStream; group fields (WriteFieldGroup, SortGroupItems) are not written, as the model
 // has no field groups; the pivot table formats (savePivotTableFormats) are not written, as the
 // model has none, and the table style is always Excel's default (PivotStyleLight16), as the
-// model keeps no style info. Name and database sources are not exported (a TODO upstream too).
+// model keeps no style info. Added: the sort order, AutoShow, empty lines, subtotals below the
+// items and repeated labels of the fields, which upstream only imports. Name and database sources are not exported (a TODO upstream too).
 import { escapeXml } from '../../../../xmloff/source/core/xmlparse.ts';
 import { encodeXString } from '../../../../oox/source/helper/attributelist.ts';
 import { ScRefFlags, type ScRange, type SCTAB } from '../../../inc/address.ts';
@@ -17,7 +18,7 @@ import { ScGeneralFunction } from '../../../inc/generalfunction.ts';
 import { FormulaGrammar } from '../../../../include/formula/grammar.ts';
 import { ScRangeList } from '../../../inc/rangelst.ts';
 import {
-  DataPilotFieldLayoutMode, DataPilotFieldOrientation, DataPilotOutputRangeType, MemberResultFlags, SC_UNO_DP_NUMBERFO, type MemberResult,
+  DataPilotFieldLayoutMode, DataPilotFieldOrientation, DataPilotFieldShowItemsMode, DataPilotFieldSortMode, DataPilotOutputRangeType, MemberResultFlags, SC_UNO_DP_NUMBERFO, type MemberResult,
 } from '../../../../offapi/com/sun/star/sheet/datapilot.ts';
 import type { ScDocument } from '../../core/data/document.ts';
 import type { ScDPCache } from '../../core/data/dpcache.ts';
@@ -768,7 +769,25 @@ export class XclExpXmlPivotTables {
 
       if (bDimInTabularMode) aAttList.set('outline', ToPsz10(false));
 
+      // outline layout with the subtotals below the items, and empty lines (not written upstream)
+      if (pLayoutInfo?.LayoutMode === DataPilotFieldLayoutMode.OUTLINE_SUBTOTALS_BOTTOM) aAttList.set('subtotalTop', ToPsz10(false));
+      if (pLayoutInfo?.AddEmptyLines) aAttList.set('insertBlankRow', ToPsz10(true));
+
       aAttList.set('showAll', ToPsz10(false));
+
+      // the sort order and AutoShow (not written upstream); data fields by their index, the first
+      // for a field that is no data field, as ScDPLevel::EvaluateSortOrder leaves it
+      const getDataFieldIndex = (rName: string) => Math.max(0, aDataFields.findIndex((r) => r.mpDim.GetName() === rName));
+      const pSortInfo = pDim.GetSortInfo();
+      const bSortByData = pSortInfo?.Mode === DataPilotFieldSortMode.DATA && aDataFields.length > 0;
+      if (pSortInfo && (bSortByData || pSortInfo.Mode === DataPilotFieldSortMode.NAME)) aAttList.set('sortType', pSortInfo.IsAscending ? 'ascending' : 'descending');
+      const pShowInfo = pDim.GetAutoShowInfo();
+      if (pShowInfo?.IsEnabled && aDataFields.length) {
+        aAttList.set('autoShow', ToPsz10(true));
+        if (pShowInfo.ShowItemsMode === DataPilotFieldShowItemsMode.FROM_BOTTOM) aAttList.set('topAutoShow', ToPsz10(false));
+        aAttList.set('itemPageCount', String(pShowInfo.ItemCount));
+        aAttList.set('rankBy', String(getDataFieldIndex(pShowInfo.DataField)));
+      }
 
       const nSubTotalCount = pDim.GetSubTotalsCount();
       const aSubtotalSequence: string[] = [];
@@ -795,6 +814,12 @@ export class XclExpXmlPivotTables {
 
         s += '</items>';
       }
+      if (bSortByData)
+        s += '<autoSortScope><pivotArea dataOnly="0" outline="0" fieldPosition="0"><references count="1"><reference field="4294967294" count="1" selected="0">'
+          + `<x v="${getDataFieldIndex(pSortInfo.Field)}"/></reference></references></pivotArea></autoSortScope>`;
+      if (pDim.GetRepeatItemLabels())
+        s += '<extLst><ext uri="{2946ED86-A175-432a-8AC1-64E0C546D7DE}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main">'
+          + '<x14:pivotField fillDownLabels="1"/></ext></extLst>';
       s += '</pivotField>';
     }
 
@@ -835,6 +860,7 @@ export class XclExpXmlPivotTables {
 
       s += `<dataFields count="${aDataFields.length}">`;
 
+      const aUsedNames = new Set<string>();
       for (const rDataField of aDataFields) {
         const nDimIdx = rDataField.mnPos;
         const rDim = rDataField.mpDim;
@@ -843,7 +869,14 @@ export class XclExpXmlPivotTables {
         // Excel (at least 2016) seems to insist on the presence of "name" attribute in
         // dataField element.
         // tdf#124881: try to create a meaningful name; don't use empty string.
-        if (pName === null) pName = ScDPUtil.getDisplayedMeasureName(rDim.GetName(), ScDPUtil.toSubTotalFunc(rDim.GetFunction()));
+        // (the source's name, where upstream has the asterisks of a field used again, unless the
+        // name is taken: Excel needs unique names)
+        if (pName === null) {
+          const nFunc = ScDPUtil.toSubTotalFunc(rDim.GetFunction());
+          pName = ScDPUtil.getDisplayedMeasureName(ScDPUtil.getSourceDimensionName(rDim.GetName()), nFunc);
+          if (aUsedNames.has(pName)) pName = ScDPUtil.getDisplayedMeasureName(rDim.GetName(), nFunc);
+        }
+        aUsedNames.add(pName);
         let a = attr('name', pName) + attr('fld', nDimIdx);
         const pSubtotal = toOOXMLSubtotalType(rDim.GetFunction());
         if (pSubtotal) a += attr('subtotal', pSubtotal);

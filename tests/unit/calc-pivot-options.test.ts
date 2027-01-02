@@ -11,6 +11,9 @@ import { PivotFunc } from '../../src/lo/sc/source/core/data/dpglobal.ts';
 import { DataPilotFieldLayoutMode, DataPilotFieldShowItemsMode } from '../../src/lo/offapi/com/sun/star/sheet/datapilot.ts';
 import { ScDBDocFunc } from '../../src/lo/sc/source/ui/docshell/dbdocfun.ts';
 import { ExportODS, ImportODS } from '../../src/lo/sc/source/filter/xml/ods.ts';
+import { ExportXLSX } from '../../src/lo/sc/source/filter/excel/xestream.ts';
+import { ImportXLSX } from '../../src/lo/sc/source/filter/oox/xlsx.ts';
+import { readZip, writeZip } from '../../src/lo/package/source/zipapi/zip.ts';
 import { FillLabelData, InitFieldOptions, PivotLayout, type FieldOptions } from '../../src/calc/pivotlayout.ts';
 import { output } from './calcpivot.ts';
 
@@ -107,5 +110,52 @@ describe('the filter of a pivot table', () => {
     expect(doc.GetDPCollection().at(0).GetSheetDesc()!.GetQueryParam().GetEntry(1).bDoQuery).toBe(true);
     s.sh.GetUndoManager().Undo();
     expect(sums(s.pDoc)).toEqual([['A', '50'], ['B', '57']]);
+  });
+});
+
+describe('the field options in XLSX', () => {
+  const PART = 'xl/pivotTables/pivotTable1.xml';
+  const xml = async (b: Uint8Array) => new TextDecoder().decode((await readZip(b)).get(PART)!);
+  const options = (pDoc: ScDocument, nCol: number) => {
+    const l = new PivotLayout(pDoc, pDoc.GetDPCollection().at(0), false);
+    return InitFieldOptions(l.GetLabelData(nCol), l.PushDataFieldNames());
+  };
+
+  it('keeps sorting, AutoShow, layout, empty lines, repeated labels and hidden items', async () => {
+    for (const p of [
+      { eSort: 'descending', nSortBy: 1, bShow: true, nShow: 3, nShowUsing: 1, bEmptyLine: true, bRepeatItemLabels: true, aHidden: [false, true, false, false] },
+      { eSort: 'ascending', nSortBy: 0, bShow: true, nShow: 2, nShowFrom: DataPilotFieldShowItemsMode.FROM_BOTTOM, nLayoutMode: DataPilotFieldLayoutMode.OUTLINE_SUBTOTALS_BOTTOM },
+      { eSort: 'descending', nSortBy: -1, nLayoutMode: DataPilotFieldLayoutMode.OUTLINE_SUBTOTALS_TOP },
+      { eSort: 'manual', nLayoutMode: DataPilotFieldLayoutMode.COMPACT_LAYOUT },
+    ] as Partial<FieldOptions>[]) {
+      const s = setup([0, 1]);
+      s.l.InsertEntryForSourceTarget('label', 2, 'data');
+      s.l.SetDataFunction(1, PivotFunc.Min, s.l.lists.data[1]!.maFunctionData.maFieldRef);
+      await make(s, 0, p);
+      const { doc, lost } = await ImportXLSX(await ExportXLSX(s.sh));
+      expect([...lost]).toEqual([]);
+      expect(options(doc.GetDocument(), 0)).toMatchObject(p);
+      expect(table(doc.GetDocument())).toEqual(table(s.pDoc));
+    }
+  });
+
+  it('writes what Excel reads, and reads the top items filter Excel writes', async () => {
+    const s = setup([0]);
+    await make(s, 0, { eSort: 'descending', nSortBy: 0, bShow: true, nShow: 2, bEmptyLine: true });
+    const b = await ExportXLSX(s.sh), x = await xml(b);
+    expect(x).toMatch(/<pivotField axis="axisRow"[^>]* insertBlankRow="1" showAll="0" sortType="descending" autoShow="1" itemPageCount="2" rankBy="0"/);
+    expect(x).toContain('<reference field="4294967294" count="1" selected="0"><x v="0"/></reference>');
+
+    const excel = (rType: string) => x.replace(/ autoShow="1" itemPageCount="2" rankBy="0"/, ' measureFilter="1"')
+      .replace('</pivotTableDefinition>', `<filters count="1"><filter fld="0" type="${rType}" evalOrder="-1" id="1" iMeasureFld="0"><autoFilter ref="A1"><filterColumn colId="0"><top10 top="0" val="1" filterVal="1"/></filterColumn></autoFilter></filter></filters></pivotTableDefinition>`);
+    const reopen = async (rType: string) => {
+      const z = await readZip(b);
+      return ImportXLSX(await writeZip([...z].map(([name, data]) => ({ name, data: name === PART ? new TextEncoder().encode(excel(rType)) : data }))));
+    };
+    const top = await reopen('count');
+    expect([...top.lost]).toEqual([]);
+    expect(options(top.doc.GetDocument(), 0)).toMatchObject({ bShow: true, nShow: 1, nShowFrom: DataPilotFieldShowItemsMode.FROM_BOTTOM, nShowUsing: 0 });
+    expect(firstCol(table(top.doc.GetDocument())).filter((r) => DATA.slice(1).some((d) => d[0] === r))).toEqual(['David']);
+    expect([...(await reopen('percent')).lost]).toEqual(['Pivot table label and value filters']);
   });
 });
