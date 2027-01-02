@@ -91,6 +91,18 @@ export class ScStyleSheetPool {
     return p;
   }
 
+  /** Give a style another name; the styles based on it follow (SfxStyleSheetBasePool::ChangeParent). */
+  Rename(rStyle: ScStyleSheet, rNewName: string): void {
+    const aOldName = rStyle.GetName();
+    if (aOldName === rNewName) return;
+    const aChildren = this.maStyles.filter((s) => s !== rStyle && s.GetFamily() === rStyle.GetFamily() && s.GetParent() === aOldName);
+    rStyle.SetName(rNewName);
+    for (const s of aChildren) s.SetParent(rNewName);
+  }
+
+  /** The names of the styles based directly on a style. */
+  GetChildren(rStyle: ScStyleSheet): string[] { return this.maStyles.filter((s) => s !== rStyle && s.GetFamily() === rStyle.GetFamily() && s.GetParent() === rStyle.GetName()).map((s) => s.GetName()); }
+
   Remove(p: ScStyleSheet): void {
     const i = this.maStyles.indexOf(p);
     if (i >= 0) this.maStyles.splice(i, 1);

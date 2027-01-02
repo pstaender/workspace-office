@@ -21,6 +21,7 @@ import { ExportPDF, PrintDocument } from './print.ts';
 import { GetPrintOptions } from '@lo/sc/inc/printopt.ts';
 import { ScBreakType } from '@lo/sc/inc/global.ts';
 import { SfxStyleFamily } from '@lo/sc/inc/stlsheet.ts';
+import { ExecuteStyleUpdateByExample, IsStyleProtected } from '@lo/sc/source/ui/view/tabvwsha.ts';
 import { DATA_COMMANDS } from './datacommands.ts';
 import { NAME_COMMANDS } from './namecommands.ts';
 import { NOTE_COMMANDS } from './notecommands.ts';
@@ -228,6 +229,9 @@ const cellStyle = (name: string): Command => ({
   // the menu entry under the pointer shows its style in the selected cells
   preview: (c) => c.previewCellStyle(name),
 });
+
+const openStyles = (c: Controller, id: 'managestyles' | 'editstyle' | 'newstyle') => { if (c.edit) c.commitEdit('none'); c.setDialog(id); };
+const stylesEditable = (c: Controller) => docEditable(c) && !IsStyleProtected(c.sh);
 
 const curTab = (c: Controller) => c.view.GetViewData().CurrentTabForData();
 /** ScTabViewShell::SetPagebreakMode (SID_VIEWSHELL0 / SID_VIEWSHELL1): the view switches between the normal view and the page break preview. */
@@ -460,6 +464,11 @@ export const COMMANDS: CommandTable<Controller> = {
   '.uno:SetBorderStyle': { exec: (c, a) => applyBorderPreset(c, a?.SetBorderStyle ?? 8) },
   '.uno:LineStyle': { exec: (_c, a) => { if (a?.LineStyle) borderWidth = a.LineStyle; } },
   '.uno:FrameLineColor': { exec: (_c, a) => { if (a?.FrameLineColor !== undefined) borderColor = a.FrameLineColor < 0 ? '#000000' : fromColorInt(a.FrameLineColor); } },
+  // ScTabViewShell::ExecStyle and the Styles deck, as dialogs; GetStyleState for the protected sheets
+  '.uno:DesignerDialog': { exec: (c) => openStyles(c, 'managestyles'), enabled: docEditable },
+  '.uno:EditStyle': { exec: (c) => openStyles(c, 'editstyle'), enabled: stylesEditable },
+  '.uno:StyleNewByExample': { exec: (c) => openStyles(c, 'newstyle'), enabled: stylesEditable },
+  '.uno:StyleUpdateByExample': { exec: (c) => { if (c.edit) c.commitEdit('none'); ExecuteStyleUpdateByExample(c.sh, c.view); }, enabled: (c) => stylesEditable(c) && !!c.view.GetStyleSheetFromMarked() },
   '.uno:DefaultCellStylesmenu': cellStyle('Default'),
   '.uno:Accent1CellStyles': cellStyle('Accent 1'),
   '.uno:Accent2CellStyles': cellStyle('Accent 2'),

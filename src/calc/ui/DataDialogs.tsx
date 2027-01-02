@@ -24,6 +24,8 @@ import {
 import { IsNumberFormat } from '@lo/svl/source/numbers/zforlist.ts';
 import { FormulaGrammar } from '@lo/include/formula/grammar.ts';
 import type { ScDocument } from '@lo/sc/source/core/data/document.ts';
+import { IsStyleProtected } from '@lo/sc/source/ui/view/tabvwsha.ts';
+import { CellStyleDialog, StylePreview, cellStyles } from './StyleDialogs.tsx';
 import { iconSetURL } from '../iconsets.ts';
 import { ScRangeList } from '@lo/sc/inc/rangelst.ts';
 import { ScDocFunc } from '@lo/sc/source/ui/docshell/docfunc.ts';
@@ -756,7 +758,10 @@ function CondFormat({ c }: { c: Controller }) {
     if (!l.size()) l.push_back(new ScRange(aPos));
     return l.Format(rDoc, ScRefFlags.VALID);
   });
-  const styles = rDoc.GetStyleSheetPool().GetStyles().map((st) => st.GetName());
+  const styles = cellStyles(c).map((st) => st.GetName());
+  // the style dialog over this one: for an entry's new style, or its style edited
+  const [styleDlg, setStyleDlg] = useState<{ row: number; name: string | null } | null>(null);
+  const locked = IsStyleProtected(c.sh);
   const defStyle = styles.includes('Accent') ? 'Accent' : styles[0]!;
   const aSrc = pOld?.GetRange().front()?.aStart ?? aPos;
   const [olds] = useState<(ScFormatEntry | null)[]>(() => (pOld ? Array.from({ length: pOld.size() }, (_, i) => pOld.GetEntry(i)) : []));
@@ -772,7 +777,7 @@ function CondFormat({ c }: { c: Controller }) {
   const setBar = (i: number, f: (d: ScDataBarFormatData) => void) => { const d = new ScDataBarFormatData(rows[i]!.bar); f(d); set(i, { bar: d }); };
   const setIcon = (i: number, k: number, x: Partial<IconRow>) => set(i, { icons: rows[i]!.icons.map((y, j) => (j === k ? { ...y, ...x } : y)) });
   const kindOfType = (k: CondKind) => (k === 'value' ? 'value' : k === 'formula' ? 'formula' : k === 'date' ? 'date' : 'all');
-  return (
+  return (<>
     <FormDialog c={c} title={t('calc.conditionalFormatting')} wide onSubmit={(f) => {
       const aRanges = new ScRangeList();
       const nFlags = aRanges.Parse(String(f.get('range') ?? ''), rDoc, undefined, nTab);
@@ -835,11 +840,17 @@ function CondFormat({ c }: { c: Controller }) {
                 )}
               </div>
               {(r.kind === 'value' || r.kind === 'formula' || r.kind === 'date') && (
-                <Field label={t('calc.applyStyle')}>
-                  <select value={r.style} onChange={(e) => set(i, { style: e.target.value })}>
-                    {styles.map((st) => <option key={st} value={st}>{st}</option>)}
-                  </select>
-                </Field>
+                <div className="calc-cond-style">
+                  <Field label={t('calc.applyStyle')}>
+                    <select value={r.style} onChange={(e) => set(i, { style: e.target.value })}>
+                      {!styles.includes(r.style) && <option value={r.style}>{r.style}</option>}
+                      {styles.map((st) => <option key={st} value={st}>{st}</option>)}
+                    </select>
+                  </Field>
+                  <button type="button" disabled={locked} onClick={() => setStyleDlg({ row: r.id, name: null })}>{t('calc.style.new')}</button>
+                  <button type="button" disabled={locked || !styles.includes(r.style)} onClick={() => setStyleDlg({ row: r.id, name: r.style })}>{t('calc.style.edit')}</button>
+                  <StylePreview c={c} name={r.style} testId={`cond-preview-${i}`} />
+                </div>
               )}
               {(r.kind === 'scale2' || r.kind === 'scale3' || r.kind === 'databar') && (
                 <div className="calc-cond-scales">
@@ -898,7 +909,12 @@ function CondFormat({ c }: { c: Controller }) {
       <Field label={t('calc.cellRange')}><input name="range" defaultValue={aRange} /></Field>
       {err && <p role="alert">{err}</p>}
     </FormDialog>
-  );
+    {styleDlg && <CellStyleDialog c={c} name={styleDlg.name} done={(name) => {
+      // a renamed style is renamed in the other entries, too
+      if (name) setRows(rows.map((x) => (x.id === styleDlg.row || (styleDlg.name !== null && x.style === styleDlg.name) ? { ...x, style: name } : x)));
+      setStyleDlg(null);
+    }} />}
+  </>);
 }
 
 /** Format > Conditional > Manage (ScCondFormatManagerDlg): the formats of the sheet, to edit or

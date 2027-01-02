@@ -968,6 +968,19 @@ export class ScConditionalFormat {
     this.maRanges = aNew;
   }
 
+  /** A cell style has another name. Unlike upstream, also in date conditions. */
+  RenameCellStyle(rOld: string, rNew: string): void {
+    for (const rxEntry of this.maEntries) {
+      if (rxEntry instanceof ScCondFormatEntry) {
+        if (rxEntry.GetStyle() === rOld) rxEntry.UpdateStyleName(rNew);
+      } else if (rxEntry instanceof ScCondDateFormatEntry && rxEntry.GetStyleName() === rOld) rxEntry.SetStyleName(rNew);
+    }
+  }
+  /** Whether a condition applies the cell style. */
+  IsCellStyleUsed(rName: string): boolean {
+    return this.maEntries.some((e) => (e instanceof ScCondFormatEntry ? e.GetStyle() : e instanceof ScCondDateFormatEntry ? e.GetStyleName() : null) === rName);
+  }
+
   /** Whether a colour scale, data bar or icon set is among the entries. */
   HasColorEntries(): boolean {
     return this.maEntries.some((e) => e.GetType() === ScFormatEntryType.Colorscale || e.GetType() === ScFormatEntryType.Databar || e.GetType() === ScFormatEntryType.Iconset);
@@ -999,6 +1012,7 @@ export class ScConditionalFormatList {
   updateValues(): void { for (const f of this.m_ConditionalFormats) f.updateValues(); }
   GetFormat(nKey: number): ScConditionalFormat | null { return this.m_ConditionalFormats.find((f) => f.GetKey() === nKey) ?? null; }
   erase(nIndex: number): void { this.m_ConditionalFormats = this.m_ConditionalFormats.filter((f) => f.GetKey() !== nIndex); }
+  RenameCellStyle(rOld: string, rNew: string): void { for (const f of this.m_ConditionalFormats) f.RenameCellStyle(rOld, rNew); }
   size(): number { return this.m_ConditionalFormats.length; }
   empty(): boolean { return this.m_ConditionalFormats.length === 0; }
   [Symbol.iterator](): Iterator<ScConditionalFormat> { return this.m_ConditionalFormats[Symbol.iterator](); }

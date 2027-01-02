@@ -612,6 +612,13 @@ const fr: Catalogue = {
   "numbering.line.interval": "Intervalle (lignes)",
   "numbering.line.every": "Toutes les (lignes)",
   "sort.notPossibleText": "La sélection ne peut pas être triée : elle contient un tableau ou des objets ancrés, ou le suivi des modifications est actif.",
+  "calc.fmt.organizer": "Gestionnaire",
+  "calc.style.title": "Style de cellule : {name}",
+  "calc.style.newTitle": "Nouveau style de cellule",
+  "calc.style.poolName": "Ce nom est déjà celui d'un style par défaut. Veuillez choisir un autre nom.",
+  "calc.style.inUse": "Ce style est utilisé. Ses cellules prendront le style « Default », et les conditions qui l'utilisent ne formateront plus rien.",
+  "calc.style.deleteAnyway": "Supprimer quand même",
+  "calc.style.protected": "Les styles ne peuvent pas être modifiés tant qu'une feuille est protégée.",
 };
 
 export default fr;

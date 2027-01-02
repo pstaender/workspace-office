@@ -612,6 +612,13 @@ const es: Catalogue = {
   "numbering.line.interval": "Intervalo (líneas)",
   "numbering.line.every": "Cada (líneas)",
   "sort.notPossibleText": "No se puede ordenar la selección: contiene una tabla u objetos anclados, o se están registrando los cambios.",
+  "calc.fmt.organizer": "Organizador",
+  "calc.style.title": "Estilo de celda: {name}",
+  "calc.style.newTitle": "Nuevo estilo de celda",
+  "calc.style.poolName": "El nombre ya existe como estilo predeterminado. Elija otro nombre.",
+  "calc.style.inUse": "Este estilo está en uso. Sus celdas tomarán el estilo «Default» y las condiciones que lo usan dejarán de dar formato.",
+  "calc.style.deleteAnyway": "Eliminar de todos modos",
+  "calc.style.protected": "Los estilos no se pueden cambiar mientras haya una hoja protegida.",
 };
 
 export default es;

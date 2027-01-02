@@ -1,25 +1,35 @@
 // SPDX-License-Identifier: MPL-2.0
 // @upstream sc/source/ui/inc/undostyl.hxx partial
 // @upstream sc/source/ui/undo/undostyl.cxx partial
-// ScUndoModifyStyle for page styles: a page style's items before and after the Page Style dialog
-// (ScStyleSaveData). Creating, deleting and renaming styles, cell and graphic styles
-// (lcl_DocStyleChanged) and ScUndoApplyPageStyle are not ported.
+// ScUndoModifyStyle for cell and page styles: a style before and after it was created, modified,
+// renamed or deleted (ScStyleSaveData, without a name where the style did not exist). Graphic
+// styles and ScUndoApplyPageStyle are not ported. Unlike upstream (its "undo/redo document
+// modifications for deleted styles" is open), undoing the deletion of a cell style gives it back
+// to its cells and to the styles based on it: ScStyleSaveData keeps them.
 import type { ScItemSet } from '../../../inc/scitems.ts';
+import type { ScStyleUse } from '../../../inc/patattr.ts';
 import { SfxStyleFamily, type ScStyleSheet } from '../../../inc/stlsheet.ts';
 import { PaintPartFlags, type ScDocShell } from '../docshell/docsh.ts';
 import { ScSimpleUndo } from './undobase.ts';
 
 const STR_UNDO_EDITPAGESTYLE = 'Edit Page Style';
-const STR_UNDO_EDITCELLSTYLE = 'Edit Cell Style';
+export const STR_UNDO_EDITCELLSTYLE = 'Edit Cell Style';
 
 export class ScStyleSaveData {
   private aName = '';
   private aParent = '';
   private moItems: ScItemSet | null = null;
+  /** Of a deleted cell style: the cells that had it and the styles based on it. */
+  private aUses: ScStyleUse[] = [];
+  private aChildren: string[] = [];
 
   GetName(): string { return this.aName; }
   GetParent(): string { return this.aParent; }
   GetItems(): ScItemSet | null { return this.moItems; }
+
+  GetUses(): readonly ScStyleUse[] { return this.aUses; }
+  GetChildren(): readonly string[] { return this.aChildren; }
+  SetUse(rUses: ScStyleUse[], rChildren: string[]): void { this.aUses = rUses; this.aChildren = rChildren; }
 
   InitFromStyle(pSource: ScStyleSheet | null): void {
     if (pSource) {
@@ -53,26 +63,47 @@ export class ScUndoModifyStyle extends ScSimpleUndo {
     const pStlPool = rDoc.GetStyleSheetPool();
     const aNewName = rData.GetName();
 
-    // find old style to modify
-    const pStyle = rName ? pStlPool.Find(rName, eStyleFamily) : null;
+    const bDelete = !aNewName; // no new name -> delete style
+
+    let pStyle: ScStyleSheet | null = null;
+    if (rName) {
+      // find old style to modify
+      pStyle = pStlPool.Find(rName, eStyleFamily);
+
+      if (pStyle && !bDelete) {
+        // set new name
+        if (eStyleFamily === SfxStyleFamily.Para) rDoc.RenameCellStyle(pStyle, aNewName);
+        else pStlPool.Rename(pStyle, aNewName);
+      }
+    } else if (!bDelete) {
+      // create style (with new name)
+      pStyle = pStlPool.Make(aNewName, eStyleFamily);
+    }
+
     if (pStyle) {
-      // set new name
-      pStyle.SetName(aNewName);
+      if (bDelete) {
+        // remove usage of style, delete style
+        if (eStyleFamily === SfxStyleFamily.Para) rDoc.StyleSheetChanged(pStyle, true);
+      } else {
+        // modify style
 
-      // modify style
+        const aNewParent = rData.GetParent();
+        if (aNewParent !== pStyle.GetParent()) pStyle.SetParent(aNewParent);
 
-      const aNewParent = rData.GetParent();
-      if (aNewParent !== pStyle.GetParent()) pStyle.SetParent(aNewParent);
+        const pNewSet = rData.GetItems();
+        if (pNewSet) pStyle.SetItemSet(pNewSet);
 
-      const pNewSet = rData.GetItems();
-      if (pNewSet) pStyle.SetItemSet(pNewSet);
+        if (eStyleFamily === SfxStyleFamily.Para) {
+          rDoc.RestoreStyleUse(pStyle, rData.GetUses());
+          for (const aChild of rData.GetChildren()) pStlPool.Find(aChild, eStyleFamily)?.SetParent(aNewName);
+          rDoc.StyleSheetChanged(pStyle); // cell styles: row heights
+        } else if (eStyleFamily === SfxStyleFamily.Page) {
+          // page styles
 
-      if (eStyleFamily === SfxStyleFamily.Page) {
-        // page styles
+          if (rName && aNewName !== rName) rDoc.RenamePageStyleInUse(rName, aNewName);
 
-        if (aNewName !== rName) rDoc.RenamePageStyleInUse(rName, aNewName);
-
-        rDocSh.PageStyleModified(aNewName, true);
+          rDocSh.PageStyleModified(aNewName, true);
+        }
       }
     }
 

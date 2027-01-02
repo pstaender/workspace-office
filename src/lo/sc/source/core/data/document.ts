@@ -49,7 +49,7 @@ import type { ScQueryParam } from '../../../inc/queryparam.ts';
 import type { ScSubTotalParam } from '../../../inc/subtotalparam.ts';
 import type { ReorderParam, ScSortParam } from '../../../inc/sortparam.ts';
 import type { ScMarkData } from '../../../inc/markdata.ts';
-import { CellAttributeHelper, ScPatternAttr } from '../../../inc/patattr.ts';
+import { CellAttributeHelper, ScPatternAttr, type ScStyleUse } from '../../../inc/patattr.ts';
 import { ScRangeList } from '../../../inc/rangelst.ts';
 import { ScDocProtection, type ScTableProtection } from '../../../inc/tabprotection.ts';
 import { RefUpdateContext, RefUpdateDeleteTabContext, RefUpdateInsertTabContext, RefUpdateMoveTabContext, UpdateRefMode } from '../../../inc/refupdatecontext.ts';
@@ -1589,10 +1589,55 @@ export class ScDocument {
     return false;
   }
 
-  /** After a cell style changed: patterns re-key, the cells show the new attributes. */
-  StyleSheetChanged(): void {
+  /** The cell style of all marked cells, or null if they have several (GetSelectionStyle). */
+  GetSelectionStyle(rMark: ScMarkData): ScStyleSheet | null {
+    let pStyle: ScStyleSheet | null = null;
+    for (const nTab of rMark) {
+      for (const r of rMark.GetMarkedRangesForTab(nTab)) {
+        for (let nCol = r.aStart.Col(); nCol <= r.aEnd.Col(); nCol++) {
+          const c = this.FetchTable(nTab)?.FetchColumn(nCol);
+          const aNew = c ? c.pAttrArray.CopyArea(r.aStart.Row(), r.aEnd.Row()).map((e) => e.pPattern.GetStyleSheet()) : [this.GetDefPattern().GetStyleSheet()];
+          for (const p of aNew) {
+            if (pStyle && p !== pStyle) return null; // different
+            pStyle = p;
+          }
+          if (!c && nCol >= (this.FetchTable(nTab)?.GetAllocatedColumnsCount() ?? 0)) break; // the rest is unformatted, too
+        }
+      }
+    }
+    return pStyle;
+  }
+
+  /** After a cell style changed: patterns re-key, the cells show the new attributes, and the
+      rows get their optimal height. bRemoved: the style is removed from the pool (upstream's
+      callers do that afterwards), its cells get the Default style; returns them, for undo. */
+  StyleSheetChanged(pStyleSheet: ScStyleSheet | null = null, bRemoved = false): ScStyleUse[] {
+    const aUses: ScStyleUse[] = [];
+    if (bRemoved && pStyleSheet) this.mpCellAttributeHelper.CellStyleDeleted(pStyleSheet);
     this.mpCellAttributeHelper.CellStyleChanged();
+    if (pStyleSheet) {
+      for (const t of this.maTabs) {
+        if (t) aUses.push(...t.StyleSheetChanged(pStyleSheet, bRemoved));
+      }
+      if (bRemoved) this.mxStylePool.Remove(pStyleSheet);
+      for (const t of this.maTabs) t?.AdjustStyleRows();
+    }
     this.SetModified();
+    return aUses;
+  }
+
+  /** The cells of a removed style have it again. */
+  RestoreStyleUse(rStyle: ScStyleSheet, aUses: readonly ScStyleUse[]): void {
+    for (const u of aUses) this.FetchTable(u.nTab)?.CreateColumnIfNotExists(u.nCol).pAttrArray.SetPatternArea(u.nStartRow, u.nEndRow, new ScPatternAttr(rStyle, u.aItems));
+  }
+
+  /** ScStyleSheetPool::Rename for a cell style, and its name in the conditional formats (docsh4.cxx). */
+  RenameCellStyle(rStyle: ScStyleSheet, rNewName: string): void {
+    const aOldName = rStyle.GetName();
+    if (aOldName === rNewName) return;
+    this.mxStylePool.Rename(rStyle, rNewName);
+    this.mpCellAttributeHelper.CellStyleChanged();
+    for (const t of this.maTabs) t?.GetCondFormList()?.RenameCellStyle(aOldName, rNewName);
   }
 
   /** Register a pattern of another document (clip, undo) with this document's styles. */
