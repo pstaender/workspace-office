@@ -360,3 +360,27 @@ test('Ctrl+Enter edits the selected cell, in white on a dark background', async 
   await page.locator('.calc-grid').screenshot({ path: 'test-results/calc-auto-font-color.png' });
   expect(errors).toEqual([]);
 });
+
+for (const mode of ['classic', 'ribbon']) {
+  test(`Escape closes the colour window or a menu, not the cell's input (${mode})`, async ({ page }) => {
+    await page.addInitScript((m) => localStorage.setItem('calc:ui-mode', m), mode);
+    const errors = await fresh(page);
+    await page.getByTestId('cell-input').focus();
+    await page.keyboard.type('draft');
+    await page.locator('.color-control').and(page.getByRole('button', { name: 'Font Color' })).first().click();
+    await expect(page.locator('.color-window')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.color-window')).toHaveCount(0);
+    expect(await model<string>(page, 'c.edit?.text')).toBe('draft');
+    if (mode === 'classic') await page.getByRole('menubar').getByRole('menuitem', { name: 'Edit', exact: true }).click();
+    else await page.locator('.ribbon').getByRole('button', { name: 'Menu', exact: true }).click();
+    await expect(page.getByRole('menu').first()).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    expect(await model<string>(page, 'c.edit?.text')).toBe('draft');
+    // the next one is the cell's
+    await page.keyboard.press('Escape');
+    expect(await model<boolean>(page, '!!c.edit')).toBe(false);
+    expect(errors).toEqual([]);
+  });
+}

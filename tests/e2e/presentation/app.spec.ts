@@ -640,8 +640,11 @@ test('the colour window offers the design palette', async ({ page }) => {
   await automatic.click();
   await page.locator('.color-control').first().click();
   await expect(automatic).toHaveAttribute('aria-pressed', 'true');
+  // Escape closes the window only: the text is still being edited
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.color-window')).toHaveCount(0);
+  expect(await model<boolean>(page, '!!c.textEdit')).toBe(true);
   // with several colours selected, nothing is
-  await page.locator('.color-control').first().click();
   await page.keyboard.press('End');
   await page.keyboard.press('Shift+ArrowLeft');
   await page.locator('.color-control').first().click();

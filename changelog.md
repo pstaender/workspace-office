@@ -232,6 +232,8 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
 
 ### Fixed
 
+- Escape in the colour window, a menu or a ribbon popup closes only that: it no longer ends the text editing in
+  Presentation or drops the cell's input in Calc
 - Calc: cells in frozen panes can be clicked, and the mouse wheel works over them; the horizontal position of a sheet
   is restored on reload; XLSX files keep the first visible row
 - Calc: undoing Data > Subtotals also restores the references to cells below the range

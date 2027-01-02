@@ -1,6 +1,7 @@
 // Menu > Ribbon, shared by the apps: the tabbed notebookbar of the app (its upstream-ui.json's
 // notebookbar), with the quick access toolbox, the tabs and the context's tabs. The app draws its
 // own controls and names its context through its registry's RibbonConfig.
+import { onEscape } from './escape.ts';
 import type { ReactNode, RefObject } from 'react';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { AnyController as Controller } from '../appcontroller.ts';
@@ -70,10 +71,9 @@ function useDismiss(open: boolean, ref: RefObject<HTMLElement | null>, close: ()
   useEffect(() => {
     if (!open) return;
     const down = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) close(); };
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { close(); c.focusEditor(); } };
+    const stop = onEscape(() => { close(); c.focusEditor(); }, () => ref.current);
     window.addEventListener('mousedown', down);
-    window.addEventListener('keydown', key);
-    return () => { window.removeEventListener('mousedown', down); window.removeEventListener('keydown', key); };
+    return () => { window.removeEventListener('mousedown', down); stop(); };
   }, [open, ref, close, c]);
 }
 

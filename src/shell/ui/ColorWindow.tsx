@@ -1,3 +1,4 @@
+import { onEscape } from './escape.ts';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { AnyController as Controller } from '../appcontroller.ts';
@@ -79,10 +80,9 @@ function ColorWindow({ c, kind, anchor, value, used: usedColors, command, action
   }, [anchor, listed]);
   useEffect(() => {
     const down = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node) && !anchor.contains(e.target as Node)) close(); };
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); close(); c.focusEditor(); } };
+    const stop = onEscape(() => { close(); c.focusEditor(); }, () => ref.current);
     window.addEventListener('mousedown', down);
-    window.addEventListener('keydown', key);
-    return () => { window.removeEventListener('mousedown', down); window.removeEventListener('keydown', key); };
+    return () => { window.removeEventListener('mousedown', down); stop(); };
   }, [anchor, close, c]);
   // The browser's picker reports its final choice with "change" (React's onChange is "input",
   // which fires while the colour is still being dragged).
