@@ -238,6 +238,7 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
 
 ### Fixed
 
+- Calc: the grid lines are a dark gray in the dark theme instead of almost white
 - Writer: in the Navigator, Ctrl (Cmd) with the arrow keys promotes, demotes and moves the selected heading again, where it
   only moved the selection
 - Escape in the colour window, a menu or a ribbon popup closes only that: it no longer ends the text editing in

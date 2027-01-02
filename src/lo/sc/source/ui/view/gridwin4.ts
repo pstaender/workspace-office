@@ -25,7 +25,7 @@ import { ScCaptionCreator, SC_NOTECAPTION_BORDERDIST_TEMP, SC_NOTECAPTION_HEIGHT
 import { ScTableInfo } from '../../../inc/fillinfo.ts';
 import { ScQueryParam } from '../../../inc/queryparam.ts';
 import { ScDBDataPortion, type ScDBData } from '../../core/tool/dbdata.ts';
-import { ViewOption } from '../../../inc/viewopti.ts';
+import { SC_STD_GRIDCOLOR, ViewOption } from '../../../inc/viewopti.ts';
 import { FillInfo } from '../../core/data/fillinfo.ts';
 import { cssFont, type FontDesc, type TextMeasurer } from '../../../../vcl/source/outdev/text.ts';
 import { ScRangeList } from '../../../inc/rangelst.ts';
@@ -152,7 +152,9 @@ export function DrawPane(ctx: ScRenderContext, rViewData: ScViewData, eWhich: Sc
   const aOutputData = new ScOutputData(ctx, ScOutputType.OUTTYPE_WINDOW, aTabInfo, rDoc, nTab, nScrX, nPaneY, nX1, nY1, nX2, nY2, rViewData.GetPPTX(), rViewData.GetPPTY(), pMeasurer);
   aOutputData.maDocColor = colors.doc;
   aOutputData.mpIconSetBitmap = o.iconSet ?? null;
-  aOutputData.SetGridColor(rOpts.GetGridColor() || colors.grid);
+  // the default colour is the theme's; one chosen in the options is used as it is
+  const aGridColor = rOpts.GetGridColor();
+  aOutputData.SetGridColor(aGridColor && aGridColor !== SC_STD_GRIDCOLOR ? aGridColor : colors.grid);
   aOutputData.SetShowNullValues(rOpts.GetOption(ViewOption.NULLVALS));
   aOutputData.SetShowFormulas(bFormulaMode);
   aOutputData.SetSyntaxMode(rOpts.GetOption(ViewOption.SYNTAX));
