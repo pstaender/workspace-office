@@ -1837,6 +1837,7 @@ const en: Catalogue = {
   "calc.style.new": "New Style...",
   "calc.style.edit": "Edit Style...",
   "calc.style.untitled": "Untitled",
+  "calc.style.sampleText": "A longer text shows how it wraps",
   "calc.style.nameUsed": "This name is already in use.",
   "calc.style.newFromSelection": "New Style from Selection",
   "calc.style.poolName": "Name already exists as a default Style. Please choose another name.",

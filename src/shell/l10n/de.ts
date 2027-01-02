@@ -1834,6 +1834,7 @@ const de: Catalogue = {
   "calc.style.new": "Neue Vorlage …",
   "calc.style.edit": "Vorlage bearbeiten …",
   "calc.style.untitled": "Unbenannt",
+  "calc.style.sampleText": "Ein längerer Text zeigt den Umbruch",
   "calc.style.nameUsed": "Dieser Name wird bereits verwendet.",
   "calc.style.newFromSelection": "Neue Vorlage aus Auswahl",
   "calc.style.poolName": "Der Name ist bereits als Standardvorlage vorhanden. Bitte wählen Sie einen anderen Namen.",

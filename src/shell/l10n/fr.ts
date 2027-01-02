@@ -614,6 +614,7 @@ const fr: Catalogue = {
   "sort.notPossibleText": "La sélection ne peut pas être triée : elle contient un tableau ou des objets ancrés, ou le suivi des modifications est actif.",
   "calc.fmt.organizer": "Gestionnaire",
   "calc.style.title": "Style de cellule : {name}",
+  "calc.style.sampleText": "Un texte plus long montre le renvoi à la ligne",
   "calc.style.newTitle": "Nouveau style de cellule",
   "calc.style.poolName": "Ce nom est déjà celui d'un style par défaut. Veuillez choisir un autre nom.",
   "calc.style.inUse": "Ce style est utilisé. Ses cellules prendront le style « Default », et les conditions qui l'utilisent ne formateront plus rien.",

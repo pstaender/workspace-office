@@ -9,9 +9,9 @@ import { t } from '@shell/i18n.ts';
 import { IsDark } from '@lo/tools/source/generic/color.ts';
 import { SfxStyleFamily, type ScStyleSheet } from '@lo/sc/inc/stlsheet.ts';
 import { STR_STYLENAME_STANDARD } from '@lo/sc/inc/stlpool.ts';
-import type { ScItemSet, SvxBorderLine } from '@lo/sc/inc/scitems.ts';
+import type { ScItemId, ScItems, ScItemSet, SvxBorderLine } from '@lo/sc/inc/scitems.ts';
 import { ExecuteStyleDelete, ExecuteStyleEdit, ExecuteStyleNewByExample, IsStyleProtected } from '@lo/sc/source/ui/view/tabvwsha.ts';
-import { CellAttrDialog, type CellAttrSource } from './FormatCells.tsx';
+import { CellAttrDialog, type BorderChoice, type CellAttrSource } from './FormatCells.tsx';
 
 const pool = (c: Controller) => c.sh.GetDocument().GetStyleSheetPool();
 /** The cell styles by name (the style lists of the sidebar and of conditional formatting are sorted). */
@@ -69,6 +69,17 @@ export function CellStyleDialog({ c, name, parent, done }: { c: Controller; name
   const [source] = useState<CellAttrSource>(() => pStyle ?? findStyle(c, base) ?? pool(c).GetStandardStyle());
   const isStandard = pStyle?.GetName() === STR_STYLENAME_STANDARD;
   const parents = cellStyles(c).filter((s) => !pStyle || !s.IsBasedOn(pStyle));
+  /** The style's own attributes after the changes. */
+  const own = (items: ScItemSet, b: BorderChoice | null): ScItemSet => {
+    const r: ScItemSet = { ...pStyle?.GetItemSet(), ...items };
+    if (b) r.ATTR_BORDER = { top: b.top ? b.line : null, bottom: b.bottom ? b.line : null, left: b.left ? b.line : null, right: b.right ? b.line : null };
+    return r;
+  };
+  /** The style as OK would make it, for the preview: its own attributes over the chosen parent's. */
+  const look = (items: ScItemSet, b: BorderChoice | null): CellAttrSource => {
+    const r = own(items, b), pParent = (!isStandard && findStyle(c, base)) || source;
+    return { GetItem: <K extends ScItemId>(n: K) => (n in r ? r[n] : pParent.GetItem(n)) as ScItems[K] };
+  };
   // The Organizer page (sfx2 managestylepage.ui)
   const organizer = (
     <>
@@ -83,11 +94,9 @@ export function CellStyleDialog({ c, name, parent, done }: { c: Controller; name
     </>
   );
   return (
-    <CellAttrDialog c={c} title={title} p={source} lead={organizer} close={() => done(null)} onSubmit={(items, b, f) => {
+    <CellAttrDialog c={c} title={title} p={source} lead={organizer} look={look} close={() => done(null)} onSubmit={(items, b, f) => {
       const sName = String(f.get('stylename')).trim();
-      const rItems: ScItemSet = { ...pStyle?.GetItemSet(), ...items };
-      if (b) rItems.ATTR_BORDER = { top: b.top ? b.line : null, bottom: b.bottom ? b.line : null, left: b.left ? b.line : null, right: b.right ? b.line : null };
-      const p = ExecuteStyleEdit(c.sh, pStyle, sName, base, rItems);
+      const p = ExecuteStyleEdit(c.sh, pStyle, sName, base, own(items, b));
       if (!p) { setErr(t('calc.style.nameUsed')); return false; }
       done(p.GetName());
       c.notify();

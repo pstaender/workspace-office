@@ -1,10 +1,11 @@
 // Format Cells (sc/uiconfig/scalc/ui/formatcellsdialog.ui: Numbers, Font, Font Effects, Alignment,
 // Borders, Background, Cell Protection), its pages shared with the cell styles' dialog
 // (paratemplatedialog.ui, in StyleDialogs.tsx).
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type { Controller } from '../controller.ts';
 import { Field, Modal, Panel, Tabs } from '@shell/ui/Dialogs.tsx';
 import { FontNameField, FontSizeCombo } from '@shell/ui/FontBoxes.tsx';
+import { SamplePreview } from './SamplePreview.tsx';
 import { t } from '@shell/i18n.ts';
 import type { ScItemId, ScItems, ScItemSet, SvxRotateMode, SvxBorderLine, SvxBorderLineStyle, SvxCellHorJustify, SvxCellVerJustify, FontLineStyle } from '@lo/sc/inc/scitems.ts';
 import { GenerateFormat, GetFormatSpecialInfo, GetOutputString, GetStandardFormat, GetType, SvNumFormatType } from '@lo/svl/source/numbers/zforlist.ts';
@@ -88,10 +89,10 @@ export interface BorderChoice { line: SvxBorderLine; top: boolean; bottom: boole
 /**
  * The cell attributes' pages (ScAttrDlg for cells, ScStyleDlg with its Organizer page `lead` for a
  * style). OK gives the attributes that were changed, and the borders if they were; false keeps
- * the dialog open.
+ * the dialog open. With `look`, a preview shows what it makes of the changes so far.
  */
-export function CellAttrDialog({ c, title, p, lead, close, onSubmit }: {
-  c: Controller; title: string; p: CellAttrSource; lead?: ReactNode; close: () => void;
+export function CellAttrDialog({ c, title, p, lead, look, close, onSubmit }: {
+  c: Controller; title: string; p: CellAttrSource; lead?: ReactNode; look?: (items: ScItemSet, borders: BorderChoice | null) => CellAttrSource; close: () => void;
   onSubmit: (items: ScItemSet, borders: BorderChoice | null, f: FormData) => boolean | void;
 }) {
   const [tab, setTab] = useState(() => { if (lead) return 'organizer'; try { return sessionStorage.getItem('calc:formatcells') ?? 'numbers'; } catch { return 'numbers'; } });
@@ -106,9 +107,12 @@ export function CellAttrDialog({ c, title, p, lead, close, onSubmit }: {
   const [hideCell, setHideCell] = useState(rProt.bHideCell);
   const labels = Object.fromEntries(tabs.map((k) => [k, t(`calc.fmt.${k}`)]));
   const choose = (k: string) => { setTab(k); if (!lead) try { sessionStorage.setItem('calc:formatcells', k); } catch { /* storage unavailable */ } };
-  const submit = (e: FormEvent<HTMLFormElement>) => {
-      e.preventDefault();
-      const f = new FormData(e.currentTarget);
+  const form = useRef<HTMLFormElement>(null);
+  // The fields keep their values themselves: after anything done in the dialog, the preview reads them.
+  const [, setDone] = useState(0);
+  const touched = look && (() => setDone((n) => n + 1));
+  /** What the pages say, where it differs from `p`. */
+  const read = (f: FormData): { items: ScItemSet; borders: BorderChoice | null } => {
       const items: ScItemSet = {};
       // Numbers
       if (code !== p.GetItem('ATTR_VALUE_FORMAT')) items.ATTR_VALUE_FORMAT = code.trim() || 'General';
@@ -158,11 +162,16 @@ export function CellAttrDialog({ c, title, p, lead, close, onSubmit }: {
       const choice: BorderChoice = { line, top: on('top'), bottom: on('bottom'), left: on('left'), right: on('right'), innerH: on('innerH'), innerV: on('innerV') };
       const changedLine = anyLine && (anyLine.style !== line.style || anyLine.width !== line.width || anyLine.color !== line.color);
       const changed = choice.top !== !!b.top || choice.bottom !== !!b.bottom || choice.left !== !!b.left || choice.right !== !!b.right || choice.innerH || choice.innerV || changedLine;
-      if (onSubmit(items, changed ? choice : null, f) !== false) close();
+      return { items, borders: changed ? choice : null };
+  };
+  const submit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget), { items, borders } = read(f);
+    if (onSubmit(items, borders, f) !== false) close();
   };
   return (
     <Modal c={c} title={title} wide onClose={close}>
-    <form onSubmit={submit} className={lead ? 'calc-dialog calc-style-edit' : 'calc-dialog'}>
+    <form ref={form} onSubmit={submit} onInput={touched} onChange={touched} onClick={touched} onKeyUp={touched} className={lead ? 'calc-dialog calc-style-edit' : 'calc-dialog'}>
       <Tabs ids={tabs} labels={labels} current={tab} onChange={choose} label={title} />
       <div className="tab-pages">
         {lead && <Panel id="organizer" current={tab}>{lead}</Panel>}
@@ -234,6 +243,11 @@ export function CellAttrDialog({ c, title, p, lead, close, onSubmit }: {
           </fieldset>
         </Panel>
       </div>
+      {look && <SamplePreview c={c} look={() => {
+        if (!form.current) return null;
+        const { items, borders } = read(new FormData(form.current));
+        return look(items, borders);
+      }} />}
       <footer><button type="button" onClick={close}>{t('common.cancel')}</button><button type="submit" className="primary">{t('common.ok')}</button></footer>
     </form>
     </Modal>
