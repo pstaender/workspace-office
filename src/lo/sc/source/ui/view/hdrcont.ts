@@ -30,7 +30,7 @@ export interface ScHeaderColors {
 }
 
 export const DEFAULT_HEADER_COLORS: ScHeaderColors = {
-  face: '#f8f8f8', text: '#333333', line: '#c8c8c8',
+  face: '#f8f8f8', text: '#666666', line: '#c8c8c8',
   selFace: '#dde8f5', selText: '#1a1a1a', fullFace: '#a6c3e8', fullText: '#000000', selLine: '#2a6bc9',
 };
 
