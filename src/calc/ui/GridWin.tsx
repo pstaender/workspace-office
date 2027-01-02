@@ -743,6 +743,12 @@ export function GridWin({ c, version }: { c: Controller; version: number }) {
       c.notify();
       return;
     }
+    // the Filter button above a pivot table (DoPushPivotButton)
+    if (!c.edit && c.sh.GetDocument().GetDPAtCursor(nCol, nRow, nTab)?.IsFilterButton(new ScAddress(nCol, nRow, nTab))) {
+      c.view.ClickCursor(nCol, nRow);
+      dispatch(c, '.uno:DataPilotFilter');
+      return;
+    }
     // the validity list's button beside the cursor's cell
     const lv = listValPos();
     if (lv) {

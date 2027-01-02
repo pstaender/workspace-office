@@ -72,7 +72,7 @@ export type DialogId = ShellDialogId | 'formatcells' | 'managestyles' | 'editsty
   | 'fillseries' | 'definename' | 'managenames' | 'insertname' | 'createnames' | 'gotocell' | 'print' | 'exportpdf' | 'pagestyle' | 'headerfooter' | 'printranges'
   | 'standardfilter' | 'advancedfilter' | 'definedb' | 'selectdb' | 'subtotals' | 'validation' | 'condformat' | 'condformatmanager' | 'validityerror'
   | 'chart' | 'group' | 'ungroup' | 'appendsheet' | 'gototab' | 'filltable' | 'randomnumber' | 'insertsheetfile' | 'goalseek' | 'consolidate' | 'tableoperation' | 'duplicaterecords'
-  | 'protectsheet' | 'protectpassword' | 'spelling' | 'hyperlink' | 'specialchar' | 'pivotsource' | 'pivotlayout' | 'functionwizard' | 'objname' | 'alttext' | ShapeDialogId;
+  | 'protectsheet' | 'protectpassword' | 'spelling' | 'hyperlink' | 'specialchar' | 'pivotsource' | 'pivotlayout' | 'pivotfilter' | 'functionwizard' | 'objname' | 'alttext' | ShapeDialogId;
 
 /** Where a spreadsheet was left: the shown sheet, and per sheet the cursor, scroll position, zoom and frozen panes. */
 export interface ViewPosition {

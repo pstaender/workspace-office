@@ -18,6 +18,7 @@ import type { ScDocument } from '@lo/sc/source/core/data/document.ts';
 import type { ScValidationError } from '@lo/sc/source/core/data/validat.ts';
 import { ScRange } from '@lo/sc/inc/address.ts';
 import { ScDPObject } from '@lo/sc/source/core/data/dpobject.ts';
+import type { ScQueryParam } from '@lo/sc/inc/queryparam.ts';
 import { ScSheetSourceDesc } from '@lo/sc/source/core/data/dpshttab.ts';
 import { ScMarkType } from '@lo/sc/source/ui/view/viewdata.ts';
 import { duplicateRecordsRange } from './duplicates.ts';
@@ -49,7 +50,7 @@ const filterAllowed = (c: Controller): boolean => {
 };
 
 /** The pivot table at the cursor (ScPivotShell::GetCurrDPObject). */
-const dpAtCursor = (c: Controller) => { const vd = c.view.GetViewData(); return c.sh.GetDocument().GetDPAtCursor(vd.GetCurX(), vd.GetCurY(), vd.CurrentTabForData()); };
+export const dpAtCursor = (c: Controller) => { const vd = c.view.GetViewData(); return c.sh.GetDocument().GetDPAtCursor(vd.GetCurX(), vd.GetCurY(), vd.CurrentTabForData()); };
 
 /** The "destination not empty" question of the pivot table functions. */
 export const queryPivotNotEmpty = (c: Controller) => (aMessage: string) => c.queryYesNo(t('calc.pivotTable'), errorText(aMessage));
@@ -153,6 +154,18 @@ export async function applyPivotLayout(c: Controller, l: PivotLayout): Promise<b
   }
   c.notify();
   return true;
+}
+
+/** The Filter dialog's OK (ScPivotShell::Execute's SID_DP_FILTER): the table of the filtered data. */
+export function applyPivotFilter(c: Controller, pDPObj: ScDPObject, rParam: ScQueryParam): void {
+  const aNewDesc = pDPObj.GetSheetDesc()!.clone();
+  aNewDesc.SetQueryParam(rParam);
+  const aNewObj = new ScDPObject(pDPObj);
+  aNewObj.SetSheetDesc(aNewDesc);
+  void new ScDBDocFunc(c.sh).DataPilotUpdate(pDPObj, aNewObj, true, false, false, queryPivotNotEmpty(c)).then(() => {
+    c.view.CursorPosChanged(); // shells may be switched
+    done(c);
+  });
 }
 
 /** A protected sheet without its pivot table option disables the dialog (GetDBState). */
@@ -269,6 +282,8 @@ export const DATA_COMMANDS: CommandTable<Controller> = {
     exec: (c) => { void c.view.RecalcPivotTable(queryPivotNotEmpty(c)).then(() => done(c)); },
     enabled: pivotEditable,
   },
+  // SID_DP_FILTER
+  '.uno:DataPilotFilter': { exec: (c) => c.setDialog('pivotfilter'), enabled: (c) => notEditing(c) && !!dpAtCursor(c)?.IsSheetData() && pivotAllowed(c) },
   '.uno:DeletePivotTable': { exec: (c) => { c.view.DeletePivotTable(); done(c); }, enabled: pivotEditable },
   // SID_SUBTOTALS: Data > Subtotals
   '.uno:DataSubTotals': { exec: (c) => c.setDialog('subtotals'), enabled: notEditing },

@@ -10,8 +10,8 @@
 // (DPTestFieldPopupArrow, lcl_FillDPFieldPopupData, DPPopulateFieldMembers and
 // UpdateDPFromFieldPopupMenu) the same way; its sort entries are ScDBFunc::DataPilotSort. Left out:
 // the multi-field popup of compact layouts, dragging fields in the table, the expand/collapse
-// toggles and the filter button's dialog. Also left out: filtering and sorting by colour, the date members' year/month/day tree
-// (dates are plain members with their ISO date), the LibreOfficeKit messages.
+// toggles; the filter button's dialog is the shell's (PivotFilterDialog). Also left out: the
+// LibreOfficeKit messages.
 import { ScTableProtectionOption } from '../../../inc/tabprotection.ts';
 import { ScAddress, type SCCOL, type SCROW } from '../../../inc/address.ts';
 import { ScQueryConnect, ScQueryOp } from '../../../inc/global.ts';

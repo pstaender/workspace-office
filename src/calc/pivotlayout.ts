@@ -10,7 +10,7 @@ import { ScDPObject } from '@lo/sc/source/core/data/dpobject.ts';
 import { ScDPSaveData } from '@lo/sc/source/core/data/dpsave.ts';
 import { ScDPUtil } from '@lo/sc/source/core/data/dputil.ts';
 import type { ScDocument } from '@lo/sc/source/core/data/document.ts';
-import { DataPilotFieldOrientation, DataPilotFieldSortMode, type DataPilotFieldReference } from '@lo/offapi/com/sun/star/sheet/datapilot.ts';
+import { DataPilotFieldOrientation, DataPilotFieldShowItemsMode, DataPilotFieldSortMode, type DataPilotFieldReference } from '@lo/offapi/com/sun/star/sheet/datapilot.ts';
 
 /** ScItemValue: a field in one of the lists. */
 export interface PivotItem {
@@ -63,6 +63,71 @@ export function namedRanges(rDoc: ScDocument): { name: string; range: ScRange }[
 function lclGetRangeForNamedRange(aName: string, rDocument: ScDocument): ScRange | null {
   const pData = rDocument.GetRangeName()?.findByUpperName(aName.toUpperCase());
   return pData ? pData.IsReference() : null;
+}
+
+/** The controls of the Data Field Options dialog (ScDPSubtotalOptDlg). Data fields are given by
+    their position in PushDataFieldNames. */
+export interface FieldOptions {
+  eSort: 'ascending' | 'descending' | 'manual';
+  /** -1: by the field's own names */
+  nSortBy: number;
+  nLayoutMode: number;
+  bEmptyLine: boolean;
+  bRepeatItemLabels: boolean;
+  bShow: boolean;
+  nShow: number;
+  nShowFrom: number;
+  nShowUsing: number;
+  aHidden: boolean[];
+}
+
+export type DataFieldName = ReturnType<PivotLayout['PushDataFieldNames']>[number];
+const unoName = (r: DataFieldName) => ScDPUtil.createDuplicateDimensionName(r.maName, r.mnDupCount);
+
+/** ScDPSubtotalOptDlg::Init */
+export function InitFieldOptions(rLabelData: ScDPLabelData, rDataFields: DataFieldName[]): FieldOptions {
+  const { maSortInfo: rSort, maLayoutInfo: rLayout, maShowInfo: rShow } = rLabelData;
+  let nSortMode = rSort.Mode;
+  let nSortBy = -1;
+  if (nSortMode === DataPilotFieldSortMode.DATA) {
+    nSortBy = rDataFields.findIndex((r) => unoName(r) === rSort.Field);
+    if (nSortBy < 0) nSortMode = DataPilotFieldSortMode.MANUAL;
+  }
+  const bManual = nSortMode === DataPilotFieldSortMode.NONE || nSortMode === DataPilotFieldSortMode.MANUAL;
+  return {
+    eSort: bManual ? 'manual' : rSort.IsAscending ? 'ascending' : 'descending', nSortBy,
+    nLayoutMode: rLayout.LayoutMode, bEmptyLine: rLayout.AddEmptyLines, bRepeatItemLabels: rLabelData.mbRepeatItemLabels,
+    bShow: rShow.IsEnabled, nShow: rShow.ItemCount < 1 ? 10 /* SC_SHOW_DEFAULT */ : rShow.ItemCount, nShowFrom: rShow.ShowItemsMode,
+    nShowUsing: Math.max(0, rDataFields.findIndex((r) => unoName(r) === rShow.DataField)),
+    aHidden: rLabelData.maMembers.map((m) => !m.mbVisible),
+  };
+}
+
+/** ScDPSubtotalOptDlg::FillLabelData (without the hierarchy: sheet data has one only) */
+export function FillLabelData(rLabelData: ScDPLabelData, o: FieldOptions, rDataFields: DataFieldName[]): void {
+  // *** SORTING ***
+  if (o.eSort === 'manual') rLabelData.maSortInfo.Mode = DataPilotFieldSortMode.MANUAL;
+  else rLabelData.maSortInfo.Mode = o.nSortBy < 0 ? DataPilotFieldSortMode.NAME : DataPilotFieldSortMode.DATA;
+  const pSortField = rDataFields[o.nSortBy];
+  if (pSortField) rLabelData.maSortInfo.Field = unoName(pSortField);
+  if (o.eSort !== 'manual') rLabelData.maSortInfo.IsAscending = o.eSort === 'ascending';
+
+  // *** LAYOUT MODE ***
+  rLabelData.maLayoutInfo.LayoutMode = o.nLayoutMode;
+  rLabelData.maLayoutInfo.AddEmptyLines = o.bEmptyLine;
+  rLabelData.mbRepeatItemLabels = o.bRepeatItemLabels;
+
+  // *** AUTO SHOW ***
+  const pShowField = rDataFields[o.nShowUsing];
+  if (pShowField) {
+    rLabelData.maShowInfo.IsEnabled = o.bShow;
+    rLabelData.maShowInfo.ShowItemsMode = o.nShowFrom === DataPilotFieldShowItemsMode.FROM_BOTTOM ? DataPilotFieldShowItemsMode.FROM_BOTTOM : DataPilotFieldShowItemsMode.FROM_TOP;
+    rLabelData.maShowInfo.ItemCount = o.nShow;
+    rLabelData.maShowInfo.DataField = unoName(pShowField);
+  }
+
+  // *** HIDDEN ITEMS ***
+  rLabelData.maMembers.forEach((m, n) => { m.mbVisible = !o.aHidden[n]; });
 }
 
 export type SourceMode = 'selection' | 'named';
@@ -309,16 +374,17 @@ export class PivotLayout {
     pCurrentItemValue.maFunctionData.mnFuncMask = nFuncMask;
   }
 
-  /** The names of the data fields for the field options (PushDataFieldNames). */
-  PushDataFieldNames(): { maName: string; maLayoutName: string; mnDupCount: number }[] {
+  /** The names of the data fields for the field options (PushDataFieldNames). A field used twice
+      counts here, where upstream gives every use the name of the first. */
+  PushDataFieldNames(fnName?: (s: string) => string): { maName: string; maLayoutName: string; mnDupCount: number }[] {
     const rDataFieldNames: { maName: string; maLayoutName: string; mnDupCount: number }[] = [];
     for (const pEachItemValue of this.lists.data) {
       const nColumn = pEachItemValue.maFunctionData.mnCol;
       const rLabelData = this.GetLabelData(nColumn);
       if (!rLabelData.maName) continue;
       let sLayoutName = rLabelData.maLayoutName;
-      if (!sLayoutName) sLayoutName = lclCreateDataItemName(pEachItemValue.maFunctionData.mnFuncMask, pEachItemValue.maName, pEachItemValue.maFunctionData.mnDupCount);
-      rDataFieldNames.push({ maName: rLabelData.maName, maLayoutName: sLayoutName, mnDupCount: rLabelData.mnDupCount });
+      if (!sLayoutName) sLayoutName = lclCreateDataItemName(pEachItemValue.maFunctionData.mnFuncMask, pEachItemValue.maName, pEachItemValue.maFunctionData.mnDupCount, fnName);
+      rDataFieldNames.push({ maName: rLabelData.maName, maLayoutName: sLayoutName, mnDupCount: rLabelData.mnDupCount + rDataFieldNames.filter((r) => r.maName === rLabelData.maName).length });
     }
     return rDataFieldNames;
   }

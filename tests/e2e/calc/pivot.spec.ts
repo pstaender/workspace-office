@@ -124,3 +124,72 @@ test('pivot table: the field popup filters and sorts the members', async ({ page
   expect(await cells(page, 1, 4, 2)).toEqual([['Group', 'Sum - Score'], ['C', '45'], ['A', '30'], ['Total Result', '75']]);
   expect(errors).toEqual([]);
 });
+
+test('pivot table: the field options sort, limit and hide items; the Filter button filters the data', async ({ page }) => {
+  const errors = await fresh(page);
+  await typeRows(page, [['Name', 'Group', 'Score', 'Date'], ['Andy', 'A', '30', '2026-01-05'], ['Bruce', 'A', '20', '2026-01-20'], ['Charlie', 'B', '45', '2026-02-01'], ['David', 'B', '12', '2026-03-01']]);
+  await page.getByTestId('name-box').fill('A1');
+  await page.keyboard.press('Enter');
+  await run(page, '.uno:DataDataPilotRun');
+  await page.getByRole('dialog', { name: 'Select Source' }).getByRole('button', { name: 'OK' }).click();
+  const dlg = page.getByRole('dialog', { name: 'Pivot Table Layout' });
+  await dlg.getByTestId('pivot-label').getByRole('option', { name: 'Name' }).dragTo(dlg.getByTestId('pivot-row'));
+  await dlg.getByTestId('pivot-label').getByRole('option', { name: 'Score' }).dragTo(dlg.getByTestId('pivot-data'));
+  await dlg.getByRole('checkbox', { name: 'Add filter' }).check();
+  const openOptions = async () => {
+    await dlg.getByTestId('pivot-row').getByRole('option', { name: 'Name' }).dblclick();
+    await page.getByRole('button', { name: 'Options...', exact: true }).click();
+  };
+  await openOptions();
+  const opt = page.getByRole('dialog', { name: 'Data Field Options' });
+  await opt.getByTestId('pivot-sortby').selectOption({ label: 'Sum - Score' });
+  await opt.getByRole('radio', { name: 'Descending' }).check();
+  await opt.getByRole('checkbox', { name: 'Show:' }).check();
+  await opt.getByRole('spinbutton').fill('2');
+  await opt.getByTestId('pivot-hide').getByRole('checkbox', { name: 'Charlie' }).check();
+  await page.screenshot({ path: 'test-results/calc-pivot-options.png' });
+  await opt.getByRole('button', { name: 'OK' }).click();
+  await expect(opt).toBeHidden();
+  await page.getByRole('dialog', { name: 'Data Field' }).getByRole('button', { name: 'OK' }).click();
+  await dlg.getByRole('button', { name: 'OK' }).click();
+  await expect(dlg).toBeHidden();
+  expect(await cells(page, 1, 6, 2)).toEqual([['Filter', ''], ['', ''], ['Name', 'Sum - Score'], ['Andy', '30'], ['Bruce', '20'], ['Total Result', '50']]);
+
+  // the options are there again
+  await run(page, '.uno:DataDataPilotRun');
+  await openOptions();
+  await expect(opt.getByTestId('pivot-sortby').locator('option:checked')).toHaveText('Sum - Score');
+  await expect(opt.getByRole('spinbutton')).toHaveValue('2');
+  await expect(opt.getByTestId('pivot-hide').getByRole('checkbox', { name: 'Charlie' })).toBeChecked();
+  await opt.getByRole('checkbox', { name: 'Show:' }).uncheck();
+  await opt.getByTestId('pivot-hide').getByRole('checkbox', { name: 'Charlie' }).uncheck();
+  await opt.getByRole('button', { name: 'OK' }).click();
+  await page.getByRole('dialog', { name: 'Data Field' }).getByRole('button', { name: 'OK' }).click();
+  await dlg.getByRole('button', { name: 'OK' }).click();
+  await expect(dlg).toBeHidden();
+  expect((await cells(page, 1, 7, 1)).flat()).toEqual(['Filter', '', 'Name', 'Charlie', 'Andy', 'Bruce', 'David']);
+
+  // the Filter button: a number and a date
+  const filter = page.getByRole('dialog', { name: 'Filter', exact: true });
+  await clickButton(page, 0, 0);
+  await expect(filter).toBeVisible();
+  await filter.getByTestId('filter-field0').selectOption({ label: 'Score' });
+  await filter.getByTestId('filter-op0').selectOption({ label: '>' });
+  await filter.getByTestId('filter-value0').fill('15');
+  await filter.getByTestId('filter-field1').selectOption({ label: 'Date' });
+  await filter.getByTestId('filter-op1').selectOption({ label: '<>' });
+  const date = await filter.locator('#filter-values1 option').nth(3).getAttribute('value');
+  await filter.getByTestId('filter-value1').fill(date!);
+  await page.screenshot({ path: 'test-results/calc-pivot-filter.png' });
+  await filter.getByRole('button', { name: 'OK' }).click();
+  await expect(filter).toBeHidden();
+  expect((await cells(page, 1, 6, 1)).flat()).toEqual(['Filter', '', 'Name', 'Charlie', 'Andy', 'Total Result']);
+  await clickButton(page, 0, 0);
+  await expect(filter.getByTestId('filter-value0')).toHaveValue('15');
+  await expect(filter.getByTestId('filter-value1')).toHaveValue(date!);
+  await filter.getByRole('button', { name: 'Cancel' }).click();
+  await page.getByTestId('cell-input').focus();
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z');
+  expect((await cells(page, 1, 7, 1)).flat()).toEqual(['Filter', '', 'Name', 'Charlie', 'Andy', 'Bruce', 'David']);
+  expect(errors).toEqual([]);
+});

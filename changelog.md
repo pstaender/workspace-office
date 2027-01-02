@@ -7,6 +7,8 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
 
 ### Added
 
+- Calc: pivot table fields have options: sort by a data field, show only the top or bottom items, hide items, outline
+  and compact layouts, repeated labels; the Filter button and Filter in the context menu filter the source data
 - Presentation: View > Navigator (Ctrl+Shift+F5) lists the slides with their objects beside the slide; a click goes to a
   slide or selects an object, also one in a group, Delete deletes it and a right-click renames
 - Calc: the AutoFilter filters and sorts by cell and text colours, also in the Standard Filter and in ODS and Excel files,
