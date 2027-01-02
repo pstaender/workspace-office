@@ -7,6 +7,8 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
 
 ### Added
 
+- Calc: in View > Page Break, page breaks and the edges of print ranges can be dragged with the mouse; a page made larger
+  is scaled down to fit, and Reset Scale in the context menu undoes that
 - Calc: View > Split Window divides the sheet in two or four panes that scroll by themselves; the bars between them
   can be dragged, View > Freeze Rows and Columns freezes them, and ODS and XLSX files keep them
 - Calc: Ctrl+Shift+Enter (Cmd+Shift+Enter) edits the selected cell in the formula bar

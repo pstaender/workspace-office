@@ -4,11 +4,11 @@
 // @upstream sc/source/ui/undo/undocell2.cxx reduced
 // The undo actions of single-cell input: ScUndoEnterData (typed input on the selected sheets),
 // ScUndoEnterValue (a value from the API), ScUndoSetCell (any cell content), ScUndoPageBreak
-// (a manual page break inserted or deleted), and of cell notes: ScUndoReplaceNote (a note
+// (a manual page break inserted or deleted), ScUndoPrintZoom (the page style's scale), and of cell notes: ScUndoReplaceNote (a note
 // inserted, edited or deleted), ScUndoShowHideNote and ScUndoRangeNames (one list of names replaced). Change tracking, the cursor movement of the
 // view, Repeat, the drawing undo actions of note captions (notes have no caption objects here) and
-// the LOK notifications are left out; the other actions of undocell.cxx (cursor attributes, print
-// zoom, thesaurus) are not ported. ScUndoDetective keeps the operations and the sheet's circles of invalid
+// the LOK notifications are left out; the other actions of undocell.cxx (cursor attributes,
+// thesaurus) are not ported. ScUndoDetective keeps the operations and the sheet's circles of invalid
 // data instead of drawing undo actions: the arrows follow from them (detfunc.ts).
 import { EditTextObject } from '../../../../editeng/source/editeng/editobj.ts';
 import { ScAddress, ScRange, type SCTAB } from '../../../inc/address.ts';
@@ -19,6 +19,8 @@ import { ScPostIt, type ScNoteData } from '../../core/data/postit.ts';
 import type { ScDocShell } from '../docshell/docsh.ts';
 import type { ScDocument } from '../../core/data/document.ts';
 import { ScSimpleUndo } from './undobase.ts';
+import { SfxStyleFamily } from '../../../inc/stlsheet.ts';
+import { ScPrintFunc } from '../view/printfun.ts';
 import type { ScRangeName } from '../../core/tool/rangenam.ts';
 import { ScDetOpData, ScDetOpType, type ScDetOpList } from '../../../inc/detdata.ts';
 import { STR_UNDO_RANGENAMES } from './undorangename.ts';
@@ -301,6 +303,53 @@ export class ScUndoPageBreak extends ScSimpleUndo {
   override Redo(): void {
     this.BeginRedo();
     this.DoChange(this.bInsert);
+    this.EndRedo();
+  }
+}
+
+const STR_UNDO_PRINTSCALE = 'Change Scale';
+
+export class ScUndoPrintZoom extends ScSimpleUndo {
+  private readonly nTab: SCTAB;
+  private readonly nOldScale: number;
+  private readonly nOldPages: number;
+  private readonly nNewScale: number;
+  private readonly nNewPages: number;
+
+  constructor(rNewDocShell: ScDocShell, nT: SCTAB, nOS: number, nOP: number, nNS: number, nNP: number) {
+    super(rNewDocShell);
+    this.nTab = nT;
+    this.nOldScale = nOS;
+    this.nOldPages = nOP;
+    this.nNewScale = nNS;
+    this.nNewPages = nNP;
+  }
+
+  override GetComment(): string { return STR_UNDO_PRINTSCALE; }
+
+  private DoChange(bUndo: boolean): void {
+    const nScale = bUndo ? this.nOldScale : this.nNewScale;
+    const nPages = bUndo ? this.nOldPages : this.nNewPages;
+
+    const rDoc = this.rDocShell.GetDocument();
+    const pStyleSheet = rDoc.GetStyleSheetPool().Find(rDoc.GetPageStyle(this.nTab), SfxStyleFamily.Page);
+    if (pStyleSheet) {
+      pStyleSheet.SetItemSet({ ...pStyleSheet.GetItemSet(), ATTR_PAGE_SCALE: nScale, ATTR_PAGE_SCALETOPAGES: nPages });
+
+      new ScPrintFunc(null, this.rDocShell, this.nTab).UpdatePages();
+      this.rDocShell.PostPaintGridAll(); // (upstream in UpdatePages)
+    }
+  }
+
+  override Undo(): void {
+    this.BeginUndo();
+    this.DoChange(true);
+    this.EndUndo();
+  }
+
+  override Redo(): void {
+    this.BeginRedo();
+    this.DoChange(false);
     this.EndRedo();
   }
 }

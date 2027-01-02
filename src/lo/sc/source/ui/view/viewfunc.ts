@@ -1063,6 +1063,12 @@ export class ScViewFunc extends ScTabView {
     pDocSh.PostPaint(0, 0, nTab, rDoc.MaxCol(), rDoc.MaxRow(), nTab, PaintPartFlags.Grid);
   }
 
+  SetPrintZoom(nScale: number): void {
+    const pDocSh = this.aViewData.GetDocShell();
+    const nTab = this.aViewData.CurrentTabForData();
+    pDocSh.SetPrintZoom(nTab, nScale, 0/*nPages*/);
+  }
+
   /**
    * SetPrintRanges: on all selected sheets, the print ranges (pPrint: ranges separated by ";",
    * null: the selection), or the entire sheet, and the repeated columns and rows (null: unchanged,

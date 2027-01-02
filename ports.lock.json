@@ -1292,6 +1292,10 @@
       "sc/source/ui/view/gridwin.cxx": "401a26b185d98c5fc179e340c274fa0c8d466939",
       "sc/source/ui/view/gridwin2.cxx": "ed4761c4e4d5e784da4cef287f09a9b212fb7145"
     },
+    "src/lo/sc/source/ui/view/gridwin2.ts": {
+      "sc/source/ui/inc/gridwin.hxx": "fa2ba12282b9ae86792d76dee7b665c40e0bf862",
+      "sc/source/ui/view/gridwin2.cxx": "ed4761c4e4d5e784da4cef287f09a9b212fb7145"
+    },
     "src/lo/sc/source/ui/view/gridwin4.ts": {
       "sc/source/ui/cctrl/dpcontrol.cxx": "068ee78c44cdea15968e5543cebbc0b612417cd2",
       "sc/source/ui/view/gridwin.cxx": "401a26b185d98c5fc179e340c274fa0c8d466939",
