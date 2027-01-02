@@ -766,7 +766,7 @@ const en: Catalogue = {
   'color.noHighlight': 'No Highlighting',
   'color.recent': 'Recent Colors',
   'color.document': 'Document Colors',
-  'color.palette': 'Default Colors', 'color.gray': 'Gray', 'color.theme': 'Theme Colors', 'color.design': 'Design Colors',
+  'color.palette': 'Default Colors', 'color.gray': 'Gray', 'color.theme': 'Theme Colors', 'color.design': 'Design Colors', 'color.paletteList': 'Palette',
   'color.name.light-red': 'Light Red', 'color.name.red': 'Red', 'color.name.orange': 'Orange', 'color.name.gold': 'Gold', 'color.name.yellow': 'Yellow', 'color.name.lime': 'Lime', 'color.name.green': 'Green',
   'color.name.cyan': 'Cyan', 'color.name.blue': 'Blue', 'color.name.dark-blue': 'Dark Blue', 'color.name.purple': 'Purple', 'color.name.fuchsia': 'Fuchsia', 'color.name.white': 'White', 'color.name.black': 'Black',
   'color.theme.0': 'Dark 1', 'color.theme.1': 'Light 1', 'color.theme.2': 'Dark 2', 'color.theme.3': 'Light 2', 'color.theme.4': 'Accent 1', 'color.theme.5': 'Accent 2',

@@ -12,7 +12,7 @@ import { ColorControl as ShellColorControl } from '@shell/ui/ColorWindow.tsx';
 import { StyleBox } from '@shell/ui/StyleBox.tsx';
 import { t } from '@shell/i18n.ts';
 import { GetFilterStatus } from '../datacommands.ts';
-import { toolbars, tooltip } from './labels.ts';
+import { menuLabel, toolbars, tooltip } from './labels.ts';
 import { SfxStyleFamily } from '@lo/sc/inc/stlsheet.ts';
 import { ScAddress, ScRange, ScRefFlags } from '@lo/sc/inc/address.ts';
 import { ScFollowMode } from '@lo/sc/source/ui/view/viewdata.ts';
@@ -47,13 +47,19 @@ function usedColors(c: Controller, kind: 'font' | 'highlight'): string[] {
   return [...out].slice(0, 16);
 }
 
+/** The colour windows' way to colours that depend on the cell's content: the conditional format at the cursor, or a new one for the selected cells. */
+const condFormatAction = (c: Controller) => {
+  const cmd = isEnabled(c, '.uno:CurrentConditionalFormatDialog') ? '.uno:CurrentConditionalFormatDialog' : '.uno:ConditionalFormatConditionMenu';
+  return { cmd, icon: '.uno:ConditionalFormatMenu', label: menuLabel('.uno:CurrentConditionalFormatDialog'), enabled: isEnabled(c, cmd) };
+};
+
 /** The font colour (.uno:Color) and the cell background (.uno:BackgroundColor) controls. */
 export function FontColorPick({ c }: { c: Controller }) {
-  return <ShellColorControl c={c} kind="font" value={c.view.GetSelectionPattern().GetItem('ATTR_FONT_COLOR')} used={() => usedColors(c, 'font')} />;
+  return <ShellColorControl c={c} kind="font" value={c.view.GetSelectionPattern().GetItem('ATTR_FONT_COLOR')} used={() => usedColors(c, 'font')} action={condFormatAction(c)} />;
 }
 export function BackgroundColorPick({ c }: { c: Controller }) {
   return <ShellColorControl c={c} kind="highlight" value={c.view.GetSelectionPattern().GetItem('ATTR_BACKGROUND')} used={() => usedColors(c, 'highlight')}
-    command={{ cmd: '.uno:BackgroundColor', arg: 'BackgroundColor' }} />;
+    command={{ cmd: '.uno:BackgroundColor', arg: 'BackgroundColor' }} action={condFormatAction(c)} />;
 }
 
 /**

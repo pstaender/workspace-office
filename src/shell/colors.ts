@@ -18,12 +18,12 @@ export const PALETTE_COLUMNS = 12;
 
 /**
  * The default colours, from red to purple and fuchsia: red to green are base hues of LibreOffice's standard palette
- * (extras/source/palettes/standard.soc); light red, blue, dark blue, purple and fuchsia are Tailwind CSS 4's rose-200,
- * blue-500, blue-700, purple-600 and fuchsia-500. The names are the shell's texts `color.name.<name>`.
+ * (extras/source/palettes/standard.soc); light red, cyan, blue, dark blue, purple and fuchsia are Tailwind CSS 4's rose-200,
+ * cyan-300, blue-500, blue-700, purple-600 and fuchsia-500. The names are the shell's texts `color.name.<name>`.
  */
 export const DEFAULT_COLORS: readonly (readonly [name: string, color: string])[] = [
   ['light-red', '#ffccd3'], ['red', '#ff0000'], ['orange', '#ff8000'], ['gold', '#ffbf00'], ['yellow', '#ffff00'], ['lime', '#81d41a'],
-  ['green', '#00a933'], ['cyan', '#00ffff'], ['blue', '#2b7fff'], ['dark-blue', '#1447e6'], ['purple', '#9810fa'], ['fuchsia', '#e12afb'],
+  ['green', '#00a933'], ['cyan', '#53eafd'], ['blue', '#2b7fff'], ['dark-blue', '#1447e6'], ['purple', '#9810fa'], ['fuchsia', '#e12afb'],
 ];
 
 /** The greys: white, Tailwind CSS 4's neutral-100 to neutral-950, and black. */
@@ -73,6 +73,19 @@ export const DESIGN_PALETTE: readonly (readonly [name: string, lightest: string,
   ['taupe', '#f3f1f1', '#d8d2d0', '#7c6d67', '#2b2422'],
   ['mauve', '#f3f1f3', '#d7d0d7', '#79697b', '#2a212c'],
 ];
+
+/** The palettes the colour window's list offers, one shown at a time. */
+export const LISTED_PALETTES = ['theme', 'design'] as const;
+export type ListedPalette = (typeof LISTED_PALETTES)[number];
+
+const LS_PALETTE = suiteKey('color-palette');
+/** The palette chosen last in the colour window's list, in any app. */
+export function listedPalette(): ListedPalette {
+  try { return LISTED_PALETTES.find((p) => p === localStorage.getItem(LS_PALETTE)) ?? 'theme'; } catch { return 'theme'; }
+}
+export function rememberListedPalette(p: ListedPalette): void {
+  try { localStorage.setItem(LS_PALETTE, p); } catch { /* storage may be unavailable */ }
+}
 
 const LS_RECENT = suiteKey('recent-colors');
 const LS_LAST = (kind: ColorKind) => suiteKey(`last-color-${kind}`);

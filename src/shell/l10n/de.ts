@@ -761,7 +761,7 @@ const de: Catalogue = {
   'color.noHighlight': 'Keine Hervorhebung',
   'color.recent': 'Zuletzt verwendete Farben',
   'color.document': 'Farben im Dokument',
-  'color.palette': 'Standardfarben', 'color.gray': 'Grau', 'color.theme': 'Themenfarben', 'color.design': 'Designfarben',
+  'color.palette': 'Standardfarben', 'color.gray': 'Grau', 'color.theme': 'Themenfarben', 'color.design': 'Designfarben', 'color.paletteList': 'Palette',
   'color.name.light-red': 'Hellrot', 'color.name.red': 'Rot', 'color.name.orange': 'Orange', 'color.name.gold': 'Gold', 'color.name.yellow': 'Gelb', 'color.name.lime': 'Limette', 'color.name.green': 'Grün',
   'color.name.cyan': 'Cyan', 'color.name.blue': 'Blau', 'color.name.dark-blue': 'Dunkelblau', 'color.name.purple': 'Violett', 'color.name.fuchsia': 'Fuchsia', 'color.name.white': 'Weiß', 'color.name.black': 'Schwarz',
   'color.theme.0': 'Dunkel 1', 'color.theme.1': 'Hell 1', 'color.theme.2': 'Dunkel 2', 'color.theme.3': 'Hell 2', 'color.theme.4': 'Akzent 1', 'color.theme.5': 'Akzent 2',
