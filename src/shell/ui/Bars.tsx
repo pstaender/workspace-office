@@ -2,6 +2,7 @@
 // document's title, and the toolbar's buttons and simple controls. The app's command table, menus
 // and labels come from its registry (registry.ts); its own bars (Writer's ToolBar, StatusBar) use
 // these.
+import { onEscape } from './escape.ts';
 import type { CSSProperties, Ref } from 'react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { AnyController as Controller } from '../appcontroller.ts';
@@ -183,10 +184,9 @@ export function MenuBar({ c }: { c: Controller }) {
   useEffect(() => {
     if (open === null) return;
     const down = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(null); };
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { setOpen(null); c.focusEditor(); } };
+    const stop = onEscape(() => { setOpen(null); c.focusEditor(); }, () => ref.current);
     window.addEventListener('mousedown', down);
-    window.addEventListener('keydown', key);
-    return () => { window.removeEventListener('mousedown', down); window.removeEventListener('keydown', key); };
+    return () => { window.removeEventListener('mousedown', down); stop(); };
   }, [open, c]);
   return (
     <div className="menubar" role="menubar" ref={ref}>
