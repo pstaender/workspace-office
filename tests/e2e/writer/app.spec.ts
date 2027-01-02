@@ -2444,8 +2444,14 @@ test('the colour window sets a custom colour at once, offers it again, and remov
   await win.getByRole('button', { name: '#2a6099' }).first().click();
   expect(await at('RES_CHRATR_BACKGROUND')).toBe('#2a6099');
   win = await open('Character Highlighting Color');
+  await expect(win.getByRole('button', { name: 'No Highlighting', pressed: false })).toBeVisible();
   await win.getByRole('button', { name: 'No Highlighting' }).click();
   expect(await at('RES_CHRATR_BACKGROUND')).toBeNull();
+  // which the window shows as the choice
+  win = await open('Character Highlighting Color');
+  await expect(win.getByRole('button', { name: 'No Highlighting', pressed: true })).toHaveClass(/ on/);
+  await expect(win.locator('.color-swatch.on')).toHaveCount(0);
+  await page.keyboard.press('Escape');
   // The palettes: twelve colours in a row, the document's theme's (LibreOffice's for a new document) among them.
   win = await open('Font Color');
   // Theme and design colours share a place: a list chooses between them, and the choice is kept.

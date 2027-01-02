@@ -232,6 +232,9 @@
       display: flex; align-items: center; gap: 10px; width: 100%; padding: 5px 8px; border: 0; border-radius: 5px; background: none; text-align: start;
       &:hover:not(:disabled) { background: var(--hover); }
       &:disabled { opacity: 0.5; }
+      /* Automatic or No Highlighting, when that is the colour at the cursor: ringed as the chosen swatch is. */
+      &.on { background: var(--accent-soft); outline: 2px solid var(--fg); outline-offset: -2px; font-weight: 600; }
+      & .color-check { margin-inline-start: auto; }
       & img { width: var(--swatch); height: var(--swatch); flex: none; }
     }
     & hr { width: 100%; height: 1px; margin: 4px 0; border: 0; background: var(--line); }

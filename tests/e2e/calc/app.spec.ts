@@ -306,6 +306,8 @@ test('the colour windows offer the design palette', async ({ page }) => {
   const errors = await fresh(page);
   for (const [name, item] of [['Font Color', 'ATTR_FONT_COLOR'], ['Background Color', 'ATTR_BACKGROUND']] as const) {
     await page.locator('.color-control').and(page.getByRole('button', { name })).first().click();
+    // without a colour, Automatic or No Highlighting is shown as chosen
+    await expect(page.locator('.color-window').getByRole('button', { name: item === 'ATTR_FONT_COLOR' ? 'Automatic' : 'No Highlighting', pressed: true })).toBeVisible();
     if (item === 'ATTR_FONT_COLOR') await page.locator('.color-window').getByRole('combobox', { name: 'Palette' }).selectOption('design');
     const palette = page.locator('.color-window').getByRole('region', { name: 'Design Colors' });
     await expect(palette.getByRole('button')).toHaveCount(96);
