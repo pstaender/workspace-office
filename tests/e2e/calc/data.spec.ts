@@ -72,6 +72,62 @@ test('AutoFilter: the buttons, the popup filters and sorts, the status bar count
   expect(errors).toEqual([]);
 });
 
+test('AutoFilter: by colour, sorted by colour, and dates by year and month', async ({ page }) => {
+  const errors = await fresh(page);
+  await typeRows(page, [['Item', 'Date'], ['a', '2026-01-05'], ['b', '2026-01-20'], ['c', '2026-03-01'], ['d', '2025-12-24']]);
+  await page.evaluate(`(() => { const d = globalThis.__calc.sh.GetDocument();
+    for (const [r, f] of [[2, { ATTR_BACKGROUND: '#ffdf20' }], [3, { ATTR_BACKGROUND: '#123456', ATTR_FONT_COLOR: '#ff0000' }]]) d.SetPatternAreaTab(0, r, 0, r, 0, d.GetPattern(0, r, 0).PutItems(f));
+  })()`);
+  await page.getByTestId('name-box').fill('A1');
+  await page.keyboard.press('Enter');
+  await run(page, '.uno:DataFilterAutoFilter');
+  const hidden = () => model<boolean[]>(page, '[1,2,3,4].map((r) => d.RowHidden(r, 0))');
+  const popup = page.getByTestId('autofilter-popup');
+
+  await clickButton(page, 0);
+  await popup.getByTestId('af-sub-filter').hover();
+  await expect(popup.getByTestId('af-filter-cell-ffdf20')).toHaveText('Yellow');
+  await expect(popup.getByTestId('af-filter-cell-123456')).toHaveText('#123456');
+  await expect(popup.getByTestId('af-filter-cell-auto')).toHaveText('No Fill');
+  await page.screenshot({ path: 'test-results/calc-filter-color.png' });
+  await popup.getByTestId('af-filter-cell-ffdf20').click();
+  await expect(popup).toBeHidden();
+  expect(await hidden()).toEqual([true, false, true, true]);
+
+  // the standard filter shows the colour, and keeps it
+  await clickButton(page, 0);
+  await popup.getByTestId('af-sub-condition').hover();
+  await popup.getByTestId('af-standard').click();
+  await expect(page.getByTestId('filter-op0')).toHaveValue('background');
+  await expect(page.getByTestId('filter-value0')).toHaveValue('#ffdf20');
+  await page.getByTestId('filter-op0').selectOption('text');
+  await page.getByTestId('filter-value0').selectOption('#ff0000');
+  await page.screenshot({ path: 'test-results/calc-filter-color-dialog.png' });
+  await page.getByRole('dialog').getByRole('button', { name: 'OK' }).click();
+  expect(await hidden()).toEqual([true, true, false, true]);
+
+  await clickButton(page, 0);
+  await popup.getByTestId('af-clear').click();
+  await clickButton(page, 0);
+  await popup.getByTestId('af-sub-sort').hover();
+  await popup.getByTestId('af-sort-text-ff0000').click();
+  expect(await model<string[]>(page, '[1,2,3,4].map((r) => d.GetString(0, r, 0))')).toEqual(['c', 'a', 'b', 'd']);
+
+  // the dates: closed years, months, days
+  await clickButton(page, 1);
+  await expect(popup.getByRole('checkbox', { name: 'January' })).toBeHidden();
+  await popup.getByRole('button', { name: '2026' }).click();
+  await popup.getByRole('button', { name: 'January' }).click();
+  await popup.getByRole('checkbox', { name: '05' }).uncheck();
+  expect(await popup.getByRole('checkbox', { name: '2026' }).evaluate((e: HTMLInputElement) => e.indeterminate)).toBe(true);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.screenshot({ path: 'test-results/calc-filter-dates.png' });
+  await popup.getByRole('checkbox', { name: '2025' }).uncheck();
+  await popup.getByTestId('af-ok').click();
+  expect(await hidden()).toEqual([false, true, false, true]); // c and b
+  expect(errors).toEqual([]);
+});
+
 test('Standard Filter: a condition with an operator and a value', async ({ page }) => {
   const errors = await fresh(page);
   await typeRows(page, [['Name', 'Value'], ['a', '10'], ['b', '20'], ['c', '30']]);

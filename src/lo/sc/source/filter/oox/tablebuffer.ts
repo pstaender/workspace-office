@@ -11,7 +11,7 @@ import { ScRange, type SCTAB } from '../../../inc/address.ts';
 import type { ScDocument } from '../../core/data/document.ts';
 import { ScDBData, type TableColumnAttributes, type TableColumnModel } from '../../core/tool/dbdata.ts';
 import { childElements, type XmlElement } from '../../../../xmloff/source/core/xmlparse.ts';
-import { attrs, ln } from './stylesbuffer.ts';
+import { attrs, ln, type StylesBuffer } from './stylesbuffer.ts';
 import { AutoFilterBuffer } from './autofilterbuffer.ts';
 
 interface TableModel {
@@ -152,9 +152,9 @@ export class Table {
     pData.SetTableType(this.maModel.mnType === 'xml' ? 'xml' : '');
   }
 
-  applyAutoFilters(rDoc: ScDocument, lost: Set<string>): void {
+  applyAutoFilters(rDoc: ScDocument, rStyles: StylesBuffer, lost: Set<string>): void {
     if (!this.maDBRangeName || !this.mpDBData) return;
-    this.maAutoFilters.finalizeDBImport(rDoc, this.mpDBData, lost);
+    this.maAutoFilters.finalizeDBImport(rDoc, this.mpDBData, rStyles, lost);
   }
 
   applyTableColumns(): void {
@@ -198,7 +198,7 @@ export class TableBuffer {
 
   /** applyAutoFilters, here for the tables of one sheet (before its rows are converted, so rows
       hidden by a table's filter are flagged as filtered). */
-  applyAutoFilters(rDoc: ScDocument, nSheet: SCTAB, lost: Set<string>): void {
-    for (const t of this.maIdTables) if (t.getSheet() === nSheet) t.applyAutoFilters(rDoc, lost);
+  applyAutoFilters(rDoc: ScDocument, nSheet: SCTAB, rStyles: StylesBuffer, lost: Set<string>): void {
+    for (const t of this.maIdTables) if (t.getSheet() === nSheet) t.applyAutoFilters(rDoc, rStyles, lost);
   }
 }

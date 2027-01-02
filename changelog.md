@@ -9,6 +9,8 @@ First vertical slice of Writer, based on LibreOffice 26.2.7.3, released as Works
 
 - Presentation: View > Navigator (Ctrl+Shift+F5) lists the slides with their objects beside the slide; a click goes to a
   slide or selects an object, also one in a group, Delete deletes it and a right-click renames
+- Calc: the AutoFilter filters and sorts by cell and text colours, also in the Standard Filter and in ODS and Excel files,
+  and lists dates by year and month
 - Calc: Multiple Operations are saved to Excel files as data tables, which Excel calculates, where their formula is
   directly above or left of the results
 - Calc: View > Navigator (F5) lists the sheets, range names, database ranges, images, charts, comments and drawing

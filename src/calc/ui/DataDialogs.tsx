@@ -5,6 +5,7 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import type { Controller } from '../controller.ts';
 import { Actions, Field, Modal, Panel, Tabs } from '@shell/ui/Dialogs.tsx';
 import { t } from '@shell/i18n.ts';
+import { filterColorName } from './AutoFilterPopup.tsx';
 import { ScColToAlpha, ScRange, ScRefFlags } from '@lo/sc/inc/address.ts';
 import { ScGetDBMode, ScGetDBSelection, ScQueryConnect, ScQueryOp, ScSubTotalFunc } from '@lo/sc/inc/global.ts';
 import { ScQueryEntry } from '@lo/sc/inc/queryentry.ts';
@@ -65,6 +66,8 @@ const CONDITIONS: [ScQueryOp, string][] = [
   [ScQueryOp.SC_DOES_NOT_END_WITH, 'calc.condNotEndsWith'],
 ];
 const condLabel = (s: string) => (s.startsWith('calc.') ? t(s) : s);
+/** The conditions on a colour (ScFilterDlg's Font color and Background color). */
+const COLOR_CONDITIONS = [['text', 'calc.fontColor'], ['background', 'calc.filterBackgroundColor']] as const;
 const QUERY_ROWS = 4;
 
 /** Data > More Filters > Advanced Filter (ScSpecialFilterDlg): the criteria read from a range of cells. */
@@ -142,14 +145,22 @@ function StandardFilter({ c }: { c: Controller }) {
     rDoc.FetchTable(nTab)?.GetFilterEntries(nCol, aParam.nRow1 + (header ? 1 : 0), aParam.nRow2, e, true);
     return [...new Set(e.maStrData.map((d) => d.GetString()).filter((s) => s !== ''))];
   };
-  const entries = Array.from({ length: QUERY_ROWS }, (_, i) => {
+  /** The colours of a column, as the value boxes offer them. */
+  const colors = (nCol: number, bText: boolean): string[] => {
+    const e = new ScFilterEntries();
+    rDoc.FetchTable(nTab)?.GetFilterEntries(nCol, aParam.nRow1 + (header ? 1 : 0), aParam.nRow2, e, true);
+    return bText ? e.getTextColors() : e.getBackgroundColors();
+  };
+  const entries: { field: string; op: ScQueryOp | 'text' | 'background'; value: string; connect: number }[] = Array.from({ length: QUERY_ROWS }, (_, i) => {
     const e = aParam.GetEntry(i);
     if (!e.bDoQuery) return { field: '', op: ScQueryOp.SC_EQUAL as ScQueryOp, value: '', connect: ScQueryConnect.SC_AND as number };
+    if (e.bDoQuery && (e.IsQueryByTextColor() || e.IsQueryByBackgroundColor())) return { field: String(e.nField), op: e.IsQueryByTextColor() ? 'text' as const : 'background' as const, value: e.GetQueryItem().maColor, connect: e.eConnect };
     const item = e.GetQueryItem();
     const value = e.IsQueryByEmpty() ? t('calc.filterEmpty') : e.IsQueryByNonEmpty() ? t('calc.filterNotEmpty') : item.meType === ScQueryEntry.ByValue ? String(item.mfVal) : item.maString;
     return { field: String(e.nField), op: e.eOp, value, connect: e.eConnect };
   });
   const [fields, setFields] = useState(entries.map((e) => e.field));
+  const [ops, setOps] = useState(entries.map((e) => String(e.op)));
   if (!pDBData) return null;
 
   return (
@@ -163,9 +174,11 @@ function StandardFilter({ c }: { c: Controller }) {
         const rEntry = p.GetEntry(n++);
         rEntry.bDoQuery = true;
         rEntry.nField = parseInt(field, 10);
-        rEntry.eOp = Number(f.get(`op${i}`)) as ScQueryOp;
         rEntry.eConnect = i > 0 && f.get(`connect${i}`) === 'or' ? ScQueryConnect.SC_OR : ScQueryConnect.SC_AND;
-        const value = String(f.get(`value${i}`) ?? '');
+        const value = String(f.get(`value${i}`) ?? ''), op = String(f.get(`op${i}`));
+        if (op === 'text') { rEntry.SetQueryByTextColor(value); continue; }
+        if (op === 'background') { rEntry.SetQueryByBackgroundColor(value); continue; }
+        rEntry.eOp = Number(op) as ScQueryOp;
         if (value === t('calc.filterEmpty')) rEntry.SetQueryByEmpty();
         else if (value === t('calc.filterNotEmpty')) rEntry.SetQueryByNonEmpty();
         else {
@@ -211,11 +224,17 @@ function StandardFilter({ c }: { c: Controller }) {
                 <option value="">{t('calc.none')}</option>
                 {cols.map((col) => <option key={col.n} value={col.n}>{col.label}</option>)}
               </select>,
-              <select key={`o${i}`} name={`op${i}`} defaultValue={String(e.op)} disabled={!enabled || field === ''} aria-label={t('calc.condition')} data-testid={`filter-op${i}`}>
+              <select key={`o${i}`} name={`op${i}`} value={ops[i]} disabled={!enabled || field === ''} aria-label={t('calc.condition')} data-testid={`filter-op${i}`}
+                onChange={(ev) => setOps((os) => os.map((x, j) => (j === i ? ev.target.value : x)))}>
                 {CONDITIONS.map(([op, s]) => <option key={op} value={op}>{condLabel(s)}</option>)}
+                {COLOR_CONDITIONS.map(([op, s]) => <option key={op} value={op}>{t(s)}</option>)}
               </select>,
-              <span key={`v${i}`}>
-                <input name={`value${i}`} defaultValue={e.value} list={`filter-values${i}`} disabled={!enabled || field === ''} aria-label={t('calc.value')} data-testid={`filter-value${i}`} />
+              field !== '' && (ops[i] === 'text' || ops[i] === 'background') ? (
+                <select key={`vc${i}${ops[i]}${field}`} name={`value${i}`} defaultValue={e.field === field && e.op === ops[i] ? e.value : undefined} disabled={!enabled} aria-label={t('calc.value')} data-testid={`filter-value${i}`}>
+                  {[...new Set([...(e.field === field && e.op === ops[i] ? [e.value] : []), ...colors(parseInt(field, 10), ops[i] === 'text')])].map((x) => <option key={x} value={x}>{filterColorName(x, ops[i] === 'text')}</option>)}
+                </select>
+              ) : <span key={`v${i}`}>
+                <input name={`value${i}`} defaultValue={typeof e.op === 'string' ? '' : e.value} list={`filter-values${i}`} disabled={!enabled || field === ''} aria-label={t('calc.value')} data-testid={`filter-value${i}`} />
                 <datalist id={`filter-values${i}`}>
                   <option value={t('calc.filterEmpty')} /><option value={t('calc.filterNotEmpty')} />
                   {field !== '' && values(parseInt(field, 10)).map((s) => <option key={s} value={s} />)}

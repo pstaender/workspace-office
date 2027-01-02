@@ -594,6 +594,9 @@ export class Fill {
   /** Not a plain or solid fill: the cell background is an approximation. */
   mbApproximated = false;
   private readonly mrStyles: StylesBuffer;
+  /** In a dxf, the colour an AutoFilter filters by (SvxBrushItem::GetFiltColor): the pattern colour
+      as given, before it makes way for the fill colour. */
+  mnFiltColor = '';
   private readonly mbDxf: boolean;
 
   constructor(rStyles: StylesBuffer, bDxf = false) { this.mrStyles = rStyles; this.mbDxf = bDxf; }
@@ -628,6 +631,10 @@ export class Fill {
       const rModel = this.mxPatternModel;
       // finalize the OOXML data struct
       if (this.mbDxf) {
+        // maFilterPatternColor: the pattern colour as given, '' (COL_AUTO) for none or the automatic one
+        const c = rModel.maPatternColor;
+        const bAuto = rModel.mnPattern === 'none' && rModel.mbPatternUsed || !rModel.mbPattColorUsed || c.isAuto() || (c.meType === 'indexed' && c.mnValue === OOX_COLOR_WINDOWTEXT);
+        this.mnFiltColor = bAuto ? '' : this.mrStyles.getColor(c, null) ?? '';
         if (rModel.mbFillColorUsed && (!rModel.mbPatternUsed || rModel.mnPattern === 'solid')) {
           rModel.maPatternColor = rModel.maFillColor;
           rModel.mnPattern = 'solid';
@@ -736,6 +743,17 @@ export class Dxf {
     }
     if (this.mxBorder) this.mxBorder.finalizeImport(bRTL);
     if (this.mxFill) this.mxFill.finalizeImport();
+  }
+
+  /** The colour of a colorFilter, '' for none or the automatic one. Excel stores it as the fill's
+      pattern colour, whether it is a text or a cell colour; a text colour given as the font's is
+      taken too. Null without either. */
+  getFilterColor(bIsBackgroundColor: boolean): string | null {
+    if (this.mxFill) return this.mxFill.mnFiltColor;
+    if (bIsBackgroundColor || !this.mxFont) return null;
+    const rSet: ScItemSet = {};
+    this.mxFont.fillToItemSet(rSet, false);
+    return rSet.ATTR_FONT_COLOR === undefined ? null : rSet.ATTR_FONT_COLOR ?? '';
   }
 
   fillToItemSet(rSet: ScItemSet): void {
@@ -1273,6 +1291,9 @@ export class StylesBuffer {
     if (!rStyleName) rStyleName = this.maCellStyles.getDefaultStyleName();
     return rStyleName;
   }
+
+  /** The colour of a colorFilter's dxf (Dxf.getFilterColor). */
+  getDxfFilterColor(nDxfId: number, bIsBackgroundColor: boolean): string | null { return this.maDxfs[nDxfId]?.getFilterColor(bIsBackgroundColor) ?? null; }
 
   /** createDxfStyle: the cell style "ConditionalStyle_<n>" of a dxf (created once), or the
       default style without one. */

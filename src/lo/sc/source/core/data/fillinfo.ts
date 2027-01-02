@@ -201,11 +201,7 @@ export function FillInfo(
             const aStyleName = aCond.aStyleName;
             const pStyle = aStyleName ? rDoc.GetStyleSheetPool().Find(aStyleName) : null;
             if (pStyle) {
-              const aItems: ScItemSet = {};
-              const chain: ScItemSet[] = [];
-              for (let p: typeof pStyle | null = pStyle, n = 0; p && p.GetName() !== 'Default' && n < 20; p = p.GetParent() ? rDoc.GetStyleSheetPool().Find(p.GetParent()) : null, n++) chain.unshift(p.GetItemSet());
-              for (const set of chain) Object.assign(aItems, set);
-              pPattern = pPattern.PutItems(aItems);
+              pPattern = pPattern.PutItems(rDoc.GetCondStyleItems(aStyleName));
             }
           }
           const bRowHidden = rDoc.RowHidden(nCurRow, nTab);

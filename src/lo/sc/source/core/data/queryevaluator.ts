@@ -13,7 +13,7 @@ import { FormulaError } from '../../../../include/formula/errorcodes.ts';
 import { approxEqual, approxFloor } from '../../../../sal/rtl/math.ts';
 import { GetType as NFGetType, SvNumFormatType } from '../../../../svl/source/numbers/zforlist.ts';
 import { SearchType } from '../../../../unotools/source/i18n/textsearch.ts';
-import type { SCCOL, SCCOLROW, SCROW } from '../../../inc/address.ts';
+import { ScAddress, type SCCOL, type SCCOLROW, type SCROW } from '../../../inc/address.ts';
 import { CELLTYPE_FORMULA, CELLTYPE_STRING, CELLTYPE_VALUE, type ScRefCellValue } from '../../../inc/cellvalue.ts';
 import { ScGlobal, ScQueryConnect, ScQueryOp } from '../../../inc/global.ts';
 import { ScQueryEntry, type ScQueryEntryItem } from '../../../inc/queryentry.ts';
@@ -422,7 +422,10 @@ export class ScQueryEvaluator {
     // Generic handling.
     for (const rItem of rItems) {
       if (rItem.meType === ScQueryEntry.ByTextColor || rItem.meType === ScQueryEntry.ByBackgroundColor) {
-        // Cell colours are not available: never a match.
+        // compareByTextColor, compareByBackgroundColor
+        const aPos = new ScAddress(nCol, nRow, this.mrTab.GetTab());
+        const color = rItem.meType === ScQueryEntry.ByTextColor ? this.mrTab.GetCellTextColor(aPos) : this.mrTab.GetCellBackgroundColor(aPos);
+        aRes[0] ||= rItem.maColor === color;
       } else if (ScQueryEvaluator.isQueryByValue(rEntry.eOp, rItem.meType, aCell)) {
         const aThisRes = this.compareByValue(aCell, nCol, nRow, rEntry, rItem);
         aRes[0] ||= aThisRes[0];

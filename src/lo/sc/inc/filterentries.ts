@@ -4,8 +4,8 @@
 // @upstream sc/source/core/tool/typedstrdata.cxx partial
 // ScFilterEntries: the distinct entries of a column the AutoFilter offers (texts, values with
 // their shown string, dates as ISO dates, empty cells), each marked whether it is in a row
-// another column's filter hides; ScTypedStrData is one entry. Left out: the text and background
-// colours (filtering by colour is not ported).
+// another column's filter hides; ScTypedStrData is one entry. The text and
+// background colours of the cells are kept too ('' is COL_AUTO).
 export const ScTypedStrDataType = { Value: 0, MRU: 1, Standard: 2, Name: 3, DbName: 4, Header: 5 } as const;
 export type ScTypedStrDataType = (typeof ScTypedStrDataType)[keyof typeof ScTypedStrDataType];
 
@@ -63,11 +63,21 @@ export class ScTypedStrData {
 const collator = new Intl.Collator('en-US', { sensitivity: 'base', numeric: false });
 const collatorCase = new Intl.Collator('en-US', { sensitivity: 'case', caseFirst: 'lower' });
 
+const sortColors = (r: Set<string>) => [...r].sort((a, b) => (!a || !b ? Number(!a) - Number(!b) : a < b ? -1 : 1));
+
 export class ScFilterEntries {
   maStrData: ScTypedStrData[] = [];
   mbHasDates = false;
   mbHasHiddenEmpties = false;
   mbHasUnHiddenEmpties = false;
+  private maTextColors = new Set<string>();
+  private maBackgroundColors = new Set<string>();
+
+  addTextColor(aTextColor: string): void { this.maTextColors.add(aTextColor); }
+  addBackgroundColor(aBackgroundColor: string): void { this.maBackgroundColors.add(aBackgroundColor); }
+  /** Sorted by value as upstream's std::set is, COL_AUTO last. */
+  getTextColors(): string[] { return sortColors(this.maTextColors); }
+  getBackgroundColors(): string[] { return sortColors(this.maBackgroundColors); }
 
   [Symbol.iterator](): Iterator<ScTypedStrData> { return this.maStrData[Symbol.iterator](); }
   size(): number { return this.maStrData.length; }

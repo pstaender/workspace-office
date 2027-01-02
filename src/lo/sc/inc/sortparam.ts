@@ -3,8 +3,7 @@
 // @upstream sc/source/core/data/sortparam.cxx reduced
 // ScSortParam (what Data - Sort sorts: the range, header, direction, keys, case sensitivity,
 // sort list), ScSortInfoArray (the keys and data rows being sorted) and sc::ReorderParam (a done
-// sort, for undo and redo). Left out: sorting by colour (ScColorSortMode is kept but not
-// evaluated), the collator locale and algorithm (the en-US collator is used), the SubTotals
+// sort, for undo and redo). Left out: the collator locale and algorithm (the en-US collator is used), the SubTotals
 // constructor, cell text attributes and draw objects of the sorted cells, and the
 // natural sort ("embedded number behavior" other than alpha-numeric is accepted but sorts
 // alpha-numerically).

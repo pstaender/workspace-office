@@ -769,7 +769,7 @@ export class WorksheetFragment {
     this.mxCondFormats?.finalizeImport();
     this.finalizeHyperlinkRanges();
     this.finalizeValidationRanges();
-    this.maAutoFilters.finalizeImport(rDoc, nTab, this.mrCtx.lost, (aDestRange) => {
+    this.maAutoFilters.finalizeImport(rDoc, nTab, this.mrCtx.styles, this.mrCtx.lost, (aDestRange) => {
       // WorkbookGlobals::createUnnamedDatabaseRangeObject
       const pNewDBData = new ScDBData(STR_DB_LOCAL_NONAME, aDestRange.aStart.Tab(), aDestRange.aStart.Col(), aDestRange.aStart.Row(), aDestRange.aEnd.Col(), aDestRange.aEnd.Row());
       rDoc.SetAnonymousDBData(aDestRange.aStart.Tab(), pNewDBData);
@@ -786,7 +786,7 @@ export class WorksheetFragment {
 
     this.convertColumns();
     // TableBuffer::applyAutoFilters for the tables of this sheet
-    this.mrCtx.tables?.applyAutoFilters(rDoc, nTab, this.mrCtx.lost);
+    this.mrCtx.tables?.applyAutoFilters(rDoc, nTab, this.mrCtx.styles, this.mrCtx.lost);
     // tdf#99913 rows hidden by filter need extra flag
     const pDBData = rDoc.GetAnonymousDBData(nTab);
     if (pDBData && pDBData.HasAutoFilter()) { const r = pDBData.GetArea(); this.maFilterSpans.push([r.aStart.Row(), r.aEnd.Row()]); }

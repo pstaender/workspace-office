@@ -5,13 +5,13 @@
 // (workbookProtection, written by XclExpWindowProtection and XclExpProtection; XclExpPassHash
 // writes nothing in OOXML), and the AutoFilter of a sheet: ExcAutoFilterRecs with its
 // XclExpAutofilter columns (ExcFilterCondition, top 10, value lists, dates) written as autoFilter
-// (SaveXml), HasFilterMode for sheetPr. Reduced: colour filters (AddColorEntry, which needs the
-// dxfs of the colours) and the sort by a custom list (sortState) are not written; an advanced
+// (SaveXml), HasFilterMode for sheetPr. Reduced: the sort by a custom list (sortState) is not written; an advanced
 // filter writes no Criteria and Extract names; the BIFF records are not written.
 import type { ScDocument } from '../../core/data/document.ts';
 import type { ScDBData } from '../../core/tool/dbdata.ts';
 import { ScQueryConnect, ScQueryOp } from '../../../inc/global.ts';
-import { ScQueryEntry } from '../../../inc/queryentry.ts';
+import { ScQueryEntry, type ScQueryEntryItem } from '../../../inc/queryentry.ts';
+import type { XclExpXFBuffer } from './xestyle.ts';
 import { ScMF } from '../../../inc/scitems.ts';
 import { ScRange } from '../../../inc/address.ts';
 import { ScRangeList } from '../../../inc/rangelst.ts';
@@ -132,6 +132,8 @@ class XclExpAutofilter {
   readonly aCond = [new ExcFilterCondition(), new ExcFilterCondition()];
   readonly maMultiValues: string[] = [];
   readonly maDateValues: string[] = [];
+  /** maColorValues: the colour and whether it is the background's */
+  mpColorItem: ScQueryEntryItem | null = null;
   constructor(nC: number, bIsEmpty = false) { this.nCol = nC; this.meType = bIsEmpty ? 'Empty' : 'FilterCondition'; }
 
   GetCol(): number { return this.nCol; }
@@ -170,8 +172,9 @@ class XclExpAutofilter {
     } else if (rEntry.IsQueryByNonEmpty()) {
       bConflict = !this.AddCondition(rEntry.eConnect, EXC_AFTYPE_NOTEMPTY, EXC_AFOPER_NONE, null, true);
     } else if (rEntry.IsQueryByTextColor() || rEntry.IsQueryByBackgroundColor()) {
-      // AddColorEntry: not written (reduced)
+      // AddColorEntry
       this.meType = 'ColorValue';
+      this.mpColorItem = rItem;
     } else {
       let nNewFlags = 0x0000;
       switch (rEntry.eOp) {
@@ -221,7 +224,7 @@ class XclExpAutofilter {
     }
   }
 
-  SaveXml(): string {
+  SaveXml(rDxfs: XclExpXFBuffer): string {
     if (this.meType === 'FilterCondition' && !this.HasCondition() && !this.HasTop10()) return '';
     let xml = `<filterColumn colId="${this.nCol}"${this.bIsButtonHidden ? ' hiddenButton="1"' : ''}>`;
     switch (this.meType) {
@@ -244,7 +247,12 @@ class XclExpAutofilter {
         }
         xml += '</filters>';
         break;
-      case 'ColorValue': case 'Empty': break;
+      case 'ColorValue': {
+        const bBackground = this.mpColorItem!.meType === ScQueryEntry.ByBackgroundColor;
+        xml += `<colorFilter cellColor="${bBackground ? 1 : 0}" dxfId="${rDxfs.GetDxfByColor(this.mpColorItem!.maColor, bBackground)}"/>`;
+        break;
+      }
+      case 'Empty': break;
     }
     return xml + '</filterColumn>';
   }
@@ -333,10 +341,10 @@ export class ExcAutoFilterRecs {
 
   HasFilterMode(): boolean { return this.mbFilterMode; }
 
-  SaveXml(rDoc: ScDocument): string {
+  SaveXml(rDoc: ScDocument, rDxfs: XclExpXFBuffer): string {
     if (!this.maFilterList.length && !this.mbAutoFilter) return '';
     const aRef = new ScRangeList();
     aRef.push_back(this.maRef!);
-    return `<autoFilter ref="${aRef.Format(rDoc, ScRefFlags.VALID, FormulaGrammar.CONV_XL_OOX)}">${this.maFilterList.map((x) => x.SaveXml()).join('')}</autoFilter>`;
+    return `<autoFilter ref="${aRef.Format(rDoc, ScRefFlags.VALID, FormulaGrammar.CONV_XL_OOX)}">${this.maFilterList.map((x) => x.SaveXml(rDxfs)).join('')}</autoFilter>`;
   }
 }
